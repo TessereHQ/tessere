@@ -26,7 +26,7 @@ const dsl = new Dsl({
   read: (path) => readFile(path, 'utf8'),
   manifests,
   engines,
-  rootType: 'Project',
+  rootType: 'Service',
 });
 
 const { diagnostics, model } = await dsl.process('index.tess');
@@ -67,7 +67,7 @@ if (bundle !== null) {
 ```ts
 import { Parser } from '@tessere/dsl';
 
-const nodes = new Parser('Project\n  title = "Example"').parse();
+const nodes = new Parser('Service\n  name = "Example"').parse();
 ```
 
 `parse` returns an array of AST nodes, of kind `Instance`, `Collection` or
@@ -79,7 +79,7 @@ the next line indented no deeper than that entry, and marks the block, object or
 list that held it `incomplete`:
 
 ```ts
-const { nodes, diagnostics, incomplete } = new Parser('Project\n  title = ?\n  version = "1"').parseAll();
+const { nodes, diagnostics, incomplete } = new Parser('Service\n  name = ?\n  version = "1"').parseAll();
 ```
 
 Each node and value has a `location`: its file, the files that imported it, the
@@ -153,7 +153,7 @@ type of a script's root block:
 import { ParserLoader, Validator } from '@tessere/dsl';
 
 const { root } = await new ParserLoader(read, engines).load('index.tess');
-const diagnostics = root === undefined ? [] : new Validator(manifests, engines, 'Project').validate(root);
+const diagnostics = root === undefined ? [] : new Validator(manifests, engines, 'Service').validate(root);
 ```
 
 It returns a list of diagnostics, each with a `severity`, a `code`, a `message`
@@ -169,7 +169,7 @@ It reports:
   that is missing, or given where its type takes none.
 - An entry its manifest does not declare, a missing required one, one written in
   the wrong form or more than once, and a value that does not match its schema.
-- A collection whose manifest marks it `inline`, such as the project's
+- A collection whose manifest marks it `inline`, such as the service's
   listeners, written under its name rather than as the blocks it holds,
   directly in its block's body, and a block there that no collection of the
   block accepts.
@@ -284,8 +284,8 @@ A complete service, [examples/hello/index.tess](../../../examples/hello/index.te
 //
 // Run it with:   tessere run --script examples/hello/index.tess
 // Then call it:  curl -X POST localhost:8080/hello -H 'content-type: application/json' -d '{"name":"Ada"}'
-Project
-  title = "Hello"
+Service
+  name = "Hello"
 
   // Every expression can read these as config.
   Config

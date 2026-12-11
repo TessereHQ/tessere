@@ -15,7 +15,7 @@ types:
         Config:
           type: object
           description: >-
-            The connector's settings: the server, its service, and how it connects. Each can come from the project's
+            The connector's settings: the server, its service, and how it connects. Each can come from the service's
             config, as `address = {{ config.inventory.address }}`.
           properties:
             address:

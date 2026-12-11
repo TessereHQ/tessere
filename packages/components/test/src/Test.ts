@@ -7,7 +7,7 @@ import type { TestFailure } from './Report';
 
 /** What a test runs with. */
 export type TestContext = {
-  /** What the project's listeners would be started with (LSN-001). */
+  /** What the service's listeners would be started with (LSN-001). */
   readonly listener: ListenerContext;
   /** The mocks in place for the test, whose use it checks once its call has run. */
   readonly mocks: readonly IMock[];

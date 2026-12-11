@@ -19,7 +19,7 @@ Components that implement a kind of integration are named `<kind>-<type>`. The k
 | Telemetry  | `telemetry-<type>`  | `telemetry-otel`                                                          |
 | Debugger   | `debugger-<type>`   | `debugger-dap`                                                            |
 
-Other components use a single descriptive name. The standard workflow implementation is `workflow`, and agents, prompt steps and the model contract are `agent`; the root of a script is provided by `project`, and its global configuration by `config`; the logger, which delivers log records to sinks, is `logger`; and the test files of scripts are provided by `test`. A library that the listener and the connector of one protocol share is named after the protocol, such as `kafka` or `soap`. The system packages, among them [`@tessere/core`](../system/core) with the interfaces and types shared by components and the runtime, live in [`packages/system`](../system), outside this folder.
+Other components use a single descriptive name. The standard workflow implementation is `workflow`, and agents, prompt steps and the model contract are `agent`; the root of a script is provided by `service`, and its global configuration by `config`; the logger, which delivers log records to sinks, is `logger`; and the test files of scripts are provided by `test`. A library that the listener and the connector of one protocol share is named after the protocol, such as `kafka` or `soap`. The system packages, among them [`@tessere/core`](../system/core) with the interfaces and types shared by components and the runtime, live in [`packages/system`](../system), outside this folder.
 
 ## Units of time
 
@@ -76,7 +76,7 @@ A script never calls a constructor: the service locator does, with the arguments
 const handler = new Handler({ workflow: call, responders: [new HttpResponder({ id: 'greeting', body })] });
 ```
 
-So that a call site never passes `undefined` for a value it doesn't give, and arguments of the same type, such as the resolvers of a responder's `condition`, `headers` and `body`, can't be swapped without the compiler noticing. `project`, `workflow` and `listener-http` follow this, with the types the OpenAPI listener takes from the HTTP listener; other components move to it when they are next changed.
+So that a call site never passes `undefined` for a value it doesn't give, and arguments of the same type, such as the resolvers of a responder's `condition`, `headers` and `body`, can't be swapped without the compiler noticing. `service`, `workflow` and `listener-http` follow this, with the types the OpenAPI listener takes from the HTTP listener; other components move to it when they are next changed.
 
 ## Install scripts
 

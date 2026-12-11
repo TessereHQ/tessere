@@ -21,18 +21,18 @@ function exportOf(overrides: Record<string, unknown> = {}): Record<string, unkno
     format: 1,
     distribution: { name: '@acme/tessere', version: '1.4.0' },
     dsl: '1.4.0',
-    root: 'Project',
+    root: 'Service',
     testRoot: 'TestSuite',
     components: [
       {
-        package: '@acme/project',
+        package: '@acme/service',
         version: '1.4.0',
         manifest: {
           types: {
-            Project: {
-              kind: 'project',
+            Service: {
+              kind: 'service',
               id: 'none',
-              schema: { type: 'object', properties: { title: { type: 'string' } }, additionalProperties: false },
+              schema: { type: 'object', properties: { name: { type: 'string' } }, additionalProperties: false },
             },
             TestSuite: { kind: 'test', id: 'none', schema: { type: 'object' } },
           },
@@ -62,13 +62,13 @@ describe('readExport', () => {
       exportOf({
         testRoot: undefined,
         process: undefined,
-        components: [{ package: '@acme/project', manifest: { types: {} } }],
+        components: [{ package: '@acme/service', manifest: { types: {} } }],
         expressions: { default: 'js', engines: { js: { package: '@acme/expression', scan: 'text' } } },
       }),
     );
     expect(exported.testRoot).toBeUndefined();
     expect(exported.process).toBeUndefined();
-    expect(exported.components).toEqual([{ package: '@acme/project', version: undefined, manifest: { types: {} } }]);
+    expect(exported.components).toEqual([{ package: '@acme/service', version: undefined, manifest: { types: {} } }]);
     expect(exported.expressions.engines.js).toEqual({ package: '@acme/expression', version: undefined, scan: 'text' });
   });
 
@@ -98,7 +98,7 @@ describe('readExport', () => {
       "The export's distribution.version must be a string that isn't empty",
     );
     expect(() => readExport(exportOf({ components: {} }))).toThrow("The export's components must be a list");
-    expect(() => readExport(exportOf({ components: [{ package: '@acme/project', manifest: {} }] }))).toThrow(
+    expect(() => readExport(exportOf({ components: [{ package: '@acme/service', manifest: {} }] }))).toThrow(
       "The export's components[0].manifest.types must be an object",
     );
     expect(() =>
@@ -128,7 +128,7 @@ describe('dslOptionsOf', () => {
       read,
       manifests: [exported.components[0]?.manifest],
       engines: { default: 'js', engines: { js: engine } },
-      rootType: 'Project',
+      rootType: 'Service',
       process: exported.process,
     });
   });
@@ -145,7 +145,7 @@ describe('dslOptionsOf', () => {
   });
 
   it('checks a script against the exported manifests', async () => {
-    const files: Record<string, string> = { '/p/index.tess': 'Project\n  title = "Shop"\n  colour = "blue"\n' };
+    const files: Record<string, string> = { '/p/index.tess': 'Service\n  name = "Shop"\n  colour = "blue"\n' };
     const dsl = new Dsl(
       dslOptionsOf(exported, { js: engine }, (path) =>
         files[path] === undefined ? Promise.reject(new Error('missing')) : Promise.resolve(files[path]),

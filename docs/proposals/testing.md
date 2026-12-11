@@ -123,7 +123,7 @@ The rules of a test file:
 
   The ids of the tests and the nested suites are unique in the file, at any depth, so that a report and `--only` name one.
 
-- **It is checked as part of the script.** `tessere test` validates the script with each test file's `TestSuite` as a block of its `Project`. Its references therefore resolve to the script's definitions (DSL-062), a call's `params` are checked against the `Params` of what it calls (DSL-063), and every key of `config` that an expression of the test reads must be in the script's `Config`. This is how an imported file is checked: in its place, as part of the script (DSL-081). Only `tessere test` lets `Project` hold a `TestSuite`, and a problem names its line in the test file.
+- **It is checked as part of the script.** `tessere test` validates the script with each test file's `TestSuite` as a block of its `Service`. Its references therefore resolve to the script's definitions (DSL-062), a call's `params` are checked against the `Params` of what it calls (DSL-063), and every key of `config` that an expression of the test reads must be in the script's `Config`. This is how an imported file is checked: in its place, as part of the script (DSL-081). Only `tessere test` lets `Service` hold a `TestSuite`, and a problem names its line in the test file.
 
   A script with a problem runs no tests. A test file with a problem runs none of its own tests, and the other files still run.
 
@@ -758,7 +758,7 @@ OQ-11 asks how results are reported to authors who aren't engineers. A test's id
 ## 12. How it works
 
 ```text
-tessere test ──> Dsl: the script, with each test file in its Project ──> one service model
+tessere test ──> Dsl: the script, with each test file in its Service ──> one service model
                                                                                  │
      ┌───────────────────────────────── for each test ────────────────────────────┘
      ▼
@@ -831,7 +831,7 @@ The `Processor` and the expression engines don't change. The change to Core is a
 - **Intercepting the network, with nock or undici's `MockAgent`.** The connector's own code would run too, so a test would also check the URL it calls and the headers of its `Config`. But only the components that use `fetch` over HTTP/1.1 could be intercepted this way: the HTTP and MCP connectors, and the Anthropic and OpenAI models. nock intercepts `fetch` only from version 14. The PostgreSQL, MySQL and MongoDB drivers speak protocols of their own over TCP, and the Bedrock SDK uses HTTP/2, so they would need another way anyway. The author would also have to describe what they never wrote: the full URL, the headers as sent, the body as it is encoded, and for a model, its provider's stream of server-sent events. And interception patches globals of the process, which every test shares. A mock of the connector answers the request the author wrote in a step's `options`, in the same way for every connector. Checking what the HTTP connector sends is an open question (section 16).
 - **Tests in TypeScript, with Jest and a library of helpers.** Engineers can already test this way, with the runtime (FW-009). Authors who don't write code couldn't (G1), and their scripts and tests would be in two languages.
 - **Recorded requests and responses as the form of tests**, one of the options of OQ-11. Recording is quick, but a recording is hard to read and review, holds real data and sometimes secrets, and goes stale silently when the system changes. Recording could later write mocks in this form (section 16).
-- **Tests in the script**, as a block of `Project`. There would be one file fewer, but the tests would be deployed with the service, and a mock would be a block that a production script could hold.
+- **Tests in the script**, as a block of `Service`. There would be one file fewer, but the tests would be deployed with the service, and a mock would be a block that a production script could hold.
 - **Listeners started on real ports.** The listeners wouldn't change, but ports collide, a test has to wait for a listener to start, and a schedule's timers and a watcher's changes can't be driven. Fastify's `inject` runs the same routes, hooks and parsers.
 - **Checking a test file against the script's model**, given to the DSL as a base. References resolve to the root's definitions as the validator knows them while it checks a script (DSL-062), which a finished model doesn't hold, and every check that reads a definition, such as `keysOf`, would need a second path. Attaching the test file to the script reuses all of them.
 - **Replacing a connector after the service is built,** or through a service locator that wraps `instantiate`. A connector's `Config`, with its placeholders, is evaluated before the connector is instantiated, and some connectors reach their system when they are built, as Postgres checks its queries. A substitute is built in the real connector's place, so the real one never exists.

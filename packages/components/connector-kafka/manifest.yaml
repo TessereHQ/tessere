@@ -16,7 +16,7 @@ types:
           type: object
           description: >-
             The connector's settings: the brokers, how it connects and signs in, and how it sends. Each can come from
-            the project's config, as `brokers = {{ config.kafka.brokers }}`. Those from `brokers` to `password` are a
+            the service's config, as `brokers = {{ config.kafka.brokers }}`. Those from `brokers` to `password` are a
             `KafkaListener`'s too.
           properties:
             brokers:
@@ -57,7 +57,7 @@ types:
             password:
               type: string
               description: >-
-                The user's password, from a secret: `%secret(NAME)%` in the project's `Config`, read as
+                The user's password, from a secret: `%secret(NAME)%` in the service's `Config`, read as
                 `{{ config.name }}`.
               x-tessere: { expression: instantiation }
             clientId:

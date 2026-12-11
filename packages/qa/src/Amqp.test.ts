@@ -24,8 +24,8 @@ jest.setTimeout(30_000);
 const require = createRequire(import.meta.url);
 const rhea = require('rhea') as typeof Rhea;
 
-const SCRIPT = `Project
-  title = "Orders on AMQP"
+const SCRIPT = `Service
+  name = "Orders on AMQP"
 
   Config
     port = %env(PORT)%

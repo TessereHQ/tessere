@@ -1,7 +1,7 @@
 import type { Config as ConfigValues } from '@tessere/core';
 
 /**
- * The project's global config: the values of its `Config` block, with every
+ * The service's global config: the values of its `Config` block, with every
  * placeholder and expression already evaluated, top to bottom (DSL-099).
  */
 export class Config {

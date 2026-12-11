@@ -60,8 +60,8 @@ A query or a mutation is a request and a response, which is what a workflow is: 
 ## 3. Serving a schema
 
 ```text
-Project
-  title = "Orders"
+Service
+  name = "Orders"
 
   Config
     graphql

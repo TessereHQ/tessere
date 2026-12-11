@@ -16,7 +16,7 @@ export type PlannedTest = {
   readonly source?: SourceLocation | undefined;
   /** The suites nested in the file that hold the test, the outermost first. */
   readonly suites: readonly SuiteLabel[];
-  /** The test's node, which is built beside the project. */
+  /** The test's node, which is built beside the service. */
   readonly node: ServiceModelNode;
   /**
    * The environment the script's placeholders read: the file's `env`, with
@@ -38,13 +38,13 @@ export type PlannedTest = {
    */
   readonly fixtures: ServiceModelValue;
   /**
-   * For each of the project's nodes that the test replaces, the node built in
+   * For each of the service's nodes that the test replaces, the node built in
    * its place: its mock, merged from those of the test and of the suites
    * around it, or one that refuses every call, for each connector and model,
    * and the test's log for the script's `Logger`.
    */
   readonly substitutes: ReadonlyMap<ServiceModelNode, ServiceModelNode>;
-  /** The mocks in place for the test, built beside the project so that their use can be checked. */
+  /** The mocks in place for the test, built beside the service so that their use can be checked. */
   readonly mocks: readonly ServiceModelNode[];
   /** For each mock, the node it replaces, whose type tells it what to check. */
   readonly replaced: ReadonlyMap<ServiceModelNode, ServiceModelNode>;
@@ -55,11 +55,11 @@ export type PlannedTest = {
 /** The tests of a test file, attached to the script they test. */
 export type Plan = {
   /** The script's root, without the test file. */
-  readonly project: ServiceModelNode;
+  readonly service: ServiceModelNode;
   readonly suite: ServiceModelNode;
   /** The description of the file's suite, which the report names the file by. */
   readonly description?: string | undefined;
-  /** The project's workflows and agents, by their ids, which a listener calls by id. */
+  /** The service's workflows and agents, by their ids, which a listener calls by id. */
   readonly workflows: ReadonlyMap<string, ServiceModelNode>;
   /** Every test of the file, at any depth, in the order they are written. */
   readonly tests: readonly PlannedTest[];
@@ -273,7 +273,7 @@ function idCounts(suite: ServiceModelNode, suiteType: string, counts = new Map<s
 /**
  * Plans the tests of a test file, from the model of the script it is
  * attached to: for each test, at any depth of the suites it is nested in,
- * its environment, the nodes built in place of the project's, and the mocks
+ * its environment, the nodes built in place of the service's, and the mocks
  * whose use it checks.
  *
  * @param model The script's root, which holds the test file's root block.
@@ -287,11 +287,11 @@ export function planTests(model: ServiceModelNode, suiteType: string): Plan {
   if (suite === undefined) {
     throw new Error(`The script holds no ${suiteType}`);
   }
-  const project: ServiceModelNode = {
+  const service: ServiceModelNode = {
     ...model,
     children: Object.fromEntries(Object.entries(model.children).filter(([name]) => name !== suiteType)),
   };
-  const definitions = Object.values(project.children).flat();
+  const definitions = Object.values(service.children).flat();
   const modelType = `${suiteType}/Mocks/Model`;
   const counts = idCounts(suite, suiteType);
   const twice = (id: string | undefined) => id !== undefined && (counts.get(id) ?? 0) > 1;
@@ -386,5 +386,5 @@ export function planTests(model: ServiceModelNode, suiteType: string): Plan {
         : [],
     ),
   );
-  return { project, suite, description: textOf(suite.attributes.description), workflows, tests };
+  return { service, suite, description: textOf(suite.attributes.description), workflows, tests };
 }

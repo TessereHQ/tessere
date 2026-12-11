@@ -8,7 +8,7 @@ Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microserv
 
 ## Usage
 
-Declare a `MongodbConnector` once, directly in `Project`, with where the deployment is and the operations the service runs:
+Declare a `MongodbConnector` once, directly in `Service`, with where the deployment is and the operations the service runs:
 
 ```text
 Config

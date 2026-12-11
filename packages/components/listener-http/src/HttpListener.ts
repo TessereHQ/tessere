@@ -245,7 +245,7 @@ function acceptsEventStream(request: HttpRequest): boolean {
 // The ids of what answered or failed, for an event, leaving out those that
 // have none.
 // What the debug points of a request expose of its execution (EXC-002): its
-// values, without the project's config, which the debugger shows beside them.
+// values, without the service's config, which the debugger shows beside them.
 function executionValues(execution: Execution): Record<string, unknown> {
   return Object.fromEntries(Object.entries(execution.values()).filter(([name]) => name !== 'config'));
 }

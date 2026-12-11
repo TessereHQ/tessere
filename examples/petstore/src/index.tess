@@ -27,8 +27,8 @@ And try it, or use the RESTClient script, index.http:
 The service connects as petstore_service, which may only read, add and
 delete pets: what its workflows need.
 */
-Project
-  title = "Petstore"
+Service
+  name = "Petstore"
 
   Config
     port = %env(PORT, "8080")%

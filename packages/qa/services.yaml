@@ -7,14 +7,14 @@
 # it is. tessere-distro keeps it in step with the package's dependencies.
 
 # The type of a script's root block.
-root: Project
+root: Service
 
 # The type of a test file's root block, which tessere test checks as part of
 # the script it tests.
 testRoot: TestSuite
 
 components:
-  - '@tessere/project'
+  - '@tessere/service'
   - '@tessere/config'
   - '@tessere/workflow'
   - '@tessere/listener-http'

@@ -63,7 +63,7 @@ types:
           type: object
           description: >-
             The connector's settings: where the deployment is, how it connects, and its limits. Each can come from the
-            project's config, as `uri = {{ config.mongodb.uri }}`.
+            service's config, as `uri = {{ config.mongodb.uri }}`.
           properties:
             uri:
               type: string
@@ -83,7 +83,7 @@ types:
             password:
               type: string
               description: >-
-                The user's password, from a secret: `%secret(NAME)%` in the project's `Config`, read as
+                The user's password, from a secret: `%secret(NAME)%` in the service's `Config`, read as
                 `{{ config.name }}`.
               x-tessere: { expression: instantiation }
             tlsCa:

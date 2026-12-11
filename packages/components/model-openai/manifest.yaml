@@ -16,7 +16,7 @@ types:
             apiKey:
               type: string
               description: >-
-                The OpenAI API key, from a secret in the project's `Config`, such as `{{ config.openai_api_key }}`.
+                The OpenAI API key, from a secret in the service's `Config`, such as `{{ config.openai_api_key }}`.
               x-tessere: { expression: instantiation }
             model:
               type: string

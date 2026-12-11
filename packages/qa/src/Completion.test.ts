@@ -22,8 +22,8 @@ const env = { LOG_LEVEL: 'fatal' };
 
 // A valid script, with a `|` on each line where completion is asked for: in
 // blocks that have entries left to add.
-const SCRIPT = `Project
-  title = "Shop"
+const SCRIPT = `Service
+  name = "Shop"
   |
   Config
     port = %env(PORT, "8080")%

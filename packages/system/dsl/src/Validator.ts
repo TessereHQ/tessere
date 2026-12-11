@@ -276,7 +276,7 @@ class Validation {
   private readonly eventNames: ReadonlySet<string>;
   // Checks the blocks written in the schema language (DSL-115).
   private readonly schemas: SchemaValidation<Place>;
-  // The project's named schemas, by id (DSL-120).
+  // The service's named schemas, by id (DSL-120).
   private readonly named: NamedSchemas = (id) => {
     const definition = this.definitions.get(id);
     return definition?.kind === 'schema' ? definition.node : undefined;
@@ -383,7 +383,7 @@ class Validation {
     }
   }
 
-  // The project's Config is the root's child of kind `config`, whichever name
+  // The service's Config is the root's child of kind `config`, whichever name
   // the manifests give it.
   private findConfig(): void {
     this.config = this.root.children.find(
@@ -421,7 +421,7 @@ class Validation {
       }
     }
     this.checkNames(node, place);
-    // Ids directly in the root's collections are checked project-wide instead.
+    // Ids directly in the root's collections are checked service-wide instead.
     if (node !== this.root) {
       this.checkSiblingIds(node.children);
     }

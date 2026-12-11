@@ -123,8 +123,8 @@ async function writeScript(source: string, beside: Record<string, string> = {}):
 
 // The smallest service that does something: a route whose handler runs a
 // workflow, and a responder that turns its result into the response.
-const HELLO = `Project
-  title = "Hello"
+const HELLO = `Service
+  name = "Hello"
 
   Config
     port = %env(PORT, "8080")%
@@ -314,8 +314,8 @@ const SHIPPING_COST = `Workflow(shipping-cost)
 // An agent that a route hands a question to, which uses a workflow as a tool
 // and answers in a fixed shape, and a page to chat with it. The model's API
 // is at OPENAI_BASE_URL, which the tests point at a stand-in.
-const AGENT = `Project
-  title = "Shipping assistant"
+const AGENT = `Service
+  name = "Shipping assistant"
 
   Config
     port = %env(PORT, "8080")%
@@ -549,8 +549,8 @@ describe('an agent', () => {
 });
 
 // An MCP server: two workflows, offered as tools to MCP clients.
-const MCP_SERVER = `Project
-  title = "Shipping tools"
+const MCP_SERVER = `Service
+  name = "Shipping tools"
 
   Config
     port = %env(PORT, "8080")%
@@ -636,8 +636,8 @@ describe('an MCP server', () => {
 
   // An MCP server on a loopback address, for the hosts its environment
   // names, and the web pages its script does.
-  const LOCAL_MCP_SERVER = `Project
-  title = "Shipping tools"
+  const LOCAL_MCP_SERVER = `Service
+  name = "Shipping tools"
 
   Config
     port = %env(PORT, "8080")%
@@ -724,8 +724,8 @@ describe('an MCP server', () => {
 
 // An MCP client: a workflow and an agent that use the tools of the MCP
 // server at SHIPPING_MCP_URL.
-const MCP_CLIENT = `Project
-  title = "Shipping desk"
+const MCP_CLIENT = `Service
+  name = "Shipping desk"
 
   Config
     port = %env(PORT, "8081")%
@@ -906,8 +906,8 @@ describe('an MCP client', () => {
 // A service that handles files under FILES_ROOT: an order dropped into the
 // inbox gets its receipt written to the outbox, and is moved to done. A route
 // reads the receipts back, and lets a name try to leave the root.
-const FILES = `Project
-  title = "Hello, files"
+const FILES = `Service
+  name = "Hello, files"
 
   Config
     files_root = %env(FILES_ROOT)%
@@ -1181,8 +1181,8 @@ describe('a filesystem listener and connector', () => {
 // names of their properties, and of each other. Its last step reads a
 // property the session doesn't have. And ask gives its agent a question that
 // is no string, which the agent rejects before it asks its model anything.
-const STEPS = `Project
-  title = "Steps"
+const STEPS = `Service
+  name = "Steps"
 
   Config
     port = %env(PORT, "8080")%
@@ -1359,8 +1359,8 @@ describe('the steps of a workflow', () => {
 // values, with a bundle as its step; one of one value, without an id; one
 // that halts and one that fails; and its Default. A second switch has no
 // Default, so that a value no case matches gives null.
-const PRICES = `Project
-  title = "Prices"
+const PRICES = `Service
+  name = "Prices"
 
   Config
     port = %env(PORT, "8080")%
@@ -1539,8 +1539,8 @@ describe('a switch step', () => {
 // most two at once, with a bundle for each user that halts for user 0 and
 // fails for a user the system doesn't know, and a second collection that
 // logs each name and so stores nothing.
-const USERS = `Project
-  title = "Users"
+const USERS = `Service
+  name = "Users"
 
   Config
     port = %env(PORT, "8080")%
@@ -1743,8 +1743,8 @@ describe('a collection step', () => {
 // Log steps whose messages say which product a record is about, evaluated
 // each time they run (LOG-015): one expression, a template, and one that
 // gives no text, which fails its step.
-const PRODUCTS = `Project
-  title = "Products"
+const PRODUCTS = `Service
+  name = "Products"
 
   Config
     port = %env(PORT, "8080")%
@@ -1844,8 +1844,8 @@ describe('a log step', () => {
 // binds, which an MCP listener offers too; a budget, with a tool whose
 // workflow asks a model itself; and a short timeout, with another agent as a
 // tool.
-const BOUNDS = `Project
-  title = "Order desk"
+const BOUNDS = `Service
+  name = "Order desk"
 
   Config
     port = %env(PORT, "8080")%

@@ -1,4 +1,4 @@
-# @tessere/project
+# @tessere/service
 
 ## 0.2.0
 

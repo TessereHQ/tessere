@@ -85,7 +85,7 @@ export class ExecutionContextStore implements IExecutionContext {
   private outside: ExecutionValues = Object.freeze({ config: {} });
   private telemetry: Pick<ITelemetryProvider, 'current'> | undefined;
 
-  /** Sets the project's config, which every execution, and code outside one, reads. */
+  /** Sets the service's config, which every execution, and code outside one, reads. */
   configure(config: Config): void {
     this.outside = Object.freeze({ config });
   }

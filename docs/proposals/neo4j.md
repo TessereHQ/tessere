@@ -49,9 +49,9 @@ In SQL, each step along a relationship is a join, and a path of unknown length i
 
 **For agents**, a graph is a better source of tools than most tables:
 
-- **One call for a question about connections.** An agent's tools are the project's workflows (AGT-010), and each tool call costs a turn: the model reads the result and asks again, with everything so far (AGT-012). A question three relationships deep, answered by three lookups, takes three turns. A workflow whose query follows the path takes one.
+- **One call for a question about connections.** An agent's tools are the service's workflows (AGT-010), and each tool call costs a turn: the model reads the result and asks again, with everything so far (AGT-012). A question three relationships deep, answered by three lookups, takes three turns. A workflow whose query follows the path takes one.
 - **Facts with their context.** A knowledge graph, such as products with their parts and suppliers, or policies with the cases they cover, gives the model the facts a question needs and how they relate. That is what GraphRAG builds on. Its other half, finding where to start in the graph by meaning, needs embeddings, which Tessere doesn't have yet (section 15).
-- **What an agent learns.** [The proposal for agents' memory](ai-agent-memory.md#10-memory-across-conversations) leaves memory across conversations to workflows that read and write the project's own data. A graph keeps what is learnt linked to the customer, the products and the cases it is about.
+- **What an agent learns.** [The proposal for agents' memory](ai-agent-memory.md#10-memory-across-conversations) leaves memory across conversations to workflows that read and write the service's own data. A graph keeps what is learnt linked to the customer, the products and the cases it is about.
 
 **A script can reach Neo4j today** in two ways, neither with the guarantees of the database connectors:
 
@@ -201,7 +201,7 @@ A query can be valid Cypher and still be wrong for the graph. The connector asks
 
 ## 8. Graphs for agents
 
-An agent's tools are the project's workflows, and a workflow that runs a fixed query is a tool whose every call the script's author has read. The suggestions of section 3, for a shop's assistant that knows which customer it serves:
+An agent's tools are the service's workflows, and a workflow that runs a fixed query is a tool whose every call the script's author has read. The suggestions of section 3, for a shop's assistant that knows which customer it serves:
 
 ```text
 AnthropicModel(claude)

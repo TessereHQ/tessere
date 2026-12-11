@@ -503,7 +503,7 @@ Result {
 | `Property(name)` | The `Properties` of a schema | One property of an object                                                                                          |
 | `Items`          | A schema                     | The schema of an array's items                                                                                     |
 | `Values`         | A schema                     | The schema of a map's values                                                                                       |
-| `Schema(name)`   | Directly in `Project`        | A named schema, for reuse                                                                                          |
+| `Schema(name)`   | Directly in `Service`        | A named schema, for reuse                                                                                          |
 
 There is no `schema` attribute inside `Params`, `Result` and `Output`: each of them is the schema.
 
@@ -580,10 +580,10 @@ An object accepts only the properties it declares, so a misspelled key is report
 
 ### Reuse: named schemas
 
-A shape used by several workflows or agents, such as an address, is written once, directly in `Project`, and referred to by its id:
+A shape used by several workflows or agents, such as an address, is written once, directly in `Service`, and referred to by its id:
 
 ```hcl
-Project {
+Service {
   Schema(address) {
     Properties [
       Property(street) {
@@ -610,12 +610,12 @@ Project {
 }
 ```
 
-- **`type = @address` refers to the schema** `address` of the project, as references do (DSL-060, DSL-062).
+- **`type = @address` refers to the schema** `address` of the service, as references do (DSL-060, DSL-062).
 - **A schema that refers to another can add only documentation,** `nullable` and `sensitive`, and as a property `required` and `default`. Constraints belong to the named schema.
 - **Named schemas can't refer to themselves,** directly or through others. That is a cycle (DSL-111), so the first version has no recursive shapes.
-- **Named schemas belong to the `Project`,** beside its workflows and agents, since both use them, and a reference reaches only the project's definitions (DSL-062). A schema written inside one workflow couldn't be used by another.
-- **A named schema's id is unique across the project,** whatever the kind of definition (DSL-061), so a schema can't be called `order` when a workflow is. Naming schemas after things and workflows after actions, such as `order` and `place-order`, avoids that.
-- **Named schemas can live in a file of their own,** imported into `Project` as `import "./schemas.tess"`, where the file holds the `Schema` blocks (DSL-081).
+- **Named schemas belong to the `Service`,** beside its workflows and agents, since both use them, and a reference reaches only the service's definitions (DSL-062). A schema written inside one workflow couldn't be used by another.
+- **A named schema's id is unique across the service,** whatever the kind of definition (DSL-061), so a schema can't be called `order` when a workflow is. Naming schemas after things and workflows after actions, such as `order` and `place-order`, avoids that.
+- **Named schemas can live in a file of their own,** imported into `Service` as `import "./schemas.tess"`, where the file holds the `Schema` blocks (DSL-081).
 - **A shape that only one definition uses needs no name.** It is written inline, as in section 3.
 
 ### Maps
@@ -716,7 +716,7 @@ formats:
 - **A code-based format,** such as `iban`, names an export of the package: a function that takes a value of the base type and says whether it is valid. `tessere validate` checks only that the format exists, since it doesn't run component code (CORE-017).
 - **A format's name is unique in the distribution,** and can't be a built-in format's.
 
-Many formats a project needs are a named schema with a `pattern` (section 4), which needs no distribution at all.
+Many formats a service needs are a named schema with a `pattern` (section 4), which needs no distribution at all.
 
 ## 6. Checking values
 
@@ -865,12 +865,12 @@ The rewritten `Params` of `examples/hello-agent`'s agent, in section 3, show a l
 | Manifest format        | `x-tessere.schema: true` marks where a script writes a schema: a child, such as `Params`, or a collection, such as `Schemas`. `keysOf` names the `Params` block, not `Params.schema`. A manifest may declare `formats` (section 5)                            | CORE-016, CORE-018, `packages/system/manifest`                                                                                   |
 | DSL                    | Reads schema blocks and checks them (section 7), and puts them in the service model as schemas. `keysOf` reads the new form, and checks literal values. Later, expressions (DSL-094)                                                                          | `packages/system/dsl/src/Validator.ts`, `Values.ts`, `ServiceModelBuilder.ts`, a new section of the DSL SPEC                     |
 | Runtime                | The service locator loads the code-based formats of the distribution's manifests, and gives them to the engine                                                                                                                                                | `packages/runtime/src/ServiceLocator.ts`                                                                                         |
-| project                | The inline collection `Schemas`, of named schemas, written directly in `Project` (DSL-126)                                                                                                                                                                    | `packages/components/project/manifest.yaml`, `src/index.ts`                                                                      |
+| service                | The inline collection `Schemas`, of named schemas, written directly in `Service` (DSL-126)                                                                                                                                                                    | `packages/components/service/manifest.yaml`, `src/index.ts`                                                                      |
 | workflow               | `Params` and `Result` are schema blocks, checked by the engine instead of Ajv, and `Params` takes `Rules`. `compileSchema` and `checkValue` go. `workflow.started` and `workflow.completed` leave out `sensitive` values                                      | `packages/components/workflow/manifest.yaml`, `src/Schema.ts`, `src/index.ts`, WF-024                                            |
 | agent                  | `Params`, `Result` and `Output` are schema blocks, checked by the engine, and `Params` takes `Rules`. `withoutKeys` takes a schema; `toStructuredOutput` and `toStrict` take the export                                                                       | `packages/components/agent/manifest.yaml`, `src/Agent.ts`, `src/PromptStep.ts`, `src/Schemas.ts`                                 |
 | Models                 | They receive the export, through `@tessere/agent`                                                                                                                                                                                                             | `packages/components/model-anthropic/src/index.ts`, `packages/components/model-openai/src/index.ts`                              |
 | listener-mcp           | `tools/list` gives the export, without the bound parameters                                                                                                                                                                                                   | `packages/components/listener-mcp/src/Tool.ts`, `manifest.yaml`                                                                  |
-| listener-http, project | `keysOf` names `Params`                                                                                                                                                                                                                                       | `manifest.yaml`                                                                                                                  |
+| listener-http, service | `keysOf` names `Params`                                                                                                                                                                                                                                       | `manifest.yaml`                                                                                                                  |
 | validator-jsonschema   | Kept for now: the OpenAPI listener may need it. Dropped before the first release if it does not                                                                                                                                                               | `packages/components/validator-jsonschema`                                                                                       |
 | Examples and docs      | The 28 schemas of section 3, and the comments that mention JSON Schema. The [Reference](../reference.md), the [User Guide](../user-guide.md) and the [Tutorial](../tutorial.md). The accepted proposals stay as they are, since they record what was accepted | `examples/*/index.tess`, `docs/index.tess`, `docs/*.md`                                                                          |
 | Tests                  | The tests that parse and run the examples: `packages/tessere/src/example.test.ts` and `Runtime.test.ts`, and the DSL's `Parser.test.ts` and `ParserLoader.test.ts`. Every test that writes a JSON Schema for a script                                         | Across the packages above                                                                                                        |

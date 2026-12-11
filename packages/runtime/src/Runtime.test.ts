@@ -126,8 +126,8 @@ async function writeScript(source: string, beside: Record<string, string> = {}):
 
 // The smallest service that does something: a route whose handler runs a
 // workflow, and a responder that turns its result into the response.
-const HELLO = `Project
-  title = "Hello"
+const HELLO = `Service
+  name = "Hello"
 
   Config
     port = %env(PORT, "8080")%
@@ -178,13 +178,13 @@ function helloOn(port: number): Promise<Runtime> {
 
 describe('a route that runs a workflow', () => {
   it('answers a request through its workflow and responder', async () => {
-    const [port, { diagnostics, project }] = await onFreePort(async (port) => {
+    const [port, { diagnostics, service }] = await onFreePort(async (port) => {
       const runtime = await helloOn(port);
       running.push(runtime);
       return runtime.start(await writeScript(HELLO));
     });
     expect(diagnostics).toEqual([]);
-    expect(project).not.toBeNull();
+    expect(service).not.toBeNull();
 
     const post = (body: unknown) =>
       fetch(`http://127.0.0.1:${port}/hello`, {
@@ -203,30 +203,30 @@ describe('a route that runs a workflow', () => {
     expect((await post({ name: 42 })).status).toBe(500);
   });
 
-  it('builds the project the script describes', async () => {
-    const [port, { project }] = await onFreePort(async (port) => {
+  it('builds the service the script describes', async () => {
+    const [port, { service }] = await onFreePort(async (port) => {
       const runtime = await helloOn(port);
       running.push(runtime);
       return runtime.start(await writeScript(HELLO));
     });
-    if (project === null) {
+    if (service === null) {
       throw new Error('The service did not start');
     }
-    expect(project.getTitle()).toBe('Hello');
-    expect(project.getConfig()).toEqual({
+    expect(service.getName()).toBe('Hello');
+    expect(service.getConfig()).toEqual({
       port: String(port),
       greeting: 'Hello',
     });
-    expect(project.getListeners().map((listener) => listener.getId())).toEqual(['api']);
-    expect(project.getWorkflow('greet').getId()).toBe('greet');
+    expect(service.getListeners().map((listener) => listener.getId())).toEqual(['api']);
+    expect(service.getWorkflow('greet').getId()).toBe('greet');
   });
 });
 
 // An app log of its own, apart from the system log: to stderr, in the
 // pretty format, from its own level, with more detail for one step and
 // records of the author's own.
-const LOGGING = `Project
-  title = "Logging"
+const LOGGING = `Service
+  name = "Logging"
 
   Config
     port = %env(PORT, "8080")%
@@ -365,8 +365,8 @@ function prettyLine(line: string) {
 
 // Two workflows that run on a timetable: a heartbeat as often as HEARTBEAT
 // says, in UTC, and a greeting on weekdays, in the listener's time zone.
-const SCHEDULE = `Project
-  title = "Hello, schedule"
+const SCHEDULE = `Service
+  name = "Hello, schedule"
 
   Config
     heartbeat = %env(HEARTBEAT, "* * * * *")%
@@ -515,8 +515,8 @@ catalog:
 // A project of several files: a script in src/ that imports the others, from
 // directories below its own, and reads its data from a YAML file.
 const SHOP = {
-  'src/index.tess': `Project
-  title = "Shop"
+  'src/index.tess': `Service
+  name = "Shop"
 
   Config
     port = %env(PORT, "8080")%
@@ -637,7 +637,7 @@ describe('a project of several files', () => {
   });
 
   it('writes nothing for a script with errors', async () => {
-    const runtime = await Runtime.create(distribution, { env, read: () => Promise.resolve('Project') });
+    const runtime = await Runtime.create(distribution, { env, read: () => Promise.resolve('Service') });
     const target = join(await tempDir(), 'index.tess');
     const { diagnostics, file } = await runtime.bundle('broken.tess', { target });
     await runtime.close();
@@ -651,11 +651,11 @@ describe('Runtime.start', () => {
   it('does not start a script with errors', async () => {
     const runtime = await Runtime.create(distribution, {
       env,
-      read: () => Promise.resolve('Project'),
+      read: () => Promise.resolve('Service'),
     });
-    const { diagnostics, project } = await runtime.start('broken.tess');
+    const { diagnostics, service } = await runtime.start('broken.tess');
     await runtime.close();
-    expect(project).toBeNull();
+    expect(service).toBeNull();
     expect(diagnostics.map(({ code }) => code)).toContain('DSL_MISSING_REQUIRED');
   });
 
@@ -671,9 +671,9 @@ describe('Runtime.start', () => {
     await runtime.close();
   });
 
-  it("configures a listener from the project's config", async () => {
-    const script = `Project
-  title = "Port"
+  it("configures a listener from the service's config", async () => {
+    const script = `Service
+  name = "Port"
   Config
     port = %env(TESSERE_TEST_PORT)%
   HttpListener(api)
@@ -694,7 +694,7 @@ describe('Runtime.start', () => {
     Steps
       DataStep(pong)
         resolver = {{ true }}`;
-    const [port, { diagnostics, project }] = await onFreePort(async (port) => {
+    const [port, { diagnostics, service }] = await onFreePort(async (port) => {
       const runtime = await Runtime.create(distribution, {
         env: { ...env, TESSERE_TEST_PORT: String(port) },
         read: () => Promise.resolve(script),
@@ -703,15 +703,15 @@ describe('Runtime.start', () => {
       return runtime.start('port.tess');
     });
     expect(diagnostics).toEqual([]);
-    expect(project).not.toBeNull();
+    expect(service).not.toBeNull();
 
     const response = await fetch(`http://127.0.0.1:${port}/ping`);
     expect(await response.text()).toBe('pong');
   });
 
   it('waits in a delay step, whose duration is in the state', async () => {
-    const script = (port: number, duration: string): string => `Project
-  title = "Delay"
+    const script = (port: number, duration: string): string => `Service
+  name = "Delay"
   HttpListener(api)
     Config
       port = ${port}
@@ -753,8 +753,8 @@ describe('Runtime.start', () => {
   });
 
   it('runs another workflow from a step, and fails, rather than rejects, when it refuses its parameters', async () => {
-    const script = (port: number): string => `Project
-  title = "Sub-workflow"
+    const script = (port: number): string => `Service
+  name = "Sub-workflow"
   HttpListener(api)
     Config
       port = ${port}
@@ -818,8 +818,8 @@ describe('Runtime.start', () => {
 
   describe('bundle steps', () => {
     const script = (port: number, edit: (script: string) => string = (same) => same): string =>
-      edit(`Project
-  title = "Bundles"
+      edit(`Service
+  name = "Bundles"
   HttpListener(api)
     Config
       port = ${port}
@@ -900,8 +900,8 @@ describe('Runtime.start', () => {
 
   describe('step conditions', () => {
     const script = (port: number, edit: (script: string) => string = (same) => same): string =>
-      edit(`Project
-  title = "Conditions"
+      edit(`Service
+  name = "Conditions"
   HttpListener(api)
     Config
       port = ${port}
@@ -998,8 +998,8 @@ describe('Runtime.start', () => {
 
   describe('step results', () => {
     const script = (port: number, edit: (script: string) => string = (same) => same): string =>
-      edit(`Project
-  title = "Step results"
+      edit(`Service
+  name = "Step results"
   HttpListener(api)
     Config
       port = ${port}
@@ -1075,8 +1075,8 @@ describe('Runtime.start', () => {
   it('rejects workflows whose steps call each other in a cycle', async () => {
     const step = (id: string, target: string): string =>
       `Workflow(${id})\n  Result: any\n  Steps\n    WorkflowStep(call)\n      workflow = @${target}`;
-    const script = `Project
-  title = "Cycle"
+    const script = `Service
+  name = "Cycle"
   HttpListener(api)
     Config
       port = 8080
@@ -1110,8 +1110,8 @@ ${indent(step('c', 'c'), 2)}`;
       'DSL_MISSING_REQUIRED: Result needs a type: properties below it, as in name: string, or a type after it, as in Result: string',
     ],
   ])('rejects a workflow %s, since every workflow says what it returns', async (_what, result, expected) => {
-    const script = `Project
-  title = "Result"
+    const script = `Service
+  name = "Result"
   HttpListener(api)
     Config
       port = 8080
@@ -1144,8 +1144,8 @@ ${indent(result, 4)}
     await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve));
     const address = other.address();
     const otherPort = typeof address === 'object' && address !== null ? address.port : 0;
-    const script = (port: number): string => `Project
-  title = "Connector"
+    const script = (port: number): string => `Service
+  name = "Connector"
   HttpConnector(other)
     Config
       baseUrl = "http://127.0.0.1:${otherPort}"
@@ -1199,8 +1199,8 @@ ${indent(result, 4)}
     await new Promise<void>((resolve) => flaky.listen(0, '127.0.0.1', resolve));
     const address = flaky.address();
     const flakyPort = typeof address === 'object' && address !== null ? address.port : 0;
-    const script = (port: number): string => `Project
-  title = "Retries"
+    const script = (port: number): string => `Service
+  name = "Retries"
   Config
     retries = "1"
   HttpConnector(flaky)
@@ -1342,7 +1342,7 @@ describe('a service on several workers', () => {
   it('names no worker in the records of a service that runs on one', async () => {
     const records = await startWorker({ number: 1, count: 1 });
     const started = records.find(({ message }) => message === 'The service started');
-    expect(started?.event).toEqual({ project: 'Hello', listeners: ['api', 'jobs'] });
+    expect(started?.event).toEqual({ service: 'Hello', listeners: ['api', 'jobs'] });
   });
 
   it('refuses a worker that is not one of its count', async () => {
@@ -1371,16 +1371,16 @@ describe('the telemetry of a service (FW-017)', () => {
   };
 
   it('starts the provider when a service starts, with its name, version, distribution and worker, and flushes it when it stops', async () => {
-    const script = await writeScript(HELLO.replace('  title = "Hello"', '  title = "Hello"\n  version = "1.4.0"'));
-    const [, { runtime, telemetry, project }] = await onFreePort(async (port) => {
+    const script = await writeScript(HELLO.replace('  name = "Hello"', '  name = "Hello"\n  version = "1.4.0"'));
+    const [, { runtime, telemetry, service }] = await onFreePort(async (port) => {
       const runtime = await Runtime.create(traced, { env: { ...env, PORT: String(port) } });
       running.push(runtime);
       const telemetry = recorded(runtime);
       expect(telemetry.services).toEqual([]);
-      const { project } = await runtime.start(script);
-      return { runtime, telemetry, project };
+      const { service } = await runtime.start(script);
+      return { runtime, telemetry, service };
     });
-    expect(project).not.toBeNull();
+    expect(service).not.toBeNull();
     expect(telemetry.services).toEqual([
       {
         name: 'Hello',
@@ -1408,8 +1408,8 @@ describe('the telemetry of a service (FW-017)', () => {
     const runtime = await Runtime.create(traced, { env });
     const telemetry = recorded(runtime);
     await runtime.validate(await writeScript(HELLO));
-    const { project } = await runtime.start(await writeScript('Project\n  title = 3\n'));
-    expect(project).toBeNull();
+    const { service } = await runtime.start(await writeScript('Service\n  name = 3\n'));
+    expect(service).toBeNull();
     expect(telemetry.services).toEqual([]);
     await runtime.close();
   });
@@ -1463,7 +1463,7 @@ describe('debug mode (DBG-008, FW-019)', () => {
   };
   const options = { host: '127.0.0.1', port: 0, wait: false };
   // HELLO, with a version and a secret in its Config.
-  const SECRET = HELLO.replace('  title = "Hello"', '  title = "Hello"\n  version = "1.4.0"').replace(
+  const SECRET = HELLO.replace('  name = "Hello"', '  name = "Hello"\n  version = "1.4.0"').replace(
     '    greeting = "Hello"',
     '    greeting = "Hello"\n    token = %secret(TOKEN)%',
   );

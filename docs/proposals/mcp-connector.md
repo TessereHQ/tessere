@@ -2,7 +2,7 @@
 
 Status: draft, 2026-11-22. Phases 1 to 4 are implemented; the specification's requirements wait for the proposal to be accepted (section 10).
 
-This proposal adds an MCP client to Tessere. A new component, `@tessere/connector-mcp`, calls the tools of a remote server over the [Model Context Protocol](https://modelcontextprotocol.io), for workflows, through a `ConnectorStep`, and for agents, as tools the model chooses from. It is the counterpart of `@tessere/listener-mcp`, which offers a project's workflows and agents to agents elsewhere. The [ai-agents proposal](ai-agents.md#6-agents-that-call-agents) left it for later: "Agents in other services, which the MCP listener exposes, and which a later MCP connector could call."
+This proposal adds an MCP client to Tessere. A new component, `@tessere/connector-mcp`, calls the tools of a remote server over the [Model Context Protocol](https://modelcontextprotocol.io), for workflows, through a `ConnectorStep`, and for agents, as tools the model chooses from. It is the counterpart of `@tessere/listener-mcp`, which offers a service's workflows and agents to agents elsewhere. The [ai-agents proposal](ai-agents.md#6-agents-that-call-agents) left it for later: "Agents in other services, which the MCP listener exposes, and which a later MCP connector could call."
 
 It is written for the people who review changes to the [specification](../../SPEC.md): engineering, and the BA/EA product side. Nothing here is a requirement yet. Section 10 says what would change in the specification if the proposal is accepted.
 
@@ -21,7 +21,7 @@ It is written for the people who review changes to the [specification](../../SPE
 
 ## 1. Summary
 
-Tessere is a generic runtime: it can't know which systems its users' services must reach. More and more of those systems offer an MCP server, often before they offer anything else built for agents. Today a script can only reach one with an `HttpConnector`, writing MCP's JSON-RPC by hand, and an agent can't reach one at all: its tools must be the project's own workflows and agents (AGT-010).
+Tessere is a generic runtime: it can't know which systems its users' services must reach. More and more of those systems offer an MCP server, often before they offer anything else built for agents. Today a script can only reach one with an `HttpConnector`, writing MCP's JSON-RPC by hand, and an agent can't reach one at all: its tools must be the service's own workflows and agents (AGT-010).
 
 The proposal adds:
 

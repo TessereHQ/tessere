@@ -181,7 +181,7 @@ class Build implements IBuildSession {
   private readonly instances = new Map<ServiceModelNode, unknown>();
   // The nodes being built, to report a node that needs itself.
   private readonly building = new Set<ServiceModelNode>();
-  // The project's `Config` block and its values (DSL-099).
+  // The service's `Config` block and its values (DSL-099).
   private configNode: ServiceModelNode | undefined;
   config: Record<string, unknown> = {};
   // The values given by name, which expressions read besides `config`.
@@ -198,7 +198,7 @@ class Build implements IBuildSession {
   ) {}
 
   // Building takes three passes: collect the names each expression may read,
-  // evaluate the project's config, and then build the instances that are
+  // evaluate the service's config, and then build the instances that are
   // asked for, such as the root. A block's children are built before the
   // block itself, and a referenced block when the reference is evaluated.
   // When a block can't be built, the connectors built before it are closed,
@@ -210,7 +210,7 @@ class Build implements IBuildSession {
   ): Promise<void> {
     this.collectScopes(root, []);
     // Expressions evaluated at instantiation read `process` where a manifest
-    // names it, as the project's Config does (CORE-045), so it is read before
+    // names it, as the service's Config does (CORE-045), so it is read before
     // the Config is evaluated. The values the build is given are evaluated
     // after the Config.
     const processValues = await this.processValues(pinned);
@@ -301,7 +301,7 @@ class Build implements IBuildSession {
     }
   }
 
-  // The project's config is evaluated first, top to bottom, so that every
+  // The service's config is evaluated first, top to bottom, so that every
   // other value can read it (DSL-099). Each expression in it sees the keys
   // above it.
   private async evaluateConfig(root: ServiceModelNode): Promise<void> {
@@ -377,7 +377,7 @@ class Build implements IBuildSession {
   }
 
   // The values of a block's properties: each attribute converted, and each
-  // child block built, a child list as an array. The project's config block
+  // child block built, a child list as an array. The service's config block
   // gets the values evaluated first (DSL-099).
   private async properties(node: ServiceModelNode): Promise<Record<string, unknown>> {
     if (node === this.configNode) {

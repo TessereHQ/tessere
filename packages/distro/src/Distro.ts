@@ -372,9 +372,9 @@ function updateRoots(document: Document, found: readonly TesserePackage[], chang
   const types = new Set(found.flatMap(({ manifest }) => Object.keys(manifest.types)));
   const root = document.get('root');
   if (root === undefined) {
-    if (types.has('Project')) {
-      document.set('root', 'Project');
-      changes.push('+ root Project');
+    if (types.has('Service')) {
+      document.set('root', 'Service');
+      changes.push('+ root Service');
     }
   } else if (!types.has(textOf(root))) {
     throw new Error(`The root type, ${textOf(root)}, isn't provided by any package the distribution depends on`);

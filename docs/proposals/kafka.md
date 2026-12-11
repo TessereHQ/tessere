@@ -57,8 +57,8 @@ Core and the runtime don't change: `ListenerContext` and `IConnector` give the c
 ## 2. Consuming a topic
 
 ```text
-Project
-  title = "Fulfilment"
+Service
+  name = "Fulfilment"
 
   Config
     kafka
@@ -393,7 +393,7 @@ The listener and the connector connect in the same way, with the same settings:
 | `user`, `password`  | Its credentials, for `sasl`                                                                                                                                                                                                   |
 
 - **Checked when the service starts.** `sasl` needs `user` and `password`, and they need `sasl`; `sslCa` needs `verify`; `sslCert` and `sslKey` go together, and need `ssl`. A mistake stops the service from starting, with an error that names the setting.
-- **Secrets** (CONN-004, NFR-002). `password` and `sslKey`, like every setting, come from the project's `Config`, which can read them with `%secret(...)%`, and appear in no log, error or event.
+- **Secrets** (CONN-004, NFR-002). `password` and `sslKey`, like every setting, come from the service's `Config`, which can read them with `%secret(...)%`, and appear in no log, error or event.
 - **The authorities to trust.** librdkafka, the core of the client, does TLS with its own OpenSSL, which looks for the system's certificates, and an image may have none. Without `sslCa`, the connection trusts the authorities that Node.js trusts by default, `tls.getCACertificates('default')`: those it bundles, and those that `NODE_EXTRA_CA_CERTS` or `--use-system-ca` add. So a cluster with a certificate of a public authority, such as a cloud provider's, works the same in the image as on a laptop. librdkafka takes them as `ssl.ca.pem`, as phase 1 checked.
 - **Other ways of signing in** are open questions: OAUTHBEARER with OpenID Connect, which librdkafka supports through settings alone, and the IAM of Amazon MSK. Kerberos (GSSAPI) isn't in the client's prebuilt binaries.
 - **What isn't offered**: librdkafka's hundreds of settings, which a map of them would let a script give. They would be checked by nothing before the service starts, and would tie every script to one client. A setting that services need is added by name, with its check and its unit.

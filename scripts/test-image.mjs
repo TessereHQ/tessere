@@ -189,8 +189,8 @@ class Debugger {
   }
 }
 
-const HELLO = `Project
-  title = "Image check"
+const HELLO = `Service
+  name = "Image check"
 
   HttpListener(api)
     Config
@@ -219,8 +219,8 @@ const HELLO = `Project
         resolver = {{ ({ message: \`Hello, \${params.name}!\` }) }}
 `;
 
-const BROKEN = `Project
-  title = "Broken"
+const BROKEN = `Service
+  name = "Broken"
 
   Nonsense(thing)
     value = 1

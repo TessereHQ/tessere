@@ -1,11 +1,11 @@
 # Manifest of @tessere/test: the types of a test file, <name>.test.tess, whose
 # root block is TestSuite (CORE-016). tessere test checks a test file as part
 # of the script it tests, as if its TestSuite were a block of the script's
-# Project, so that its references are to the script's definitions, its params
+# Service, so that its references are to the script's definitions, its params
 # are checked against their Params, and its expressions read the script's
 # Config. A TestSuite can hold TestSuite blocks too, at any depth, as Jest's
 # describe does. Every type but TestSuite is nested, so that a script's
-# Project can't name them.
+# Service can't name them.
 
 # The matchers of a check, which a check's `not` holds too.
 $defs:

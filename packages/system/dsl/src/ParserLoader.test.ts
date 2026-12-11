@@ -29,7 +29,7 @@ function reader(files: Record<string, string>) {
 // A main file whose root's `Items` holds `entries`, each on a line of its
 // own from the third line, indented by 4 spaces.
 function main(...entries: string[]): string {
-  return `Project
+  return `Service
   Items
 ${indent(entries.join('\n'), 4)}`;
 }
@@ -80,7 +80,7 @@ describe('ParserLoader', () => {
 
   it('resolves imports nested inside blocks', async () => {
     const result = await load({
-      'main.tess': `Project
+      'main.tess': `Service
   Outer
     A(a)
       Inner
@@ -159,7 +159,7 @@ ${indent(shared, 2)}`,
   });
 
   it('names the file of a syntax error in the main file, and loads the rest of it', async () => {
-    const result = await load({ 'main.tess': 'Project\n  a = ?\n  b = 1' });
+    const result = await load({ 'main.tess': 'Service\n  a = ?\n  b = 1' });
     expect(problems(result)).toEqual([
       {
         code: 'DSL_SYNTAX',
@@ -343,7 +343,7 @@ ${indent(shared, 2)}`,
 
   it('splices an import among the blocks of a collection deep in a script', async () => {
     const result = await load({
-      'main.tess': `Project
+      'main.tess': `Service
   HttpListener(api)
     Routes
       Route(resource)

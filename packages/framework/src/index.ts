@@ -1,2 +1,2 @@
-export { Service } from './Service';
-export type { ServiceOptions } from './Service';
+export { Tessere } from './Tessere';
+export type { TessereOptions } from './Tessere';

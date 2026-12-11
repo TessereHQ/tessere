@@ -26,18 +26,18 @@ const engines: ExpressionEngines = { default: 'js', engines: { js: { scan: 'code
 const manifest = {
   'x-future': { anything: true },
   types: {
-    Project: {
-      kind: 'project',
+    Service: {
+      kind: 'service',
       id: 'none',
       since: '9.0',
       deprecated: false,
       schema: {
         additionalProperties: false,
-        required: ['title'],
+        required: ['name'],
         'x-docs': 'https://example.com/project',
         'x-tessere': { layout: 'wide' },
         properties: {
-          title: { type: 'string', 'x-tessere': { widget: 'text', completion: { snippet: '"$1"' } } },
+          name: { type: 'string', 'x-tessere': { widget: 'text', completion: { snippet: '"$1"' } } },
           Tasks: {
             type: 'array',
             items: { 'x-tessere': { component: { kind: 'task' }, order: 'any' } },
@@ -64,17 +64,17 @@ function dsl(source: string): Dsl {
     read: () => Promise.resolve(source),
     manifests: [manifest],
     engines,
-    rootType: 'Project',
+    rootType: 'Service',
   });
 }
 
 describe('keywords this DSL does not know', () => {
   it('are ignored in a manifest, which checks a script as far as the keywords it knows go', async () => {
-    const valid = await dsl('Project\n  title = "t"\n  Tasks\n    Task(a)\n      done = true').process('main.tess');
+    const valid = await dsl('Service\n  name = "t"\n  Tasks\n    Task(a)\n      done = true').process('main.tess');
     expect(valid.diagnostics).toEqual([]);
     expect(valid.model).not.toBeNull();
 
-    const invalid = await dsl('Project\n  Tasks\n    Task\n      done = "yes"').process('main.tess');
+    const invalid = await dsl('Service\n  Tasks\n    Task\n      done = "yes"').process('main.tess');
     expect(invalid.diagnostics.map(({ code }) => code)).toEqual([
       'DSL_MISSING_REQUIRED',
       'DSL_ID_REQUIRED',
@@ -83,7 +83,7 @@ describe('keywords this DSL does not know', () => {
   });
 
   it('are ignored by hovers', () => {
-    const hover = new LanguageService({ components: [{ manifest }] }).hover('Project\n  Tasks\n    Task(a)', {
+    const hover = new LanguageService({ components: [{ manifest }] }).hover('Service\n  Tasks\n    Task(a)', {
       line: 2,
       column: 4,
     });
@@ -95,7 +95,7 @@ describe('keywords this DSL does not know', () => {
       format: 1,
       distribution: { name: '@acme/tessere', version: '9.0.0', channel: 'beta' },
       dsl: '9.0.0',
-      root: 'Project',
+      root: 'Service',
       components: [{ package: '@acme/components', version: '9.0.0', manifest, signature: 'abc' }],
       expressions: { default: 'js', engines: { js: { package: '@acme/js', scan: 'lines', completes: true } } },
       process: { type: 'object', properties: [] },

@@ -19,14 +19,14 @@ const engines: ExpressionEngines = { default: 'js', engines: { js: { scan: 'code
 
 const manifest: Manifest = {
   types: {
-    Project: {
-      kind: 'project',
+    Service: {
+      kind: 'service',
       id: 'none',
       schema: {
         additionalProperties: false,
-        required: ['title', 'Config', 'Routes'],
+        required: ['name', 'Config', 'Routes'],
         properties: {
-          title: { type: 'string' },
+          name: { type: 'string' },
           Config: {
             type: 'object',
             additionalProperties: false,
@@ -64,7 +64,7 @@ function dsl(files: Record<string, string>): Dsl {
     },
     manifests: [manifest],
     engines,
-    rootType: 'Project',
+    rootType: 'Service',
   });
 }
 
@@ -78,8 +78,8 @@ describe('checking a script with syntax errors (DSL-101)', () => {
   it('reports every syntax error, and checks the rest of the script', async () => {
     expect(
       await problems({
-        'main.tess': `Project
-  title = "t"
+        'main.tess': `Service
+  name = "t"
   Config
     port = 8080
   Routes
@@ -92,7 +92,7 @@ describe('checking a script with syntax errors (DSL-101)', () => {
       }),
     ).toEqual([
       "9 DSL_SYNTAX Unexpected token: '?'",
-      "10 DSL_UNKNOWN_ATTRIBUTE Project has no 'nope'. Available: title, Config, headers, tags, Routes",
+      "10 DSL_UNKNOWN_ATTRIBUTE Service has no 'nope'. Available: name, Config, headers, tags, Routes",
       '7 DSL_INVALID_VALUE \'method\' must be one of "GET", "POST"',
     ]);
   });
@@ -100,8 +100,8 @@ describe('checking a script with syntax errors (DSL-101)', () => {
   it("doesn't report what a block that lost an entry seems to lack", async () => {
     expect(
       await problems({
-        'main.tess': `Project
-  title = "t"
+        'main.tess': `Service
+  name = "t"
   Config
     port =
   Routes
@@ -117,8 +117,8 @@ describe('checking a script with syntax errors (DSL-101)', () => {
   it("doesn't count the blocks of a collection that lost one, nor the entries of an object or a list", async () => {
     expect(
       await problems({
-        'main.tess': `Project
-  title = "t"
+        'main.tess': `Service
+  name = "t"
   Config
     port = 1
   headers
@@ -140,8 +140,8 @@ describe('checking a script with syntax errors (DSL-101)', () => {
   it('reports an import that fails where it is written, and checks the rest', async () => {
     expect(
       await problems({
-        'main.tess': `Project
-  title = "t"
+        'main.tess': `Service
+  name = "t"
   Config
     port = "8080"
   Routes
@@ -155,8 +155,8 @@ describe('checking a script with syntax errors (DSL-101)', () => {
 
   it('checks the blocks an imported file with a syntax error gives', async () => {
     const files = {
-      'main.tess': `Project
-  title = "t"
+      'main.tess': `Service
+  name = "t"
   Config
     port = 1
   Routes
@@ -175,8 +175,8 @@ Route(b)
 
   it('gives each problem the range of what it concerns', async () => {
     const { diagnostics } = await dsl({
-      'main.tess': `Project
-  title = "t"
+      'main.tess': `Service
+  name = "t"
   Config
     port = 1
   Routes
@@ -191,8 +191,8 @@ Route(b)
 
   it('builds the model of a script without errors, its locations without ends', async () => {
     const { diagnostics, model } = await dsl({
-      'main.tess': `Project
-  title = "t"
+      'main.tess': `Service
+  name = "t"
   Config
     port = 1
   Routes

@@ -20,8 +20,8 @@ jest.setTimeout(30_000);
 // workflow and the connector to the wire, and what the API makes of Redis's
 // replies. The script is written to a directory of the test's own (NFR-018).
 
-const SCRIPT = `Project
-  title = "Carts in Redis"
+const SCRIPT = `Service
+  name = "Carts in Redis"
 
   Config
     port = %env(PORT)%

@@ -16,7 +16,7 @@ Requires Node.js 24 or later.
 
 ## Usage
 
-Declare an `HttpConnector` once, directly in `Project`, and call it from any number of steps with a `ConnectorStep`:
+Declare an `HttpConnector` once, directly in `Service`, and call it from any number of steps with a `ConnectorStep`:
 
 ```text
 Config
@@ -53,7 +53,7 @@ The step stores the response under its id, so the steps after it read it as `sta
 | `retryCount` | `0`      | How many times a call that fails is tried again                |
 | `retryDelay` | `0`      | How many milliseconds to wait before each retry, such as `500` |
 
-Each value can be an expression evaluated when the service starts, so that it can come from the project's config, as in `baseUrl = {{ config.warehouse_url }}`.
+Each value can be an expression evaluated when the service starts, so that it can come from the service's config, as in `baseUrl = {{ config.warehouse_url }}`.
 
 ### The request
 

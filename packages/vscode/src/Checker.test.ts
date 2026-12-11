@@ -17,15 +17,15 @@ function exportOf(projectProperties: Record<string, unknown>): DistributionExpor
     format: 1,
     distribution: { name: '@acme/tessere', version: '1.0.0' },
     dsl: '0.1.0',
-    root: 'Project',
+    root: 'Service',
     testRoot: 'TestSuite',
     components: [
       {
         package: '@acme/components',
         manifest: {
           types: {
-            Project: {
-              kind: 'project',
+            Service: {
+              kind: 'service',
               id: 'none',
               schema: {
                 type: 'object',
@@ -71,9 +71,9 @@ function exportOf(projectProperties: Record<string, unknown>): DistributionExpor
   });
 }
 
-const STANDARD = exportOf({ title: { type: 'string' } });
-// Another distribution, whose Project has no title.
-const OTHER = exportOf({ name: { type: 'string' } });
+const STANDARD = exportOf({ name: { type: 'string' } });
+// Another distribution, whose Service has no name.
+const OTHER = exportOf({ label: { type: 'string' } });
 
 let dir: string;
 
@@ -117,14 +117,14 @@ function summary(result: CheckResult): [string, string, number, string | undefin
 
 describe('Checker', () => {
   it('checks a main file as tessere validate does', async () => {
-    await write({ 'index.tess': 'Project\n  title = "Shop"\n  colour = "blue"\n\n  Workflow(a)\n    size = 3\n' });
+    await write({ 'index.tess': 'Service\n  name = "Shop"\n  colour = "blue"\n\n  Workflow(a)\n    size = 3\n' });
     const result = await checker().check(join(dir, 'index.tess'));
     expect(summary(result)).toEqual([['./index.tess', './index.tess', 2, 'DSL_UNKNOWN_ATTRIBUTE']]);
   });
 
   it('checks an imported file as part of the scripts that import it, with every file of each', async () => {
     await write({
-      'index.tess': 'Project\n  title = "Shop"\n  import "workflows/quote.tess"\n',
+      'index.tess': 'Service\n  name = "Shop"\n  import "workflows/quote.tess"\n',
       'workflows/quote.tess': 'Workflow(quote)\n  size = "large"\n',
     });
     const result = await checker().check(join(dir, 'workflows/quote.tess'));
@@ -136,7 +136,7 @@ describe('Checker', () => {
   });
 
   it('shows the problem of an import that fails at the file that imports it', async () => {
-    await write({ 'index.tess': 'Project\n  title = "Shop"\n  import "missing.tess"\n' });
+    await write({ 'index.tess': 'Service\n  name = "Shop"\n  import "missing.tess"\n' });
     const result = await checker().check(join(dir, 'index.tess'));
     const [problem] = result.get(join(dir, 'index.tess'))?.get(join(dir, 'index.tess')) ?? [];
     expect(problem).toMatchObject({
@@ -150,8 +150,8 @@ describe('Checker', () => {
 
   it('checks the expressions of the standard engines, and not those of an engine it does not have', async () => {
     await write({
-      'index.tess': 'Project\n  Workflow(a)\n    size = {{ 2 * }}\n',
-      'other/index.tess': 'Project\n  Workflow(b)\n    query = (xq){{ !!! not checked }}\n',
+      'index.tess': 'Service\n  Workflow(a)\n    size = {{ 2 * }}\n',
+      'other/index.tess': 'Service\n  Workflow(b)\n    query = (xq){{ !!! not checked }}\n',
     });
     expect(summary(await checker().check(join(dir, 'index.tess')))).toEqual([
       ['./index.tess', './index.tess', 2, 'DSL_INVALID_EXPRESSION'],
@@ -162,7 +162,7 @@ describe('Checker', () => {
 
   it('checks a file that no script holds for its syntax only, its expressions included', async () => {
     await write({
-      'index.tess': 'Project\n',
+      'index.tess': 'Service\n',
       'loose.tess': 'Workflow(a)\n  size = = 3\n  query = {{ 2 * }}\n  other = ?\n',
     });
     const result = await checker().check(join(dir, 'loose.tess'));
@@ -175,7 +175,7 @@ describe('Checker', () => {
 
   it('checks every file of a script that has a syntax error, as far as it can be read', async () => {
     await write({
-      'index.tess': 'Project\n  title = ?\n  import "workflows/quote.tess"\n',
+      'index.tess': 'Service\n  name = ?\n  import "workflows/quote.tess"\n',
       'workflows/quote.tess': 'Workflow(quote)\n  size = "big"\n',
     });
     expect(summary(await checker().check(join(dir, 'workflows/quote.tess')))).toEqual([
@@ -186,7 +186,7 @@ describe('Checker', () => {
 
   it('gives the definitions of the scripts that hold a file, and of the scripts a test file is checked against', async () => {
     await write({
-      'index.tess': 'Project\n  Workflow(a)\n  import "workflows/b.tess"\n',
+      'index.tess': 'Service\n  Workflow(a)\n  import "workflows/b.tess"\n',
       'workflows/b.tess': 'Workflow(b)\n',
       'index.test.tess': 'TestSuite\n',
     });
@@ -198,7 +198,7 @@ describe('Checker', () => {
 
   it('gives the script files an import can name, relative to the file, as an import writes them', async () => {
     await write({
-      'index.tess': 'Project\n',
+      'index.tess': 'Service\n',
       'index.test.tess': 'TestSuite\n',
       'workflows/b.tess': 'Workflow(b)\n',
       'shared/c.tess': 'Workflow(c)\n',
@@ -212,7 +212,7 @@ describe('Checker', () => {
 
   it('checks a test file attached to the script that holds the file it tests, with only its own problems', async () => {
     await write({
-      'index.tess': 'Project\n  colour = "blue"\n',
+      'index.tess': 'Service\n  colour = "blue"\n',
       'index.test.tess': 'TestSuite\n  name = 42\n',
       'orphan.test.tess': 'TestSuite\n',
     });
@@ -225,7 +225,7 @@ describe('Checker', () => {
   });
 
   it("checks each script against its own project's distribution", async () => {
-    await write({ 'a/index.tess': 'Project\n  title = "A"\n', 'b/index.tess': 'Project\n  title = "B"\n' });
+    await write({ 'a/index.tess': 'Service\n  name = "A"\n', 'b/index.tess': 'Service\n  name = "B"\n' });
     const lookup = (directory: string): CheckingDistribution =>
       directory.endsWith('b') ? { key: 'other', exported: OTHER } : { key: 'standard', exported: STANDARD };
     const check = checker(lookup);
@@ -237,7 +237,7 @@ describe('Checker', () => {
 
   it('finds the scripts that import a file from beside them, in the workspace folder', async () => {
     await write({
-      'services/orders/index.tess': 'Project\n  import "../../shared/common.tess"\n',
+      'services/orders/index.tess': 'Service\n  import "../../shared/common.tess"\n',
       'shared/common.tess': 'Workflow(common)\n  size = "big"\n',
     });
     const result = await checker(undefined, dir).check(join(dir, 'shared/common.tess'));

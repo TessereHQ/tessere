@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 import type { IWorkflow } from '@tessere/core';
-import { Handler, Project } from '.';
+import { Handler, Service } from '.';
 
 function workflow(id: string): IWorkflow {
   return {
@@ -11,20 +11,20 @@ function workflow(id: string): IWorkflow {
   };
 }
 
-describe('Project', () => {
+describe('Service', () => {
   it('holds what the script configures, with defaults for what it leaves out', () => {
-    const project = new Project(
-      { title: 'Title', description: 'About', version: '1.0.0', authors: [{ name: 'Ada' }], license: 'MIT' },
+    const service = new Service(
+      { name: 'Name', description: 'About', version: '1.0.0', authors: [{ name: 'Ada' }], license: 'MIT' },
       { getValues: () => ({ key: 'value' }) },
     );
-    expect(project.getTitle()).toBe('Title');
-    expect(project.getDescription()).toBe('About');
-    expect(project.getVersion()).toBe('1.0.0');
-    expect(project.getAuthors()).toEqual([{ name: 'Ada' }]);
-    expect(project.getLicense()).toBe('MIT');
-    expect(project.getConfig()).toEqual({ key: 'value' });
+    expect(service.getName()).toBe('Name');
+    expect(service.getDescription()).toBe('About');
+    expect(service.getVersion()).toBe('1.0.0');
+    expect(service.getAuthors()).toEqual([{ name: 'Ada' }]);
+    expect(service.getLicense()).toBe('MIT');
+    expect(service.getConfig()).toEqual({ key: 'value' });
 
-    const bare = new Project({ title: 'Bare' });
+    const bare = new Service({ name: 'Bare' });
     bare.setLogger(undefined);
     bare.setModels(undefined);
     bare.setConnectors(undefined);
@@ -45,18 +45,18 @@ describe('Project', () => {
   });
 
   it('finds a workflow or an agent by its id', () => {
-    const project = new Project({ title: 'Title' });
+    const service = new Service({ name: 'Name' });
     const greet = workflow('greet');
     const assistant = workflow('assistant');
     const model = { id: 'claude' };
-    project.setWorkflows([greet]);
-    project.setAgents([assistant]);
-    project.setModels([model]);
-    expect(project.getWorkflow('greet')).toBe(greet);
-    expect(project.getWorkflow('assistant')).toBe(assistant);
-    expect(project.getAgents()).toEqual([assistant]);
-    expect(project.getModels()).toEqual([model]);
-    expect(() => project.getWorkflow('nope')).toThrow("The project has no workflow or agent 'nope'");
+    service.setWorkflows([greet]);
+    service.setAgents([assistant]);
+    service.setModels([model]);
+    expect(service.getWorkflow('greet')).toBe(greet);
+    expect(service.getWorkflow('assistant')).toBe(assistant);
+    expect(service.getAgents()).toEqual([assistant]);
+    expect(service.getModels()).toEqual([model]);
+    expect(() => service.getWorkflow('nope')).toThrow("The service has no workflow or agent 'nope'");
   });
 });
 

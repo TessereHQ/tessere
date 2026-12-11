@@ -47,14 +47,14 @@ npm install
 
 `init` adds to the package:
 
-- **The bare minimum, as dependencies:** `@tessere/distro`, and the components every script needs: `project`, `config`, `workflow`, `logger`, `sink-console`, `expression-javascript` and `test`. Each is at the range of the tool's major, `^0` before 1.0. Each Tessere package has a version of its own, and the range admits every release of the major, so npm installs the latest of each. The lockfile then keeps the versions installed, until `npm update` moves them.
+- **The bare minimum, as dependencies:** `@tessere/distro`, and the components every script needs: `service`, `config`, `workflow`, `logger`, `sink-console`, `expression-javascript` and `test`. Each is at the range of the tool's major, `^0` before 1.0. Each Tessere package has a version of its own, and the range admits every release of the major, so npm installs the latest of each. The lockfile then keeps the versions installed, until `npm update` moves them.
 - **Ranges that admit the major.** Within major 0, `npm install @tessere/distro` saves the range `^0.1.0`, which npm reads as 0.1.x only, so the distribution would never get `0.2.0`. `init` widens it to `>=0.1.0 <1.0.0`, as it does any such range of a Tessere package.
 - **The fields of a distribution:** `"type": "module"`, a `bin` named `tessere`, `files` and `engines`.
 - **The files:** `bin/tessere.js`, a `services.yaml` that wires the bare minimum, with comments that say what each part is for, and mounts one [helper](#helpers), `util.uuid()`, from Node.js, on the JavaScript engine, and a `Dockerfile`.
 
 It never changes what is there already: a dependency, a field or a file that exists is kept. The exceptions are `@tessere/distro` as a devDependency, which it moves to the dependencies, and the ranges it widens. Once `npm install` has installed the packages, `node bin/tessere.js --version` runs the distribution's command, and prints its name and version. Run `npx tessere-distro check` to see that `services.yaml` loads.
 
-The bare minimum runs no script yet, because a script's `Project` needs at least one listener, which is the first component to choose.
+The bare minimum runs no script yet, because a script's `Service` needs at least one listener, which is the first component to choose.
 
 ## Choosing its components
 
@@ -107,7 +107,7 @@ For example, `@acme/tessere` offers HTTP services that use PostgreSQL and Acme's
     "@tessere/expression-javascript": "^0",
     "@tessere/listener-http": "^0.1.0",
     "@tessere/logger": "^0",
-    "@tessere/project": "^0",
+    "@tessere/service": "^0",
     "@tessere/sink-console": "^0",
     "@tessere/test": "^0",
     "@tessere/workflow": "^0"
@@ -126,11 +126,11 @@ Before 1.0, a new minor release of a package may break something, so read its ch
 And its `services.yaml`, without the comments `init` writes in it:
 
 ```yaml
-root: Project
+root: Service
 testRoot: TestSuite
 
 components:
-  - '@tessere/project'
+  - '@tessere/service'
   - '@tessere/config'
   - '@tessere/workflow'
   - '@tessere/logger'
@@ -176,7 +176,7 @@ process: '@Process'
 | Key           | What it holds                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | Kept by `update`       |
 | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
 | `name`        | The name the `tessere` command shows for the distribution, such as `Acme Distribution`: in its help, with `--version` and in `tessere components`. Without it, the command shows the package's name. The system log, telemetry and the export name the package either way (DIST-011)                                                                                                                                                                                               | Yes                    |
-| `root`        | The type of a script's root block, `Project` (CORE-023)                                                                                                                                                                                                                                                                                                                                                                                                                            | Yes                    |
+| `root`        | The type of a script's root block, `Service` (CORE-023)                                                                                                                                                                                                                                                                                                                                                                                                                            | Yes                    |
 | `testRoot`    | The type of a test file's root block, `TestSuite`, which `tessere test` checks as part of the script it tests                                                                                                                                                                                                                                                                                                                                                                      | Yes                    |
 | `components`  | The component packages. The distribution's types are those of all their manifests, and two packages that provide the same type name are an error. An entry `{ package, exclude: [Type] }` leaves types out (CORE-022)                                                                                                                                                                                                                                                              | Yes                    |
 | `services`    | Shared services, created once and injected wherever a manifest names them: each a `class`, written as `<package>#<export>`, and its constructor `args`, in which `@Name` is another shared service, `%env(NAME)%` an environment variable, `$context` the service's execution context, and a whole value `{{ ... }}` an expression. An argument can be a list or an object of these, at any depth (CORE-024). An expression engine's service can have `util`, as [below](#helpers) | Those packages declare |

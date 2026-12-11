@@ -41,8 +41,8 @@ compose.activemq.yaml.
 To stop RabbitMQ use:
   docker compose -f examples/hello-amqp/compose.yaml down
 */
-Project
-  title = "Hello, AMQP"
+Service
+  name = "Hello, AMQP"
 
   Config
     port = %env(PORT, "8080")%

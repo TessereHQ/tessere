@@ -21,7 +21,7 @@ export type SchemaOptions = {
   /**
    * With `reference`: the reference resolves to a block of that kind nested
    * in the definition that this attribute of the same block refers to, such
-   * as a query of a step's `connector`, rather than to one of the project's
+   * as a query of a step's `connector`, rather than to one of the service's
    * definitions.
    */
   within?: string;
@@ -157,7 +157,7 @@ export type SchemaOptions = {
   uniqueIds?: boolean;
   /**
    * On a collection: its blocks are written directly in the body of the
-   * block that holds it, as `HttpListener(api)` in `Project`, not below
+   * block that holds it, as `HttpListener(api)` in `Service`, not below
    * `Listeners` (DSL-126). Each block goes to the inline collection
    * that accepts its type, or, for a collection of schema blocks, is written
    * `Schema(name)`.

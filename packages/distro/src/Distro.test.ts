@@ -138,7 +138,7 @@ describe('init', () => {
       '@tessere/distro': range,
       '@tessere/expression-javascript': range,
       '@tessere/logger': range,
-      '@tessere/project': range,
+      '@tessere/service': range,
       '@tessere/sink-console': range,
       '@tessere/test': range,
       '@tessere/workflow': range,
@@ -157,7 +157,7 @@ describe('init', () => {
       bin: { audit: './bin/audit.js' },
       files: ['lib'],
       engines: { node: '>=26' },
-      dependencies: { '@tessere/project': '^0.1.5' },
+      dependencies: { '@tessere/service': '^0.1.5' },
       devDependencies: { typescript: '^5.0.0' },
     });
     await mkdir(join(dir, 'bin'));
@@ -171,7 +171,7 @@ describe('init', () => {
     expect(metadata.files).toEqual(['lib', 'bin', 'services.yaml']);
     expect(metadata.engines).toEqual({ node: '>=26' });
     // Except the range npm install writes within major 0, which admits only one minor.
-    expect(metadata.dependencies['@tessere/project']).toBe('>=0.1.5 <1.0.0');
+    expect(metadata.dependencies['@tessere/service']).toBe('>=0.1.5 <1.0.0');
     expect(metadata.devDependencies).toEqual({ typescript: '^5.0.0' });
     expect(await readFile(join(dir, 'Dockerfile'), 'utf8')).toBe('FROM scratch\n');
 
@@ -240,7 +240,7 @@ describe('update and check', () => {
     expect(await update(dir)).toEqual({ changes, ranges: [], warnings: [] });
     const written = await services(dir);
     expect(parse(written)).toMatchObject({
-      components: expect.arrayContaining(['@tessere/project', '@tessere/listener-http']) as unknown,
+      components: expect.arrayContaining(['@tessere/service', '@tessere/listener-http']) as unknown,
       services: { MustacheExpressions: { class: '@tessere/expression-mustache#ExpressionEngine' } },
       expressions: { default: 'js', engines: { js: '@JavaScriptExpressions', mus: '@MustacheExpressions' } },
     });
@@ -307,7 +307,7 @@ describe('update and check', () => {
     });
     await update(dir);
     expect((parse(await services(dir)) as { components: unknown[] }).components).toEqual([
-      '@tessere/project',
+      '@tessere/service',
       '@tessere/config',
       { package: '@tessere/workflow', exclude: ['DelayStep'] },
       '@tessere/logger',
@@ -588,9 +588,9 @@ describe('update and check', () => {
 
   it('set the root and the test root a definition leaves out, if its components provide them', async () => {
     const dir = await distribution();
-    const source = (await services(dir)).replace('root: Project\n', '').replace('testRoot: TestSuite\n', '');
+    const source = (await services(dir)).replace('root: Service\n', '').replace('testRoot: TestSuite\n', '');
     await writeFile(join(dir, 'services.yaml'), source);
-    expect((await update(dir)).changes).toEqual(['+ root Project', '+ testRoot TestSuite']);
+    expect((await update(dir)).changes).toEqual(['+ root Service', '+ testRoot TestSuite']);
   });
 
   it('refuse to leave a definition without what it refers to', async () => {
@@ -602,7 +602,7 @@ describe('update and check', () => {
       ],
       ['@tessere/sink-console', 'The shared service Logger refers to @SystemConsole'],
       ['@tessere/logger', 'A distribution needs a shared service named Logger'],
-      ['@tessere/project', "The root type, Project, isn't provided by any package the distribution depends on"],
+      ['@tessere/service', "The root type, Service, isn't provided by any package the distribution depends on"],
     ];
     for (const [name, message] of refusals) {
       await dependencies(dir, (all) => {

@@ -21,20 +21,20 @@
 
 import { Config } from '@tessere/config';
 import { resolver } from '@tessere/core';
-import { Service } from '@tessere/framework';
+import { Tessere } from '@tessere/framework';
 import { Handler, HttpListener, HttpResponder, Route, WorkflowCall } from '@tessere/listener-http';
 import type { HttpRequest } from '@tessere/listener-http';
-import { Project } from '@tessere/project';
+import { Service } from '@tessere/service';
 import { DataStep, Workflow } from '@tessere/workflow';
 
-// The service: what a distribution gives the components of a script. It
-// holds the service's executions, as `service.context`, and its logger, which
+// Tessere: what a distribution gives the components of a script. It holds
+// the service's executions, as `tessere.context`, and its logger, which
 // writes to stdout, as `tessere run` does, with LOG_LEVEL and LOG_FORMAT. It
 // reads the manifests of the component packages it is given, and gives each
 // component the emitter of the events its type declares.
-const service = await Service.create({ components: ['@tessere/workflow', '@tessere/listener-http'] });
+const tessere = await Tessere.create({ components: ['@tessere/workflow', '@tessere/listener-http'] });
 
-// Config: the project's global config, which every resolver reads as
+// Config: the service's global config, which every resolver reads as
 // `config`. The port comes from PORT, as %env(PORT, "8080")% has it.
 const config = new Config({ port: Number(process.env.PORT ?? '8080'), greeting: 'Hello' });
 
@@ -47,7 +47,7 @@ const config = new Config({ port: Number(process.env.PORT ?? '8080'), greeting: 
 // Result.
 const workflowId = 'greet';
 
-const workflow = new Workflow(workflowId, service.context, service.events('Workflow', workflowId), {
+const workflow = new Workflow(workflowId, tessere.context, tessere.events('Workflow', workflowId), {
   params: { schema: { type: 'object', properties: [{ name: 'name', schema: { type: 'string' }, required: true }] } },
   result: { schema: { type: 'object', properties: [{ name: 'message', schema: { type: 'string' }, required: true }] } },
   steps: [
@@ -86,18 +86,18 @@ const handler = new Handler({
 const listener = new HttpListener(
   'api',
   { port: Number(config.getValues().port) },
-  service.logger,
-  service.events('HttpListener', 'api'),
-  service.context,
+  tessere.logger,
+  tessere.events('HttpListener', 'api'),
+  tessere.context,
 );
 listener.setRoutes([new Route('hello', 'POST', '/hello', [handler])]);
 
-// Project, the root: its title, its config, and the workflows and listeners it
+// Service, the root: its name, its config, and the workflows and listeners it
 // holds. The listeners find the workflows they call in it.
-const project = new Project({ title: 'Hello Workflow' }, config);
-project.setWorkflows([workflow]);
-project.setListeners([listener]);
+const service = new Service({ name: 'Hello Workflow' }, config);
+service.setWorkflows([workflow]);
+service.setListeners([listener]);
 
 // Start the listeners, and stop them again on Ctrl+C or SIGTERM, letting
 // requests in flight finish.
-await service.run(project);
+await tessere.run(service);

@@ -1,7 +1,7 @@
 {
   "name": "@tessere/config",
   "version": "0.2.0",
-  "description": "The project's global configuration for Tessere scripts.",
+  "description": "The service's global configuration for Tessere scripts.",
   "keywords": [
     "tessere",
     "microservices",

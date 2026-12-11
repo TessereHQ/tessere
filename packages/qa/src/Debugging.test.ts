@@ -28,8 +28,8 @@ jest.setTimeout(30_000);
 // A converter: a route whose workflow looks up two rates at once, from a
 // bank that wants a key, and rounds the amounts in a sub-workflow; another
 // that only answers; and one whose workflow fails, as an expression can.
-const RATES = `Project
-  title = "Rates"
+const RATES = `Service
+  name = "Rates"
   version = "2.0.0"
 
   Config
@@ -139,8 +139,8 @@ const RATES = `Project
 // it whose model is a mock, which asks for the tool and then answers: an
 // agent with a scripted model, debugged as `tessere test --debug` runs its
 // tests (TEST-014).
-const ASSISTANT = `Project
-  title = "Shipping"
+const ASSISTANT = `Service
+  name = "Shipping"
   version = "1.0.0"
 
   HttpListener(api)
@@ -580,7 +580,7 @@ describe('debugging (DBG-008, DBG-011, DBG-012)', () => {
     expect(Number(params.usd?.value)).toBeCloseTo(10.8);
     expect(step.state?.value).toBe('{}');
 
-    // The project's config, with its secret masked, wherever it shows.
+    // The service's config, with its secret masked, wherever it shows.
     const config = await scopeOf(client, top.id, 'Config');
     expect(config.api_key?.value).toBe('"‹secret›"');
     expect(config.port?.value).toMatch(/^"\d+"$/);

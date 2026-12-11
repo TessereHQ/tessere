@@ -77,8 +77,8 @@ SOAP 1.1 and 1.2 differ in their envelope's namespace, their media type, `text/x
 ## 3. Serving an operation
 
 ```text
-Project
-  title = "Orders"
+Service
+  name = "Orders"
 
   Config
     soap
@@ -356,7 +356,7 @@ Workflow(get-customer)
           CorrelationId = {{ params.requestId }}
 ```
 
-with `crm.address` and `crm.password` in the project's `Config`, the password from a secret, `%secret(CRM_PASSWORD)%` (CONN-004). A step reads only `config`, `params` and `state`, so a workflow that hands on its caller's message id takes it as a parameter. The workflow then reads `state.customer.fault`, which is `null` when the server answered with the response, such as `state.customer.body.GetCustomerResult`, and else names the fault, such as `state.customer.fault.name === "CustomerNotFound"`.
+with `crm.address` and `crm.password` in the service's `Config`, the password from a secret, `%secret(CRM_PASSWORD)%` (CONN-004). A step reads only `config`, `params` and `state`, so a workflow that hands on its caller's message id takes it as a parameter. The workflow then reads `state.customer.fault`, which is `null` when the server answered with the response, such as `state.customer.body.GetCustomerResult`, and else names the fault, such as `state.customer.fault.name === "CustomerNotFound"`.
 
 ## 11. What a step gives and gets
 
@@ -471,7 +471,7 @@ A message is a value as its schema's types say, so that what a script reads and 
   - **Signatures, encryption and binary tokens.** Until they are supported (section 20), the listener refuses a security header that holds a `ds:Signature`, an `xenc:EncryptedKey` or `EncryptedData`, or a `wsse:BinarySecurityToken`, with a `Sender` fault whose subcode is `wsse:UnsupportedSecurityToken`, whether or not it is marked `mustUnderstand`, so that a client that signs never believes its signature was checked. The connector reads past such a header in a response: it checks no signature of a server until signatures are supported.
 - **WS-Addressing**, 1.0, of the W3C's namespace, `http://www.w3.org/2005/08/addressing`. The listener reads a call's headers into `addressing`, answers with `wsa:Action` and `wsa:RelatesTo`, and refuses a `wsa:ReplyTo` or `wsa:FaultTo` that isn't anonymous, since it answers only on the call's own connection, with a `Sender` fault whose subcode is `wsa:OnlyAnonymousAddressSupported`. The connector adds them with `addressing`, its action the operation's `soapAction` or the one WS-Addressing's rules give.
 - **HTTP authentication.** The connector sends `auth`'s Basic credentials on every call. The listener leaves it to the script: a handler reads `httpHeaders.authorization`.
-- **TLS of the listener**: `tlsCert` and `tlsKey` together, `tlsCa` with `requireClientCert`, all in PEM, with the gRPC listener's names: the certificates usually from files, `%file("certs/server.pem")%`, and the key from a secret, `%secret(SOAP_TLS_KEY)%` in the project's `Config`. With `requireClientCert`, a handler reads the client's certificate in `client.certificate`, as B2B services that know their partners by their certificates do.
+- **TLS of the listener**: `tlsCert` and `tlsKey` together, `tlsCa` with `requireClientCert`, all in PEM, with the gRPC listener's names: the certificates usually from files, `%file("certs/server.pem")%`, and the key from a secret, `%secret(SOAP_TLS_KEY)%` in the service's `Config`. With `requireClientCert`, a handler reads the client's certificate in `client.certificate`, as B2B services that know their partners by their certificates do.
 - **TLS of the connector**: an `https:` address, which checks the server's certificate and its name, with `tlsCa` for a private authority, `tlsCert` and `tlsKey` for a server that asks for a client certificate, and `serverName` where the address isn't the name in the certificate, with the gRPC connector's names. Over `http:`, a password, of `auth` or of a username token, goes unencrypted, which the connector writes as a warning to the system log when it starts, as the AMQP and Kafka components warn of a password sent so.
 - **Secrets** never appear in an event, a log or a fault (NFR-002): a password is masked wherever it goes, and the debugger shows it masked (section 17).
 - **XML's own attacks.** A message with a document type declaration is refused, as SOAP forbids one, so no entity of its own is ever expanded, and nothing outside the message is read; neither are processing instructions taken. Depth and size are limited by `maxDepth` and `maxBodySize`.

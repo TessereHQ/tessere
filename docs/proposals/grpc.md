@@ -63,8 +63,8 @@ A unary call is a request and a response, which is what a workflow is: parameter
 ## 3. Serving a method
 
 ```text
-Project
-  title = "Orders"
+Service
+  name = "Orders"
 
   Config
     grpc
@@ -344,7 +344,7 @@ Messages are values as [proto3's JSON mapping](https://protobuf.dev/programming-
 ## 15. Metadata and credentials
 
 - **Metadata** names are lower case, of letters, digits, `-`, `_` and `.`. A value is a text of printable ASCII, unless its name ends in `-bin`, whose value is the Base64 of its bytes. A value of a list sends the name once for each. Names that gRPC keeps for itself, `grpc-*`, and HTTP/2's own, are refused.
-- **TLS of the listener**: `tlsCert` and `tlsKey` together, `tlsCa` with `requireClientCert`, all in PEM: the certificates usually from files, `%file("certs/server.pem")%`, and the key from a secret, `%secret(GRPC_TLS_KEY)%` in the project's `Config`.
+- **TLS of the listener**: `tlsCert` and `tlsKey` together, `tlsCa` with `requireClientCert`, all in PEM: the certificates usually from files, `%file("certs/server.pem")%`, and the key from a secret, `%secret(GRPC_TLS_KEY)%` in the service's `Config`.
 - **TLS of the connector**: `tls`, which checks the server's certificate and its name, with `tlsCa` for a private authority, `tlsCert` and `tlsKey` for a server that asks for a client certificate, and `serverName` where the address isn't the name in the certificate. Without TLS, metadata such as a token goes unencrypted, which the connector writes as a warning to the system log when it has `metadata`, as the AMQP and Kafka components warn of a password sent so.
 
 ## 16. Tracing and metrics

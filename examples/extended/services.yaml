@@ -12,7 +12,7 @@
 # for each stream.
 
 # The type of a script's root block.
-root: Project
+root: Service
 
 # The type of a test file's root block, such as index.test.tess's, which
 # tessere test checks as part of the script it tests.
@@ -21,7 +21,7 @@ testRoot: TestSuite
 # The distribution's top-level types are the union of the top-level types in
 # these packages' manifests.
 components:
-  - '@tessere/project'
+  - '@tessere/service'
   - '@tessere/config'
   - '@tessere/workflow'
   - '@tessere/connector-http'
@@ -104,7 +104,7 @@ services:
           # listener's Session block gave beside its id; `workflow`, the result
           # of the workflow a handler called; `agent`, of the agent;
           # `vars`, what handlers stored;
-          # and `config`, the project's config. Outside a request, `session` is
+          # and `config`, the service's config. Outside a request, `session` is
           # undefined, and a field whose value is undefined, or an object left
           # empty, is left out.
           layout:

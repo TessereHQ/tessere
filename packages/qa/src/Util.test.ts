@@ -18,8 +18,8 @@ jest.setTimeout(30_000);
 // Keeps the system log out of the test output.
 const env = { LOG_LEVEL: 'fatal' };
 
-const SCRIPT = `Project
-  title = "Helpers"
+const SCRIPT = `Service
+  name = "Helpers"
 
   Config
     instance = {{ util.uuid() }}

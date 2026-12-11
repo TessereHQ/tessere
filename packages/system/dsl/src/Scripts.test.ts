@@ -26,7 +26,7 @@ const engines: ExpressionEngines = {
 
 const manifest: Manifest = {
   types: {
-    Project: { kind: 'project', id: 'none', schema: { type: 'object' } },
+    Service: { kind: 'service', id: 'none', schema: { type: 'object' } },
     Workflow: { kind: 'workflow', id: 'required', schema: { type: 'object' } },
   },
 };
@@ -35,7 +35,7 @@ const dsl = new Dsl({
   read: (path) => readFile(path, 'utf8'),
   manifests: [manifest],
   engines,
-  rootType: 'Project',
+  rootType: 'Service',
 });
 
 const dirs: string[] = [];
@@ -65,8 +65,8 @@ describe('test files', () => {
 describe('ScriptFinder', () => {
   it('finds the nearest main files that hold a file: itself, or those that import it', async () => {
     const dir = await project({
-      'index.tess': 'Project\n  import "workflows/quote.tess"\n',
-      'other.tess': 'Project\n',
+      'index.tess': 'Service\n  import "workflows/quote.tess"\n',
+      'other.tess': 'Service\n',
       'workflows/quote.tess': 'Workflow(quote)\n',
       'workflows/unused.tess': 'Workflow(unused)\n',
     });
@@ -80,12 +80,12 @@ describe('ScriptFinder', () => {
   });
 
   it('takes a main file an import of which fails as holding the file, so that its problems are reported', async () => {
-    const dir = await project({ 'index.tess': 'Project\n  import "missing.tess"\n', 'quote.tess': 'Workflow(q)\n' });
+    const dir = await project({ 'index.tess': 'Service\n  import "missing.tess"\n', 'quote.tess': 'Workflow(q)\n' });
     expect((await new ScriptFinder(dsl).holdersOf(join(dir, 'quote.tess'))).found).toEqual([join(dir, 'index.tess')]);
   });
 
   it('takes a main file it can no longer read as holding the file, so that its problem is reported', async () => {
-    const dir = await project({ 'index.tess': 'Project\n', 'quote.tess': 'Workflow(q)\n' });
+    const dir = await project({ 'index.tess': 'Service\n', 'quote.tess': 'Workflow(q)\n' });
     const finder = new ScriptFinder(dsl);
     expect(await finder.mainsIn(dir)).toEqual([join(dir, 'index.tess')]);
     // Gone once the finder has listed it, as when it is deleted meanwhile.
@@ -98,8 +98,8 @@ describe('ScriptFinder', () => {
 
   it('reads past a syntax error of a main file to find the files it holds', async () => {
     const dir = await project({
-      'index.tess': 'Project\n  a = ?\n  import "quote.tess"\n',
-      'other.tess': 'Project\n  a = ?\n',
+      'index.tess': 'Service\n  a = ?\n  import "quote.tess"\n',
+      'other.tess': 'Service\n  a = ?\n',
       'quote.tess': 'Workflow(q)\n',
     });
     expect((await new ScriptFinder(dsl).holdersOf(join(dir, 'quote.tess'))).found).toEqual([join(dir, 'index.tess')]);
@@ -107,8 +107,8 @@ describe('ScriptFinder', () => {
 
   it('never counts a test file, or a file of blocks, as a main file', async () => {
     const dir = await project({
-      'index.tess': 'Project\n',
-      'index.test.tess': 'Project\n',
+      'index.tess': 'Service\n',
+      'index.test.tess': 'Service\n',
       'quote.tess': 'Workflow(quote)\n',
     });
     expect(await new ScriptFinder(dsl).mainsIn(dir)).toEqual([join(dir, 'index.tess')]);
@@ -117,7 +117,7 @@ describe('ScriptFinder', () => {
 
   it('finds the scripts a test file is checked against', async () => {
     const dir = await project({
-      'index.tess': 'Project\n  import "quote.tess"\n',
+      'index.tess': 'Service\n  import "quote.tess"\n',
       'quote.tess': 'Workflow(quote)\n',
       'quote.test.tess': 'TestSuite\n',
       'alone.tess': 'Workflow(alone)\n',
@@ -135,7 +135,7 @@ describe('ScriptFinder', () => {
   });
 
   it('does not search above the project root', async () => {
-    const dir = await project({ 'index.tess': 'Project\n', 'src/quote.tess': 'Workflow(q)\n', 'src/x.test.tess': '' });
+    const dir = await project({ 'index.tess': 'Service\n', 'src/quote.tess': 'Workflow(q)\n', 'src/x.test.tess': '' });
     const finder = new ScriptFinder(dsl, { root: join(dir, 'src') });
     expect(await finder.holdersOf(join(dir, 'src/quote.tess'))).toEqual({ mains: [], found: [] });
     expect(await finder.scriptsOfTest(join(dir, 'src/x.test.tess'))).toEqual({

@@ -70,8 +70,8 @@ const handler: ManifestType = {
 
 const manifest: Manifest = {
   types: {
-    Project: {
-      kind: 'project',
+    Service: {
+      kind: 'service',
       id: 'none',
       schema: {
         type: 'object',
@@ -122,7 +122,7 @@ const manifest: Manifest = {
   },
 };
 
-const validator = new Validator([manifest], engines, 'Project');
+const validator = new Validator([manifest], engines, 'Service');
 
 function parse(source: string) {
   const [root] = new Parser(source, engines).parse();
@@ -136,10 +136,10 @@ function diagnostics(source: string): string[] {
   return validator.validate(parse(source)).map(({ code, message }) => `${code}: ${message}`);
 }
 
-// A project with a workflow `w` taking `a`, a connector `conn`, and a listener
+// A service with a workflow `w` taking `a`, a connector `conn`, and a listener
 // with `listener` in its body.
 function project(listener: string): string {
-  return `Project
+  return `Service
   Workflows
     Workflow(w)
       Params
@@ -451,8 +451,8 @@ describe('tools: partial keys, exactly one entry, and cycles', () => {
   };
   const tools: Manifest = {
     types: {
-      Project: {
-        kind: 'project',
+      Service: {
+        kind: 'service',
         id: 'none',
         schema: {
           type: 'object',
@@ -508,11 +508,11 @@ describe('tools: partial keys, exactly one entry, and cycles', () => {
       },
     },
   };
-  const toolValidator = new Validator([tools], engines, 'Project');
+  const toolValidator = new Validator([tools], engines, 'Service');
   const params = 'Params\n  a: string\n  b: string';
   const run = (source: string) =>
     toolValidator.validate(parse(source)).map(({ code, message }) => `${code}: ${message}`);
-  const workflows = (...bodies: string[]) => `Project
+  const workflows = (...bodies: string[]) => `Service
   Workflows
 ${indent(bodies.join('\n'), 4)}`;
 
@@ -544,7 +544,7 @@ ${indent(params, 2)}`;
   });
 
   it('requires exactly one of the entries a type names', () => {
-    const callers = (body: string) => `Project
+    const callers = (body: string) => `Service
   Callers
     Caller(x)
 ${indent(body, 6)}`;
@@ -556,7 +556,7 @@ ${indent(body, 6)}`;
   });
 
   it('takes none or one of the entries a type names in atMostOne, and reports several', () => {
-    const optional = (body: string) => `Project
+    const optional = (body: string) => `Service
   Callers
     Optional(x)
 ${indent(body, 6)}`;
@@ -568,7 +568,7 @@ ${indent(body, 6)}`;
   });
 
   it('requires at least one of the entries a type names in atLeastOne, and takes several', () => {
-    const some = (body: string) => `Project
+    const some = (body: string) => `Service
   Callers
     Some(x)
 ${indent(body, 6)}`;
@@ -582,8 +582,8 @@ ${indent(body, 6)}`;
 describe('streams: event names and reserved ids', () => {
   const streams: Manifest = {
     types: {
-      Project: {
-        kind: 'project',
+      Service: {
+        kind: 'service',
         id: 'none',
         schema: { type: 'object', properties: { Listeners: list(ofKind('listener')) } },
       },
@@ -615,11 +615,11 @@ describe('streams: event names and reserved ids', () => {
       },
     },
   };
-  const validator = new Validator([streams], engines, 'Project');
+  const validator = new Validator([streams], engines, 'Service');
   const run = (body: string) =>
     validator
       .validate(
-        parse(`Project
+        parse(`Service
   Listeners
     Listener(l)
 ${indent(body, 6)}`),
@@ -657,8 +657,8 @@ describe('first match: blocks that are never reached', () => {
   const call: ManifestType = { kind: 'call', id: 'optional', schema: { type: 'object', additionalProperties: false } };
   const matching: Manifest = {
     types: {
-      Project: {
-        kind: 'project',
+      Service: {
+        kind: 'service',
         id: 'none',
         schema: { type: 'object', properties: { Listeners: list(ofKind('listener')) } },
       },
@@ -739,11 +739,11 @@ describe('first match: blocks that are never reached', () => {
       },
     },
   };
-  const matchValidator = new Validator([matching], engines, 'Project');
+  const matchValidator = new Validator([matching], engines, 'Service');
   const run = (body: string) =>
     matchValidator
       .validate(
-        parse(`Project
+        parse(`Service
   Listeners
     Listener(l)
 ${indent(body, 6)}`),
@@ -945,8 +945,8 @@ describe('blocks that match by values, and blocks that take no id', () => {
   // its equals or its oneOf, and running one step, written without an id.
   const switching: Manifest = {
     types: {
-      Project: {
-        kind: 'project',
+      Service: {
+        kind: 'service',
         id: 'none',
         schema: { type: 'object', properties: { Switches: list(ofType('Switch')) } },
       },
@@ -991,11 +991,11 @@ describe('blocks that match by values, and blocks that take no id', () => {
       },
     },
   };
-  const validator = new Validator([switching], engines, 'Project');
+  const validator = new Validator([switching], engines, 'Service');
   const run = (cases: string) =>
     validator
       .validate(
-        parse(`Project
+        parse(`Service
   Switches
     Switch(pick)
       value = {{ 1 }}

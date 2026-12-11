@@ -6,8 +6,8 @@
 //                Add --watch after run to restart it each time you save a file it reads.
 // Then call it:  curl -X POST localhost:8080/orders -H 'content-type: application/json' -d '{"item":"tea","quantity":2}'
 //                curl -X POST localhost:8080/orders -H 'content-type: application/json' -d '{"item":"tea","quantity":12}'
-Project
-  title = "Logging"
+Service
+  name = "Logging"
   description = "Takes orders, and logs what happens to them."
 
   Config

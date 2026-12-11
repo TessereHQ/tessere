@@ -74,8 +74,8 @@ function scopesOf(tokens: Token[], text: string, { line, nth = 0 }: { line?: num
 
 describe('Tessere grammar', () => {
   it('highlights blocks, with their type and id or reference', async () => {
-    const tokens = await highlight(['Project', '  HttpListener(api)', '  Workflow( @check ) // a call'].join('\n'));
-    expect(scopesOf(tokens, 'Project')).toEqual(['entity.name.type.tessere']);
+    const tokens = await highlight(['Service', '  HttpListener(api)', '  Workflow( @check ) // a call'].join('\n'));
+    expect(scopesOf(tokens, 'Service')).toEqual(['entity.name.type.tessere']);
     expect(scopesOf(tokens, 'HttpListener')).toEqual(['entity.name.type.tessere']);
     expect(scopesOf(tokens, 'api')).toEqual(['entity.name.function.tessere']);
     expect(scopesOf(tokens, '@')).toContain('variable.other.constant.reference.tessere');
@@ -86,8 +86,8 @@ describe('Tessere grammar', () => {
   it('highlights attributes and their values', async () => {
     const tokens = await highlight(
       [
-        'Project',
-        '  title = "Shop"',
+        'Service',
+        '  name = "Shop"',
         '  port=8080',
         '  enabled = true',
         '  limit = null',
@@ -95,7 +95,7 @@ describe('Tessere grammar', () => {
         '  events = ["created", 2, false]',
       ].join('\n'),
     );
-    for (const name of ['title', 'port', 'enabled', 'limit', 'connector', 'events']) {
+    for (const name of ['name', 'port', 'enabled', 'limit', 'connector', 'events']) {
       expect(scopesOf(tokens, name)).toEqual(['variable.other.property.tessere']);
     }
     expect(scopesOf(tokens, '=')).toEqual(['keyword.operator.assignment.tessere']);
@@ -134,10 +134,10 @@ describe('Tessere grammar', () => {
 
   it('highlights comments, which may span lines', async () => {
     const tokens = await highlight(
-      ['/* A block', '   Project = {{ not code }} */', 'Project // the root', '  // {{ not code }}'].join('\n'),
+      ['/* A block', '   Service = {{ not code }} */', 'Service // the root', '  // {{ not code }}'].join('\n'),
     );
-    expect(scopesOf(tokens, 'Project = {{ not code }}')).toEqual(['comment.block.tessere']);
-    expect(scopesOf(tokens, 'Project')).toEqual(['entity.name.type.tessere']);
+    expect(scopesOf(tokens, 'Service = {{ not code }}')).toEqual(['comment.block.tessere']);
+    expect(scopesOf(tokens, 'Service')).toEqual(['entity.name.type.tessere']);
     expect(scopesOf(tokens, 'the root')).toEqual(['comment.line.double-slash.tessere']);
     expect(scopesOf(tokens, '{{ not code }}')).toEqual(['comment.line.double-slash.tessere']);
   });
@@ -177,10 +177,10 @@ describe('Tessere grammar', () => {
   });
 
   it('continues an expression over lines, then returns to the script', async () => {
-    const tokens = await highlight(['  resolver = {{', '    Project = 1', '  }}', '  Project = 2'].join('\n'));
-    expect(scopesOf(tokens, 'Project = 1')).toEqual(['meta.expression.tessere', 'meta.embedded.expression.js']);
+    const tokens = await highlight(['  resolver = {{', '    Service = 1', '  }}', '  Service = 2'].join('\n'));
+    expect(scopesOf(tokens, 'Service = 1')).toEqual(['meta.expression.tessere', 'meta.embedded.expression.js']);
     expect(scopesOf(tokens, '}}')).toContain('punctuation.section.embedded.end.tessere');
-    expect(scopesOf(tokens, 'Project', { line: 3 })).toEqual(['variable.other.property.tessere']);
+    expect(scopesOf(tokens, 'Service', { line: 3 })).toEqual(['variable.other.property.tessere']);
   });
 
   it('highlights the expressions of a template, which end at its quote at the latest', async () => {

@@ -32,7 +32,7 @@ The system log, at the default level, `info`, in a terminal:
 ```
 … INFO  system The service is starting {"distribution":"@tessere/tessere","version":"0.1.0","script":"examples/logging/index.tess"}
 … INFO  system The HTTP listener started {"listener":"api","host":"0.0.0.0","port":8080}
-… INFO  system The service started {"project":"Logging","listeners":["api"]}
+… INFO  system The service started {"service":"Logging","listeners":["api"]}
 ```
 
 And redirected, as `> system.log` writes it:
@@ -40,7 +40,7 @@ And redirected, as `> system.log` writes it:
 ```
 {"timestamp":"…","level":"INFO","stream":"system","message":"The service is starting","event":{"distribution":"@tessere/tessere","version":"0.1.0","script":"examples/logging/index.tess"}}
 {"timestamp":"…","level":"INFO","stream":"system","message":"The HTTP listener started","event":{"listener":"api","host":"0.0.0.0","port":8080}}
-{"timestamp":"…","level":"INFO","stream":"system","message":"The service started","event":{"project":"Logging","listeners":["api"]}}
+{"timestamp":"…","level":"INFO","stream":"system","message":"The service started","event":{"service":"Logging","listeners":["api"]}}
 ```
 
 The app log for the two orders, with the timestamps, ids and details shortened:

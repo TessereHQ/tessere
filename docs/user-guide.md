@@ -71,8 +71,8 @@ A workflow knows nothing about HTTP: it takes parameters and returns a result. T
 A script is a text file, by convention `index.tess`, made of nested **blocks**:
 
 ```text
-Project
-  title = "Hello"
+Service
+  name = "Hello"
 
   HttpListener(api)
     …
@@ -89,7 +89,7 @@ Under the hood, most of the things you use in Tessere are implemented as **compo
 
 | Component                       | Blocks                                                                                                                                                  | Described in                                                                                           |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `@tessere/project`              | `Project`, `Schema`                                                                                                                                     | [Writing scripts](#writing-scripts), [Parameters and result](#parameters-and-result)                   |
+| `@tessere/service`              | `Service`, `Schema`                                                                                                                                     | [Writing scripts](#writing-scripts), [Parameters and result](#parameters-and-result)                   |
 | `@tessere/config`               | `Config`                                                                                                                                                | [Configuration](#configuration)                                                                        |
 | `@tessere/workflow`             | `Workflow`, `DataStep`, `HaltStep`, `AssertStep`, `DelayStep`, `ConnectorStep`, `LogStep`, `WorkflowStep`, `BundleStep`, `SwitchStep`, `CollectionStep` | [Workflows](#workflows)                                                                                |
 | `@tessere/listener-http`        | `HttpListener`, `Route`, `Handler`, `Validator`, `Responder`, `Stream`, `Event`                                                                         | [Receiving requests](#receiving-requests), [Streaming a run to a client](#streaming-a-run-to-a-client) |
@@ -227,7 +227,7 @@ This section covers how a script is written: its blocks, ids and values, how blo
 
 ### Blocks
 
-Every script is a single `Project` block with other blocks nested inside it. A block has a type, and an id in parentheses if its type takes one. Its entries are the lines below it, indented by two more spaces:
+Every script is a single `Service` block with other blocks nested inside it. A block has a type, and an id in parentheses if its type takes one. Its entries are the lines below it, indented by two more spaces:
 
 ```text
 Workflow(greet)
@@ -252,7 +252,7 @@ Inside a block, each entry goes on a line of its own:
 
 Indentation is exactly two spaces per level, never a tab, and a line that is indented differently is an error that says how far it should be. When a line is indented one level too deep, so that it lands in a block that doesn't take it, `tessere validate` names the block one level up that does. Blank lines and lines that hold only a comment can go anywhere, however they are indented. There are no braces: what a block holds is what is indented below it.
 
-The blocks written directly in `Project` are its `Config`, its `Logger` and the project's **definitions**: its models, connectors, listeners, agents, workflows and named schemas. They go in any order, with no collection around them, because each one's type says what it is: `HttpListener` is a listener and `Workflow` is a workflow.
+The blocks written directly in `Service` are its `Config`, its `Logger` and the service's **definitions**: its models, connectors, listeners, agents, workflows and named schemas. They go in any order, with no collection around them, because each one's type says what it is: `HttpListener` is a listener and `Workflow` is a workflow.
 
 A block's type decides whether it takes an id, which attributes it accepts and which of them are required, and which blocks each collection accepts. The [Reference](reference.md#blocks) lists these for every block, and `tessere validate` names what a block accepts when you get one wrong:
 
@@ -262,7 +262,7 @@ index.tess:42:15: error DSL_UNKNOWN_ATTRIBUTE: Responder has no 'statuscode'. Av
 
 ### Ids
 
-An id names a block, such as `greet` in `Workflow(greet)`. It starts with a letter or `_`, followed by letters, digits, `_` or `-`. The ids of the blocks written directly in `Project` are unique across the project, whatever their kind, so a connector, a workflow and a named schema can't all be `orders`. Elsewhere an id is unique within its collection, whatever the types of the blocks in it: among the routes of a listener, the responders of a handler, the queries of a connector. The steps of a workflow are unique across the whole workflow, including the steps inside a `BundleStep`, because they share its state. The step of a `SwitchStep`'s case takes no id at all: its value is the switch's; nor does the step of a `CollectionStep`, whose values are the collection's. An alias such as `Handler(@check)` counts as a block with that id, so it can stand once in a collection. Some blocks reserve ids, which their section of the Reference lists.
+An id names a block, such as `greet` in `Workflow(greet)`. It starts with a letter or `_`, followed by letters, digits, `_` or `-`. The ids of the blocks written directly in `Service` are unique across the service, whatever their kind, so a connector, a workflow and a named schema can't all be `orders`. Elsewhere an id is unique within its collection, whatever the types of the blocks in it: among the routes of a listener, the responders of a handler, the queries of a connector. The steps of a workflow are unique across the whole workflow, including the steps inside a `BundleStep`, because they share its state. The step of a `SwitchStep`'s case takes no id at all: its value is the switch's; nor does the step of a `CollectionStep`, whose values are the collection's. An alias such as `Handler(@check)` counts as a block with that id, so it can stand once in a collection. Some blocks reserve ids, which their section of the Reference lists.
 
 Expressions read a step's value by its id, as `state.<id>`, so use `_` rather than `-` in step ids: `state.order_total` works, while `state.order-total` would be read as a subtraction. A step id with `-` is read as `state["order-total"]`.
 
@@ -314,7 +314,7 @@ A key can contain `-`, as in `Content-Type`. Quote a key that holds anything els
 
 ### References
 
-A reference, written `@id`, points to one of the project's definitions by its id. It stands for the block itself, not for a copy of it. A reference takes one of three forms:
+A reference, written `@id`, points to one of the service's definitions by its id. It stands for the block itself, not for a copy of it. A reference takes one of three forms:
 
 - **An attribute's value.** In a step, `connector = @billing` refers to `HttpConnector(billing)`. The attribute decides what a reference must point to: a step's `connector` must point to a connector.
 - **The id of a call.** In a handler, `Workflow(@greet)`, with `params` below it, calls the workflow `greet` with those parameters.
@@ -322,11 +322,11 @@ A reference, written `@id`, points to one of the project's definitions by its id
 
 ### Splitting a script into files
 
-An `import` brings in the blocks of another file. It can stand wherever a block can: directly in `Project`, which is how a large project keeps each listener or workflow in a file of its own, or in a collection. Its blocks start at the first column of the imported file, and are indented to where the import stands:
+An `import` brings in the blocks of another file. It can stand wherever a block can: directly in `Service`, which is how a large project keeps each listener or workflow in a file of its own, or in a collection. Its blocks start at the first column of the imported file, and are indented to where the import stands:
 
 ```text
-Project
-  title = "Shop"
+Service
+  name = "Shop"
 
   import "./listener/web-listener.tess"
   import "./workflow/checkout.tess"
@@ -341,7 +341,7 @@ Responders
   import "./server-error.responder.tess"
 ```
 
-The blocks of the imported file are inserted at that position and checked as if you had written them there. An import path is relative to the file that contains it. An imported file holds one or more blocks and nothing else: no loose attributes or properties. It may import other files, but not in a cycle. An `import` stands inside a block or a collection, so the main file starts with `Project`, never with an `import`.
+The blocks of the imported file are inserted at that position and checked as if you had written them there. An import path is relative to the file that contains it. An imported file holds one or more blocks and nothing else: no loose attributes or properties. It may import other files, but not in a cycle. An `import` stands inside a block or a collection, so the main file starts with `Service`, never with an `import`.
 
 Each import inserts its own copy of the blocks, so several handlers can import the same responder file. To share a single block instead, write it once with an id and refer to it with an [alias](#references).
 
@@ -402,7 +402,7 @@ Validation never reads the environment. So some problems only show when the serv
 
 ## Configuration
 
-The project's `Config` block holds the values a service depends on, such as ports, addresses and tokens. It is the only block that can read environment variables and secrets. Every other block reads `config`, so the values a service depends on are in one place:
+The service's `Config` block holds the values a service depends on, such as ports, addresses and tokens. It is the only block that can read environment variables and secrets. Every other block reads `config`, so the values a service depends on are in one place:
 
 ```text
 Config
@@ -420,7 +420,7 @@ Config
 
 A key is named like an attribute, in lower case and without `-`, as in `api_token`. The keys are evaluated once, from top to bottom, when the service starts, so a key can only read the keys above it. What the environment gives stays a string in `config`: it is converted where a block that expects a number or a boolean uses it. Elsewhere, an expression can read any key as `config.<key>`. `tessere validate` reports an expression that reads a key `Config` doesn't define.
 
-Some blocks have a `Config` child of their own, such as `HttpListener` and `HttpConnector`. It holds that block's settings. It can't read the environment itself: read the project's config there instead.
+Some blocks have a `Config` child of their own, such as `HttpListener` and `HttpConnector`. It holds that block's settings. It can't read the environment itself: read the service's config there instead.
 
 > **Not available yet.** Secrets from other sources than environment variables, such as mounted files or a secrets manager, are planned.
 
@@ -505,7 +505,7 @@ resolver = {{
 
 An expression can only appear where its block's type allows one, and the type also says when it is evaluated:
 
-- **When the service starts**: the project's `Config`, and settings such as a listener's port, a connector's address or a log level. Each is evaluated once, and can only read `config`.
+- **When the service starts**: the service's `Config`, and settings such as a listener's port, a connector's address or a log level. Each is evaluated once, and can only read `config`.
 - **Every time they are used**: a handler's `params`, a responder's `condition` and `body`, a `DataStep`'s `resolver`, and so on. Each request, scheduled run, file change or step evaluates them again, with the names of its place in scope.
 
 The [Reference](reference.md#blocks) says which attributes take an expression, and when it is evaluated.
@@ -516,7 +516,7 @@ An expression can read only the names that are in scope where it is written. `co
 
 | Where                                                                   | Names                                                                                            |
 | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| The project's `Config`                                                  | `config`, with the keys above the expression                                                     |
+| The service's `Config`                                                  | `config`, with the keys above the expression                                                     |
 | Values evaluated when the service starts, such as a listener's `Config` | `config`                                                                                         |
 | An HTTP listener's `Session`                                            | `config`, `request`                                                                              |
 | An HTTP listener's handlers, their validators, calls and responders     | `config`, `request`, `session`, `workflow`, `agent`, `vars`                                      |
@@ -542,7 +542,7 @@ Each name holds this:
 
 | Name       | What it holds                                                                                                                                                                                                                    |
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `config`   | The project's `Config`: every key, by name                                                                                                                                                                                       |
+| `config`   | The service's `Config`: every key, by name                                                                                                                                                                                       |
 | `request`  | The incoming request ([The request](#the-request) describes an HTTP request), or a gRPC call's request message ([Messages as values](#messages-as-values)), or a SOAP call's ([XML messages as values](#xml-messages-as-values)) |
 | `metadata` | A gRPC call's metadata, by lower-case name ([Serving methods](#serving-methods))                                                                                                                                                 |
 | `session`  | The request's session: its `id`, and the values the listener's `Session` block adds ([Finding a request's records](#finding-a-requests-records))                                                                                 |
@@ -675,7 +675,7 @@ A workflow knows nothing about HTTP, so its `Params` don't check a request. Chec
 
 `Result` can also give a `resolver`, which builds the result from `params` and `state` once the steps have run, as in `resolver = {{ ({ accepted: state.stock >= params.quantity }) }}`. Without one, the result is the value of the last step that produced one; a skipped step doesn't count, and if no step produced one, the result is `null`. A workflow can have a resolver and no steps at all.
 
-A shape that several workflows share, such as an address, can be written once in `Project` as `Schema(address)`, with its properties below it, and used as a type, as in `to: @address`. A property that holds a secret, such as a password or a token, says `sensitive = true`, so that it is left out of the log.
+A shape that several workflows share, such as an address, can be written once in `Service` as `Schema(address)`, with its properties below it, and used as a type, as in `to: @address`. A property that holds a secret, such as a password or a token, says `sensitive = true`, so that it is left out of the log.
 
 ### Rules for parameters
 
@@ -708,7 +708,7 @@ The steps run one after another. A step that produces a value stores it in the s
 | `DelayStep`      | Waits its `duration`, in milliseconds, and stores it                                                                                       |
 | `ConnectorStep`  | Calls another system through a connector, and stores the response ([Calling other systems](#calling-other-systems))                        |
 | `LogStep`        | Writes a record to the app log, and produces no value ([Records of your own](#records-of-your-own))                                        |
-| `WorkflowStep`   | Runs another workflow of the project with the `params` it maps, and stores its result                                                      |
+| `WorkflowStep`   | Runs another workflow of the service with the `params` it maps, and stores its result                                                      |
 | `BundleStep`     | Runs its `Steps` one after another or all at once, and stores what its `resolver` builds from theirs                                       |
 | `SwitchStep`     | Runs the step of the first case that matches its `value`, and stores that step's value ([Choosing between steps](#choosing-between-steps)) |
 | `CollectionStep` | Runs its step for each item of a list, and stores the list of their values ([Running a step for each item](#running-a-step-for-each-item)) |
@@ -1371,7 +1371,7 @@ The [Reference](reference.md#openapilistener) says which parts of a document the
 
 ## Calling other systems
 
-A **connector** calls another system on a workflow's behalf. You declare a connector once, in `Project`, and any number of `ConnectorStep`s use it. Tessere has thirteen:
+A **connector** calls another system on a workflow's behalf. You declare a connector once, in `Service`, and any number of `ConnectorStep`s use it. Tessere has thirteen:
 
 - `HttpConnector` calls HTTP APIs, and is the subject of this section.
 - `OpenApiConnector` calls an HTTP API by its OpenAPI document, and checks each request against it ([Calling an API by its OpenAPI document](#calling-an-api-by-its-openapi-document)).
@@ -2069,7 +2069,7 @@ A step stores `rows`, each record as an object keyed by the names its `RETURN` g
 
 ### A graph for an agent
 
-An agent's tools are the project's workflows, so a workflow that runs one of the connector's queries is a tool whose every call reads the graph as the script says. The agent binds what the model mustn't choose, such as the customer it serves:
+An agent's tools are the service's workflows, so a workflow that runs one of the connector's queries is a tool whose every call reads the graph as the script says. The agent binds what the model mustn't choose, such as the customer it serves:
 
 ```text
 Agent(shop-assistant)
@@ -2663,7 +2663,7 @@ The handler that calls `find-product` answers every call it gets, so its own res
 
 - **Health.** The listener serves [gRPC's health service](https://github.com/grpc/grpc/blob/master/doc/health-checking.md), which says `SERVING` while the listener is started, and `NOT_SERVING` once it stops. Kubernetes' gRPC probes ask it: `grpc: { port: 50051 }` in a probe. `health = false` turns it off.
 - **Reflection.** With `reflection = true`, the listener describes the services it serves, so that tools such as grpcurl and Postman can call them without the `.proto`. It describes them to whoever can reach the port, so it is off by default: turn it on where the port isn't public, or the contract is.
-- **TLS.** With `tlsCert` and `tlsKey`, the listener serves TLS, as a gRPC server across a network should. With `tlsCa` and `requireClientCert = true` too, it takes only clients with a certificate that `tlsCa` signed: mutual TLS. Read the certificates from files, as `%file("certs/server.pem")%`, and the key from a secret, in the project's `Config`, as `grpc_tls_key = %secret(GRPC_TLS_KEY)%`.
+- **TLS.** With `tlsCert` and `tlsKey`, the listener serves TLS, as a gRPC server across a network should. With `tlsCa` and `requireClientCert = true` too, it takes only clients with a certificate that `tlsCa` signed: mutual TLS. Read the certificates from files, as `%file("certs/server.pem")%`, and the key from a secret, in the service's `Config`, as `grpc_tls_key = %secret(GRPC_TLS_KEY)%`.
 
 ```text
 GrpcListener(catalog)
@@ -2854,7 +2854,7 @@ GraphqlListener(catalog)
 
 A request the listener can't run is refused before anything runs, with an HTTP status, and GraphQL's errors, which say what is wrong: `400` for a document that can't be parsed, and `422` for one that doesn't match the schema, such as one that asks for a field the schema doesn't have, and for variables that don't fit their types. A request that isn't GraphQL's gets the status HTTP has for it, such as `405` for one that isn't a `POST` ([GraphqlListener](reference.md#graphqllistener) has them all). A response with `errors` has the status `294` for a client that takes `application/graphql-response+json`, as GraphQL's newer clients do, and `200` for one that takes only `application/json`.
 
-- **GraphiQL.** With `graphiql = true`, a browser that opens the listener's path, such as `http://localhost:4000/graphql`, gets [GraphiQL](https://github.com/graphql/graphiql), an editor for GraphQL, in which to read the schema, with its descriptions, and to write queries and mutations, which it completes as you type, and send them, with headers of your own, such as a token. It reads the schema by introspection, which it turns on, so it is for development: take it from the project's config, as `graphiql = {{ config.graphiql === "true" }}`, with `graphiql = %env(GRAPHIQL, "false")%`. Its page loads GraphiQL from esm.sh, which the browser must reach.
+- **GraphiQL.** With `graphiql = true`, a browser that opens the listener's path, such as `http://localhost:4000/graphql`, gets [GraphiQL](https://github.com/graphql/graphiql), an editor for GraphQL, in which to read the schema, with its descriptions, and to write queries and mutations, which it completes as you type, and send them, with headers of your own, such as a token. It reads the schema by introspection, which it turns on, so it is for development: take it from the service's config, as `graphiql = {{ config.graphiql === "true" }}`, with `graphiql = %env(GRAPHIQL, "false")%`. Its page loads GraphiQL from esm.sh, which the browser must reach.
 - **Introspection.** With `introspection = true`, or `graphiql`, the listener answers introspection, with which tools such as GraphiQL, Postman and Insomnia read its schema, and complete a query as you type it, and its errors suggest the names you might have meant. It shows the whole schema to whoever can reach the port, so it is off by default: turn it on where the port isn't public, or the schema is.
 - **Limits.** `maxDepth`, 10 by default, limits how deep a request nests its fields, and `maxBodySize`, 1 MiB by default, how large its body is, so that one request can't ask for more than the service can give.
 
@@ -3144,11 +3144,11 @@ To test a workflow that calls a service, mock its connector: a mock's `Call` giv
 
 ## Agents
 
-A workflow's steps are written by its author. An **agent** is a workflow whose steps a model chooses while it runs: it gets instructions, a prompt, and tools, which are the project's workflows and other agents. When the model asks for a tool, the agent runs its workflow and gives the model the result. When the model answers, the agent checks the answer against its `Result`, and returns it. The complete example is [examples/hello-agent](../examples/hello-agent/index.tess).
+A workflow's steps are written by its author. An **agent** is a workflow whose steps a model chooses while it runs: it gets instructions, a prompt, and tools, which are the service's workflows and other agents. When the model asks for a tool, the agent runs its workflow and gives the model the result. When the model answers, the agent checks the answer against its `Result`, and returns it. The complete example is [examples/hello-agent](../examples/hello-agent/index.tess).
 
 ### LLM Models
 
-An agent thinks with a model: a connection to an LLM provider, written in `Project`. Each provider has a block of its own, with the settings it needs:
+An agent thinks with a model: a connection to an LLM provider, written in `Service`. Each provider has a block of its own, with the settings it needs:
 
 ```text
 Config
@@ -3164,7 +3164,7 @@ Tessere also has `OpenAIModel` and `BedrockModel`, for models on Amazon Bedrock.
 
 ### An agent
 
-Agents are written in `Project`, as workflows are:
+Agents are written in `Service`, as workflows are:
 
 ```text
 Agent(shipping-assistant)
@@ -3335,7 +3335,7 @@ Agent(shipping-assistant)
       include = ["shipping-cost", "delivery-time"]
 ```
 
-The token is read in the project's `Config`, the only place a placeholder is read, and the header is built from it with a template.
+The token is read in the service's `Config`, the only place a placeholder is read, and the header is built from it with a template.
 
 A step names the tool and gives its arguments:
 
@@ -3436,7 +3436,7 @@ Until a script sets up its app log, both logs go to the same place, at the same 
 
 ### The Logger block
 
-To give the app log a level and a destination of its own, add a `Logger` block to the project:
+To give the app log a level and a destination of its own, add a `Logger` block to the service:
 
 ```text
 Logger
@@ -3545,7 +3545,7 @@ When the service starts, it writes what it exports, and where, to the system log
 2026-11-29T09:30:12.418Z INFO  system Telemetry is on {"service":"orders","instance":"9fc88217-…","traces":"http://otel-collector:4318/v1/traces (http/protobuf)","metrics":"http://otel-collector:4318/v1/metrics (http/protobuf)","logs":"http://otel-collector:4318/v1/logs (http/protobuf)","sampler":"parentbased_always_on","propagators":"tracecontext"}
 ```
 
-- `OTEL_SERVICE_NAME` names the service in the backend. Without it, the service is named for the `title` of the script's `Project`, and its `version` is the service's version.
+- `OTEL_SERVICE_NAME` names the service in the backend. Without it, the service is named for the `name` of the script's `Service`, and its `version` is the service's version.
 - `OTEL_EXPORTER_OTLP_ENDPOINT` is where OTLP is sent, `http://localhost:4318` by default, over HTTP as protobuf. `OTEL_EXPORTER_OTLP_PROTOCOL=http/json` sends JSON instead. gRPC isn't available.
 - `OTEL_EXPORTER_OTLP_HEADERS` gives each export headers, such as the key a hosted backend asks for: `OTEL_EXPORTER_OTLP_HEADERS=x-api-key=…`.
 - `OTEL_RESOURCE_ATTRIBUTES` describes the service further, such as `deployment.environment.name=production`.
@@ -3642,7 +3642,7 @@ Each worker records and exports its own telemetry, under an instance id of its o
 
 What works today:
 
-- **Configuration** comes from environment variables, through the project's `Config`. Give every value that differs between environments a placeholder, and give no default to a value the service can't do without.
+- **Configuration** comes from environment variables, through the service's `Config`. Give every value that differs between environments a placeholder, and give no default to a value the service can't do without.
 - **Logs** go to stdout as JSON lines, as containers expect, unless the script's `Logger` sends the app log elsewhere. If the container runs with a terminal attached, set `LOG_FORMAT=json`: otherwise the log is written for people to read.
 - **Stopping**: on `SIGTERM`, the service stops accepting requests, lets those in progress finish within each listener's `drainTimeout`, and flushes its logs.
 - **More than one instance**: every instance runs every schedule and sees every file change, so turn those listeners off on all but one ([schedules](#running-schedules-on-several-instances), [files](#watching-files-on-several-instances)).
@@ -3704,7 +3704,7 @@ It waits for a debugger to set its breakpoints before it starts its listeners, s
 
 **Breakpoints** go on routes, the `Workflow` or `Agent` a handler calls, responders, workflows, agents and their tools, and steps, and in test files on tests and mocks: click beside the line of the definition. One on any other line, such as an attribute's, stays hollow, and says where breakpoints go. A breakpoint on a route pauses when the route takes a request, a message, a schedule's run or a file; on a responder, before the response it gives is sent; on a call, a workflow or an agent, before it runs; on an agent's tool, before the tool runs; and on a step, before the step runs. A breakpoint can have a condition, an expression as you would write it between `{{ }}`, such as `params.amount > 100`, which pauses only where it is true. Write `(mus){{ … }}` for another engine. It can have a hit count too: `3` pauses from the third time it is reached on, `== 3` the third time only, and `% 10` every tenth time. A logpoint writes a message to the Debug Console in place of pausing, with expressions between `{ }`, such as `Order {params.id} for {params.amount}`.
 
-**What a paused request shows.** Each request, message or other event is a thread, named after it, such as `GET /orders/42`, or `orders[3]@12` for the Kafka message at offset 12 of partition 3, and pauses by itself: the service goes on with the others. Its call stack goes from where it is paused down to its route, such as `Workflow(round)` at a step, `Workflow(convert)` at the step that runs it, and `Route(convert)` at its call. Each frame shows what its definition sees, by the names its expressions use: `request`, `message`, `schedule` or `file` at a route; `params` and `state` at a step; an agent's `params`, and at each of its turns the `request` sent to its model and the model's `reply`; a connector call's `request`, and its `response` after it; and **Config**, the project's config. The Debug Console and watches evaluate expressions against them, written as in a condition.
+**What a paused request shows.** Each request, message or other event is a thread, named after it, such as `GET /orders/42`, or `orders[3]@12` for the Kafka message at offset 12 of partition 3, and pauses by itself: the service goes on with the others. Its call stack goes from where it is paused down to its route, such as `Workflow(round)` at a step, `Workflow(convert)` at the step that runs it, and `Route(convert)` at its call. Each frame shows what its definition sees, by the names its expressions use: `request`, `message`, `schedule` or `file` at a route; `params` and `state` at a step; an agent's `params`, and at each of its turns the `request` sent to its model and the model's `reply`; a connector call's `request`, and its `response` after it; and **Config**, the service's config. The Debug Console and watches evaluate expressions against them, written as in a condition.
 
 **Stepping.** Step Over goes to the next definition of the same workflow, from one turn of an agent to the next, or to the route once the workflow is done. Step Into goes into the workflow a handler calls, a sub-workflow, an agent's tools, the steps of a bundle, or a step's connector or model call. Step Out goes back to what ran it. The steps of a concurrent bundle, and the tools an agent runs at once, each run on a thread of their own, which Step Into pauses too.
 

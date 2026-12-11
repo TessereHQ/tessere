@@ -47,8 +47,8 @@ The terminal shows what happens to each request: the listener's records,
 such as "The request was answered", with its status, and, with
 APP_LOG_LEVEL=debug, the connector's records of each call it makes.
 */
-Project
-  title = "Hello, GraphQL"
+Service
+  name = "Hello, GraphQL"
 
   Config
     port = %env(PORT, "8080")%

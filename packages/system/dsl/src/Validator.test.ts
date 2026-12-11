@@ -65,8 +65,8 @@ const connectorRef = { 'x-tessere': { reference: 'connector' } } as const;
 const manifests: Manifest[] = [
   {
     types: {
-      Project: {
-        kind: 'project',
+      Service: {
+        kind: 'service',
         id: 'none',
         schema: {
           additionalProperties: false,
@@ -166,7 +166,7 @@ const manifests: Manifest[] = [
 ];
 
 function validate(root: Node): Diagnostic[] {
-  return new Validator(manifests, engines, 'Project').validate(root);
+  return new Validator(manifests, engines, 'Service').validate(root);
 }
 
 function rootOf([root]: Node[]): Node {
@@ -188,9 +188,9 @@ function messages(source: string): string[] {
   return validate(parse(source)).map(({ message }) => message);
 }
 
-// A project with one step whose body is `body`.
+// A service with one step whose body is `body`.
 function step(body: string, extra = ''): string {
-  return `Project
+  return `Service
   Config
     a = 1
   Connectors
@@ -209,7 +209,7 @@ describe('references', () => {
   });
 
   it('accepts a reference to a definition written later', () => {
-    const source = `Project
+    const source = `Service
   Connectors
     Connector(a)
       other = @b
@@ -239,7 +239,7 @@ describe('references', () => {
   });
 
   it('reports the second definition of a repeated id', () => {
-    const source = `Project
+    const source = `Service
   Connectors
     Connector(a)
   Workflows
@@ -253,7 +253,7 @@ describe('references', () => {
   });
 
   it('allows the same id in different parents below the root', () => {
-    const source = `Project
+    const source = `Service
   Workflows
     Workflow(a)
       Steps
@@ -268,7 +268,7 @@ describe('references', () => {
 describe('ids below the root', () => {
   function steps(...ids: string[]): string {
     const blocks = ids.map((id) => `Step(${id})`).join('\n');
-    return `Project
+    return `Service
   Workflows
     Workflow(w)
       Steps
@@ -290,7 +290,7 @@ ${indent(blocks, 8)}`;
   });
 
   it('allows one id in two collections of a block', () => {
-    const source = `Project
+    const source = `Service
   Workflows
     Workflow(w)
       Steps
@@ -301,7 +301,7 @@ ${indent(blocks, 8)}`;
   });
 
   it('reports the same id on two child blocks of one block', () => {
-    const source = `Project
+    const source = `Service
   Connectors
     Connector(c)
       A(x)
@@ -311,7 +311,7 @@ ${indent(blocks, 8)}`;
 
   it('reports a repeat from an imported file', async () => {
     const files: Record<string, string> = {
-      'main.tess': 'Project\n  Workflows\n    Workflow(w)\n      Steps\n        Step(a)\n        import "./a.tess"',
+      'main.tess': 'Service\n  Workflows\n    Workflow(w)\n      Steps\n        Step(a)\n        import "./a.tess"',
       'a.tess': 'Step(a)',
     };
     const { root } = await new ParserLoader((path) => Promise.resolve(files[path] ?? '')).load('main.tess');
@@ -330,13 +330,13 @@ describe('values that differ between runs', () => {
     expect(codes(step('value = {{ $ }}'))).toEqual(['DSL_NOT_ALLOWED']);
   });
 
-  it('allows them in the project Config', () => {
-    expect(codes('Project\n  Config\n    a = {{ $ }}')).toEqual([]);
+  it("allows them in the service's Config", () => {
+    expect(codes('Service\n  Config\n    a = {{ $ }}')).toEqual([]);
   });
 
   it('allows them in a run-time expression where the manifest does not ask for the same value on every run', () => {
     expect(
-      codes('Project\n  Workflows\n    Workflow(w)\n      Others\n        Step(a)\n          value = {{ $ }}'),
+      codes('Service\n  Workflows\n    Workflow(w)\n      Others\n        Step(a)\n          value = {{ $ }}'),
     ).toEqual([]);
   });
 });
@@ -380,7 +380,7 @@ describe('names in scope', () => {
   });
 
   it('does not leak scope to a sibling', () => {
-    const source = `Project
+    const source = `Service
   Workflows
     Workflow(w)
       Steps
@@ -392,7 +392,7 @@ describe('names in scope', () => {
   });
 
   it('resolves nested types from the enclosing type', () => {
-    const source = `Project
+    const source = `Service
   Workflows
     Workflow(w)
       Hook
@@ -401,7 +401,7 @@ describe('names in scope', () => {
   });
 
   it('reports a block the manifests do not describe, not what it reads', () => {
-    const source = `Project
+    const source = `Service
   Unknown
     Mystery(m)
       v = {{ request }}`;
@@ -415,7 +415,7 @@ describe('names in scope', () => {
 
 describe('config keys', () => {
   function config(...entries: string[]): string {
-    return `Project
+    return `Service
   Config
 ${indent(entries.join('\n'), 4)}`;
   }
@@ -454,16 +454,16 @@ ${indent(entries.join('\n'), 4)}`;
     expect(codes(step('value = {{ config }}'))).toEqual([]);
   });
 
-  it('reports keys when the project has no Config', () => {
-    const source = `Project
+  it('reports keys when the service has no Config', () => {
+    const source = `Service
   Connectors
     Connector(c)
       v = {{ config.a }}`;
     expect(messages(source)).toEqual(["'config.a' is not defined in Config. Defined: none"]);
   });
 
-  it('does not treat a data child named Config as the project Config', () => {
-    const source = `Project
+  it("does not treat a data child named Config as the service's Config", () => {
+    const source = `Service
   Config
     a = 1
   Connectors
@@ -492,7 +492,7 @@ describe('template strings', () => {
   });
 
   it('applies the order of Config', () => {
-    expect(codes('Project\n  Config\n    a = "{{ config.b }}"\n    b = 1')).toEqual(['DSL_UNKNOWN_CONFIG_KEY']);
+    expect(codes('Service\n  Config\n    a = "{{ config.b }}"\n    b = 1')).toEqual(['DSL_UNKNOWN_CONFIG_KEY']);
   });
 
   it('refuses values that differ between runs in a run-time string', () => {
@@ -500,7 +500,7 @@ describe('template strings', () => {
   });
 
   it('points at the expression inside the string', () => {
-    const source = 'Project\n  Connectors\n    Connector(c)\n      v = "a {{ nope }}"';
+    const source = 'Service\n  Connectors\n    Connector(c)\n      v = "a {{ nope }}"';
     expect(validate(parse(source))[0]?.location).toMatchObject({
       line: 3,
       column: 13,
@@ -529,14 +529,14 @@ describe('engine results', () => {
 
   it('reports an invalid expression in an AST parsed without engines', () => {
     const root = rootOf(new Parser(step('value = {{ ? }}')).parse());
-    expect(new Validator(manifests, engines, 'Project').validate(root).map(({ code }) => code)).toEqual([
+    expect(new Validator(manifests, engines, 'Service').validate(root).map(({ code }) => code)).toEqual([
       'DSL_INVALID_EXPRESSION',
     ]);
   });
 
   it('reports an unknown engine in an AST parsed without engines', () => {
     const root = rootOf(new Parser(step('value = (nope){{ a }}')).parse());
-    expect(new Validator(manifests, engines, 'Project').validate(root).map(({ message }) => message)).toEqual([
+    expect(new Validator(manifests, engines, 'Service').validate(root).map(({ message }) => message)).toEqual([
       "Unknown expression engine 'nope'. Available: js, mus",
     ]);
   });
@@ -544,14 +544,14 @@ describe('engine results', () => {
 
 describe('source locations', () => {
   it('names the line and column of an expression', () => {
-    const source = 'Project\n  Connectors\n    Connector(c)\n      v = {{ nope }}';
+    const source = 'Service\n  Connectors\n    Connector(c)\n      v = {{ nope }}';
     const [diagnostic] = validate(parse(source));
     expect(diagnostic?.location).toMatchObject({ line: 3, column: 10 });
   });
 
   it('names the file an imported definition came from', async () => {
     const files: Record<string, string> = {
-      'main.tess': 'Project\n  Connectors\n    import "./a.tess"',
+      'main.tess': 'Service\n  Connectors\n    import "./a.tess"',
       'a.tess': 'Connector(c)\n  r = @missing',
     };
     const { root } = await new ParserLoader((path) => Promise.resolve(files[path] ?? '')).load('main.tess');

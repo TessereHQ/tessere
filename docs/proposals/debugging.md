@@ -71,8 +71,8 @@ It is written for the people who review changes to the [specification](../../SPE
 The examples use this script, a route whose workflow calls another service:
 
 ```
-Project
-  title = "Greetings"
+Service
+  name = "Greetings"
 
   HttpConnector(hello)
     Config
@@ -122,7 +122,7 @@ Project
 With a launch configuration (section 10), F5 runs `tessere debug` on the script, with the project's own `tessere`, in a terminal, and connects to it. With a breakpoint on `Route(greet)`, `curl localhost:8081/greet/Ada` pauses there:
 
 - **The call stack** has a thread, `GET /greet/Ada`, with one frame, `Route(greet)`.
-- **The Variables view** shows `request`, with its `method`, `path`, `params`, `query`, `headers` and `body`, and `Config`, the project's config.
+- **The Variables view** shows `request`, with its `method`, `path`, `params`, `query`, `headers` and `body`, and `Config`, the service's config.
 
 From there:
 
@@ -172,7 +172,7 @@ A breakpoint pauses at the points that are at its definition, and nowhere else. 
 
 Core defines the points of each of its interfaces that takes part in an execution (CORE-011): `IListener`, `IWorkflow`, which an agent implements too, and `IConnector`. A route, a call, a responder and a step have no Core interface (CORE-019), so their points are those of the component they belong to: a route's are its listener's, a step's its workflow's.
 
-Each table gives, for each point, when it is reached, which definition it is at, whether a breakpoint there pauses at it, and what it exposes. A point that a breakpoint doesn't pause at is reached by stepping, by pausing, or for a failure. What a point exposes is plain data, in which a schema's `sensitive` values are masked (section 11), and the debugger shows the project's `config` beside it.
+Each table gives, for each point, when it is reached, which definition it is at, whether a breakpoint there pauses at it, and what it exposes. A point that a breakpoint doesn't pause at is reached by stepping, by pausing, or for a failure. What a point exposes is plain data, in which a schema's `sensitive` values are masked (section 11), and the debugger shows the service's `config` beside it.
 
 ### Listeners
 
@@ -233,7 +233,7 @@ A test, its call, its expectations and its mocks have no Core interface either (
 
 A breakpoint can go on a definition of kind `route`, `call`, `responder`, `workflow`, `agent`, `step`, `test` or `mock` (CORE-019). Anywhere else, VS Code shows it as unverified, with the reason. A definition that imports put in more than one place (DSL-085) is one line in its file, and a breakpoint there pauses at each copy.
 
-The other kinds have no points of their own: `project`, `config`, `listener`, `connector`, `handler`, `validator`, `query`, `model`, `stream`, `stream-event`, `sink`, `logger` and `suite`. They either take no part in an execution, or their part is a point of another kind: a handler's are those of its call and its responders, a validator's that of the responder that refuses, a connector's those of its caller.
+The other kinds have no points of their own: `service`, `config`, `listener`, `connector`, `handler`, `validator`, `query`, `model`, `stream`, `stream-event`, `sink`, `logger` and `suite`. They either take no part in an execution, or their part is a point of another kind: a handler's are those of its call and its responders, a validator's that of the responder that refuses, a connector's those of its caller.
 
 ### As Tessere grows
 
@@ -325,7 +325,7 @@ export type DebugService = {
   readonly places: readonly DebugPlace[];
   /** The engines that evaluate expressions, and the one used when none is named. */
   readonly engines: ExpressionEngines;
-  /** The project's config, which the debugger shows beside every point. */
+  /** The service's config, which the debugger shows beside every point. */
   readonly config: Config;
   /** The values of the script's secrets, which the session never shows (NFR-002). */
   readonly secrets: readonly string[];
@@ -381,7 +381,7 @@ The session is a component, `@tessere/debugger-dap`, whose `DebugAdapter` implem
 - **Failures.** While **Failures** is on, a failure pauses at the first point that reports it, and not again at the points that pass the same failure on, such as the step whose connector's call failed.
 - **Threads.** `threads` lists the threads in progress, and `thread` events say when one starts and ends. A `stopped` event names one thread, never all of them (`allThreadsStopped`), and why it paused: `breakpoint`, `step`, `exception` for a failure, or `pause`, with the note of its point.
 - **The call stack** (`stackTrace`) is the thread's frames, innermost first, each at the place of the last point it reached, or at its definition before it reached one. A skipped step's frame says so.
-- **Variables** (`scopes`, `variables`): each frame shows what its last point exposed, and **Config**, the project's config. Objects and lists open level by level, in pages of 100 entries.
+- **Variables** (`scopes`, `variables`): each frame shows what its last point exposed, and **Config**, the service's config. Objects and lists open level by level, in pages of 100 entries.
 - **Evaluating** (`evaluate`), in the debug console, in a watch or on hover: an expression is written as between `{{ }}` in a script, in the distribution's default engine, or as `(pour){{ … }}` for another. It reads the names that the frame's last point exposed, and `config`, which are the scope it is compiled with. Its value is shown as variables are.
 - **Paths.** Places are given as absolute paths of the service's machine. `pathMappings` in a configuration, pairs of a `localRoot` and a `remoteRoot`, translate them both ways, for a container that holds the scripts at other paths than the editor's.
 - **The app log** (OQ-22). The session subscribes to events (CORE-041), and writes those the app log would write to the debug console, from the level that `logLevel` gives in the configuration, `info` by default, or that a workflow's or a step's own `logLevel` gives (LOG-014), each with the place of the frame its execution was at, which the console links. The sinks get them as before: the debug console adds to them.
@@ -498,7 +498,7 @@ The extension gains no dependency, since VS Code speaks DAP to the session itsel
 
 - The points of tests, their calls, their expectations and mocks, and one test at a time in debug mode.
 
-**Connectors, models, sinks, the logger, `project` and `config`**
+**Connectors, models, sinks, the logger, `service` and `config`**
 
 - No code. Each SPEC's debugging section says why it has no points of its own (DBG-011).
 - A connector's `getType()` gives its type as scripts write it, such as `HttpConnector`, since the frame of its call is named after it. Only that frame reads it.

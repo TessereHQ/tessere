@@ -15,7 +15,7 @@ types:
         Config:
           type: object
           description: >-
-            The connector's settings: the WSDL, the endpoint it calls, and how. Each can come from the project's
+            The connector's settings: the WSDL, the endpoint it calls, and how. Each can come from the service's
             config, as `address = {{ config.crm.address }}`.
           properties:
             # Never an expression, so that it is the same on every start.

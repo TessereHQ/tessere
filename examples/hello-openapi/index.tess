@@ -18,8 +18,8 @@ wrong with it, without running the workflow:
 
 Or use the RESTClient script in this directory.
 */
-Project
-  title = "Hello, OpenAPI"
+Service
+  name = "Hello, OpenAPI"
 
   Config
     port = %env(PORT, "8080")%

@@ -33,8 +33,8 @@ cd greeter
 Save this as `index.tess`. It is a whole service: it listens on port 8080, and answers `GET /`.
 
 ```text
-Project
-  title = "Greeter"
+Service
+  name = "Greeter"
 
   HttpListener(api)
     Config
@@ -55,7 +55,7 @@ Project
 
 A script is made of **blocks**. A block's type starts with a capital letter, and its id, if it has one, goes in parentheses: `HttpListener(api)`. What a block holds is on the lines below it, indented by two more spaces: there are no braces. There, `name = value` sets an **attribute**, such as `port = 8080`, and a capitalized name is a child block, such as `Config`, or a collection of blocks, such as `Routes`. An attribute's value can be an object, written as its name with one `key = value` below it per line, as `body` is here.
 
-Read from the top, the script says: a project with one **listener**, which receives HTTP requests on port 8080. The listener has one **route**, which matches `GET /`. The route has one **handler**, whose **responder** sends the response.
+Read from the top, the script says: a service with one **listener**, which receives HTTP requests on port 8080. The listener has one **route**, which matches `GET /`. The route has one **handler**, whose **responder** sends the response.
 
 Check the script, without running it:
 
@@ -85,7 +85,7 @@ The second request matches no route, so the listener answers it itself. The term
 
 ```
 2026-11-27T19:33:18.208Z INFO  system The HTTP listener started {"listener":"api","host":"0.0.0.0","port":8080}
-2026-11-27T19:33:18.208Z INFO  system The service started {"project":"Greeter","listeners":["api"]}
+2026-11-27T19:33:18.208Z INFO  system The service started {"service":"Greeter","listeners":["api"]}
 2026-11-27T19:33:19.733Z INFO  app    The request was answered (component=api session.id=dbf387c1-…) {"name":"request.completed",…}
 2026-11-27T19:33:19.740Z INFO  app    No route matches the request (component=api session.id=9fe53710-…) {"name":"request.unmatched",…}
 ```
@@ -98,11 +98,11 @@ tessere run --watch --script index.tess
 
 ## 3. A route that runs a workflow
 
-A responder alone can only send what the script already knows. What a service does is written as a **workflow**: a list of steps that takes parameters and returns a result. Replace the route, and add a workflow to the project:
+A responder alone can only send what the script already knows. What a service does is written as a **workflow**: a list of steps that takes parameters and returns a result. Replace the route, and add a workflow to the service:
 
 ```text
-Project
-  title = "Greeter"
+Service
+  name = "Greeter"
 
   HttpListener(api)
     Config
@@ -147,7 +147,7 @@ Four things are new.
 
 **A path parameter.** `{name}` in the route's path matches one part of the path, and the handler reads it as `request.params.name`. The request also has `query`, `headers`, `body`, `method` and `path`.
 
-**A call.** `Workflow(@greet)` in the handler calls the workflow whose id is `greet`, with the parameters that `params` gives. `@greet` is a **reference**: it points to the block `Workflow(greet)`, which is written directly in `Project`, as the listener is. The handler's block is the call, not the workflow itself. A workflow knows nothing about HTTP, which is why the handler passes it what it needs from the request.
+**A call.** `Workflow(@greet)` in the handler calls the workflow whose id is `greet`, with the parameters that `params` gives. `@greet` is a **reference**: it points to the block `Workflow(greet)`, which is written directly in `Service`, as the listener is. The handler's block is the call, not the workflow itself. A workflow knows nothing about HTTP, which is why the handler passes it what it needs from the request.
 
 **Expressions.** `{{ ... }}` is an expression, which computes a value. It is JavaScript, limited to what is safe in a script: a single expression, or statements with a `return`. An expression reads only the names that are in scope where it is written:
 
@@ -227,11 +227,11 @@ The query string arrives as text, so the handler compares `request.query.shout` 
 
 ## 5. Configuration
 
-A service's settings come from its environment, through the project's `Config` block. Add one above the listener, and read it where the values are used:
+A service's settings come from its environment, through the service's `Config` block. Add one above the listener, and read it where the values are used:
 
 ```text
-Project
-  title = "Greeter"
+Service
+  name = "Greeter"
 
   Config
     port = %env(PORT, "8080")%
@@ -249,7 +249,7 @@ Project
 
 `%env(GREETING, "Hello")%` reads an environment variable when the service starts, and gives `"Hello"` if it isn't set. Without a default, as in `%env(GREETING)%`, the service doesn't start when the variable isn't set, which is what you want for a value the service can't do without. `%secret(NAME)%` reads a secret the same way, and can't have a default, which would put the secret in the script.
 
-Only the project's `Config` reads the environment. Every expression reads its keys as `config.<key>`, so the values a service depends on are in one place. An environment variable is always text, so the listener converts the port with `Number(...)`.
+Only the service's `Config` reads the environment. Every expression reads its keys as `config.<key>`, so the values a service depends on are in one place. An environment variable is always text, so the listener converts the port with `Number(...)`.
 
 ```bash
 GREETING=Hi tessere run --script index.tess
@@ -435,7 +435,7 @@ When a request goes wrong while the service runs, the client gets little: a 400 
 The service writes one record per line to stdout. In a terminal, each line is for reading: the time, the level, the stream and the message, then where the record comes from, and the details as JSON:
 
 ```
-2026-11-27T19:33:22.183Z INFO  system The service started {"project":"Greeter","listeners":["api"]}
+2026-11-27T19:33:22.183Z INFO  system The service started {"service":"Greeter","listeners":["api"]}
 2026-11-27T19:33:23.671Z INFO  app    The request was answered (component=api session.id=22b387c4-…) {"name":"request.completed","type":"HttpListener","data":{"route":"greet","workflow":"greet","responder":"greeting","method":"GET","path":"/greet/Ada","statusCode":200,"duration":3.9}}
 2026-11-27T19:33:23.683Z INFO  app    The request was rejected (component=api session.id=1bf9bc1d-…) {"name":"request.rejected","type":"HttpListener","data":{"route":"greet","validator":"valid-request","reason":"validation",…}}
 ```
@@ -502,7 +502,7 @@ The script can do more:
 
   It doesn't change the state or the workflow's result.
 
-- **An app log of its own.** A `Logger` block in `Project` says from which level the app log is written, and in its `Sinks`, where to. What it leaves out stays as the system log's:
+- **An app log of its own.** A `Logger` block in `Service` says from which level the app log is written, and in its `Sinks`, where to. What it leaves out stays as the system log's:
 
   ```text
   Logger

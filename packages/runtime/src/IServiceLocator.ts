@@ -12,7 +12,7 @@ export type Environment = Readonly<Record<string, string | undefined>>;
  * they are built, as the DSL and editor tooling read it.
  */
 export type ServiceWiring = {
-  /** The type of a script's root block, such as `Project`. */
+  /** The type of a script's root block, such as `Service`. */
   readonly rootType: string;
   /**
    * The type of a test file's root block, such as `TestSuite`. Undefined for

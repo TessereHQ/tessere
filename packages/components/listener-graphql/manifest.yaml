@@ -86,7 +86,7 @@ types:
           type: object
           description: >-
             The listener's settings: where it listens, the schema it serves, and its limits. Each can come from the
-            project's config, as `port = {{ Number(config.graphql.port) }}`.
+            service's config, as `port = {{ Number(config.graphql.port) }}`.
           properties:
             port:
               type: integer

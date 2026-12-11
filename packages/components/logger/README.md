@@ -40,11 +40,11 @@ HttpListener(api)
 
 ## The app log in a script
 
-Without any setup, the app log goes with the system log: to the same sinks, from the same level. To give it its own, add a `Logger` block to the project, with the level, and in its `Sinks` collection the sinks the app log is delivered to:
+Without any setup, the app log goes with the system log: to the same sinks, from the same level. To give it its own, add a `Logger` block to the service, with the level, and in its `Sinks` collection the sinks the app log is delivered to:
 
 ```text
-Project
-  title = "Orders"
+Service
+  name = "Orders"
 
   Config
     logLevel = %env(APP_LOG_LEVEL, "info")%

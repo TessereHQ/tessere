@@ -1,19 +1,19 @@
-// The root block. Its type, Project, is the root type named in the distribution's
+// The root block. Its type, Service, is the root type named in the distribution's
 // service definition (services.yaml). What it may contain is declared in the
-// Project manifest (packages/components/project/manifest.yaml): its attributes,
+// Service manifest (packages/components/service/manifest.yaml): its attributes,
 // its Config and Logger, and its definitions: models, connectors, listeners,
-// agents, schemas and workflows. Definitions are written directly in Project,
+// agents, schemas and workflows. Definitions are written directly in Service,
 // in any order, and the type of each tells what it is: HttpListener is of kind
-// "listener", so an HttpListener block is one of the project's listeners.
+// "listener", so an HttpListener block is one of the service's listeners.
 //
 // A script's structure is its indentation: the entries of a block are the
 // lines below it, indented by two more spaces, without braces. A comment can
 // be indented in any way.
-Project
-  // Project attributes. String literals are always quoted, with single or double
+Service
+  // Service attributes. String literals are always quoted, with single or double
   // quotes, as in JavaScript.
-  title = "Title of this project"
-  description = "A brief description of the project."
+  name = "Name of this service"
+  description = "A brief description of the service."
   version = "1.0.0"
   authors
     - name = "Your Name"
@@ -22,12 +22,12 @@ Project
       email = "yourname@example.com"
   license = "MIT"
 
-  // Project global config, a component of kind "config" provided by
+  // Service global config, a component of kind "config" provided by
   // @tessere/config (packages/components/config/manifest.yaml). Only here are
   // placeholders such as %env(...)% and %secret(...)% allowed, because only the
   // Config manifest permits them. If a component, such as a listener, requires
   // an environment variable, it reads it through the global config. The keys
-  // are the project's own: the Config manifest lets it hold any keys.
+  // are the service's own: the Config manifest lets it hold any keys.
   Config
     env = %env(MODE)%
     key_a = %secret(SECRET)%
@@ -182,8 +182,8 @@ Project
       model = {{ config.openai_model }}
 
   // The connectors: blocks of any type of kind "connector" in the
-  // distribution. Their ids, as those of every definition in Project, are
-  // unique across the project, whatever their kind.
+  // distribution. Their ids, as those of every definition in Service, are
+  // unique across the service, whatever their kind.
   /*
   HttpConnector resolves to the type declared in the manifest of the
   connector-http component (packages/components/connector-http/manifest.yaml).
@@ -1344,7 +1344,7 @@ Project
                 body = {{ workflow }}
 
   // The McpListener lets agents elsewhere, such as Claude or ChatGPT, use
-  // workflows and agents of this project as tools, over the Model Context
+  // workflows and agents of this service as tools, over the Model Context
   // Protocol. Each MCP request is handled in an execution of its own, as an
   // HTTP request is. A tool's name, description and input schema are those
   // of the workflow or agent it calls: its id, its description and its
@@ -1746,7 +1746,7 @@ Project
     Result
       answer: string
 
-    // The tools: workflows of this project, and other agents. There is no
+    // The tools: workflows of this service, and other agents. There is no
     // tool type of its own: inside Tools, Workflow(@...) and Agent(@...)
     // mean the call of a workflow or of an agent, as Workflow(@...) does
     // in a handler. The model sees each as a tool whose name, description
@@ -1784,7 +1784,7 @@ Project
 
   // Named schemas: shapes several workflows or agents share, written once
   // and referred to as a type, as in errors?: [@error] below. A schema's id
-  // is unique in the project,
+  // is unique in the service,
   // whatever its kind, so schemas are named after things, workflows after
   // actions.
   Schema(error)

@@ -9,7 +9,7 @@ It exports through the distribution's OpenTelemetry engine, [`@tessere/telemetry
 In a script, as a sink of the app log, beside the console:
 
 ```
-Project
+Service
   Logger
     Sinks
       ConsoleSink

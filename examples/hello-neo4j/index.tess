@@ -28,8 +28,8 @@ asked; the rest of the service runs without one:
 index.test.tess tests it, without Neo4j or a model:
   tessere test --path examples/hello-neo4j
 */
-Project
-  title = "Hello, Neo4j"
+Service
+  name = "Hello, Neo4j"
 
   Config
     port = %env(PORT, "8080")%

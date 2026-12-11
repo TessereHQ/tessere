@@ -22,7 +22,7 @@ const engines: ExpressionEngines = {
 
 const manifest: Manifest = {
   types: {
-    Project: { kind: 'project', id: 'none', schema: { type: 'object' } },
+    Service: { kind: 'service', id: 'none', schema: { type: 'object' } },
     Workflow: { kind: 'workflow', id: 'required', schema: { type: 'object' } },
   },
 };
@@ -32,13 +32,13 @@ function dslOf(files: Record<string, string>): Dsl {
     const source = files[path];
     return source === undefined ? Promise.reject(new Error(`No such file: ${path}`)) : Promise.resolve(source);
   };
-  return new Dsl({ read, manifests: [manifest], engines, rootType: 'Project' });
+  return new Dsl({ read, manifests: [manifest], engines, rootType: 'Service' });
 }
 
 describe('Dsl.isMainFile', () => {
   const dsl = dslOf({
-    '/p/index.tess': '// The shop.\n\n/* Its root block. */\nProject\n  title = "Shop"\n',
-    '/p/broken.tess': 'Project\n  title = = "Shop"\n',
+    '/p/index.tess': '// The shop.\n\n/* Its root block. */\nService\n  name = "Shop"\n',
+    '/p/broken.tess': 'Service\n  name = = "Shop"\n',
     '/p/workflow.tess': '// A workflow.\nWorkflow(quote)\n',
     '/p/empty.tess': '// Nothing yet.\n',
   });
@@ -58,7 +58,7 @@ describe('Dsl.isMainFile', () => {
 describe('Dsl.files', () => {
   it('gives the main file, then each file it imports, at any depth, in the order they are imported', async () => {
     const dsl = dslOf({
-      '/p/index.tess': 'Project\n  import "workflow/web.tess"\n  import "workflow/backend.tess"\n',
+      '/p/index.tess': 'Service\n  import "workflow/web.tess"\n  import "workflow/backend.tess"\n',
       '/p/workflow/web.tess': 'Workflow(web)\n\nWorkflow(other)\n',
       '/p/workflow/backend.tess': 'Workflow(backend)\n  import "../steps/shared.tess"\n',
       '/p/steps/shared.tess': 'Workflow(shared)\n',
@@ -71,7 +71,7 @@ describe('Dsl.files', () => {
 
   it('gives a file imported in two places once', async () => {
     const dsl = dslOf({
-      '/p/index.tess': 'Project\n  import "a.tess"\n  import "b.tess"\n',
+      '/p/index.tess': 'Service\n  import "a.tess"\n  import "b.tess"\n',
       '/p/a.tess': 'Workflow(a)\n  import "shared.tess"\n',
       '/p/b.tess': 'Workflow(b)\n  import "shared.tess"\n',
       '/p/shared.tess': 'Workflow(shared)\n',
@@ -86,10 +86,10 @@ describe('Dsl.files', () => {
 
   it('gives the files that load, and why the others do not, without checking its blocks', async () => {
     const dsl = dslOf({
-      '/p/index.tess': 'Project\n  import "missing.tess"\n  import "broken.tess"\n',
+      '/p/index.tess': 'Service\n  import "missing.tess"\n  import "broken.tess"\n',
       '/p/broken.tess': 'Workflow(w)\n  a = ?\n',
-      '/p/unknown.tess': 'Project\n  Unknown(x)\n',
-      '/p/outside.tess': 'Project\n  import "../elsewhere.tess"\n',
+      '/p/unknown.tess': 'Service\n  Unknown(x)\n',
+      '/p/outside.tess': 'Service\n  import "../elsewhere.tess"\n',
     });
     const missing = await dsl.files('/p/index.tess');
     expect(missing.files).toEqual(['/p/index.tess', '/p/broken.tess']);

@@ -137,7 +137,7 @@
       "path": "packages/components/openapi"
     },
     {
-      "path": "packages/components/project"
+      "path": "packages/components/service"
     },
     {
       "path": "packages/system/schema"

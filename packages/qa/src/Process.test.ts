@@ -16,8 +16,8 @@ jest.setTimeout(30_000);
 // Keeps the system log out of the test output.
 const env = { LOG_LEVEL: 'fatal' };
 
-const SCRIPT = `Project
-  title = "Workers"
+const SCRIPT = `Service
+  name = "Workers"
 
   Config
     workers = {{ process.cpus * 2 }}

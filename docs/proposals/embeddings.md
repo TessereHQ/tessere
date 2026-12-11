@@ -27,7 +27,7 @@ It is written for the people who review changes to the [specification](../../SPE
 
 ## 1. Summary
 
-- **A kind of its own, `embedder`**, beside `model`, written directly in `Project`, as models are. One type for each provider: `OpenAIEmbedder`, `VoyageEmbedder` and `BedrockEmbedder`, each in the package of its provider's models, or of its own for Voyage AI. Anthropic has no embedding model of its own, and points to Voyage AI, now part of MongoDB.
+- **A kind of its own, `embedder`**, beside `model`, written directly in `Service`, as models are. One type for each provider: `OpenAIEmbedder`, `VoyageEmbedder` and `BedrockEmbedder`, each in the package of its provider's models, or of its own for Voyage AI. Anthropic has no embedding model of its own, and points to Voyage AI, now part of MongoDB.
 - **`EmbedStep`**, in a workflow, which gives one text, or a list of them, to an embedder, and stores their vectors: `vector`, the first, and `vectors`, all of them, in order, as a database step stores `row` and `rows`.
 - **What a text is for**, `purpose = "query"` or `"document"`, which providers that embed a question and a passage differently are told, and the others ignore.
 - **Dimensions written in the script.** An embedder's `dimensions` is the length of every vector it gives. It asks the provider for vectors of that length, and checks each one, so that a vector that doesn't fit the database's index fails where it is made, with an error that says so.
@@ -208,7 +208,7 @@ Agent(shop-assistant)
 
 ## 4. Embedders
 
-An embedder is a definition of the project, of the kind `embedder`, written directly in `Project`, which gathers them in its inline collection `Embedders` (DSL-126). A step refers to one by its id, `embedder = @meaning`, which `tessere validate` checks is an embedder, as it checks that an agent's `model` is a model.
+An embedder is a definition of the service, of the kind `embedder`, written directly in `Service`, which gathers them in its inline collection `Embedders` (DSL-126). A step refers to one by its id, `embedder = @meaning`, which `tessere validate` checks is an embedder, as it checks that an agent's `model` is a model.
 
 | Setting      | Default | Meaning                                                                                                           |
 | ------------ | ------- | ----------------------------------------------------------------------------------------------------------------- |
@@ -440,7 +440,7 @@ EmbedStep ──texts, purpose──> IEmbedder.embed ──provider's SDK──
 - **`AbstractEmbedder`**, the base of embedder types: it splits the texts into calls, checks every vector's length, emits the events, records the span and the histograms, and wraps a provider's error in an `AgentError` with `EMBED_CALL_FAILED`, as `AbstractModel` does for models. A type implements one call to its provider, and says how many texts and tokens one call may hold.
 - **`EmbedStep`**, in `@tessere/agent`, beside `PromptStep`: it evaluates its texts, checks them, spends from the budgets around it, calls its embedder, and stores `{ vectors, vector }`. It gives the workflow component how its value is shown in events (section 9).
 - **`OpenAIEmbedder`** calls `embeddings.create` of `openai`, the SDK `OpenAIModel` uses. **`BedrockEmbedder`** calls `InvokeModel` of `@aws-sdk/client-bedrock-runtime`, with the body of the model's family, since Bedrock's Converse API, which `BedrockModel` uses, has no embeddings. **`VoyageEmbedder`** calls `embed` of `voyageai`, Voyage AI's SDK, with `truncation` off, at MongoDB's address, `https://ai.mongodb.com/v1`, unless `baseUrl` gives another (section 15).
-- **The project** gathers embedders in `Embedders`, as it gathers models in `Models`, and a step's `embedder` is a reference of the kind `embedder` (DSL-107).
+- **The service** gathers embedders in `Embedders`, as it gathers models in `Models`, and a step's `embedder` is a reference of the kind `embedder` (DSL-107).
 
 ## 12. Changes to existing packages
 
@@ -448,7 +448,7 @@ EmbedStep ──texts, purpose──> IEmbedder.embed ──provider's SDK──
 | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
 | Core                          | The kind `embedder`, in CORE-019's list. Core's code doesn't change: it has no list of kinds, and the kind has no interface                               | [core SPEC](../../packages/system/core/SPEC.md)                                                                 |
 | `@tessere/agent`              | `IEmbedder`, `AbstractEmbedder` and `EmbedStep`; the codes `EMBED_INVALID_TEXT`, `EMBED_TOO_MANY_TEXTS`, `EMBED_WRONG_DIMENSIONS` and `EMBED_CALL_FAILED` | `manifest.yaml`, `src/Embedder.ts`, `src/AbstractEmbedder.ts`, `src/EmbedStep.ts`, `src/Errors.ts`              |
-| `@tessere/project`            | The inline collection `Embedders`                                                                                                                         | `manifest.yaml`, `src/index.ts`                                                                                 |
+| `@tessere/service`            | The inline collection `Embedders`                                                                                                                         | `manifest.yaml`, `src/index.ts`                                                                                 |
 | `@tessere/workflow`           | An optional method of `IStep` that says how a step's value is shown in `step.completed`                                                                   | `src/Context.ts`, `src/Runner.ts`                                                                               |
 | `@tessere/model-openai`       | `OpenAIEmbedder`                                                                                                                                          | `manifest.yaml`, `src/`                                                                                         |
 | `@tessere/model-bedrock`      | `BedrockEmbedder`                                                                                                                                         | `manifest.yaml`, `src/`                                                                                         |

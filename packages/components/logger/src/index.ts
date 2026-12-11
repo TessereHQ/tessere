@@ -705,7 +705,7 @@ export class Logger implements ILogger, IEventSubscriber {
   // A report on a sink (LOG-039): a system record that belongs to no
   // execution, for the system log's sinks but the one it is about and those
   // that fail, or on stderr if no sink is left. Its layout reads only the
-  // project's config, which is the same in every execution.
+  // service's config, which is the same in every execution.
   private report(
     subject: ILogSink,
     level: LogLevel,
@@ -760,7 +760,7 @@ export type AppLogTarget = Pick<Logger, 'configureAppLog'>;
 /**
  * A script's `Logger` block (LOG-028): the sinks the app log is delivered to,
  * in its `Sinks` collection, and from which level. Building the block
- * configures the distribution's logger; the project only holds it.
+ * configures the distribution's logger; the service only holds it.
  */
 export class AppLog {
   /**

@@ -9,7 +9,7 @@ export * from './Connector';
 export * from './Listener';
 export * from './Workflow';
 export * from './Schema';
-export * from './Project';
+export * from './Service';
 export * from './Resolver';
 export * from './Expression';
 export * from './Util';

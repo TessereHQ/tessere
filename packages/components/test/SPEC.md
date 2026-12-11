@@ -6,7 +6,7 @@ The design, with the alternatives considered, is in [the proposal](../../../docs
 
 ## 1. Manifest
 
-The types this component provides to test files, and how each is constructed, are declared in [manifest.yaml](manifest.yaml) (CORE-016). Every type but `TestSuite` is nested, so that a script's `Project` can't name them.
+The types this component provides to test files, and how each is constructed, are declared in [manifest.yaml](manifest.yaml) (CORE-016). Every type but `TestSuite` is nested, so that a script's `Service` can't name them.
 
 | Script type                           | Export             | Kind     | Constructed as                                                                                                                                                   |
 | ------------------------------------- | ------------------ | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |

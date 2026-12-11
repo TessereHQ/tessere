@@ -15,7 +15,7 @@ types:
           type: string
           description: >-
             The app log's minimum level: `trace`, `debug`, `info`, `warn`, `error` or `fatal`, in any case. It can come
-            from an environment variable through the project's config, as in `level = {{ config.logLevel }}`. Without
+            from an environment variable through the service's config, as in `level = {{ config.logLevel }}`. Without
             it, or when it is empty, the app log has the system log's level.
           x-tessere: { expression: instantiation }
         # The layout of LOG-031.

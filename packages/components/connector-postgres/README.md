@@ -6,7 +6,7 @@ Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microserv
 
 ## Usage
 
-Declare a `PostgresConnector` once, directly in `Project`, with where the database is and the statements the service runs:
+Declare a `PostgresConnector` once, directly in `Service`, with where the database is and the statements the service runs:
 
 ```text
 Config

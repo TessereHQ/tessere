@@ -55,8 +55,8 @@ service Health {
 }
 `;
 
-const SCRIPT = `Project
-  title = "A catalogue on gRPC"
+const SCRIPT = `Service
+  name = "A catalogue on gRPC"
 
   Config
     port = %env(PORT)%

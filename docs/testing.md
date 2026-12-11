@@ -167,7 +167,7 @@ src/workflow/web/quote-shipping.test.tess
 
 Tests are written in the script language, in files of their own, whose names end in `.test.tess`. A test file's name says what it tests: `quote-shipping.test.tess` tests `quote-shipping.tess`, beside it. `tessere run` and `tessere bundle` never read test files.
 
-`tessere test` checks a test file as part of the script it tests, as if its `TestSuite` were a block of the script's `Project`. So its references are to the script's definitions, a call's `params` are checked against the `Params` of what it calls, and an expression can read only the keys of the script's `Config`. A mistake in a test file is reported with its line before any test runs, as a mistake in the script is.
+`tessere test` checks a test file as part of the script it tests, as if its `TestSuite` were a block of the script's `Service`. So its references are to the script's definitions, a call's `params` are checked against the `Params` of what it calls, and an expression can read only the keys of the script's `Config`. A mistake in a test file is reported with its line before any test runs, as a mistake in the script is.
 
 A `TestSuite` holds `Test` blocks, and can give, for all of them:
 
@@ -245,7 +245,7 @@ src/
 
 A file that a script imports isn't a script on its own: `quote-shipping.tess` reads `config.shop`, which the `Config` of `index.tess` gives. So `tessere test` checks `quote-shipping.test.tess` against the script that holds `quote-shipping.tess`, which is `src/index.tess`. It finds that script this way:
 
-1. It looks for main files, those whose block is `Project`, in the directory of the test file, then in the one above, and so on. It stops at the first directory that has any, or at the project root, if you give `--root`.
+1. It looks for main files, those whose block is `Service`, in the directory of the test file, then in the one above, and so on. It stops at the first directory that has any, or at the project root, if you give `--root`.
 2. Of those main files, it takes the ones that import the file the test file tests, directly or through other files, or that are that file.
 3. A test file whose name matches no file beside it, such as `checkout-scenarios.test.tess`, is checked against every main file of that directory.
 

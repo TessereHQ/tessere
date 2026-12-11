@@ -44,13 +44,13 @@ const engines: ExpressionEngines = {
 
 const manifest: Manifest = {
   types: {
-    Project: {
-      kind: 'project',
+    Service: {
+      kind: 'service',
       id: 'none',
       schema: {
         additionalProperties: false,
         properties: {
-          title: { type: 'string' },
+          name: { type: 'string' },
           level: { type: 'string', default: 'info' },
           value: { 'x-tessere': { expression: 'runtime' } },
           data: {},
@@ -119,14 +119,14 @@ function dsl(files: Record<string, string>): Dsl {
     },
     manifests: [manifest],
     engines,
-    rootType: 'Project',
+    rootType: 'Service',
   });
 }
 
 async function build(body: string): Promise<ServiceModelNode> {
   const { model, diagnostics } = await dsl({
-    'main.tess': `Project
-  title = "t"
+    'main.tess': `Service
+  name = "t"
 ${indent(body, 2)}`,
   }).process('main.tess');
   if (model === null) {
@@ -153,8 +153,8 @@ function holder(model: ServiceModelNode): ServiceModelNode {
 describe('nodes', () => {
   it('records the type, kind and source of the root', async () => {
     expect(await build('')).toMatchObject({
-      type: 'Project',
-      kind: 'project',
+      type: 'Service',
+      kind: 'service',
       source: { file: 'main.tess', line: 0, column: 0 },
     });
   });
@@ -199,7 +199,7 @@ describe('nodes', () => {
   it('gives each import its own copy', async () => {
     const { model } = await dsl({
       'main.tess':
-        'Project\n  title = "t"\n  Holders\n    Holder(a)\n      Inners\n        import "./i.tess"\n    Holder(b)\n      Inners\n        import "./i.tess"',
+        'Service\n  name = "t"\n  Holders\n    Holder(a)\n      Inners\n        import "./i.tess"\n    Holder(b)\n      Inners\n        import "./i.tess"',
       'i.tess': 'Inner(shared)',
     }).process('main.tess');
     const [a, b] = collection(defined(model), 'Holders');
@@ -255,8 +255,8 @@ describe('values', () => {
   it('refuses a default that uses the reserved key', async () => {
     const marked: Manifest = {
       types: {
-        Project: {
-          kind: 'project',
+        Service: {
+          kind: 'service',
           id: 'none',
           schema: {
             properties: {
@@ -267,10 +267,10 @@ describe('values', () => {
       },
     };
     const result = new Dsl({
-      read: () => Promise.resolve('Project'),
+      read: () => Promise.resolve('Service'),
       manifests: [marked],
       engines,
-      rootType: 'Project',
+      rootType: 'Service',
     }).process('main.tess');
     await expect(result).rejects.toThrow("the default of 'data' uses the reserved key '$__value__'");
   });
@@ -410,7 +410,7 @@ describe('defaults', () => {
 describe('Dsl.process', () => {
   it('returns no diagnostics and a model for a valid script', async () => {
     const result = await dsl({
-      'main.tess': 'Project\n  title = "t"',
+      'main.tess': 'Service\n  name = "t"',
     }).process('main.tess');
     expect(result.diagnostics).toEqual([]);
     expect(result.model).not.toBeNull();
@@ -418,7 +418,7 @@ describe('Dsl.process', () => {
 
   it('returns a model alongside warnings', async () => {
     const result = await dsl({
-      'main.tess': 'Project\n  title = "t"\n  value = {{ ~ }}',
+      'main.tess': 'Service\n  name = "t"\n  value = {{ ~ }}',
     }).process('main.tess');
     expect(result.diagnostics.map(({ severity }) => severity)).toEqual(['warning']);
     expect(result.model).not.toBeNull();
@@ -426,7 +426,7 @@ describe('Dsl.process', () => {
 
   it('returns no model when there are errors', async () => {
     const result = await dsl({
-      'main.tess': 'Project\n  nope = 1',
+      'main.tess': 'Service\n  nope = 1',
     }).process('main.tess');
     expect(result.model).toBeNull();
     expect(result.diagnostics.map(({ code }) => code)).toEqual(['DSL_UNKNOWN_ATTRIBUTE']);
@@ -434,7 +434,7 @@ describe('Dsl.process', () => {
 
   it('reports a syntax error as a diagnostic', async () => {
     const { model, diagnostics } = await dsl({
-      'main.tess': 'Project\n  title = = 1',
+      'main.tess': 'Service\n  name = = 1',
     }).process('main.tess');
     expect(model).toBeNull();
     expect(diagnostics).toMatchObject([
@@ -442,14 +442,14 @@ describe('Dsl.process', () => {
         severity: 'error',
         code: 'DSL_SYNTAX',
         message: "Unexpected token: '='",
-        location: { file: 'main.tess', line: 1, column: 10 },
+        location: { file: 'main.tess', line: 1, column: 9 },
       },
     ]);
   });
 
   it('reports a syntax error in an import with where it came from', async () => {
     const { diagnostics } = await dsl({
-      'main.tess': 'Project\n  title = "t"\n  Holders\n    import "./a.tess"',
+      'main.tess': 'Service\n  name = "t"\n  Holders\n    import "./a.tess"',
       'a.tess': 'Holder(a)\n  x = = 1',
     }).process('main.tess');
     expect(diagnostics).toMatchObject([
@@ -462,7 +462,7 @@ describe('Dsl.process', () => {
 
   it('reports an invalid expression as a diagnostic', async () => {
     const { diagnostics } = await dsl({
-      'main.tess': 'Project\n  title = "t"\n  value = {{ ? }}',
+      'main.tess': 'Service\n  name = "t"\n  value = {{ ? }}',
     }).process('main.tess');
     expect(diagnostics).toMatchObject([
       {
@@ -475,7 +475,7 @@ describe('Dsl.process', () => {
 
   it('reports an unknown engine as a diagnostic', async () => {
     const { diagnostics } = await dsl({
-      'main.tess': 'Project\n  title = "t"\n  value = (nope){{ a }}',
+      'main.tess': 'Service\n  name = "t"\n  value = (nope){{ a }}',
     }).process('main.tess');
     expect(diagnostics).toMatchObject([{ code: 'DSL_INVALID_EXPRESSION' }]);
   });
@@ -494,7 +494,7 @@ describe('Dsl.process', () => {
 
   it('reports a circular import as a diagnostic', async () => {
     const { diagnostics } = await dsl({
-      'main.tess': 'Project\n  title = "t"\n  Holders\n    import "./main.tess"',
+      'main.tess': 'Service\n  name = "t"\n  Holders\n    import "./main.tess"',
     }).process('main.tess');
     expect(diagnostics).toMatchObject([
       {

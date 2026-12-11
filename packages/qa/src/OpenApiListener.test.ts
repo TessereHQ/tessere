@@ -50,8 +50,8 @@ paths:
           description: The request is not valid
 `;
 
-const SCRIPT = `Project
-  title = "Hello, OpenAPI"
+const SCRIPT = `Service
+  name = "Hello, OpenAPI"
 
   Config
     port = %env(PORT, "8080")%
@@ -187,13 +187,13 @@ describe('an OpenApiListener', () => {
   });
 
   it('answers the operation of its document, and refuses a request the document does not allow', async () => {
-    const [port, { diagnostics, project }] = await onFreePort(async (port) => {
+    const [port, { diagnostics, service }] = await onFreePort(async (port) => {
       const runtime = await Runtime.create(distribution, { env: { ...env, PORT: String(port) } });
       running.push(runtime);
       return runtime.start(await written());
     });
     expect(diagnostics).toEqual([]);
-    expect(project?.getListeners().map((listener) => listener.getType())).toEqual(['OpenApiListener']);
+    expect(service?.getListeners().map((listener) => listener.getType())).toEqual(['OpenApiListener']);
 
     const post = (body: string) =>
       fetch(`http://127.0.0.1:${port}/hello`, {

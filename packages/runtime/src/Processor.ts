@@ -3,7 +3,7 @@ import type {
   ExecutionStarter,
   ILogger,
   IListener,
-  IProject,
+  IService,
   IWorkflow,
   ListenerContext,
   WorkflowResolver,
@@ -11,8 +11,8 @@ import type {
 import type { ExecutionContextStore } from './ExecutionContextStore';
 
 /**
- * Where a listener context finds the project's config and its workflows and
- * agents: the project itself, or what builds them on demand, as for a test.
+ * Where a listener context finds the service's config and its workflows and
+ * agents: the service itself, or what builds them on demand, as for a test.
  */
 export interface IWorkflowSource {
   getConfig(): Config;
@@ -21,18 +21,18 @@ export interface IWorkflowSource {
 }
 
 /**
- * What a project's listeners are started with (LSN-001): the project's
+ * What a service's listeners are started with (LSN-001): the service's
  * global config, a starter for the executions of the events they receive
- * (EXC-003), and a resolver that runs the project's workflows by id. It also
+ * (EXC-003), and a resolver that runs the service's workflows by id. It also
  * makes the config what code outside an execution reads (EXC-002), so that
  * one given to a listener that is not started, such as a test's, behaves as
  * the `Processor`'s.
  *
- * @param context The store the project's components were given as
+ * @param context The store the service's components were given as
  *   `$context`.
  */
-export function listenerContext(project: IWorkflowSource, context: ExecutionContextStore): ListenerContext {
-  const config = project.getConfig();
+export function listenerContext(service: IWorkflowSource, context: ExecutionContextStore): ListenerContext {
+  const config = service.getConfig();
   context.configure(config);
   const execute: ExecutionStarter = (input, fn) => context.execute(input, fn);
 
@@ -40,28 +40,28 @@ export function listenerContext(project: IWorkflowSource, context: ExecutionCont
   // outside an execution gets one of its own, so that its records name a
   // session too (OBS-002).
   const workflowResolver: WorkflowResolver = (workflowId, params) => {
-    const run = async () => (await project.getWorkflow(workflowId)).run(params, config);
+    const run = async () => (await service.getWorkflow(workflowId)).run(params, config);
     return context.session() === undefined ? context.execute({}, run) : run();
   };
   return { workflowResolver, config, execute };
 }
 
 /**
- * Runs a project (FW-005): starts its listeners, and stops them again, then
- * closes its connectors. Each listener gets the project's global config, a
+ * Runs a service (FW-005): starts its listeners, and stops them again, then
+ * closes its connectors. Each listener gets the service's global config, a
  * starter for the executions of the events it receives (EXC-003), and a
- * resolver that runs the project's workflows by id. What a listener does with an event is its own: the
+ * resolver that runs the service's workflows by id. What a listener does with an event is its own: the
  * `Processor` knows nothing of routes, handlers or responders.
  */
 export class Processor {
   private startedListeners: IListener[] = [];
 
   /**
-   * @param context The store the project's components were given as
+   * @param context The store the service's components were given as
    *   `$context`, so that they read the executions the listeners start.
    */
   constructor(
-    private readonly project: IProject,
+    private readonly service: IService,
     private readonly logger: ILogger,
     private readonly context: ExecutionContextStore,
   ) {}
@@ -74,8 +74,8 @@ export class Processor {
    * @throws Error from the listener that could not start.
    */
   async start(starts: (listener: IListener) => boolean = () => true): Promise<void> {
-    const started = listenerContext(this.project, this.context);
-    for (const listener of this.project.getListeners().filter(starts)) {
+    const started = listenerContext(this.service, this.context);
+    for (const listener of this.service.getListeners().filter(starts)) {
       try {
         await listener.start(started);
       } catch (error) {
@@ -86,7 +86,7 @@ export class Processor {
     }
 
     this.logger.info('The service started', {
-      project: this.project.getTitle(),
+      service: this.service.getName(),
       listeners: this.startedListeners.map((listener) => listener.getId()),
     });
   }
@@ -113,11 +113,11 @@ export class Processor {
 
     if (this.startedListeners.length === 0) {
       this.logger.info('The service stopped all listeners', {
-        project: this.project.getTitle(),
+        service: this.service.getName(),
       });
     } else {
       this.logger.warn('The service could not stop all listeners', {
-        project: this.project.getTitle(),
+        service: this.service.getName(),
         listeners: this.startedListeners.map((listener) => listener.getId()),
       });
     }
@@ -129,7 +129,7 @@ export class Processor {
   // could use them, all at once. A connector that fails to close is named,
   // and the others are closed all the same.
   private async closeConnectors(): Promise<void> {
-    const closing = this.project
+    const closing = this.service
       .getConnectors()
       .flatMap((connector) => (connector.close === undefined ? [] : [{ connector, closed: connector.close() }]));
     const results = await Promise.allSettled(closing.map(({ closed }) => closed));

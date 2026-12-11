@@ -6,12 +6,12 @@ import type { Node } from './Node';
 import { Parser } from './Parser';
 import { shapeTree } from './Shapes';
 
-// A project with workflows, under their name, and named schemas, written
+// A service with workflows, under their name, and named schemas, written
 // directly in it; and workflows with a schema block and steps.
 const manifest: Manifest = {
   types: {
-    Project: {
-      kind: 'project',
+    Service: {
+      kind: 'service',
       id: 'none',
       schema: {
         type: 'object',
@@ -57,7 +57,7 @@ function params(lines: string, header = 'Params'): Node | undefined {
     .split('\n')
     .map((line) => (line === '' ? line : `        ${line}`))
     .join('\n');
-  return shaped(`Project\n  Workflows\n    Workflow(w)\n      ${header}\n${below}`).children[0]?.children[0]
+  return shaped(`Service\n  Workflows\n    Workflow(w)\n      ${header}\n${below}`).children[0]?.children[0]
     ?.children[0];
 }
 
@@ -79,7 +79,7 @@ function property(node: Node | undefined, name: string): Node | undefined {
 
 describe('shapeTree', () => {
   it('reads a block under the name of a collection as the collection, with its blocks as its members', () => {
-    const root = shaped('Project\n  Workflows\n    Workflow(w)\n      Steps\n        Step(a)\n        Step(b)');
+    const root = shaped('Service\n  Workflows\n    Workflow(w)\n      Steps\n        Step(a)\n        Step(b)');
     const [workflows] = root.children;
     expect(workflows).toMatchObject({ kind: NodeKind.Collection, name: 'Workflows' });
     expect(workflows?.children[0]?.children[0]).toMatchObject({
@@ -127,7 +127,7 @@ describe('shapeTree', () => {
       type: { value: '"string"', synthetic: true },
       description: { value: '"x"', synthetic: false },
     });
-    const [, schema] = shaped('Project\n  Workflows\n  Schema(code): string').children;
+    const [, schema] = shaped('Service\n  Workflows\n  Schema(code): string').children;
     expect(entries(schema)).toEqual({ type: { value: '"string"', synthetic: true } });
   });
 
@@ -143,7 +143,7 @@ describe('shapeTree', () => {
   });
 
   it('leaves the notation outside a schema, for the validator to report', () => {
-    const root = shaped('Project\n  Workflows\n    Workflow(w)\n      Steps\n        Step(s)\n          x: string');
+    const root = shaped('Service\n  Workflows\n    Workflow(w)\n      Steps\n        Step(s)\n          x: string');
     expect(root.children[0]?.children[0]?.children[0]?.children[0]?.children[0]).toMatchObject({
       name: 'x',
       declaration: { type: { kind: 'word', name: 'string' } },
@@ -151,7 +151,7 @@ describe('shapeTree', () => {
   });
 
   it('changes nothing in a tree it has shaped, or one whose root type is not known', () => {
-    const root = shaped('Project\n  Workflows\n    Workflow(w)\n      Params\n        a: string');
+    const root = shaped('Service\n  Workflows\n    Workflow(w)\n      Params\n        a: string');
     const before = JSON.stringify(root);
     shapeTree(root, topLevel);
     expect(JSON.stringify(root)).toBe(before);

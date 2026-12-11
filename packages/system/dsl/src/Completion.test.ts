@@ -11,15 +11,15 @@ import type { Completion, CompletionContext } from './LanguageService';
 
 const manifest: Manifest = {
   types: {
-    Project: {
-      kind: 'project',
+    Service: {
+      kind: 'service',
       id: 'none',
       description: 'A service.',
       schema: {
         additionalProperties: false,
-        required: ['title'],
+        required: ['name'],
         properties: {
-          title: { type: 'string', description: 'Its name.' },
+          name: { type: 'string', description: 'Its name.' },
           Config: { type: 'object', 'x-tessere': { placeholders: true, expression: 'instantiation' } },
           Listeners: {
             type: 'array',
@@ -95,7 +95,7 @@ const manifest: Manifest = {
   },
 };
 
-const service = new LanguageService({ components: [{ package: '@acme/web', manifest }], roots: ['Project'] });
+const service = new LanguageService({ components: [{ package: '@acme/web', manifest }], roots: ['Service'] });
 
 const definitions: ScriptDefinition[] = [
   { id: 'quote', type: 'Workflow', kind: 'workflow', location: null, description: 'Prices an order.' },
@@ -126,7 +126,7 @@ function find(completions: readonly Completion[], label: string): Completion {
 
 describe('completing an entry', () => {
   it('offers the entries of a block, the required ones first, without those it has', async () => {
-    const completions = await complete(`Project
+    const completions = await complete(`Service
   HttpListener(api)
     Config
       port = 8080
@@ -136,7 +136,7 @@ describe('completing an entry', () => {
   });
 
   it('writes a collection with its first block and the entries that block requires', async () => {
-    const routes = find(await complete('Project\n  HttpListener(api)\n    R|'), 'Routes');
+    const routes = find(await complete('Service\n  HttpListener(api)\n    R|'), 'Routes');
     expect(routes).toMatchObject({
       insert: 'Routes\n  Route\n    method = ${1|"GET","POST"|}\n    path = "$2"\n    Handlers',
       start: 4,
@@ -145,19 +145,19 @@ describe('completing an entry', () => {
   });
 
   it('writes a child with the attributes it requires, and a collection that requires ids with one', async () => {
-    const completions = await complete('Project\n  HttpListener(api)\n    |');
+    const completions = await complete('Service\n  HttpListener(api)\n    |');
     expect(find(completions, 'Config').insert).toBe('Config\n  port = $1');
     expect(find(completions, 'Handlers').insert).toBe('Handlers\n  Handler(${1:id})');
   });
 
   it('offers the types a collection accepts', async () => {
-    const completions = await complete('Project\n  HttpListener(api)\n    Routes\n      |');
+    const completions = await complete('Service\n  HttpListener(api)\n    Routes\n      |');
     expect(labels(completions)).toEqual(['Route']);
     expect(find(completions, 'Route')).toMatchObject({ kind: 'block', detail: 'route' });
   });
 
   it('offers the blocks of a body’s inline collections, by kind, after its other entries', async () => {
-    const completions = await complete('Project\n  title = "Shop"\n  |');
+    const completions = await complete('Service\n  name = "Shop"\n  |');
     expect(labels(completions)).toEqual(['Config', 'HttpListener', 'Workflow']);
     expect(find(completions, 'HttpListener')).toMatchObject({
       detail: 'listener · in Listeners',
@@ -168,21 +168,21 @@ describe('completing an entry', () => {
 
   it('offers first the blocks of a required inline collection, until the body has one', async () => {
     const required = structuredClone(manifest);
-    required.types.Project?.schema.required?.push('Listeners');
+    required.types.Service?.schema.required?.push('Listeners');
     const strict = new LanguageService({ components: [{ manifest: required }] });
-    const first = await strict.complete('Project\n  title = "Shop"\n  ', { line: 2, column: 2 });
+    const first = await strict.complete('Service\n  name = "Shop"\n  ', { line: 2, column: 2 });
     expect(labels(first)).toEqual(['HttpListener', 'Config', 'Workflow']);
-    const after = await strict.complete('Project\n  title = "Shop"\n  HttpListener(api)\n  ', { line: 3, column: 2 });
+    const after = await strict.complete('Service\n  name = "Shop"\n  HttpListener(api)\n  ', { line: 3, column: 2 });
     expect(labels(after)).toEqual(['Config', 'HttpListener', 'Workflow']);
   });
 
   it('takes a column past the end of an empty line as its indentation', async () => {
-    const completions = await service.complete('Project\n  HttpListener(api)\n', { line: 2, column: 4 });
+    const completions = await service.complete('Service\n  HttpListener(api)\n', { line: 2, column: 4 });
     expect(labels(completions)).toEqual(['Config', 'Routes', 'Handlers', 'events']);
   });
 
   it('offers the attributes of a data child and of an object', async () => {
-    const completions = await complete('Project\n  HttpListener(api)\n    Config\n      port = 80\n      |');
+    const completions = await complete('Service\n  HttpListener(api)\n    Config\n      port = 80\n      |');
     expect(labels(completions)).toEqual(['host', 'tls']);
     expect(find(completions, 'host').insert).toBe('host = ${1:"0.0.0.0"}');
     expect(find(completions, 'tls').insert).toBe('tls = ${1|true,false|}');
@@ -190,12 +190,12 @@ describe('completing an entry', () => {
 
   it('offers a block whose id refers to a definition, and completes again after its @', async () => {
     const call = find(
-      await complete('Project\n  HttpListener(api)\n    Handlers\n      Handler(h)\n        |'),
+      await complete('Service\n  HttpListener(api)\n    Handlers\n      Handler(h)\n        |'),
       'Call',
     );
     expect(call).toMatchObject({ insert: 'Call(@$1)', again: true });
     const workflow = find(
-      await complete('Project\n  HttpListener(api)\n    Handlers\n      Handler(h)\n        |'),
+      await complete('Service\n  HttpListener(api)\n    Handlers\n      Handler(h)\n        |'),
       'workflow',
     );
     expect(workflow).toMatchObject({ insert: 'workflow = @$1', again: true, detail: '@workflow' });
@@ -203,58 +203,58 @@ describe('completing an entry', () => {
 
   it('offers the root types first at the top of a file', async () => {
     const completions = await complete('|');
-    expect(labels(completions)[0]).toBe('Project');
+    expect(labels(completions)[0]).toBe('Service');
     expect(labels(completions)).toContain('HttpListener');
   });
 
   it('documents each entry as a hover over it would', async () => {
-    const completions = await complete('Project\n  |');
-    expect(find(completions, 'title').documentation()).toContain('Its name.');
+    const completions = await complete('Service\n  |');
+    expect(find(completions, 'name').documentation()).toContain('Its name.');
     expect(find(completions, 'HttpListener').documentation()).toContain('Receives HTTP requests.');
   });
 
   it('offers nothing in a block it doesn’t know, nor inside an expression or a comment', async () => {
-    expect(await complete('Project\n  Unknown\n    |')).toEqual([]);
-    expect(await complete('Project\n  title = {{\n    |\n  }}')).toEqual([]);
-    expect(await complete('Project\n  /*\n  |\n  */')).toEqual([]);
+    expect(await complete('Service\n  Unknown\n    |')).toEqual([]);
+    expect(await complete('Service\n  name = {{\n    |\n  }}')).toEqual([]);
+    expect(await complete('Service\n  /*\n  |\n  */')).toEqual([]);
   });
 });
 
 describe('completing a value', () => {
   it('offers the values its schema allows, after a space it writes itself', async () => {
-    const after = await complete('Project\n  HttpListener(api)\n    Routes\n      Route\n        method =|');
+    const after = await complete('Service\n  HttpListener(api)\n    Routes\n      Route\n        method =|');
     expect(labels(after)).toEqual(['"GET"', '"POST"']);
     expect(find(after, '"GET"')).toMatchObject({ insert: ' "GET"', start: 16, end: 16 });
-    const partial = await complete('Project\n  HttpListener(api)\n    Routes\n      Route\n        method = "G|');
+    const partial = await complete('Service\n  HttpListener(api)\n    Routes\n      Route\n        method = "G|');
     expect(find(partial, '"GET"')).toMatchObject({ insert: '"GET"', start: 17, end: 19 });
   });
 
   it('finds the value being written in time linear in the length of its line', async () => {
     const started = performance.now();
     const long = await complete(
-      `Project\n  HttpListener(api)\n    Routes\n      Route\n        method = "${'G'.repeat(200_000)} "G|`,
+      `Service\n  HttpListener(api)\n    Routes\n      Route\n        method = "${'G'.repeat(200_000)} "G|`,
     );
     expect(find(long, '"GET"')).toMatchObject({ start: 200_019, end: 200_021 });
     expect(performance.now() - started).toBeLessThan(1000);
   });
 
   it('offers true and false, and a default', async () => {
-    expect(labels(await complete('Project\n  HttpListener(api)\n    Config\n      tls = |'))).toEqual([
+    expect(labels(await complete('Service\n  HttpListener(api)\n    Config\n      tls = |'))).toEqual([
       'true',
       'false',
     ]);
-    expect(labels(await complete('Project\n  HttpListener(api)\n    Config\n      host = |'))).toEqual(['"0.0.0.0"']);
+    expect(labels(await complete('Service\n  HttpListener(api)\n    Config\n      host = |'))).toEqual(['"0.0.0.0"']);
   });
 
   it('offers an expression and placeholders where the scope allows them', async () => {
-    expect(labels(await complete('Project\n  HttpListener(api)\n    Config\n      port = |'))).toEqual(['{{ }}']);
-    expect(labels(await complete('Project\n  Config\n    key = |'))).toEqual(['{{ }}', '%env()%', '%secret()%']);
-    expect(labels(await complete('Project\n  title = |'))).toEqual([]);
+    expect(labels(await complete('Service\n  HttpListener(api)\n    Config\n      port = |'))).toEqual(['{{ }}']);
+    expect(labels(await complete('Service\n  Config\n    key = |'))).toEqual(['{{ }}', '%env()%', '%secret()%']);
+    expect(labels(await complete('Service\n  name = |'))).toEqual([]);
   });
 
   it('offers a reference to each definition of the kind the attribute refers to', async () => {
     const completions = await complete(
-      'Project\n  HttpListener(api)\n    Handlers\n      Handler(h)\n        workflow = @q|',
+      'Service\n  HttpListener(api)\n    Handlers\n      Handler(h)\n        workflow = @q|',
       {
         definitions: () => Promise.resolve(definitions),
       },
@@ -265,7 +265,7 @@ describe('completing a value', () => {
   });
 
   it('offers the names of events, in a list too', async () => {
-    const completions = await complete('Project\n  HttpListener(api)\n    events = ["request.received", |');
+    const completions = await complete('Service\n  HttpListener(api)\n    events = ["request.received", |');
     expect(labels(completions)).toEqual(['"request.received"']);
   });
 });
@@ -273,7 +273,7 @@ describe('completing a value', () => {
 describe('completing an id after Type(@', () => {
   it('offers the definitions of the kind a block’s type refers to, closing its parentheses', async () => {
     const completions = await complete(
-      'Project\n  HttpListener(api)\n    Handlers\n      Handler(h)\n        Call(@|',
+      'Service\n  HttpListener(api)\n    Handlers\n      Handler(h)\n        Call(@|',
       { definitions: () => Promise.resolve(definitions) },
     );
     expect(labels(completions)).toEqual(['@quote', '@notify']);
@@ -281,7 +281,7 @@ describe('completing an id after Type(@', () => {
   });
 
   it('offers, for an alias, the blocks of its type in the file', async () => {
-    const completions = await complete(`Project
+    const completions = await complete(`Service
   HttpListener(api)
     Handlers
       Handler(check)
@@ -298,20 +298,20 @@ describe('completing an id after Type(@', () => {
 describe('completing the path of an import', () => {
   it('offers the files it can name, closing the quote', async () => {
     const importable = () => Promise.resolve(['./workflows/quote.tess', '../shared/orders.tess']);
-    const completions = await complete('Project\n  import "./w|', { importable });
+    const completions = await complete('Service\n  import "./w|', { importable });
     expect(completions.map(({ label, insert, start }) => [label, insert, start])).toEqual([
       ['./workflows/quote.tess', './workflows/quote.tess"', 10],
       ['../shared/orders.tess', '../shared/orders.tess"', 10],
     ]);
-    expect((await complete('Project\n  import "|"', { importable }))[0]?.insert).toBe('./workflows/quote.tess');
+    expect((await complete('Service\n  import "|"', { importable }))[0]?.insert).toBe('./workflows/quote.tess');
   });
 });
 
 describe('hovering over a reference', () => {
   it('describes the definition it refers to, or the block of the file with its id', () => {
     const script =
-      'Project\n  HttpListener(api)\n    Handlers\n      Handler(check)\n    Routes\n      Route\n        Handlers\n          Handler(@check)\n';
-    expect(service.hover('Project\n  x = @quote', { line: 1, column: 8 }, definitions)).toMatchObject({
+      'Service\n  HttpListener(api)\n    Handlers\n      Handler(check)\n    Routes\n      Route\n        Handlers\n          Handler(@check)\n';
+    expect(service.hover('Service\n  x = @quote', { line: 1, column: 8 }, definitions)).toMatchObject({
       contents: '**@quote** · `Workflow(quote)` · workflow\n\nPrices an order.',
       start: 6,
       end: 12,
@@ -319,13 +319,13 @@ describe('hovering over a reference', () => {
     expect(service.hover(script, { line: 7, column: 21 })?.contents).toBe(
       '**@check** · `Handler(check)`\n\nDefined on line 4.',
     );
-    expect(service.hover('Project\n  x = @nothing', { line: 1, column: 8 }, definitions)).toBeUndefined();
+    expect(service.hover('Service\n  x = @nothing', { line: 1, column: 8 }, definitions)).toBeUndefined();
   });
 
   it('links where the definition is, for an editor to open it at its line and column', () => {
     const file = resolve('/p/workflows/quote.tess');
     const at = [{ ...definitions[0], location: { file, importChain: [], line: 2, column: 2 } } as ScriptDefinition];
-    expect(service.hover('Project\n  x = @quote', { line: 1, column: 8 }, at)?.contents).toBe(
+    expect(service.hover('Service\n  x = @quote', { line: 1, column: 8 }, at)?.contents).toBe(
       `**@quote** · \`Workflow(quote)\` · workflow\n\nPrices an order.\n\nDefined on [line 3 of \`quote.tess\`](${pathToFileURL(file).href}#L3,3).`,
     );
   });

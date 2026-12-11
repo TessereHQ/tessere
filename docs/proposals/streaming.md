@@ -48,7 +48,7 @@ What a client sees beyond the answer is the script's decision, and nothing by de
 - **Overrides.** Where those defaults do not suit a client, a script can send an event under a name of its own, with data it builds from the event, in an `Event` block of the `Stream`. What it sends is then the script's decision, written where a reviewer sees it.
 - **Nested agents' text.** Only the called agent's text is sent, unless the script turns on `nestedText`. Section 4 says when that is safe.
 
-The MCP listener can report the same events to MCP clients as progress notifications, chosen the same way in a tool's `Progress` block (section 8). A handler may also answer without calling a workflow or an agent, for a page, a health check or a redirect (section 9). And `%file(path)%`, a new placeholder, reads a file beside the script into the project's `Config`, for a chat page or an agent's long instructions (section 10).
+The MCP listener can report the same events to MCP clients as progress notifications, chosen the same way in a tool's `Progress` block (section 8). A handler may also answer without calling a workflow or an agent, for a page, a health check or a redirect (section 9). And `%file(path)%`, a new placeholder, reads a file beside the script into the service's `Config`, for a chat page or an agent's long instructions (section 10).
 
 Streaming changes no other part of a request's handling. The handlers, the responders and the checks of a result work as they do now. The streamed text and events are previews and progress. The answer is still the result, checked against its `Result` schema and turned into a response by a responder.
 
@@ -103,8 +103,8 @@ A browser's `EventSource` only sends `GET` requests, without a body. A question 
 `examples/hello-agent` gets a chat page. The script serves it, and its route answers questions with a stream. The parts that change:
 
 ```tess
-Project {
-  title = "Shipping assistant"
+Service {
+  name = "Shipping assistant"
 
   Config {
     port = %env(PORT, "8080")%
@@ -468,7 +468,7 @@ Config {
 
 - The path is a string, relative to the directory of the script that holds the placeholder. It MUST NOT be absolute or leave that directory, so that a script cannot read files elsewhere on the machine, such as keys.
 - The file is read as UTF-8 text when the service starts, as the environment variables are. A file that cannot be read fails the start, naming the path. `tessere validate` reports a file that does not exist, since files belong to the project, unlike its environment.
-- Like the other placeholders, it is allowed only in the project's `Config`. Other blocks read the value as `{{ config.chat_page }}`. An agent's `instructions`, which are evaluated once when the service starts (AGT-003), read `{{ config.assistant_instructions }}`.
+- Like the other placeholders, it is allowed only in the service's `Config`. Other blocks read the value as `{{ config.chat_page }}`. An agent's `instructions`, which are evaluated once when the service starts (AGT-003), read `{{ config.assistant_instructions }}`.
 - The value is a string: the file is not parsed or run. A distribution that packages a script, such as the Standard Distribution's image, must take the files the script reads along with it. That is for the Standard Distribution's image to specify when it exists.
 
 ## 11. Changes to existing packages
@@ -502,7 +502,7 @@ The logger does not change: it receives every event with all its data, as now. C
 - **`Stream` on the route or the handler.** A route can have several handlers, of which only some call workflows or agents. The call is where the run is, so that is where the decision is made.
 - **WebSockets.** They carry messages both ways, which a request and its answer do not need. They need a protocol and a server of their own, and do not pass every proxy that plain HTTP passes. Server-sent events are plain HTTP, and the format providers and MCP's Streamable HTTP transport already use.
 - **Lines of JSON (NDJSON).** Just as simple, but without event names, keep-alive comments or a content type browsers' tools recognize.
-- **Sending the providers' own stream events.** Clients would depend on the provider of the model, which a project should be able to change without its clients noticing (MDL-001).
+- **Sending the providers' own stream events.** Clients would depend on the provider of the model, which a service should be able to change without its clients noticing (MDL-001).
 - **Replying early and letting the client ask for the result (RSP-003).** That suits runs longer than a client stays connected, and needs the result kept somewhere until it is collected, which is the durable workflows' design (DUR-002). It stays open in OQ-30. Streaming is for runs a client waits for, such as a chat.
 - **Serving files from the listener, such as a `Files` block for a directory.** It is the better way to serve a website, with caching and content types. It is a larger feature, while `%file(...)%` also answers OQ-29. Both can exist.
 

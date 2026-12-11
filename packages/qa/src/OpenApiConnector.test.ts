@@ -63,8 +63,8 @@ paths:
           description: The request is not valid
 `;
 
-const SCRIPT = `Project
-  title = "Shop"
+const SCRIPT = `Service
+  name = "Shop"
 
   Config
     port = %env(PORT, "8080")%

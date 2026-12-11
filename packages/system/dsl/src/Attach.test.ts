@@ -32,8 +32,8 @@ const inline = (items: ManifestSchema): ManifestSchema => ({ type: 'array', item
 
 const manifest: Manifest = {
   types: {
-    Project: {
-      kind: 'project',
+    Service: {
+      kind: 'service',
       id: 'none',
       schema: {
         type: 'object',
@@ -207,7 +207,7 @@ const manifest: Manifest = {
   },
 };
 
-const script = `Project
+const script = `Service
   Config
     limit = 10
 
@@ -239,7 +239,7 @@ function processWith(
       Object.hasOwn(all, path) ? Promise.resolve(all[path] ?? '') : Promise.reject(new Error(`No file ${path}`)),
     manifests: [manifest],
     engines,
-    rootType: 'Project',
+    rootType: 'Service',
     ...(options.attachType === undefined
       ? { attachType: 'Suite' }
       : options.attachType === ''
@@ -405,10 +405,10 @@ describe('a file attached to a script', () => {
   });
 
   it('must be of the attached type, and is accepted only when attached', async () => {
-    const wrong = await processWith({ '/p/index.test.tess': 'Project\n' }, ['/p/index.test.tess']);
+    const wrong = await processWith({ '/p/index.test.tess': 'Service\n' }, ['/p/index.test.tess']);
     expect(wrong.model).toBeNull();
     expect(wrong.diagnostics.map(String)).toContain(
-      '/p/index.test.tess:1:1: error DSL_UNKNOWN_TYPE: The root block of /p/index.test.tess must be Suite, not Project',
+      '/p/index.test.tess:1:1: error DSL_UNKNOWN_TYPE: The root block of /p/index.test.tess must be Suite, not Service',
     );
 
     const written = await processWith({}, [], { script: `${script}\n  Suite\n    Case(one)\n      Workflow(@w)\n` });

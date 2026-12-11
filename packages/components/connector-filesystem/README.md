@@ -8,7 +8,7 @@ Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microserv
 
 ## Usage
 
-Declare a `FilesystemConnector` once, directly in `Project`, with its root: a directory anywhere on the host, such as a mounted volume or `/tmp`.
+Declare a `FilesystemConnector` once, directly in `Service`, with its root: a directory anywhere on the host, such as a mounted volume or `/tmp`.
 
 ```text
 Config

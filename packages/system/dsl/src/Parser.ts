@@ -157,7 +157,7 @@ export class Parser {
       'the file',
       () => {
         if (!this.is(TokenType.IDENTIFIER) || !/^[A-Z]/.test(this.value())) {
-          throw this.error('A file holds blocks, each starting with its type, such as Project or Workflow(greet)');
+          throw this.error('A file holds blocks, each starting with its type, such as Service or Workflow(greet)');
         }
         const start = this.location();
         const name = this.value();

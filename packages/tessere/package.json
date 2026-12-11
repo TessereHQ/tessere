@@ -82,7 +82,7 @@
     "@tessere/model-anthropic": "^0",
     "@tessere/model-bedrock": "^0",
     "@tessere/model-openai": "^0",
-    "@tessere/project": "^0",
+    "@tessere/service": "^0",
     "@tessere/sink-console": "^0",
     "@tessere/sink-otel": "^0",
     "@tessere/telemetry-otel": "^0",

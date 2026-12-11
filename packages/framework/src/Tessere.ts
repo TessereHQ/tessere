@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import type {
   IEventEmitter,
   ILogSink,
-  IProject,
+  IService,
   ITelemetry,
   ITelemetryProvider,
   TelemetryComponent,
@@ -16,12 +16,12 @@ import type { Environment } from '@tessere/runtime';
 import { ConsoleSink } from '@tessere/sink-console';
 import type { ConsoleSinkFormat } from '@tessere/sink-console';
 
-/** What a service is created with (FW-013). */
-export type ServiceOptions = {
+/** What `Tessere` is created with (FW-013). */
+export type TessereOptions = {
   /**
-   * The component packages that the service's components come from, such as
+   * The component packages that the components come from, such as
    * `@tessere/listener-http`, as a distribution's service definition lists
-   * them (CORE-022). The service reads their manifests, without loading
+   * them (CORE-022). Tessere reads their manifests, without loading
    * their code, for the events each type declares.
    */
   components: readonly string[];
@@ -41,21 +41,21 @@ export type ServiceOptions = {
   /**
    * What the components record their telemetry through, as a distribution's
    * service definition names it under `telemetry` (CORE-047), such as
-   * `@tessere/telemetry-otel`'s `OpenTelemetry`. The service starts it with
-   * the project, and flushes it when the project stops. Undefined for none:
+   * `@tessere/telemetry-otel`'s `OpenTelemetry`. Tessere starts it with the
+   * service, and flushes it when the service stops. Undefined for none:
    * each component's handle then records nothing.
    */
   telemetry?: ITelemetryProvider | undefined;
 };
 
 /**
- * A Tessere service wired up in TypeScript (FW-009, FW-013): what a
- * distribution gives the components of a script, for components created with
- * `new`. It holds the service's executions and its logger, gives each
- * component the emitter of its events, and starts and stops a project.
+ * Tessere wired up in TypeScript (FW-009, FW-013): what a distribution gives
+ * the components of a script, for components created with `new`. It holds the
+ * executions and the logger, gives each component the emitter of its events,
+ * and starts and stops a service.
  */
-export class Service {
-  /** The executions of the service, which components take as `$context` (EXC-002). */
+export class Tessere {
+  /** The executions of the service it runs, which components take as `$context` (EXC-002). */
   readonly context = new ExecutionContextStore();
   /**
    * The logger, which components take as `@Logger`. It writes the system log,
@@ -64,8 +64,8 @@ export class Service {
   readonly logger: Logger;
   /** What the components record their telemetry through. Undefined for none. */
   readonly telemetry: ITelemetryProvider | undefined;
-  // The project the service runs, and what runs it.
-  private running: { project: IProject; processor: Processor } | undefined;
+  // The service it runs, and what runs it.
+  private running: { service: IService; processor: Processor } | undefined;
 
   private constructor(
     private readonly types: ReadonlyMap<string, ManifestType>,
@@ -93,13 +93,13 @@ export class Service {
   }
 
   /**
-   * Creates a service from the manifests of its component packages.
+   * Creates Tessere from the manifests of the component packages.
    *
    * @throws Error if a package cannot be found or has no manifest, two
    *   packages provide the same type (CORE-022), or the logger's settings in
    *   the environment are not valid.
    */
-  static async create(options: ServiceOptions): Promise<Service> {
+  static async create(options: TessereOptions): Promise<Tessere> {
     const from = options.from ?? process.argv[1] ?? join(process.cwd(), 'index.js');
     const types = new Map<string, ManifestType>();
     const owners = new Map<string, NonNullable<TelemetryComponent['package']>>();
@@ -115,7 +115,7 @@ export class Service {
         types.set(name, type);
       }
     }
-    return new Service(types, owners, options.sinks, options.env ?? process.env, options.telemetry);
+    return new Tessere(types, owners, options.sinks, options.env ?? process.env, options.telemetry);
   }
 
   /**
@@ -131,7 +131,7 @@ export class Service {
    *   level or the message of an event from one, as `LogStep` takes its
    *   level. A message that is a run-time value, as `LogStep`'s is, is not
    *   one of them: the component gives it when it emits the event.
-   * @throws Error if none of the service's packages provides the type, the
+   * @throws Error if none of the packages provides the type, the
    *   type declares no events, or an attribute an event needs is not given.
    */
   events(type: string, id?: string, attributes: Readonly<Record<string, unknown>> = {}): IEventEmitter {
@@ -146,12 +146,12 @@ export class Service {
    * The telemetry handle of a component of a type, as a distribution's
    * service locator gives it as `$telemetry` (FW-016): it names the
    * component's type, its id and its package in all it records. It records
-   * nothing for a service without telemetry.
+   * nothing without telemetry.
    *
    * @param type The type's name, such as `HttpConnector`, or a qualified
    *   name for a nested type.
    * @param id The component's id. Undefined for a component without one.
-   * @throws Error if none of the service's packages provides the type.
+   * @throws Error if none of the packages provides the type.
    */
   telemetryOf(type: string, id?: string): ITelemetry {
     this.type(type);
@@ -160,33 +160,33 @@ export class Service {
   }
 
   /**
-   * Starts the service's telemetry, if it has any, for the project, then the
-   * project's listeners, which handle each event in an execution of
+   * Starts the telemetry, if there is any, for the service, then the
+   * service's listeners, which handle each event in an execution of
    * `context` (FW-005, EXC-003).
    *
-   * @throws Error if the service already runs a project, or from the
+   * @throws Error if Tessere already runs a service, or from the
    *   telemetry or a listener that cannot start, once the listeners started
    *   before it are stopped, and the log and the telemetry are delivered.
    */
-  async start(project: IProject): Promise<void> {
+  async start(service: IService): Promise<void> {
     if (this.running !== undefined) {
-      throw new Error(`The service already runs the project '${this.running.project.getTitle()}'`);
+      throw new Error(`Tessere already runs the service '${this.running.service.getName()}'`);
     }
-    const processor = new Processor(project, this.logger, this.context);
+    const processor = new Processor(service, this.logger, this.context);
     try {
-      await this.telemetry?.start({ name: project.getTitle() }, this.logger);
+      await this.telemetry?.start({ name: service.getName() }, this.logger);
       await processor.start();
     } catch (error) {
       await this.flush();
       throw error;
     }
-    this.running = { project, processor };
+    this.running = { service, processor };
   }
 
   /**
-   * Stops the project's listeners, letting the executions in flight finish
+   * Stops the service's listeners, letting the executions in flight finish
    * (LSN-002), closes its connectors (CONN-005), then delivers what the
-   * logger still holds (LOG-012), and the telemetry, last. Without a project
+   * logger still holds (LOG-012), and the telemetry, last. Without a service
    * running, it only delivers them.
    */
   async stop(): Promise<void> {
@@ -203,14 +203,14 @@ export class Service {
   }
 
   /**
-   * Starts the project, and stops it on `SIGINT` or `SIGTERM`, such as
+   * Starts the service, and stops it on `SIGINT` or `SIGTERM`, such as
    * Ctrl+C, as `tessere run` does (FW-005). It keeps the process alive until
    * then, even when no listener holds anything open.
    *
    * @throws Error as `start` does.
    */
-  async run(project: IProject): Promise<void> {
-    await this.start(project);
+  async run(service: IService): Promise<void> {
+    await this.start(service);
     await new Promise<void>((resolve) => {
       const alive = setInterval(() => undefined, 2 ** 31 - 1);
       const stop = () => {
@@ -234,7 +234,7 @@ export class Service {
       type = type?.types !== undefined && Object.hasOwn(type.types, part) ? type.types[part] : undefined;
     }
     if (type === undefined) {
-      throw new Error(`None of the service's components provides the type '${name}': add its package to components`);
+      throw new Error(`None of the components provides the type '${name}': add its package to components`);
     }
     return type;
   }

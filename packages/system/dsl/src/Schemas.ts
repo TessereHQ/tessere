@@ -48,7 +48,7 @@ export const REFERRING_KEYWORDS: readonly string[] = [
   'sensitive',
 ];
 
-/** Finds a named schema of the project's `Schemas` by its id. */
+/** Finds a named schema of the service's `Schemas` by its id. */
 export type NamedSchemas = (id: string) => Node | undefined;
 
 /**

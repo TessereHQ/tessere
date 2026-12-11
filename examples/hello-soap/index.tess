@@ -36,8 +36,8 @@ The terminal shows what happens to each call: the listener's records, such as
 connector's records of each call it makes. None holds a message or a
 password.
 */
-Project
-  title = "Hello, SOAP"
+Service
+  name = "Hello, SOAP"
 
   Config
     port = %env(PORT, "8080")%

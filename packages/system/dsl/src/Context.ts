@@ -27,7 +27,7 @@ export type Place = {
    * of events, so it cannot be read from a file (DSL-052).
    */
   fixed: boolean;
-  /** Keys of the project's Config that can be read here (DSL-099). */
+  /** Keys of the service's Config that can be read here (DSL-099). */
   configKeys: readonly string[];
   /** Inside a data child, which holds only attributes (DSL-043). */
   data: boolean;

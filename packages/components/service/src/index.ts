@@ -3,28 +3,28 @@ import type {
   ExpressionContext,
   IConnector,
   IListener,
-  IProject,
+  IService,
   IResolver,
   IWorkflow,
   WorkflowRequest,
 } from '@tessere/core';
 
-/** The project's `Config`, as `@tessere/config` provides it. */
-export interface IProjectConfig {
+/** The service's `Config`, as `@tessere/config` provides it. */
+export interface IServiceConfig {
   getValues(): Config;
 }
 
-export type ProjectAuthor = {
+export type ServiceAuthor = {
   name: string;
   email?: string;
 };
 
-/** What a project's `Project` block says of it, besides its child blocks. */
-export type ProjectAttributes = {
-  title: string;
+/** What a script's `Service` block says of the service, besides its child blocks. */
+export type ServiceAttributes = {
+  name: string;
   description?: string | undefined;
   version?: string | undefined;
-  authors?: readonly ProjectAuthor[] | undefined;
+  authors?: readonly ServiceAuthor[] | undefined;
   license?: string | undefined;
 };
 
@@ -32,11 +32,11 @@ export type ProjectAttributes = {
  * The root of a script (CORE-038): the components it configures, and its
  * global config. The runtime starts and stops them.
  */
-export class Project implements IProject {
-  private readonly title: string;
+export class Service implements IService {
+  private readonly name: string;
   private readonly description: string | undefined;
   private readonly version: string | undefined;
-  private readonly authors: readonly ProjectAuthor[] | undefined;
+  private readonly authors: readonly ServiceAuthor[] | undefined;
   private readonly license: string | undefined;
   private logger: unknown;
   private models: readonly unknown[] = [];
@@ -46,22 +46,22 @@ export class Project implements IProject {
   private listeners: readonly IListener[] = [];
 
   /**
-   * @param config Undefined for a project without a `Config`, whose config
+   * @param config Undefined for a service without a `Config`, whose config
    *   is empty.
    */
   constructor(
-    attributes: ProjectAttributes,
-    private readonly config?: IProjectConfig,
+    attributes: ServiceAttributes,
+    private readonly config?: IServiceConfig,
   ) {
-    this.title = attributes.title;
+    this.name = attributes.name;
     this.description = attributes.description;
     this.version = attributes.version;
     this.authors = attributes.authors;
     this.license = attributes.license;
   }
 
-  getTitle(): string {
-    return this.title;
+  getName(): string {
+    return this.name;
   }
 
   getDescription(): string | undefined {
@@ -72,7 +72,7 @@ export class Project implements IProject {
     return this.version;
   }
 
-  getAuthors(): readonly ProjectAuthor[] {
+  getAuthors(): readonly ServiceAuthor[] {
     return this.authors ?? [];
   }
 
@@ -86,7 +86,7 @@ export class Project implements IProject {
 
   /**
    * The script's `Logger` block, a component of kind `logger` (LOG-028). It
-   * configures the app log itself when it is built, so the project only holds
+   * configures the app log itself when it is built, so the service only holds
    * it.
    */
   setLogger(logger: unknown): void {
@@ -99,7 +99,7 @@ export class Project implements IProject {
 
   /**
    * The script's models, of kind `model`, such as `AnthropicModel`. Agents and
-   * prompt steps refer to them, so the project only holds them.
+   * prompt steps refer to them, so the service only holds them.
    */
   setModels(models: readonly unknown[] | undefined): void {
     this.models = models ?? [];
@@ -140,7 +140,7 @@ export class Project implements IProject {
   getWorkflow(id: string): IWorkflow {
     const workflow = [...this.workflows, ...this.agents].find((each) => each.getId() === id);
     if (workflow === undefined) {
-      throw new Error(`The project has no workflow or agent '${id}'`);
+      throw new Error(`The service has no workflow or agent '${id}'`);
     }
     return workflow;
   }

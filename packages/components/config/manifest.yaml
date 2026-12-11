@@ -1,11 +1,11 @@
 # Manifest of @tessere/config: the types it provides to scripts (CORE-016).
 types:
-  # The project's global configuration. Its keys are the project's own, and it
+  # The service's global configuration. Its keys are the service's own, and it
   # is the only place where placeholders are allowed.
   Config:
     kind: config
     export: Config
-    description: The project's global configuration.
+    description: The service's global configuration.
     id: none
     schema:
       type: object
