@@ -8,14 +8,14 @@
     "schema",
     "validation"
   ],
-  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/components/schema#readme",
+  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/system/schema#readme",
   "bugs": {
     "url": "https://github.com/TessereHQ/tessere/issues"
   },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/TessereHQ/tessere.git",
-    "directory": "packages/components/schema"
+    "directory": "packages/system/schema"
   },
   "license": "Apache-2.0",
   "author": "Tessere Project",

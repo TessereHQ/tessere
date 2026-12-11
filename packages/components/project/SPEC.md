@@ -14,7 +14,7 @@ To be specified: how a project instantiates its components through the service l
 
 ## 3. Debugging
 
-The project reports no debug points (DBG-011): a script's `Project`, of kind `project`, is the root that holds its other definitions, and takes no part in an execution itself, so it takes no breakpoint ([section 5 of the core SPEC](../../core/SPEC.md#5-debugging)). It starts and stops the listeners, whose events are where executions, and their frames, begin. The project's config is shown beside every point instead, as **Config** ([the config SPEC](../config/SPEC.md#3-debugging)).
+The project reports no debug points (DBG-011): a script's `Project`, of kind `project`, is the root that holds its other definitions, and takes no part in an execution itself, so it takes no breakpoint ([section 5 of the core SPEC](../../system/core/SPEC.md#5-debugging)). It starts and stops the listeners, whose events are where executions, and their frames, begin. The project's config is shown beside every point instead, as **Config** ([the config SPEC](../config/SPEC.md#3-debugging)).
 
 ## Status
 

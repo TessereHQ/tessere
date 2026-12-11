@@ -56,7 +56,7 @@ const client = await bundle({
   format: 'cjs',
   external: ['vscode'],
   define: {
-    'process.env.TESSERE_DSL_VERSION': JSON.stringify(read(join(root, 'packages/components/dsl/package.json')).version),
+    'process.env.TESSERE_DSL_VERSION': JSON.stringify(read(join(root, 'packages/system/dsl/package.json')).version),
   },
 });
 const server = await bundle({

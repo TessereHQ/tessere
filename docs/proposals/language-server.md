@@ -20,7 +20,7 @@ Status: draft, 2026-12-02. All four phases are implemented: `tessere components 
 - File placeholders, such as `%json("rates.json")%`, are links too, beside imports, and lead to their files.
 - The semantic tokens are only those of the keys that the grammar reads wrong, and the extension turns semantic highlighting on for scripts, so that the correction doesn't depend on the theme.
 
-This proposal gives the VS Code extension completion, hover documentation and errors as you type, for scripts written against any distribution: the Standard Distribution, or one that an organization builds with components of its own. The extension checks scripts itself, in a language server of its own that bundles the DSL component and the standard expression engines. A distribution provides only what the extension can't know: the types its scripts can use, and the few other facts the DSL needs about it. Every distribution exports them with `tessere components --json`, whether it is installed with npm or used as a Docker image. The Standard Distribution's export is built into the extension, so it works with nothing else installed.
+This proposal gives the VS Code extension completion, hover documentation and errors as you type, for scripts written against any distribution: the Standard Distribution, or one that an organization builds with components of its own. The extension checks scripts itself, in a language server of its own that bundles the DSL and the standard expression engines. A distribution provides only what the extension can't know: the types its scripts can use, and the few other facts the DSL needs about it. Every distribution exports them with `tessere components --json`, whether it is installed with npm or used as a Docker image. The Standard Distribution's export is built into the extension, so it works with nothing else installed.
 
 It is written for the people who review changes to the [specification](../../SPEC.md): engineering, and the BA/EA product side. Nothing here is a requirement yet. Section 19 says what would change in the specification if the proposal is accepted.
 
@@ -62,11 +62,11 @@ Errors as you type come first, in phase 1, with no change to the DSL. Completion
 
 - **The extension** highlights scripts with a TextMate grammar, and sets up indentation and folding ([its SPEC](../../packages/vscode/SPEC.md)). It has no code. Its SPEC lists what a language server must decide ([section 2.3](../../packages/vscode/SPEC.md#23-language-server)): which types a script can use, where the server runs, which code it may load, how it completes a script that is incomplete, and how the repository builds it. This proposal answers each.
 - **The specification** asks for errors as editor diagnostics, and for completion and hover, "using the target distribution's exported service wiring" (DBG-010, [section 6.3](../../SPEC.md#63-editing)). That export, DIST-005, doesn't exist, and how it would be generated and published is open ([OQ-5](../../SPEC.md#oq-5-distribution-build-tooling)). `tessere components` (CLI-003), which lists the types a script can use, doesn't exist either.
-- **What the DSL needs is mostly data.** `Runtime.dsl()` builds the DSL component from the service locator's wiring ([Runtime.ts](../../packages/runtime/src/Runtime.ts)):
+- **What the DSL needs is mostly data.** `Runtime.dsl()` builds the DSL from the service locator's wiring ([Runtime.ts](../../packages/runtime/src/Runtime.ts)):
   - **The manifests** are data, which tools can read without the component's code (CORE-017). The formats and the events that the DSL checks are in them.
   - **The root types** are named in the distribution's `services.yaml`, as `root` and `testRoot`.
   - **The schema of `process`** is data, but `@tessere/config`'s `ProcessValues` builds it from its arguments in `services.yaml`, so only the distribution knows it.
-  - **The expression engines** are code. The tokenizer needs only to know how an engine's expressions are scanned for their end, `code` or `text` ([Tokenizer.ts](../../packages/components/dsl/src/Tokenizer.ts)), which is data. But the parser and the validator also call each engine's `check`, which is the engine's own code: the JavaScript engine is built on Babel 8.
+  - **The expression engines** are code. The tokenizer needs only to know how an engine's expressions are scanned for their end, `code` or `text` ([Tokenizer.ts](../../packages/system/dsl/src/Tokenizer.ts)), which is data. But the parser and the validator also call each engine's `check`, which is the engine's own code: the JavaScript engine is built on Babel 8.
 - **Distributions.** A distribution is an npm package with its `services.yaml` and a bin, `tessere` (DIST-001). Its image installs that package under `/opt/tessere`, with `tessere` as its entrypoint ([Dockerfile](../../packages/tessere/Dockerfile)), so its manifests are inside the image only. `tessere --version` prints the distribution's name and version (DIST-004). Users run a distribution's image through [the Docker script](../../packages/tessere/docker/tessere) (RT-017), which chooses it with `TESSERE_IMAGE`.
 - **No project file names its distribution.** A project is a folder of scripts, and its distribution is whichever `tessere` runs them. A script doesn't declare one yet (DSL-007, [OQ-9](../../SPEC.md#oq-9-script-and-distribution-versioning)). A service image names one in its `FROM` (RT-002).
 - **The DSL reads scripts that are complete.**
@@ -98,7 +98,7 @@ Project
 
 All of what follows works with nothing but the extension installed, against the Standard Distribution built into it, and against a project's own distribution once the extension has its export.
 
-**Errors as you type.** Every diagnostic that `tessere validate` gives appears at its place in the editor while the author types, in the file and in the files it imports or is imported by. Each has its code, such as `DSL_UNKNOWN_ATTRIBUTE`, linked to its explanation in the [DSL SPEC](../../packages/components/dsl/SPEC.md#11-diagnostics).
+**Errors as you type.** Every diagnostic that `tessere validate` gives appears at its place in the editor while the author types, in the file and in the files it imports or is imported by. Each has its code, such as `DSL_UNKNOWN_ATTRIBUTE`, linked to its explanation in the [DSL SPEC](../../packages/system/dsl/SPEC.md#11-diagnostics).
 
 **Completion,** from where the cursor is:
 
@@ -142,7 +142,7 @@ The extension is installed once, and works with any distribution. It has three p
   - [vscode-languageserver](https://www.npmjs.com/package/vscode-languageserver), Microsoft's library for language servers.
 - **The Standard Distribution's export,** made when the extension is built, from the same release.
 
-The server knows no distribution until the client gives it an export. From the export, it builds the DSL component, as `Runtime.dsl()` builds it from a running distribution's wiring: with the export's manifests, root type and `process` schema, and an engine for each of the export's engines.
+The server knows no distribution until the client gives it an export. From the export, it builds the DSL, as `Runtime.dsl()` builds it from a running distribution's wiring: with the export's manifests, root type and `process` schema, and an engine for each of the export's engines.
 
 - **A standard engine** is the extension's own copy of it.
 - **Any other engine,** such as an organization's own, is a stand-in that scans its expressions as the export says, and accepts them as they are. The parser still finds where each expression ends, but the expression isn't checked in the editor, and the extension says so once. `tessere validate` still checks it.
@@ -359,7 +359,7 @@ A script's project root (DSL-123) is the directory of its main file, as it is fo
 
 - **Ranges.** Each diagnostic has the range the DSL gives it (section 10): a block's header, an entry, a value or an import. A diagnostic at a point, such as where an engine finds an error in an expression, has the range of the token there.
 - **Import errors** are reported at the import that failed, in the file that imports it, rather than at a file that doesn't exist.
-- **The code,** such as `DSL_UNKNOWN_TYPE`, is the diagnostic's `code`, and its `codeDescription` links to [section 11 of the DSL SPEC](../../packages/components/dsl/SPEC.md#11-diagnostics).
+- **The code,** such as `DSL_UNKNOWN_TYPE`, is the diagnostic's `code`, and its `codeDescription` links to [section 11 of the DSL SPEC](../../packages/system/dsl/SPEC.md#11-diagnostics).
 
 ### The protocol
 

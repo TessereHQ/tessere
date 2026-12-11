@@ -2,13 +2,13 @@
   "files": [],
   "references": [
     {
-      "path": "packages/core"
+      "path": "packages/system/core"
     },
     {
       "path": "packages/components/agent"
     },
     {
-      "path": "packages/components/cli"
+      "path": "packages/system/cli"
     },
     {
       "path": "packages/components/config"
@@ -68,13 +68,13 @@
       "path": "packages/components/connector-redis"
     },
     {
-      "path": "packages/components/console"
+      "path": "packages/system/console"
     },
     {
       "path": "packages/components/debugger-dap"
     },
     {
-      "path": "packages/components/dsl"
+      "path": "packages/system/dsl"
     },
     {
       "path": "packages/components/expression-coffeescript"
@@ -122,7 +122,7 @@
       "path": "packages/components/kafka"
     },
     {
-      "path": "packages/components/manifest"
+      "path": "packages/system/manifest"
     },
     {
       "path": "packages/components/model-anthropic"
@@ -140,7 +140,7 @@
       "path": "packages/components/project"
     },
     {
-      "path": "packages/components/schema"
+      "path": "packages/system/schema"
     },
     {
       "path": "packages/components/sink-console"

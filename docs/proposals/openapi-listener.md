@@ -249,7 +249,7 @@ Everything in the listener but `Config.spec`, `Config.checkResponses` and the ro
 
 ## 3. Routes are operations
 
-- **A route's id is the operationId** of the operation it implements. Ids are written `[A-Za-z_][A-Za-z0-9_-]*` ([DSL SPEC, section 3](../../packages/components/dsl/SPEC.md#3-lexical-structure)), and operationIds are any string, so a route whose operationId can't be an id, such as `orders.get`, gives it as `operation`, and its id is then its own name. Either way, events name the route by its id and the operation by its operationId.
+- **A route's id is the operationId** of the operation it implements. Ids are written `[A-Za-z_][A-Za-z0-9_-]*` ([DSL SPEC, section 3](../../packages/system/dsl/SPEC.md#3-lexical-structure)), and operationIds are any string, so a route whose operationId can't be an id, such as `orders.get`, gives it as `operation`, and its id is then its own name. Either way, events name the route by its id and the operation by its operationId.
 - **No method or path.** They are the document's. Writing them again would be a second description of the operation, which could disagree with the first.
 - **Checked when the service starts.** The DSL can't run a component's code (DSL-020, CORE-017), and reads a `%yaml(...)%` file only to check that it parses, so `tessere validate` can't see which operations the document has. The listener checks when it is built, as [the Postgres connector checks its queries](postgres.md#6-checked-by-postgres), and `tessere run` stops with an error that names the listener, its place in the script, and the route:
   - A route whose operation isn't in the document is an error: `The OpenAPI document has no operation 'createOrdr'. Available: createOrder, orders.get`.

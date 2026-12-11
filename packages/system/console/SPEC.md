@@ -1,10 +1,10 @@
 # @tessere/console specification
 
-This document specifies the console component in detail. It is part of the Tessere specification: read [section 3.5 of the top-level SPEC.md](../../../SPEC.md#35-dsl-and-cli) first, which explains the role of the CLI that this component serves. Conventions for requirement IDs, keywords and status are in [About this document](../../../SPEC.md#about-this-document).
+This document specifies the console package in detail. It is part of the Tessere specification: read [section 2.6 of the top-level SPEC.md](../../../SPEC.md#26-the-cli-and-console) first, which explains the role of the console, and of the CLI that it serves, in the System. Conventions for requirement IDs, keywords and status are in [About this document](../../../SPEC.md#about-this-document).
 
-`@tessere/console` writes text for people to read in a terminal. It wraps the native console with color tags, quiet mode and a clear separation of output streams. The [CLI component](../cli/SPEC.md) uses it for all of its output, and the commands of a CLI definition can use it too.
+`@tessere/console` writes text for people to read in a terminal. It wraps the native console with color tags, quiet mode and a clear separation of output streams. The [CLI](../cli/SPEC.md) uses it for all of its output, and the commands of a CLI definition can use it too.
 
-It is not the logger. The [logger component](../logger/SPEC.md) and its sinks, including [`sink-console`](../sink-console/SPEC.md), deliver the structured log records of a running service. This component formats the output of a command-line tool.
+It is not the logger. The [logger component](../../components/logger/SPEC.md) and its sinks, including [`sink-console`](../../components/sink-console/SPEC.md), deliver the structured log records of a running service. This component formats the output of a command-line tool.
 
 ## 1. Role
 

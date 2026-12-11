@@ -9,7 +9,7 @@
  * itself. It discovers packages from the root `tsconfig.json` references, and `publishable` holds
  * those that aren't private, which are the ones packed and published. `parseArgs` recognizes a
  * package by npm name (`@tessere/core`), folder name (`core`), or repository-relative path
- * (`packages/core`) and returns all unrecognized arguments for the caller to interpret.
+ * (`packages/system/core`) and returns all unrecognized arguments for the caller to interpret.
  *
  * `run` executes a dependency's Node entry point and exits if it fails, `spawn` does the same but
  * returns its exit status, `runNpm` reuses the npm binary that invoked the root script, `build` runs

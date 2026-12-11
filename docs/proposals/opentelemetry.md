@@ -227,10 +227,10 @@ A durable workflow resumes after a crash, in another process (DUR-002), long aft
 
 ## 4. Core's telemetry contract
 
-Core defines what components record through, in a new module, `packages/core/src/Telemetry.ts`. It is shaped after OpenTelemetry's own model, so that the engine maps it one to one, but it is smaller, and it names nothing of OpenTelemetry:
+Core defines what components record through, in a new module, `packages/system/core/src/Telemetry.ts`. It is shaped after OpenTelemetry's own model, so that the engine maps it one to one, but it is smaller, and it names nothing of OpenTelemetry:
 
 ```ts
-// packages/core/src/Telemetry.ts (sketch)
+// packages/system/core/src/Telemetry.ts (sketch)
 
 /**
  * What a component records spans and metrics through (CORE-046). Each
@@ -797,8 +797,8 @@ If the proposal is accepted:
 - **OQ-13** is resolved for telemetry: an abstraction in Core; the current span in OpenTelemetry's context; a record's trace and span ids from the execution context.
 - **The roadmap**: P4's OpenTelemetry becomes the phases of section 14.
 - **The glossary** gains **Trace**, **Span** and **Telemetry provider**.
-- **[The Core SPEC](../../packages/core/SPEC.md)**: section 6 specifies the contract (CORE-046), CORE-042 gains `trace()`, and section 8 gains **CORE-047** (MUST): a service definition MAY name its telemetry provider under `telemetry`, which MUST implement `ITelemetryProvider`, and a definition that names one that doesn't exist, or doesn't implement it, MUST be an error when it is loaded.
-- **[The manifest SPEC](../../packages/components/manifest/SPEC.md)**: CORE-020 gains `$telemetry`, and CORE-044 gains `telemetry: true`.
+- **[The Core SPEC](../../packages/system/core/SPEC.md)**: section 6 specifies the contract (CORE-046), CORE-042 gains `trace()`, and section 8 gains **CORE-047** (MUST): a service definition MAY name its telemetry provider under `telemetry`, which MUST implement `ITelemetryProvider`, and a definition that names one that doesn't exist, or doesn't implement it, MUST be an error when it is loaded.
+- **[The manifest SPEC](../../packages/system/manifest/SPEC.md)**: CORE-020 gains `$telemetry`, and CORE-044 gains `telemetry: true`.
 - **[The components SPEC](../../packages/components/SPEC.md#naming)**: the table of names gains `telemetry-<type>`.
 - **[The logger SPEC](../../packages/components/logger/SPEC.md)**: LOG-003 and the record of section 2 gain `trace`, and **LOG-034** (MUST) says that the logger takes it from the execution context when it builds the record. Section 8 lists `log.trace`. LOG-018 says how `sink-otel` maps a record, and that it exports the batches it is given (LOG-019).
 - **[The distro SPEC](../../packages/distro/SPEC.md)**: `update` names a service with `telemetry: true` under `telemetry`, and `tessere run`'s primary starts the provider for its records.

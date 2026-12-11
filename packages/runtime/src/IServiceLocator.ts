@@ -9,7 +9,7 @@ export type Environment = Readonly<Record<string, string | undefined>>;
 
 /**
  * The service wiring (FW-004): which types a distribution provides and how
- * they are built, as the DSL component and editor tooling read it.
+ * they are built, as the DSL and editor tooling read it.
  */
 export type ServiceWiring = {
   /** The type of a script's root block, such as `Project`. */

@@ -283,7 +283,7 @@ function isProject(value: unknown): value is IProject {
  *
  * 1. `create` sets up the service locator from a distribution's
  *    `services.yaml`: the component packages and shared services it lists.
- * 2. `validate` has the DSL component parse a script and check it against the
+ * 2. `validate` has the DSL parse a script and check it against the
  *    distribution's manifests, which gives a service model. `bundle` also
  *    bundles it into one file.
  * 3. `start` has the `Builder` turn the service model into

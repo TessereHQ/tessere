@@ -1,6 +1,6 @@
 # @tessere/expression-javascript specification
 
-This document specifies the JavaScript expression engine. It is part of the Tessere specification: read [the DSL SPEC, section 9](../dsl/SPEC.md#9-expressions) first, and CORE-035 in the [Core SPEC](../../core/SPEC.md) for the contract of an engine.
+This document specifies the JavaScript expression engine. It is part of the Tessere specification: read [the DSL SPEC, section 9](../../system/dsl/SPEC.md#9-expressions) first, and CORE-035 in the [Core SPEC](../../system/core/SPEC.md) for the contract of an engine.
 
 > This document is a first draft.
 
@@ -18,7 +18,7 @@ The engine scans `code` (DSL-090). A source that parses as one JavaScript expres
 ## 2. Helpers
 
 - **EXJS-010** (MUST) `util` MUST offer `lodash`, `jsonpath`, `date`, `base64` and `uuid`, and the engine MUST offer copies of the standard helpers rather than the real objects.
-- **EXJS-011** (MUST) Helpers that differ between runs MUST NOT be offered (DUR-005), with one exception: `util.uuid`. The engine MUST report an expression that uses it, or that uses `util` in a way that could reach it, as not deterministic, so that the DSL component can refuse it where an expression runs more than once (DSL-102).
+- **EXJS-011** (MUST) Helpers that differ between runs MUST NOT be offered (DUR-005), with one exception: `util.uuid`. The engine MUST report an expression that uses it, or that uses `util` in a way that could reach it, as not deterministic, so that the DSL can refuse it where an expression runs more than once (DSL-102).
 
 ## 3. Debugging
 

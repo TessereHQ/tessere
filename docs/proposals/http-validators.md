@@ -127,7 +127,7 @@ HttpListener(api)
 ```
 
 - **Before the call.** A handler's validators are checked in the order they are written, before the handler maps the parameters of its `Workflow` or `Agent`. The first one the request doesn't pass answers with its `Responder`. Nothing else of the route runs.
-- **A shape.** `Headers` and `Body` are schemas, in the notation of a workflow's `Params` ([DSL SPEC, section 13](../../packages/components/dsl/SPEC.md#13-schemas)). `x-request-id: uuid` says that the header is required and holds a UUID.
+- **A shape.** `Headers` and `Body` are schemas, in the notation of a workflow's `Params` ([DSL SPEC, section 13](../../packages/system/dsl/SPEC.md#13-schemas)). `x-request-id: uuid` says that the header is required and holds a UUID.
 - **A condition.** The third validator states what a shape can't: that one value comes after another. It is checked only when the two before it passed, so it can rely on `from` and `until` being dates.
 - **A response for each.** Every validator says what a client gets when the request doesn't pass it. The second one sends the client what is wrong, from `errors`.
 - **Written once.** `valid-request-id` is in the listener's `Validators`, and the handler refers to it. Any other handler of the listener can too.

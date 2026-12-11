@@ -326,7 +326,7 @@ If the proposal is accepted:
 - **Section 5.3 of the specification** gains a requirement for `tessere run`: `TESSERE_WORKERS` and `--workers`, the values of section 3, one worker by default, and what is refused.
 - **Section 5.5** gains how the primary starts, stops and restarts workers, and the rule that one worker runs as one process does today.
 - **Section 3.4** gains a lifecycle requirement: a listener type declares whether it runs in every worker, and the runtime starts a listener that doesn't in one worker only.
-- **The manifest SPEC:** CORE-016 lists `workers` among what a manifest declares for a listener type, and the meta-schema of the [manifest SPEC](../../packages/components/manifest/SPEC.md) allows it.
+- **The manifest SPEC:** CORE-016 lists `workers` among what a manifest declares for a listener type, and the meta-schema of the [manifest SPEC](../../packages/system/manifest/SPEC.md) allows it.
 - **The config SPEC:** the table of `process` in the [config SPEC](../../packages/components/config/SPEC.md) adds `worker` and `workers`.
 - **The glossary** gains **Worker**: one of the processes on one machine that run a service. An instance, or replica, by contrast, is a copy of the service on a machine or in a container of its own.
 - **Open questions:** the questions of section 11 become open questions of the specification.

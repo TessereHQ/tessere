@@ -18,7 +18,7 @@
   },
   "packageManager": "npm@11.19.1",
   "workspaces": [
-    "packages/core",
+    "packages/system/*",
     "packages/components/*",
     "packages/runtime",
     "packages/framework",

@@ -5,5 +5,5 @@
     "outDir": "dist"
   },
   "include": ["src"],
-  "references": [{ "path": "../../core" }, { "path": "../connector-http" }, { "path": "../openapi" }]
+  "references": [{ "path": "../../system/core" }, { "path": "../connector-http" }, { "path": "../openapi" }]
 }

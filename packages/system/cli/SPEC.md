@@ -1,6 +1,6 @@
 # @tessere/cli specification
 
-This document specifies the CLI component in detail. It is part of the Tessere specification: read [section 3.5 of the top-level SPEC.md](../../../SPEC.md#35-dsl-and-cli) first, which explains the CLI's role, and [section 5.3](../../../SPEC.md#53-the-tessere-command) for the `tessere` command built with it. Conventions for requirement IDs, keywords and status are in [About this document](../../../SPEC.md#about-this-document).
+This document specifies the CLI in detail. It is part of the Tessere specification: read [section 2.6 of the top-level SPEC.md](../../../SPEC.md#26-the-cli-and-console) first, which explains the CLI's role in the System, and [section 5.3](../../../SPEC.md#53-the-tessere-command) for the `tessere` command built with it. Conventions for requirement IDs, keywords and status are in [About this document](../../../SPEC.md#about-this-document).
 
 > This document is a skeleton. The CLI will be specified here as it is designed.
 

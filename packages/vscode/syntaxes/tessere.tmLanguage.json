@@ -3,7 +3,7 @@
   "name": "Tessere",
   "scopeName": "source.tessere",
   "fileTypes": ["tess"],
-  "comment": "Tessere scripts (.tess). The rules follow the DSL's tokenizer and parser (packages/components/dsl/src/Tokenizer.ts and Parser.ts); the scopes are listed in packages/vscode/SPEC.md. Rules anchored at ^ recognise what a line is from how it starts; the values after them are matched by #values.",
+  "comment": "Tessere scripts (.tess). The rules follow the DSL's tokenizer and parser (packages/system/dsl/src/Tokenizer.ts and Parser.ts); the scopes are listed in packages/vscode/SPEC.md. Rules anchored at ^ recognise what a line is from how it starts; the values after them are matched by #values.",
   "patterns": [
     { "include": "#comments" },
     { "include": "#import" },

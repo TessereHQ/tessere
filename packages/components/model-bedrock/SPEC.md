@@ -1,6 +1,6 @@
 # @tessere/model-bedrock specification
 
-This document specifies `BedrockModel`, which calls models on Amazon Bedrock through the Converse API. It is part of the Tessere specification: read [section 3.8 of the top-level SPEC.md](../../../SPEC.md#38-models-and-agents) and the requirements every model type meets, in the [agent SPEC, section 3](../agent/SPEC.md#3-models), first.
+This document specifies `BedrockModel`, which calls models on Amazon Bedrock through the Converse API. It is part of the Tessere specification: read [section 3.7 of the top-level SPEC.md](../../../SPEC.md#37-models-and-agents) and the requirements every model type meets, in the [agent SPEC, section 3](../agent/SPEC.md#3-models), first.
 
 ## 1. Manifest
 

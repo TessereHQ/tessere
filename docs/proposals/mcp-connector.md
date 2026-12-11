@@ -122,7 +122,7 @@ Workflow ──ConnectorStep─────────────────�
 
 | Package                  | Change                                                                                                                          | Files                                                                     |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| `@tessere/core`          | `IToolProvider`, `ProvidedTool`, `ProvidedToolResult`, `isToolProvider`; `IConnector.close?()`                                  | `packages/core/src/Connector.ts`                                          |
+| `@tessere/core`          | `IToolProvider`, `ProvidedTool`, `ProvidedToolResult`, `isToolProvider`; `IConnector.close?()`                                  | `packages/system/core/src/Connector.ts`                                   |
 | `@tessere/runtime`       | `Processor.stop()` closes the connectors after the listeners                                                                    | `packages/runtime/src/Processor.ts`                                       |
 | `@tessere/agent`         | `Connector(@id)` in `Tools`, with `include` and `prefix`; `ConnectorTools`; `AGENT_TOOLS_UNAVAILABLE` and `AGENT_TOOL_CONFLICT` | `manifest.yaml`, `src/ConnectorTools.ts`, `src/Agent.ts`, `src/Errors.ts` |
 | `@tessere/connector-mcp` | New                                                                                                                             | `packages/components/connector-mcp`                                       |
