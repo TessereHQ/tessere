@@ -22,8 +22,8 @@ tools itself:
 
 Or use the RESTClient script in this directory.
 */
-Project
-  title = "Shipping desk"
+Service
+  name = "Shipping desk"
 
   Config
     port = %env(PORT, "8081")%
@@ -40,7 +40,7 @@ Project
     Config
       url = {{ config.shipping_url }}
       // A server that needs a token gets it in a header, built from a key of
-      // the project's Config, such as shipping_token = %secret(SHIPPING_TOKEN)%:
+      // the service's Config, such as shipping_token = %secret(SHIPPING_TOKEN)%:
       // headers
       //   Authorization = "Bearer {{ config.shipping_token }}"
       timeout = 10000

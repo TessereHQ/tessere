@@ -19,8 +19,8 @@
 // Then call it:  curl localhost:8080/customers/ada
 //                curl -X POST localhost:8080/checkout -H 'content-type: application/json' -d '{"customerId":"ada","items":[{"sku":"tea","quantity":2},{"sku":"pot","quantity":1}]}'
 //                curl -X POST localhost:8080/restock -H 'content-type: application/json' -d '{"items":[{"sku":"tea","quantity":12},{"sku":"pot","quantity":2}]}'
-Project
-  title = "Steps"
+Service
+  name = "Steps"
   description = "A tea shop that shows how workflow steps fit together."
 
   Config

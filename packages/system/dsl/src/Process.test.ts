@@ -21,13 +21,13 @@ class PathsEngine implements IExpressionEngine {
 
 const engines: ExpressionEngines = { default: 'js', engines: { js: new PathsEngine() } };
 
-// A project whose Config reads process, as @tessere/config's does, and a
+// A service whose Config reads process, as @tessere/config's does, and a
 // connector whose attributes are evaluated at instantiation too, without it.
 const manifests: Manifest[] = [
   {
     types: {
-      Project: {
-        kind: 'project',
+      Service: {
+        kind: 'service',
         id: 'none',
         schema: {
           additionalProperties: false,
@@ -71,13 +71,13 @@ function diagnostics(source: string, process?: Schema): string[] {
   if (root === undefined) {
     throw new Error('Expected a root block');
   }
-  return new Validator(manifests, engines, 'Project', process)
+  return new Validator(manifests, engines, 'Service', process)
     .validate(root)
     .map(({ code, message }) => `${code}: ${message}`);
 }
 
 function project(config: string, url = '"http://shop"'): string {
-  return `Project
+  return `Service
   Config
     ${config}
   Connectors

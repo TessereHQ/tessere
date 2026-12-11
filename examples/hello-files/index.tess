@@ -21,8 +21,8 @@ A name that tries to leave the root is refused. The request is answered with
 500, without details, and the app log says what was refused, as call.refused:
   curl 'localhost:8080/receipt?name=../../../etc/passwd'
 */
-Project
-  title = "Hello, files"
+Service
+  name = "Hello, files"
 
   Config
     // Where the files are: any directory, here one under /tmp. The listener

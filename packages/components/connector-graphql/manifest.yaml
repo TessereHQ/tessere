@@ -19,7 +19,7 @@ types:
           type: object
           description: >-
             The connector's settings: the API it calls, its schema, the headers it sends, and its timeout and retries.
-            Each can come from the project's config, as `endpoint = {{ config.catalog.url }}`.
+            Each can come from the service's config, as `endpoint = {{ config.catalog.url }}`.
           properties:
             endpoint:
               type: string

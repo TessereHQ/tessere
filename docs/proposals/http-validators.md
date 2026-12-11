@@ -152,7 +152,7 @@ Each block names the part of the request it checks:
 | `Headers` | `request.headers` | A text, or a list of texts for a header given twice    | Accepted                                 |
 | `Path`    | `request.params`  | A text                                                 | Refused: the route's path names them all |
 
-- **The schema language of scripts.** A part is a schema block, as a workflow's `Params` are (DSL-115): the same types, keywords and formats, and `@name` for one of the project's named schemas, as in `Body: @booking`. `tessere validate` checks it as it checks any schema. The same engine checks the values (SCH-032), so a validator and a workflow agree on what a `date` or an `email` is.
+- **The schema language of scripts.** A part is a schema block, as a workflow's `Params` are (DSL-115): the same types, keywords and formats, and `@name` for one of the service's named schemas, as in `Body: @booking`. `tessere validate` checks it as it checks any schema. The same engine checks the values (SCH-032), so a validator and a workflow agree on what a `date` or an `email` is.
 - **Every problem.** A validator checks all of its parts, and reports every problem it finds, not the first (SCH-030).
 - **Closed, except for headers.** An object accepts only the properties it declares (SCH-006), and `additionalProperties = true` opens it. That holds for `Body`, `Query` and `Path`. `Headers` accepts the headers it doesn't declare without saying so, since every client sends headers a script doesn't know, such as `host` and `user-agent`.
 - **Header names in lower case.** A header is declared by its lower-case name, as `request.headers` has it (LHTTP-004).

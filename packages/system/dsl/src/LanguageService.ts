@@ -56,7 +56,7 @@ export type LanguageServiceOptions = {
    */
   readonly expressions?: ExpressionScans | undefined;
   /**
-   * The types of the root blocks of files, such as `Project` and
+   * The types of the root blocks of files, such as `Service` and
    * `TestSuite`, which completion offers first at the top of a file.
    */
   readonly roots?: readonly string[] | undefined;

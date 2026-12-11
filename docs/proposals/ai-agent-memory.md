@@ -2,7 +2,7 @@
 
 Status: draft, 2026-11-29.
 
-This proposal answers [OQ-27, conversations and memory](../../SPEC.md#oq-27-conversations-and-memory): whether agents should remember, what they should remember, and where. It recommends that an agent can keep a conversation, in a system the project already reaches through a connector, under a key the script gives. What an agent learns across conversations stays with the workflows that are its tools, as it can today. It builds on [the ai-agents proposal](ai-agents.md), whose review of 2026-11-27 found the problems that section 2 describes.
+This proposal answers [OQ-27, conversations and memory](../../SPEC.md#oq-27-conversations-and-memory): whether agents should remember, what they should remember, and where. It recommends that an agent can keep a conversation, in a system the service already reaches through a connector, under a key the script gives. What an agent learns across conversations stays with the workflows that are its tools, as it can today. It builds on [the ai-agents proposal](ai-agents.md), whose review of 2026-11-27 found the problems that section 2 describes.
 
 It is written for the people who review changes to the [specification](../../SPEC.md): engineering, and the BA/EA product side. Nothing here is a requirement yet. Section 16 says what would change in the specification if the proposal is accepted. The scripts that use only what exists today were validated on the Standard Distribution. The one with the new `Conversation` block, in section 5, can't be until the block exists; the rest of it was validated without the block.
 
@@ -33,7 +33,7 @@ It is written for the people who review changes to the [specification](../../SPE
 | --------------------------- | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------ |
 | A run's context             | What the model has seen in one run: the prompt, its tool calls and their results          | The agent keeps it for the run (AGT-004)                         | No change                                                                      |
 | A conversation              | The earlier exchanges of one thread, such as a chat, across runs                          | Only as `messages`, which the caller keeps and sends             | Kept by the service, in a store, under a key the script gives                  |
-| Memory across conversations | What the agent learned about a customer or a case, for every later conversation of theirs | Workflows as tools, which read and write the project's databases | No change. A pattern for the documentation, and a built-in kind later, if ever |
+| Memory across conversations | What the agent learned about a customer or a case, for every later conversation of theirs | Workflows as tools, which read and write the service's databases | No change. A pattern for the documentation, and a built-in kind later, if ever |
 
 The proposal adds:
 
@@ -53,7 +53,7 @@ A conversation over several runs is the caller's. The caller keeps the earlier e
 
 Two more follow from it:
 
-- **Only a client that keeps state can have a conversation.** A listener whose events come from a system, such as a schedule, a filesystem listener or the messages of a support ticket on a queue, has no client to keep the history. Nor does an MCP client that calls a project's agent as a tool.
+- **Only a client that keeps state can have a conversation.** A listener whose events come from a system, such as a schedule, a filesystem listener or the messages of a support ticket on a queue, has no client to keep the history. Nor does an MCP client that calls a service's agent as a tool.
 - **The history travels with every request.** It grows with each exchange, and the client sends all of it each time.
 
 A script can already keep a conversation itself. A workflow loads it with a `ConnectorStep`, runs the agent with an `AgentStep`, and saves the question and the answer with another `ConnectorStep`. The agent is hello-agent's, which reads `messages = {{ params.history }}`:
@@ -134,8 +134,8 @@ The first three let the application choose the store; AgentCore is a store of it
 
 - **A run's context** exists: the conversation an agent keeps during its run.
 - **A conversation** is what this proposal adds (sections 5 to 9).
-- **Memory across conversations** is something a Tessere agent's tools can already do, because its tools are the project's workflows (section 10).
-- **Memory shared between agents**, which the ai-agents proposal left to come "with conversation memory" ([section 6](ai-agents.md#6-orchestration)), is not added. A conversation belongs to one agent (section 8). Agents share data through parameters, results and the project's databases, as they do now.
+- **Memory across conversations** is something a Tessere agent's tools can already do, because its tools are the service's workflows (section 10).
+- **Memory shared between agents**, which the ai-agents proposal left to come "with conversation memory" ([section 6](ai-agents.md#6-orchestration)), is not added. A conversation belongs to one agent (section 8). Agents share data through parameters, results and the service's databases, as they do now.
 
 ## 4. Is it worth it
 
@@ -149,7 +149,7 @@ For a conversation kept by the service, yes:
 
 For memory across conversations, not now:
 
-- **What it holds is the project's data**: facts about customers and cases, and their preferences. Those belong in the organization's own tables, under its own rules. Workflows already read and write them, and tools already let a model choose when to (section 10).
+- **What it holds is the service's data**: facts about customers and cases, and their preferences. Those belong in the organization's own tables, under its own rules. Workflows already read and write them, and tools already let a model choose when to (section 10).
 - **What a built-in kind would add is a design of its own.** Recall by meaning needs embeddings, which `IModel` doesn't offer, and a store that searches by vector, which no connector is. Extraction in the background needs a model call after the run, which a workflow can already make with a `PromptStep` (section 10).
 
 ## 5. A complete example
@@ -157,8 +157,8 @@ For memory across conversations, not now:
 The shipping assistant of [examples/hello-agent](../../examples/hello-agent/index.tess), with its conversation kept by the service rather than by the chat page. Only the `Conversation` block is new:
 
 ```text
-Project
-  title = "Shipping assistant"
+Service
+  name = "Shipping assistant"
 
   Config
     port = %env(PORT, "8080")%
@@ -364,7 +364,7 @@ Two consequences for scripts:
 
 ### Stores are connectors
 
-The conversation is kept in a system the project reaches through a connector, like the other systems its workflows read and write. A connector already holds what that needs: the system's address and credentials, from `Config`, as secrets (CONN-004); its connections and timeouts (CONN-002); closing when the service stops (CONN-005); and events. The data stays in the organization's own systems. Its own rules, backups and tools apply there, and a workflow's `ConnectorStep` can reach it, such as to forget a customer.
+The conversation is kept in a system the service reaches through a connector, like the other systems its workflows read and write. A connector already holds what that needs: the system's address and credentials, from `Config`, as secrets (CONN-004); its connections and timeouts (CONN-002); closing when the service stops (CONN-005); and events. The data stays in the organization's own systems. Its own rules, backups and tools apply there, and a workflow's `ConnectorStep` can reach it, such as to forget a customer.
 
 The agent doesn't go through `do(request)`, though. A `ConnectorStep` gives a connector a request in that connector's own shape, such as a query for Postgres or an operation for the filesystem, and gets its response (CONN-001). An agent can't write such requests for every connector. And keeping a conversation needs more than one call: a load, and a save that fails if the conversation has moved on since.
 
@@ -456,7 +456,7 @@ Postgres and the filesystem have no expiry of their own. A conversation that has
 
 ## 10. Memory across conversations
 
-What an agent should remember from one conversation for the next, such as a customer's preferred language or a promise made, is the project's data, and workflows already keep it. There are three ways, all of which exist today.
+What an agent should remember from one conversation for the next, such as a customer's preferred language or a promise made, is the service's data, and workflows already keep it. There are three ways, all of which exist today.
 
 **The model chooses, through tools.** Two workflows, one that recalls notes and one that remembers a note, are the agent's tools, bound to the customer:
 
@@ -618,8 +618,8 @@ The rules the design touches, and how it fits them:
 ## 13. Alternatives considered
 
 - **Leave conversations to the caller, and document the workflow of section 2.** Nothing changes. But the review's findings stay as they are, conversations stay with clients that keep state, and every script that wants one writes what section 2's table lists.
-- **Workflows the agent names to load and save the conversation**, such as `load = Workflow(@load-chat)` and `save = Workflow(@save-chat)`. Core doesn't change, and any system a workflow reaches will do. But every project writes both workflows and a table. The agent's format becomes a contract of scripts, and the version check, the window and the expiry are the script's again: what section 2 found the hand-made workflow leaves out.
-- **A kind of its own, with a type for each system**, such as `RedisMemory` and `PostgresMemory`, as models have one for each provider (MDL-001), with the contract in the agent component. Core doesn't change. But each type repeats a connector's configuration, connections and events, and a project whose data is in Postgres configures Postgres twice. A component that talks to another system is a connector.
+- **Workflows the agent names to load and save the conversation**, such as `load = Workflow(@load-chat)` and `save = Workflow(@save-chat)`. Core doesn't change, and any system a workflow reaches will do. But every service writes both workflows and a table. The agent's format becomes a contract of scripts, and the version check, the window and the expiry are the script's again: what section 2 found the hand-made workflow leaves out.
+- **A kind of its own, with a type for each system**, such as `RedisMemory` and `PostgresMemory`, as models have one for each provider (MDL-001), with the contract in the agent component. Core doesn't change. But each type repeats a connector's configuration, connections and events, and a service whose data is in Postgres configures Postgres twice. A component that talks to another system is a connector.
 - **The provider keeps the conversation**, as OpenAI's Conversations API and `previous_response_id` can. Tessere keeps conversations itself, and asks OpenAI to store nothing ([ai-agents, section 7](ai-agents.md#7-the-model-contract)), so that an agent works the same with every provider (AGT-042). Not every provider would keep one anyway.
 - **A store the distribution wires**, as it wires the logger, so that a script gives only the key. Where conversations go would then be the operator's choice. But the Standard Distribution would need a store that suits every script, and the question is the same as where durable workflows keep their snapshots, which is open ([OQ-3](../../SPEC.md#oq-3-built-in-durable-storage)). If OQ-3 settles on a store, a connector to it can keep conversations too.
 - **The agent keeps conversations in its process.** There is nothing to set up, but conversations are lost on a restart, and not shared between the instances of a service. Tests have the mocks of section 11 instead.

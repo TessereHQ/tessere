@@ -26,8 +26,8 @@ And try it, or use the RESTClient script in this directory:
 The service signs in as shop_service, which may only read customers, and
 read, add and update orders: what its workflows need.
 */
-Project
-  title = "Hello, MongoDB"
+Service
+  name = "Hello, MongoDB"
 
   Config
     port = %env(PORT, "8080")%

@@ -56,7 +56,7 @@
     "@tessere/listener-http": "^0",
     "@tessere/listener-schedule": "^0",
     "@tessere/logger": "^0",
-    "@tessere/project": "^0",
+    "@tessere/service": "^0",
     "@tessere/sink-console": "^0",
     "@tessere/workflow": "^0"
   },

@@ -20,19 +20,19 @@ const EXPORT = {
   format: 1,
   distribution: { name: '@acme/tessere', version: '1.0.0' },
   dsl: '0.1.0',
-  root: 'Project',
+  root: 'Service',
   components: [
     {
-      package: '@acme/project',
+      package: '@acme/service',
       manifest: {
         types: {
-          Project: {
-            kind: 'project',
+          Service: {
+            kind: 'service',
             id: 'none',
             schema: {
               type: 'object',
               properties: {
-                title: { type: 'string' },
+                name: { type: 'string' },
                 Workflows: {
                   type: 'array',
                   items: { 'x-tessere': { component: { kind: 'workflow' } } },
@@ -113,10 +113,10 @@ async function diagnosticsOf(uri: string, expected: (diagnostics: Diagnostic[]) 
 describe('the language server', () => {
   it('checks a script as the editor has it, and clears its problems once fixed', async () => {
     const file = join(dir, 'index.tess');
-    await writeFile(file, 'Project\n  title = "Saved"\n');
+    await writeFile(file, 'Service\n  name = "Saved"\n');
     const uri = pathToFileURL(file).href;
     await client.sendNotification('textDocument/didOpen', {
-      textDocument: { uri, languageId: 'tessere', version: 1, text: 'Project\n  title = "Shop"\n  colour = "blue"\n' },
+      textDocument: { uri, languageId: 'tessere', version: 1, text: 'Service\n  name = "Shop"\n  colour = "blue"\n' },
     });
     const [problem] = await diagnosticsOf(uri, (diagnostics) => diagnostics.length > 0);
     expect(problem).toMatchObject({
@@ -130,17 +130,17 @@ describe('the language server', () => {
 
     await client.sendNotification('textDocument/didChange', {
       textDocument: { uri, version: 2 },
-      contentChanges: [{ text: 'Project\n  title = "Shop"\n' }],
+      contentChanges: [{ text: 'Service\n  name = "Shop"\n' }],
     });
     expect(await diagnosticsOf(uri, (diagnostics) => diagnostics.length === 0)).toEqual([]);
   });
 
   it('asks for the distribution again when the client says it may have changed', async () => {
     const file = join(dir, 'index.tess');
-    await writeFile(file, 'Project\n  title = "Shop"\n');
+    await writeFile(file, 'Service\n  name = "Shop"\n');
     const uri = pathToFileURL(file).href;
     await client.sendNotification('textDocument/didOpen', {
-      textDocument: { uri, languageId: 'tessere', version: 1, text: 'Project\n  title = "Shop"\n' },
+      textDocument: { uri, languageId: 'tessere', version: 1, text: 'Service\n  name = "Shop"\n' },
     });
     await diagnosticsOf(uri, () => true);
     const before = asked.length;
@@ -155,7 +155,7 @@ describe('the language server', () => {
 describe('hovers', () => {
   it('describe the block, child or attribute under the pointer, from the manifests', async () => {
     const file = join(dir, 'index.tess');
-    const text = 'Project\n  title = "Shop"\n';
+    const text = 'Service\n  name = "Shop"\n';
     await writeFile(file, text);
     const uri = pathToFileURL(file).href;
     await client.sendNotification('textDocument/didOpen', {
@@ -169,7 +169,7 @@ describe('hovers', () => {
       contents: {
         kind: 'markdown',
         value:
-          '**Project** · project · `@acme/project`\n\n---\n\n&nbsp;\n\n| Children | Form | Description |\n| :--- | :--- | :--- |\n| **`Workflows?`** | blocks in its body | `Workflow` |\n\n---\n\n&nbsp;\n\n| Attributes | Description |\n| :--- | :--- |\n| **`title?`** | string |',
+          '**Service** · service · `@acme/service`\n\n---\n\n&nbsp;\n\n| Children | Form | Description |\n| :--- | :--- | :--- |\n| **`Workflows?`** | blocks in its body | `Workflow` |\n\n---\n\n&nbsp;\n\n| Attributes | Description |\n| :--- | :--- |\n| **`name?`** | string |',
       },
       range: { start: { line: 0, character: 0 }, end: { line: 0, character: 7 } },
     });
@@ -188,7 +188,7 @@ describe('hovers', () => {
 describe('completion', () => {
   it('offers what may be written at a position, as snippets, documented when the editor asks', async () => {
     const file = join(dir, 'index.tess');
-    const text = 'Project\n  title = "Shop"\n  Workflow(a)\n    next = @\n  Workflow(b)\n  \n';
+    const text = 'Service\n  name = "Shop"\n  Workflow(a)\n    next = @\n  Workflow(b)\n  \n';
     await writeFile(file, text);
     const uri = pathToFileURL(file).href;
     await client.sendNotification('textDocument/didOpen', {
@@ -222,7 +222,7 @@ describe('completion', () => {
 
   it('describes the definition a reference refers to', async () => {
     const file = join(dir, 'index.tess');
-    const text = 'Project\n  Workflow(a)\n    next = @b\n  Workflow(b)\n';
+    const text = 'Service\n  Workflow(a)\n    next = @b\n  Workflow(b)\n';
     await writeFile(file, text);
     const uri = pathToFileURL(file).href;
     await client.sendNotification('textDocument/didOpen', {
@@ -256,7 +256,7 @@ describe('navigation', () => {
     await writeFile(join(dir, 'other.tess'), 'Workflow(c)\n');
     const uri = await open(
       'index.tess',
-      'Project\n  Workflow(a)\n    next = @b\n  Workflow(b)\n  import "./other.tess"\n',
+      'Service\n  Workflow(a)\n    next = @b\n  Workflow(b)\n  import "./other.tess"\n',
     );
     expect(
       await client.sendRequest('textDocument/definition', {
@@ -287,7 +287,7 @@ describe('navigation', () => {
     // A block of another type with the same id is not what the references name.
     const uri = await open(
       'index.tess',
-      'Project\n  Workflow(a)\n    next = @b\n  Workflow(b)\n    next = @b\n  Other(b)\n',
+      'Service\n  Workflow(a)\n    next = @b\n  Workflow(b)\n    next = @b\n  Other(b)\n',
     );
     const range = (line: number, from: number, to: number) => ({
       start: { line, character: from },
@@ -314,7 +314,7 @@ describe('navigation', () => {
   });
 
   it('links the files that imports and file placeholders name', async () => {
-    const uri = await open('index.tess', 'Project\n  import "./other.tess"\n  page = %file("page.html")%\n');
+    const uri = await open('index.tess', 'Service\n  import "./other.tess"\n  page = %file("page.html")%\n');
     expect(await client.sendRequest('textDocument/documentLink', { textDocument: { uri } })).toEqual([
       {
         range: { start: { line: 1, character: 10 }, end: { line: 1, character: 22 } },
@@ -328,21 +328,21 @@ describe('navigation', () => {
   });
 
   it('marks the keys of objects that the grammar would read as blocks', async () => {
-    const uri = await open('index.tess', 'Project\n  data\n    Customer\n      name = "Ada"\n');
+    const uri = await open('index.tess', 'Service\n  data\n    Customer\n      name = "Ada"\n');
     expect(await client.sendRequest('textDocument/semanticTokens/full', { textDocument: { uri } })).toMatchObject({
       data: [2, 4, 8, 0, 0],
     });
   });
 
   it('offers the fixes the DSL suggests as quick fixes', async () => {
-    const uri = await open('index.tess', 'Project\n  titel = "Shop"\n');
+    const uri = await open('index.tess', 'Service\n  nmae = "Shop"\n');
     const [problem] = await diagnosticsOf(uri, (diagnostics) => diagnostics.length > 0);
     expect(problem?.data).toEqual({
       fixes: [
         {
-          title: "Change to 'title'",
+          title: "Change to 'name'",
           changes: {
-            [uri]: [{ range: { start: { line: 1, character: 2 }, end: { line: 1, character: 7 } }, newText: 'title' }],
+            [uri]: [{ range: { start: { line: 1, character: 2 }, end: { line: 1, character: 6 } }, newText: 'name' }],
           },
         },
       ],
@@ -355,12 +355,12 @@ describe('navigation', () => {
       }),
     ).toEqual([
       {
-        title: "Change to 'title'",
+        title: "Change to 'name'",
         kind: 'quickfix',
         diagnostics: [problem],
         edit: {
           changes: {
-            [uri]: [{ range: { start: { line: 1, character: 2 }, end: { line: 1, character: 7 } }, newText: 'title' }],
+            [uri]: [{ range: { start: { line: 1, character: 2 }, end: { line: 1, character: 6 } }, newText: 'name' }],
           },
         },
         isPreferred: true,
@@ -372,7 +372,7 @@ describe('navigation', () => {
 describe('outlines', () => {
   it('list the blocks of a file, with what each is, as far as the file can be read', async () => {
     const file = join(dir, 'index.tess');
-    const text = 'Project\n  title = ?\n  Unknown(x)\n    Inner\n';
+    const text = 'Service\n  name = ?\n  Unknown(x)\n    Inner\n';
     await writeFile(file, text);
     const uri = pathToFileURL(file).href;
     await client.sendNotification('textDocument/didOpen', {
@@ -380,8 +380,8 @@ describe('outlines', () => {
     });
     expect(await client.sendRequest('textDocument/documentSymbol', { textDocument: { uri } })).toEqual([
       {
-        name: 'Project',
-        detail: 'project',
+        name: 'Service',
+        detail: 'service',
         kind: 5,
         range: { start: { line: 0, character: 0 }, end: { line: 3, character: 9 } },
         selectionRange: { start: { line: 0, character: 0 }, end: { line: 0, character: 7 } },
@@ -416,7 +416,7 @@ describe('the files the server reads', () => {
   it('reads only regular files, so that an import of a folder is a problem', async () => {
     await mkdir(join(dir, 'folder.tess'));
     const file = join(dir, 'index.tess');
-    const text = 'Project\n  title = "Shop"\n  import "folder.tess"\n';
+    const text = 'Service\n  name = "Shop"\n  import "folder.tess"\n';
     await writeFile(file, text);
     const uri = pathToFileURL(file).href;
     await client.sendNotification('textDocument/didOpen', {
@@ -430,14 +430,14 @@ describe('the files the server reads', () => {
 
   it('checks the open files again when files change, and follows the workspace folders', async () => {
     const file = join(dir, 'index.tess');
-    await writeFile(file, 'Project\n  title = "Shop"\n  import "later.tess"\n');
+    await writeFile(file, 'Service\n  name = "Shop"\n  import "later.tess"\n');
     const uri = pathToFileURL(file).href;
     await client.sendNotification('textDocument/didOpen', {
       textDocument: {
         uri,
         languageId: 'tessere',
         version: 1,
-        text: 'Project\n  title = "Shop"\n  import "later.tess"\n',
+        text: 'Service\n  name = "Shop"\n  import "later.tess"\n',
       },
     });
     await diagnosticsOf(uri, (diagnostics) => diagnostics.length > 0);
@@ -445,7 +445,7 @@ describe('the files the server reads', () => {
       event: { added: [{ uri: pathToFileURL(join(dir, 'other')).href, name: 'other' }], removed: [] },
     });
 
-    await writeFile(join(dir, 'later.tess'), 'Project\n');
+    await writeFile(join(dir, 'later.tess'), 'Service\n');
     published.clear();
     await client.sendNotification('workspace/didChangeWatchedFiles', {
       changes: [{ uri: pathToFileURL(join(dir, 'later.tess')).href, type: 1 }],
@@ -456,10 +456,10 @@ describe('the files the server reads', () => {
 
 describe('diagnostics', () => {
   it('cover the token at a problem, or one character', () => {
-    const text = 'Project\n  title = "a b"\n  port = {{ 1 + }}\n  x = 1 \n';
-    expect(rangeAt(text, 1, 10)).toEqual({ start: { line: 1, character: 10 }, end: { line: 1, character: 15 } });
+    const text = 'Service\n  name = "a b"\n  port = {{ 1 + }}\n  x = 1 \n';
+    expect(rangeAt(text, 1, 9)).toEqual({ start: { line: 1, character: 9 }, end: { line: 1, character: 14 } });
     expect(rangeAt(text, 2, 9)).toEqual({ start: { line: 2, character: 9 }, end: { line: 2, character: 11 } });
-    expect(rangeAt(text, 1, 2)).toEqual({ start: { line: 1, character: 2 }, end: { line: 1, character: 7 } });
+    expect(rangeAt(text, 1, 2)).toEqual({ start: { line: 1, character: 2 }, end: { line: 1, character: 6 } });
     expect(rangeAt(text, 3, 7)).toEqual({ start: { line: 3, character: 7 }, end: { line: 3, character: 8 } });
     expect(rangeAt(text, 3, 8)).toEqual({ start: { line: 3, character: 8 }, end: { line: 3, character: 8 } });
   });
@@ -474,7 +474,7 @@ describe('diagnostics', () => {
       column: 4,
       end: { line: 2, column: 11 },
     } as const;
-    expect(diagnosticOf(problem, 'Project\n  Routes\n    Rute(a)\n').range).toEqual({
+    expect(diagnosticOf(problem, 'Service\n  Routes\n    Rute(a)\n').range).toEqual({
       start: { line: 2, character: 4 },
       end: { line: 2, character: 11 },
     });

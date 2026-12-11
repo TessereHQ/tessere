@@ -9,14 +9,14 @@ import { describeSchema, LanguageService } from './LanguageService';
 
 const listener: Manifest = {
   types: {
-    Project: {
-      kind: 'project',
+    Service: {
+      kind: 'service',
       id: 'none',
       description: 'The root of a script.',
       schema: {
         type: 'object',
         properties: {
-          title: { type: 'string', description: 'The name of the project.' },
+          name: { type: 'string', description: 'The name of the service.' },
           authors: {
             type: 'array',
             items: {
@@ -135,8 +135,8 @@ function hoverAt(script: string): string | undefined {
   return service.hover(script.replace('|', ''), { line, column })?.contents;
 }
 
-const SCRIPT = `Project
-  title = "Shop"
+const SCRIPT = `Service
+  name = "Shop"
 
   HttpListener(api)
     Config
@@ -170,7 +170,7 @@ describe('LanguageService.hover', () => {
     expect(hover).toContain(
       '| Parameters | Description |\n| :--- | :--- |\n| **`id!`** | Its id, as in `HttpListener(id)` |',
     );
-    expect(hover).toContain('Written in `Project`, as one of its `Listeners`.');
+    expect(hover).toContain('Written in `Service`, as one of its `Listeners`.');
     expect(hover).toContain('| Children | Form | Description |');
     expect(hover).toContain('| Attributes | Description |');
     expect(hover).toContain('| **`Config!`** | child | `port!`, `host?`, `drainTimeout?` |');
@@ -186,8 +186,8 @@ describe('LanguageService.hover', () => {
         {
           manifest: {
             types: {
-              Project: {
-                kind: 'project',
+              Service: {
+                kind: 'service',
                 id: 'none',
                 schema: {
                   type: 'object',
@@ -199,13 +199,13 @@ describe('LanguageService.hover', () => {
         },
       ],
     });
-    expect(own.hover('Project', { line: 0, column: 1 })?.contents).toContain(
+    expect(own.hover('Service', { line: 0, column: 1 })?.contents).toContain(
       '| **`separator?`** | string — Splits on \\\\\\| or \\|, as \\d does |',
     );
   });
 
   it('describes a child that declares no attributes by what it takes', () => {
-    expect(hoverAt('Project\n  HttpListener(api)\n    |Session\n')).toBe(
+    expect(hoverAt('Service\n  HttpListener(api)\n    |Session\n')).toBe(
       '**Session?** · child of `HttpListener`\n\nany attributes, may be an expression, evaluated as it runs',
     );
   });
@@ -234,10 +234,10 @@ describe('LanguageService.hover', () => {
   });
 
   it('describes the root block, with the types its inline collections take', () => {
-    const hover = hoverAt(at(0, 'Project'));
-    expect(hover).toContain('**Project** · project · `@acme/listener-http`');
+    const hover = hoverAt(at(0, 'Service'));
+    expect(hover).toContain('**Service** · service · `@acme/listener-http`');
     expect(hover).not.toContain('| Parameters');
-    expect(hover).toContain('| **`title?`** | string — The name of the project. |');
+    expect(hover).toContain('| **`name?`** | string — The name of the service. |');
     expect(hover).toContain('| **`Listeners?`** | blocks in its body | `HttpListener`, `KafkaListener` |');
     expect(hover).toContain('| **`Workflows?`** | blocks in its body | `Workflow` |');
   });
@@ -275,9 +275,9 @@ describe('LanguageService.hover', () => {
     expect(route).not.toContain('Written in');
     const inRoute = hoverAt(at(12, 'Handler'));
     expect(inRoute).toContain('| **`id?`** | Its id, as in `Handler(id)` |');
-    const inHandlers = hoverAt('Project\n  HttpListener(api)\n    Handlers\n      |Handler(check)\n');
+    const inHandlers = hoverAt('Service\n  HttpListener(api)\n    Handlers\n      |Handler(check)\n');
     expect(inHandlers).toContain('| **`id!`** | Its id, as in `Handler(id)`, which `Handlers` requires |');
-    expect(hoverAt('Project\n  HttpListener(api)\n    |Handlers\n')).toContain(
+    expect(hoverAt('Service\n  HttpListener(api)\n    |Handlers\n')).toContain(
       '| **`id!`** | Its id, as in `Handler(id)`, which `Handlers` requires |',
     );
   });
@@ -299,25 +299,25 @@ describe('LanguageService.hover', () => {
   });
 
   it('describes the keys of the items of a list', () => {
-    const script = 'Project\n  authors\n    - name = "Ada"\n      |email = "ada@example.com"\n';
+    const script = 'Service\n  authors\n    - name = "Ada"\n      |email = "ada@example.com"\n';
     expect(hoverAt(script)).toBe('**email?** · attribute of `authors`\n\nstring, format email');
   });
 
   it('works in a script that has mistakes, and says nothing of what the manifests do not declare', () => {
-    const script = 'Project\n  title = "unclosed\n  HttpListener(api)\n    Confi\n    |Config\n';
+    const script = 'Service\n  name = "unclosed\n  HttpListener(api)\n    Confi\n    |Config\n';
     expect(hoverAt(script)).toContain('**Config!** · child of `HttpListener`');
-    expect(hoverAt('Project\n  HttpListener(api)\n    |Confi\n')).toBeUndefined();
-    expect(hoverAt('Project\n  |Nonsense(x)\n')).toBeUndefined();
+    expect(hoverAt('Service\n  HttpListener(api)\n    |Confi\n')).toBeUndefined();
+    expect(hoverAt('Service\n  |Nonsense(x)\n')).toBeUndefined();
   });
 
   it('reads past comments and expressions that span lines', () => {
-    const script = `Project
+    const script = `Service
   Workflow(a)
     resolver = {{
   weird = 1
     }}
     /*
-  title = "no"
+  name = "no"
     */
     |connector = @c
 `;
@@ -329,9 +329,9 @@ describe('LanguageService.hover', () => {
   });
 
   it('says nothing of a value, an id, or a word that does not start its line', () => {
-    expect(hoverAt('Project\n  title = "|Shop"\n')).toBeUndefined();
-    expect(hoverAt('Project\n  HttpListener(|api)\n')).toBeUndefined();
-    expect(hoverAt('Project\n\n|\n')).toBeUndefined();
+    expect(hoverAt('Service\n  name = "|Shop"\n')).toBeUndefined();
+    expect(hoverAt('Service\n  HttpListener(|api)\n')).toBeUndefined();
+    expect(hoverAt('Service\n\n|\n')).toBeUndefined();
   });
 
   it('can be made from an export', () => {
@@ -339,7 +339,7 @@ describe('LanguageService.hover', () => {
       format: 1,
       distribution: { name: '@acme/tessere', version: '1.0.0' },
       dsl: '1.0.0',
-      root: 'Project',
+      root: 'Service',
       components: [{ package: '@acme/workflow', manifest: workflows }],
       expressions: { default: 'js', engines: { js: { package: '@acme/js', scan: 'code' } } },
     });

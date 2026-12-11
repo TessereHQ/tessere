@@ -1,31 +1,31 @@
-# Manifest of @tessere/project: the types it provides to scripts (CORE-016).
+# Manifest of @tessere/service: the types it provides to scripts (CORE-016).
 types:
-  Project:
-    kind: project
-    export: Project
-    description: A Tessere project, the root of a script.
+  Service:
+    kind: service
+    export: Service
+    description: A Tessere service, the root of a script.
     id: none
     # One JSON Schema for the whole block. Lower-case properties are
     # attributes; upper-case properties are children and collections.
     # The collections are inline (DSL-126): a script writes their blocks
-    # directly in Project, as HttpListener(api), and each goes to the
+    # directly in Service, as HttpListener(api), and each goes to the
     # collection that accepts its kind. The names, such as Listeners, are
     # those of the service model and of the construct calls below.
     schema:
       type: object
       properties:
-        title:
+        name:
           type: string
           description: >-
-            The project's name. The system log gives it as `project` when the service starts and stops, and telemetry
+            The service's name. The system log gives it as `service` when the service starts and stops, and telemetry
             names the service with it, unless `OTEL_SERVICE_NAME` does.
         description: { type: string, description: 'A note on what it is for, for those who read the script.' }
         version:
           type: string
-          description: The project's version, as in `version = "1.4.0"`. Telemetry reports it as the service's version.
+          description: The service's version, as in `version = "1.4.0"`. Telemetry reports it as the service's version.
         authors:
           type: array
-          description: The people who wrote the project.
+          description: The people who wrote the service.
           items:
             type: object
             properties:
@@ -35,11 +35,11 @@ types:
                 format: email
                 description: The author's email address, checked when the service starts rather than by `tessere validate`.
             required: [name]
-        license: { type: string, description: 'The license the project is under, such as `MIT`.' }
+        license: { type: string, description: 'The license the service is under, such as `MIT`.' }
         # A component child, provided by @tessere/config.
         Config:
           description: >-
-            The project's configuration, which expressions read as `config`. It is the only block that reads
+            The service's configuration, which expressions read as `config`. It is the only block that reads
             environment variables and secrets. Without it, `config` is empty.
           x-tessere: { component: { kind: config } }
         # A component child, provided by @tessere/logger (LOG-028).
@@ -48,7 +48,7 @@ types:
             The app log's settings: its level, its layout and its sinks. Without it, the app log goes with the system
             log.
           x-tessere: { component: { kind: logger } }
-        # The project's definitions, in inline collections of components.
+        # The service's definitions, in inline collections of components.
         Models:
           type: array
           description: The LLMs that agents and prompt steps use, such as an `AnthropicModel`.
@@ -81,16 +81,16 @@ types:
         Schemas:
           type: array
           description: >-
-            Named schemas, written `Schema(name)`, which schemas anywhere in the project use as a type, as in
+            Named schemas, written `Schema(name)`, which schemas anywhere in the service use as a type, as in
             `to: @name`.
           items: { x-tessere: { schema: true, id: required } }
           x-tessere: { inline: true }
-      required: [title, Listeners]
+      required: [name, Listeners]
       additionalProperties: false
     construct:
       # The attributes as one object, as the class takes them, then the
       # config.
-      args: [{ title, description, version, authors, license }, Config]
+      args: [{ name, description, version, authors, license }, Config]
       calls:
         - method: setLogger
           args: [Logger]

@@ -490,7 +490,7 @@ The reasons a request fails: `mapping`, a handler's `params` could not be evalua
 
 A client that follows a run (RSP-004) sees an event only where the script names it, and only with the fields its manifest marks public: the component SPECs list them. `request.completed` and `request.failed` carry `streamed: true` for a request answered with a stream. The HTTP listener's events name an agent a handler called as `agent`, beside `workflow`, and `request.failed` has the reason `agent` for an agent that failed.
 
-`Project`, `Config`, `Route`, `Handler`, `HttpResponder`, `AgentStep`, `PromptStep`, the other step types and the sinks emit no events of their own.
+`Service`, `Config`, `Route`, `Handler`, `HttpResponder`, `AgentStep`, `PromptStep`, the other step types and the sinks emit no events of their own.
 
 What stays in the system log, from what components write today: the service and its listeners starting and stopping, a port that cannot be opened, requests closed and scheduled runs still going after the drain timeout, a listener that fails to stop, a sink that fails, and the error behind a `request.failed` with reason `internal`. The Kafka listener adds the partitions the group assigns and revokes, offsets it could not commit, dead letters it could not send, what Kafka's client reports, and the error behind a `message.retried` with reason `internal`. The AMQP listener and connector add their connection, lost and restored, the links the broker detached and attached again, and, for the listener, the error behind a `message.retried` with reason `internal`. The gRPC listener adds the services it serves when it starts, calls cancelled after the drain timeout, and the error behind a `request.failed` with reason `internal`; the gRPC connector, a warning when it sends its metadata unencrypted. The GraphQL listener adds the path it serves when it starts, requests cut off after the drain timeout, and the error behind a `request.failed` or a `field.failed` with reason `internal`.
 
@@ -551,8 +551,8 @@ The records are still marked `app`, so they can be told apart, and a record look
 A script that wants its app log apart from the system log, somewhere else or at another level, says so in a `Logger` block: from which level, and in its `Sinks` collection, the sinks the app log is delivered to:
 
 ```text
-Project
-  title = "Orders"
+Service
+  name = "Orders"
 
   Config
     logLevel = %env(APP_LOG_LEVEL, "info")%
@@ -567,9 +567,9 @@ Project
 
 `Sinks` accepts every type of kind `sink`, so sinks can come from any component package (LOG-017). They belong to the app log: nothing else in a script uses them.
 
-For the author, `Logger` is a block like any other. What is specified here is where it comes from: the `Logger` type is declared in the manifest of `@tessere/logger`, with kind `logger`, in the same way that `Config` comes from `@tessere/config` and `ConsoleSink` from `@tessere/sink-console`. When the service is built, the service locator creates it with the level, the sinks of its `Sinks` collection and the shared logger, and it hands the level and the sinks to the logger. The project only has a place for it, and needs to know nothing about logging.
+For the author, `Logger` is a block like any other. What is specified here is where it comes from: the `Logger` type is declared in the manifest of `@tessere/logger`, with kind `logger`, in the same way that `Config` comes from `@tessere/config` and `ConsoleSink` from `@tessere/sink-console`. When the service is built, the service locator creates it with the level, the sinks of its `Sinks` collection and the shared logger, and it hands the level and the sinks to the logger. The service only has a place for it, and needs to know nothing about logging.
 
-- **LOG-028** (MUST) A script MUST be able to configure its app log in a `Logger` block of the project: `level`, the minimum level of the events written, `layout`, how each record is written (LOG-031), and `Sinks`, a collection of the sinks the app log is delivered to. `level` MAY be an expression evaluated at instantiation, so that it can come from the project's config and, through it, from the environment. What the block does not give keeps its default (LOG-027): without `level`, the level of the system log, without `layout`, the distribution's default (LOG-030), and without `Sinks`, the sinks of the system log. The `Logger` type MUST be provided by `@tessere/logger`, as a component of kind `logger`.
+- **LOG-028** (MUST) A script MUST be able to configure its app log in a `Logger` block of the service: `level`, the minimum level of the events written, `layout`, how each record is written (LOG-031), and `Sinks`, a collection of the sinks the app log is delivered to. `level` MAY be an expression evaluated at instantiation, so that it can come from the service's config and, through it, from the environment. What the block does not give keeps its default (LOG-027): without `level`, the level of the system log, without `layout`, the distribution's default (LOG-030), and without `Sinks`, the sinks of the system log. The `Logger` type MUST be provided by `@tessere/logger`, as a component of kind `logger`.
 
 ### 7.4 Logging more for a workflow or a step
 
@@ -633,7 +633,7 @@ A layout is written like a value in a script: an object whose values are data or
 | `session`  | The session the record belongs to (section 3), of the handling of one incoming event, such as an HTTP request or a message. `id` identifies it, and beside it is what its listener's session mapping took from the event (EXC-004), such as the id the event came in with. Undefined outside an execution                                                                                                                   |
 | `workflow` | The result of the workflow its listener ran for the execution, such as an HTTP handler's (LHTTP-012). Undefined until it has run. The workflow and step the record belongs to are `log.workflow`                                                                                                                                                                                                                            |
 | `vars`     | What the execution's handlers stored (LHTTP-012), such as the user a request is made for. Empty without                                                                                                                                                                                                                                                                                                                     |
-| `config`   | The project's config. Empty until the service is built                                                                                                                                                                                                                                                                                                                                                                      |
+| `config`   | The service's config. Empty until the service is built                                                                                                                                                                                                                                                                                                                                                                      |
 
 A record's trace and span ids are in the record, as `log.trace.id` and `log.trace.spanId`, from [the draft proposal for OpenTelemetry](../../../docs/proposals/opentelemetry.md#9-logs). The logger reads them from the execution context when it builds the record, as it reads the session (section 3), so they are those of the code that wrote it, though the record is delivered later. They change within a session, from one span to the next, such as from one step to another, which lets a backend show the records of each step beside its span.
 

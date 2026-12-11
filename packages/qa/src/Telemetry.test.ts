@@ -100,8 +100,8 @@ function portTaken(error: unknown): boolean {
 
 // An order service: a route whose workflow looks the order up in a shop,
 // another HTTP service. Its app log goes to stdout, as JSON, and over OTLP.
-const ORDERS = `Project
-  title = "Orders"
+const ORDERS = `Service
+  name = "Orders"
   version = "1.4.0"
 
   Config

@@ -2,11 +2,11 @@
 # services.yaml, with Core's RecordingTelemetry as its telemetry provider, so
 # that a test can see when the runtime starts and flushes it.
 
-root: Project
+root: Service
 testRoot: TestSuite
 
 components:
-  - '@tessere/project'
+  - '@tessere/service'
   - '@tessere/config'
   - '@tessere/workflow'
   - '@tessere/listener-http'

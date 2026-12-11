@@ -30,8 +30,8 @@ const quiet = {
   setLogLevel: () => undefined,
 };
 
-const SCRIPT = `Project
-  title = "Orders on Kafka"
+const SCRIPT = `Service
+  name = "Orders on Kafka"
 
   Config
     port = %env(PORT)%

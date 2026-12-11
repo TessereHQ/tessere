@@ -28,7 +28,7 @@ npx tessere-distro init
 npm install
 ```
 
-`init` adds the bare minimum to the package's dependencies, `@tessere/distro` and the components every script needs (`project`, `config`, `workflow`, `logger`, `sink-console`, `expression-javascript` and `test`), a bin named `tessere`, and writes `bin/tessere.js`, a `services.yaml` that wires them, and a `Dockerfile` that builds the distribution's image from its package. It never changes what is there already, except that it moves `@tessere/distro` to the dependencies if you installed it as a devDependency, and widens the range `npm install` saves within major 0, `^0.1.0`, which admits 0.1.x only, to `>=0.1.0 <1.0.0`.
+`init` adds the bare minimum to the package's dependencies, `@tessere/distro` and the components every script needs (`service`, `config`, `workflow`, `logger`, `sink-console`, `expression-javascript` and `test`), a bin named `tessere`, and writes `bin/tessere.js`, a `services.yaml` that wires them, and a `Dockerfile` that builds the distribution's image from its package. It never changes what is there already, except that it moves `@tessere/distro` to the dependencies if you installed it as a devDependency, and widens the range `npm install` saves within major 0, `^0.1.0`, which admits 0.1.x only, to `>=0.1.0 <1.0.0`.
 
 Then choose the components: install the ones the distribution offers, uninstall the ones it doesn't, and bring `services.yaml` in step:
 

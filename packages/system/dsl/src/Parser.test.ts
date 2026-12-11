@@ -18,7 +18,7 @@ function parse(source: string) {
 }
 
 function parseValue(source: string): AttributeValue | undefined {
-  return parse(`Project
+  return parse(`Service
   value = ${source}`)[0]?.attributes[0]?.value;
 }
 
@@ -28,7 +28,7 @@ function parseNested(lines: string): AttributeValue | undefined {
     .split('\n')
     .map((line) => (line === '' ? line : `    ${line}`))
     .join('\n');
-  return parse(`Project
+  return parse(`Service
   value
 ${below}`)[0]?.attributes[0]?.value;
 }
@@ -565,7 +565,7 @@ describe('Parser ids', () => {
 
 describe('Parser blocks below blocks, and imports', () => {
   it('parses the blocks below a block in order, as blocks', () => {
-    const [root] = parse(`Project
+    const [root] = parse(`Service
   Items
     A(a)
       x = 1
@@ -586,7 +586,7 @@ describe('Parser blocks below blocks, and imports', () => {
   });
 
   it('parses an import in its position', () => {
-    const [root] = parse(`Project
+    const [root] = parse(`Service
   Items
     A(a)
     import "./b.tess"
@@ -648,8 +648,8 @@ describe('Parser, on a whole script', () => {
   const SCRIPT = `/*
 A service that uses most of the syntax.
 */
-Project
-  title = "Everything"
+Service
+  name = "Everything"
   version = "1.0.0"
   authors
     - name = "Ada"
@@ -819,11 +819,11 @@ Responder(my-error-responder)
     expect(nodes).toHaveLength(1);
     expect(nodes[0]).toMatchObject({
       kind: NodeKind.Instance,
-      name: 'Project',
+      name: 'Service',
     });
     const instances = collect(nodes, NodeKind.Instance);
     expect(instances.map(({ name }) => name)).toEqual(expect.arrayContaining(['Handlers', 'Responders', 'Steps']));
-    // The project's definitions are written directly in it.
+    // The service's definitions are written directly in it.
     expect(nodes[0]?.children.map(({ name }) => name)).toEqual(
       expect.arrayContaining(['Config', 'Logger', 'AnthropicModel', 'HttpConnector', 'HttpListener', 'Workflow']),
     );
@@ -914,7 +914,7 @@ e = 2
 F`;
     expect(errors(source)).toEqual([
       "2:8 DSL_SYNTAX Unexpected token: '?'",
-      '4:0 DSL_SYNTAX A file holds blocks, each starting with its type, such as Project or Workflow(greet)',
+      '4:0 DSL_SYNTAX A file holds blocks, each starting with its type, such as Service or Workflow(greet)',
     ]);
     const { nodes, incomplete } = parseAll(source);
     expect(nodes).toMatchObject([

@@ -136,7 +136,7 @@ export type DebugService = {
   /** The engines that evaluate expressions, and the one used when none is named. */
   readonly engines: ExpressionEngines;
   /**
-   * The project's config, which the debugger shows beside every point. Read
+   * The service's config, which the debugger shows beside every point. Read
    * when the session needs it, since a run of tests has a config for each
    * test.
    */

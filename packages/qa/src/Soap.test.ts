@@ -145,8 +145,8 @@ SM28Jh6XgmzWMgtdtaqdgP0Ag23OtWJn8lPT+fWsbDuzuJv+ouELDs5b
 // workflow of its own.
 const VIA = ['orders11', 'orders12', 'anonymous', 'quotes', 'secure'];
 
-const SCRIPT = `Project
-  title = "A shop on SOAP"
+const SCRIPT = `Service
+  name = "A shop on SOAP"
 
   Config
     port = %env(PORT)%

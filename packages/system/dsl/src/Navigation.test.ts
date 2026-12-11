@@ -21,13 +21,13 @@ const engines: ExpressionEngines = { default: 'js', engines: { js: { scan: 'code
 
 const manifest: Manifest = {
   types: {
-    Project: {
-      kind: 'project',
+    Service: {
+      kind: 'service',
       id: 'none',
       schema: {
         additionalProperties: false,
         properties: {
-          title: { type: 'string' },
+          name: { type: 'string' },
           Routes: { type: 'array', items: { 'x-tessere': { component: { kind: 'route' } } } },
           Workflows: { type: 'array', items: { 'x-tessere': { component: { kind: 'workflow' } } } },
           Schemas: { type: 'array', items: { 'x-tessere': { schema: true } } },
@@ -62,7 +62,7 @@ function dsl(files: Record<string, string>): Dsl {
     },
     manifests: [manifest],
     engines,
-    rootType: 'Project',
+    rootType: 'Service',
   });
 }
 
@@ -98,19 +98,19 @@ describe('the name that was meant', () => {
 describe('the fixes the DSL suggests (DSL-015, DSL-100)', () => {
   it('changes an entry or a type to the one that was meant', async () => {
     expect(
-      await fixesOf(`Project
+      await fixesOf(`Service
   Rotues
     Rute(a)
       pth = "/"`),
     ).toEqual([{ title: "Change to 'Routes'", edits: [{ from: [1, 2], to: [1, 8], text: 'Routes' }] }]);
     expect(
-      await fixesOf(`Project
+      await fixesOf(`Service
   Routes
     Rute(a)
       path = "/"`),
     ).toEqual([{ title: "Change to 'Route'", edits: [{ from: [2, 4], to: [2, 8], text: 'Route' }] }]);
     expect(
-      await fixesOf(`Project
+      await fixesOf(`Service
   Routes
     Route(a)
       pth = "/"
@@ -124,7 +124,7 @@ describe('the fixes the DSL suggests (DSL-015, DSL-100)', () => {
 
   it('changes an id that nothing has to the one that was meant, in a value and in a header', async () => {
     expect(
-      await fixesOf(`Project
+      await fixesOf(`Service
   Routes
     Route(a)
       workflow = @pirce
@@ -139,7 +139,7 @@ describe('the fixes the DSL suggests (DSL-015, DSL-100)', () => {
 
   it("changes a value to the one of its schema's enum that was meant", async () => {
     expect(
-      await fixesOf(`Project
+      await fixesOf(`Service
   Routes
     Route(a)
       method = "GTE"`),
@@ -148,7 +148,7 @@ describe('the fixes the DSL suggests (DSL-015, DSL-100)', () => {
 
   it('indents an entry, and the lines below it, one level less when it may be indented one level too deep', async () => {
     expect(
-      await fixesOf(`Project
+      await fixesOf(`Service
   Routes
     Route(a)
       Retry
@@ -167,14 +167,14 @@ describe('the fixes the DSL suggests (DSL-015, DSL-100)', () => {
   });
 
   it('suggests nothing when no name is close enough', async () => {
-    expect(await fixesOf('Project\n  Routes\n    Route(a)\n      xyz = 1')).toEqual([]);
+    expect(await fixesOf('Service\n  Routes\n    Route(a)\n      xyz = 1')).toEqual([]);
   });
 });
 
 describe('the ids of a script', () => {
   it('are the blocks with ids of their own and the references to ids, in every file, where their ids are', async () => {
     const files = {
-      'main.tess': `Project
+      'main.tess': `Service
   Routes
     Route(a)
       workflow = @price
@@ -200,7 +200,7 @@ describe('navigating a file', () => {
   const service = new LanguageService({ components: [{ manifest }] });
 
   it('finds the id at a position, in a header or a reference, without its @', () => {
-    const source = 'Project\n  Route(a)\n    workflow = @price\n    Call(@price)';
+    const source = 'Service\n  Route(a)\n    workflow = @price\n    Call(@price)';
     expect(service.idAt(source, { line: 1, column: 9 })).toEqual({
       id: 'a',
       reference: false,
@@ -212,18 +212,18 @@ describe('navigating a file', () => {
     expect(service.idAt(source, { line: 3, column: 11 })).toMatchObject({ id: 'price', reference: true, type: 'Call' });
     expect(service.idAt(source, { line: 2, column: 6 })).toBeUndefined();
     // Only at the start of a word.
-    expect(service.idAt('Project\n  xRoute(a)', { line: 1, column: 10 })).toBeUndefined();
+    expect(service.idAt('Service\n  xRoute(a)', { line: 1, column: 10 })).toBeUndefined();
   });
 
   it('finds the id at a position in time linear in the length of its line', () => {
     const started = performance.now();
-    expect(service.idAt(`Project\n  ${'A'.repeat(200_000)}`, { line: 1, column: 4 })).toBeUndefined();
+    expect(service.idAt(`Service\n  ${'A'.repeat(200_000)}`, { line: 1, column: 4 })).toBeUndefined();
     expect(performance.now() - started).toBeLessThan(1000);
   });
 
   it('links the files that imports and file placeholders name, but not data URLs or comments', () => {
     const source = [
-      'Project',
+      'Service',
       '  import "./a.tess"',
       '  // import "./b.tess"',
       "  page = %file('page.html')%",
@@ -236,7 +236,7 @@ describe('navigating a file', () => {
   });
 
   it('marks the keys of objects that the grammar would read as a block or a string', () => {
-    const source = `Project
+    const source = `Service
   body
     Customer
       name = "Ada"

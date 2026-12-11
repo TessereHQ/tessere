@@ -41,20 +41,20 @@ const component = (selector: { kind: string } | { type: string }): ManifestSchem
 
 const inline = { 'x-tessere': { inline: true } } as const;
 
-// A project whose definitions are written directly in it, and a listener
+// A service whose definitions are written directly in it, and a listener
 // whose routes are written directly in it, to show that any type can have
 // inline collections.
 const manifest: Manifest = {
   types: {
-    Project: {
-      kind: 'project',
+    Service: {
+      kind: 'service',
       id: 'none',
       schema: {
         type: 'object',
         additionalProperties: false,
-        required: ['title', 'Listeners'],
+        required: ['name', 'Listeners'],
         properties: {
-          title: { type: 'string' },
+          name: { type: 'string' },
           Config: component({ kind: 'config' }),
           Connectors: { type: 'array', items: component({ kind: 'connector' }), ...inline },
           Listeners: { type: 'array', minItems: 1, maxItems: 3, items: component({ kind: 'listener' }), ...inline },
@@ -139,7 +139,7 @@ function summary({ severity, code, message }: Diagnostic): string {
 }
 
 function validate(source: string, manifests: Manifest[] = [manifest]): string[] {
-  return new Validator(manifests, engines, 'Project').validate(parse(source)).map(summary);
+  return new Validator(manifests, engines, 'Service').validate(parse(source)).map(summary);
 }
 
 function build(source: string, manifests: Manifest[] = [manifest]): ServiceModelNode {
@@ -155,8 +155,8 @@ function ids(model: ServiceModelNode, name: string): (string | undefined)[] {
   return (model.children[name] as ServiceModelNode[]).map(({ id }) => id);
 }
 
-const direct = `Project
-  title = "t"
+const direct = `Service
+  name = "t"
   Workflow(first)
     connector = @api
   Listener(web)
@@ -173,8 +173,8 @@ const direct = `Project
   Workflow(second)
     Params: @code`;
 
-const wrapped = `Project
-  title = "t"
+const wrapped = `Service
+  name = "t"
   Workflows
     Workflow(first)
       connector = @api
@@ -225,7 +225,7 @@ describe('groupInline', () => {
   });
 
   it('leaves the blocks that no collection accepts, and the children the schema names', () => {
-    const root = parse('Project\n  Config\n  Stray\n  Nope(x)\n  Connector(a)');
+    const root = parse('Service\n  Config\n  Stray\n  Nope(x)\n  Connector(a)');
     groupInline(root, linkManifests([manifest]));
     expect(root.children.map(({ name }) => name)).toEqual(['Config', 'Stray', 'Nope', 'Connectors']);
   });
@@ -248,82 +248,82 @@ describe('inline collections', () => {
   });
 
   it('take several blocks of the same type, told apart by their ids', () => {
-    expect(validate('Project\n  title = "t"\n  Listener(a)\n  Listener(b)')).toEqual([]);
-    expect(validate('Project\n  title = "t"\n  Listener(a)\n  Connector(a)')).toEqual([
+    expect(validate('Service\n  name = "t"\n  Listener(a)\n  Listener(b)')).toEqual([]);
+    expect(validate('Service\n  name = "t"\n  Listener(a)\n  Connector(a)')).toEqual([
       "error DSL_DUPLICATE_ID: The id 'a' is already used by another definition",
     ]);
   });
 
   it('reject the collection form, and still check its blocks', () => {
-    expect(validate('Project\n  title = "t"\n  Listeners\n    Listener(web)\n    Connector(x)')).toEqual([
-      'error DSL_UNKNOWN_ATTRIBUTE: The blocks of Listeners are written directly in Project, as Listener(web), not under Listeners',
+    expect(validate('Service\n  name = "t"\n  Listeners\n    Listener(web)\n    Connector(x)')).toEqual([
+      'error DSL_UNKNOWN_ATTRIBUTE: The blocks of Listeners are written directly in Service, as Listener(web), not under Listeners',
       'error DSL_TYPE_NOT_ACCEPTED: Connector is not accepted here. Accepted here: Listener',
     ]);
-    expect(validate('Project\n  title = "t"\n  Listener(a)\n  Schemas')).toEqual([
-      'error DSL_UNKNOWN_ATTRIBUTE: The blocks of Schemas are written directly in Project, as Schema(my-id), not under Schemas',
+    expect(validate('Service\n  name = "t"\n  Listener(a)\n  Schemas')).toEqual([
+      'error DSL_UNKNOWN_ATTRIBUTE: The blocks of Schemas are written directly in Service, as Schema(my-id), not under Schemas',
     ]);
-    expect(validate('Project\n  title = "t"\n  Listener(a)\n  Connectors')).toEqual([
-      'error DSL_UNKNOWN_ATTRIBUTE: The blocks of Connectors are written directly in Project, as Connector(my-id), not under Connectors',
+    expect(validate('Service\n  name = "t"\n  Listener(a)\n  Connectors')).toEqual([
+      'error DSL_UNKNOWN_ATTRIBUTE: The blocks of Connectors are written directly in Service, as Connector(my-id), not under Connectors',
     ]);
   });
 
   it('report a block of no type they accept, listing what can be written here', () => {
     const accepted = 'Accepted here: Config, Connector, Listener, Workflow, Schema';
-    expect(validate('Project\n  title = "t"\n  Listener(a)\n  Listenr(b)')).toEqual([
+    expect(validate('Service\n  name = "t"\n  Listener(a)\n  Listenr(b)')).toEqual([
       `error DSL_UNKNOWN_TYPE: Unknown type 'Listenr'. ${accepted}`,
     ]);
-    expect(validate('Project\n  title = "t"\n  Listener(a)\n  Stray')).toEqual([
+    expect(validate('Service\n  name = "t"\n  Listener(a)\n  Stray')).toEqual([
       `error DSL_TYPE_NOT_ACCEPTED: Stray is not accepted here. ${accepted}`,
     ]);
   });
 
   it('suggest that a block their block takes may be indented one level too deep', () => {
-    expect(validate('Project\n  title = "t"\n  Listener(a)\n    Route(r)\n      Route(s)')).toEqual([
+    expect(validate('Service\n  name = "t"\n  Listener(a)\n    Route(r)\n      Route(s)')).toEqual([
       "error DSL_UNKNOWN_ATTRIBUTE: Route has no 'Route'. Available: path, Handlers. Listener(a) takes Route: is it indented one level too deep?",
     ]);
-    expect(validate('Project\n  title = "t"\n  Listener(a)\n    Workflow(w)')).toEqual([
-      'error DSL_TYPE_NOT_ACCEPTED: Workflow is not accepted here. Accepted here: Route. Project takes Workflow: is it indented one level too deep?',
+    expect(validate('Service\n  name = "t"\n  Listener(a)\n    Workflow(w)')).toEqual([
+      'error DSL_TYPE_NOT_ACCEPTED: Workflow is not accepted here. Accepted here: Route. Service takes Workflow: is it indented one level too deep?',
     ]);
   });
 
   it('leave themselves out of the entries listed for an unknown attribute', () => {
-    expect(validate('Project\n  title = "t"\n  Listener(a)\n  nope = 1')).toEqual([
-      "error DSL_UNKNOWN_ATTRIBUTE: Project has no 'nope'. Available: title, Config",
+    expect(validate('Service\n  name = "t"\n  Listener(a)\n  nope = 1')).toEqual([
+      "error DSL_UNKNOWN_ATTRIBUTE: Service has no 'nope'. Available: name, Config",
     ]);
   });
 
   it('count their blocks for required, minItems and maxItems, naming the types', () => {
-    expect(validate('Project\n  title = "t"')).toEqual([
-      'error DSL_MISSING_REQUIRED: Project needs at least one of: Listener',
+    expect(validate('Service\n  name = "t"')).toEqual([
+      'error DSL_MISSING_REQUIRED: Service needs at least one of: Listener',
     ]);
     const four = 'Listener(a)\nListener(b)\nListener(c)\nListener(d)';
-    const diagnostics = new Validator([manifest], engines, 'Project').validate(
-      parse(`Project
-  title = "t"
+    const diagnostics = new Validator([manifest], engines, 'Service').validate(
+      parse(`Service
+  name = "t"
 ${indent(four, 2)}`),
     );
-    expect(diagnostics.map(summary)).toEqual(['error DSL_INVALID_VALUE: Project can have at most 3 of: Listener']);
+    expect(diagnostics.map(summary)).toEqual(['error DSL_INVALID_VALUE: Service can have at most 3 of: Listener']);
     expect(diagnostics[0]?.location).toMatchObject({ line: 5 });
   });
 
   it('report a missing minimum at the block that holds them', () => {
     const atLeastTwo = JSON.parse(JSON.stringify(manifest).replace('"minItems":1', '"minItems":2')) as Manifest;
-    const diagnostics = new Validator([atLeastTwo], engines, 'Project').validate(
-      parse('Project\n  title = "t"\n  Listener(a)'),
+    const diagnostics = new Validator([atLeastTwo], engines, 'Service').validate(
+      parse('Service\n  name = "t"\n  Listener(a)'),
     );
-    expect(diagnostics.map(summary)).toEqual(['error DSL_INVALID_VALUE: Project needs at least 2 of: Listener']);
+    expect(diagnostics.map(summary)).toEqual(['error DSL_INVALID_VALUE: Service needs at least 2 of: Listener']);
     expect(diagnostics[0]?.location).toMatchObject({ line: 0 });
   });
 
   it('do not clash with a collection of the same name written under its name', () => {
-    expect(validate('Project\n  title = "t"\n  Listeners\n    Listener(a)\n  Listener(b)')).toEqual([
-      'error DSL_UNKNOWN_ATTRIBUTE: The blocks of Listeners are written directly in Project, as Listener(a), not under Listeners',
+    expect(validate('Service\n  name = "t"\n  Listeners\n    Listener(a)\n  Listener(b)')).toEqual([
+      'error DSL_UNKNOWN_ATTRIBUTE: The blocks of Listeners are written directly in Service, as Listener(a), not under Listeners',
     ]);
   });
 
   it('take imported blocks, at the position of the import', async () => {
     const files: Record<string, string> = {
-      'main.tess': 'Project\n  title = "t"\n  Listener(web)\n  import "./more.tess"',
+      'main.tess': 'Service\n  name = "t"\n  Listener(web)\n  import "./more.tess"',
       'more.tess': 'Connector(api)\n\nWorkflow(run)\n  connector = @api\n',
     };
     const dsl = new Dsl({
@@ -333,7 +333,7 @@ ${indent(four, 2)}`),
       },
       manifests: [manifest],
       engines,
-      rootType: 'Project',
+      rootType: 'Service',
     });
     const { diagnostics, model } = await dsl.process('main.tess');
     expect(diagnostics).toEqual([]);
@@ -341,7 +341,7 @@ ${indent(four, 2)}`),
 
     const { bundle } = await dsl.bundle('main.tess');
     expect(bundle?.source).toContain(
-      'Project\n  title = "t"\n  Listener(web)\n  // more.tess\n  Connector(api)\n\n  Workflow(run)\n    connector = @api',
+      'Service\n  name = "t"\n  Listener(web)\n  // more.tess\n  Connector(api)\n\n  Workflow(run)\n    connector = @api',
     );
   });
 });

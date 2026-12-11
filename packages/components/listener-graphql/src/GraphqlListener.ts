@@ -1121,7 +1121,7 @@ export class GraphqlListener implements IListener, IInjectable {
   }
 
   // What a field's debug points expose: the values its expressions read,
-  // without the project's config, which the debugger shows beside them.
+  // without the service's config, which the debugger shows beside them.
   private fieldValues(state: RequestState, values: FieldValues): Record<string, unknown> {
     return Object.fromEntries(Object.entries(this.scope(state, values)).filter(([name]) => name !== 'config'));
   }

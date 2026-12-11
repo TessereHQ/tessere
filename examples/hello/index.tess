@@ -13,8 +13,8 @@ Then call it:
 
 Or use the RESTClient script in this directory.
 */
-Project
-  title = "Hello Tessere"
+Service
+  name = "Hello Tessere"
 
   HttpListener(api)
     Config

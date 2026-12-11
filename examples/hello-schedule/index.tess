@@ -14,8 +14,8 @@ Each run is written to the terminal: the heartbeat's own record, "Still here",
 and the listener's "A scheduled run completed". APP_LOG_LEVEL=debug shows
 more, such as when each run started, and how late.
 */
-Project
-  title = "Hello, schedule"
+Service
+  name = "Hello, schedule"
 
   Config
     // A cron expression from the environment, so that each environment can

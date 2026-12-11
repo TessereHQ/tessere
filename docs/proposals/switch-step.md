@@ -113,7 +113,7 @@ A case gives exactly one of `equals` and `oneOf` (`x-tessere.exactlyOne`, DSL-11
 
 `Default` takes the same step, and nothing else. It is a child of the switch, not a case: it has no `equals`, no `oneOf` and no id, and there is at most one.
 
-The step in a case is written directly below `Case`, as a listener is written directly in `Project` (DSL-126), not under a `Steps` collection, since there is only ever one. The step reads what a step in the switch's place would read: `config`, `params`, and the state of the steps before the switch.
+The step in a case is written directly below `Case`, as a listener is written directly in `Service` (DSL-126), not under a `Steps` collection, since there is only ever one. The step reads what a step in the switch's place would read: `config`, `params`, and the state of the steps before the switch.
 
 ```text
 SwitchStep(shipping)

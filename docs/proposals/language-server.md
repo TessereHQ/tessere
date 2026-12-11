@@ -83,8 +83,8 @@ Errors as you type come first, in phase 1, with no change to the DSL. Completion
 The examples use the start of the script of [examples/hello](../../examples/hello/index.tess):
 
 ```
-Project
-  title = "Hello Tessere"
+Service
+  name = "Hello Tessere"
 
   HttpListener(api)
     Config
@@ -104,7 +104,7 @@ All of what follows works with nothing but the extension installed, against the 
 
 - **On a new line in `HttpListener(api)`:** its entries, `Config` and `Routes` first because they are required, then `Handlers`, `Responders`, `Validators`, `Session` and `description`. An entry the block already has isn't offered again. Choosing `Routes` writes the collection and its first `Route(…)`, with its required `method`, `path` and `Handlers`.
 - **Under `Routes`:** the types the collection accepts, here `Route`.
-- **In `Project`:** the types its inline collections accept, by kind: listeners, connectors, workflows, agents and models, an organization's own among them.
+- **In `Service`:** the types its inline collections accept, by kind: listeners, connectors, workflows, agents and models, an organization's own among them.
 - **After `method = `:** the values its schema allows, `"GET"`, `"POST"`, `"PUT"`, `"PATCH"` and `"DELETE"`. After the `=` of other attributes: `true` and `false`; a reference, `@id`, to each definition of the kind the attribute refers to; the names of events; and a placeholder or `{{` where the schema allows one.
 - **In `Type(@`, such as `Handler(@`:** the ids it can refer to.
 - **In `import "`:** the script files the import can reach.
@@ -173,7 +173,7 @@ Everything else that the DSL checks comes from the manifests, so a distribution'
   "format": 1,
   "distribution": { "name": "@acme/tessere", "version": "1.4.0" },
   "dsl": "1.4.0",
-  "root": "Project",
+  "root": "Service",
   "testRoot": "TestSuite",
   "components": [
     {

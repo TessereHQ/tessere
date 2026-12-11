@@ -85,8 +85,8 @@ async function runtime(): Promise<Runtime> {
 
 // A shop: a workflow that prices a parcel from a rate an API gives, a
 // workflow a route calls, and a schedule.
-const SCRIPT = `Project
-  title = "Shop"
+const SCRIPT = `Service
+  name = "Shop"
 
   Config
     api_url = %env(API_URL)%
@@ -349,7 +349,7 @@ describe('Runtime.test', () => {
   });
 
   it('runs no tests of a script with errors, nor of a test file with errors, but those of the others', async () => {
-    const broken = await writeProject({ 'index.tess': 'Project\n  title = 1\n', 'index.test.tess': TESTS });
+    const broken = await writeProject({ 'index.tess': 'Service\n  name = 1\n', 'index.test.tess': TESTS });
     const created = await runtime();
     const failed = await created.test(join(broken, 'index.test.tess'));
     expect(failed.files).toEqual([
@@ -558,8 +558,8 @@ describe('Runtime.test', () => {
 
   it("reads the values of process each level pins, in place of the machine's, and the machine's others", async () => {
     const dir = await writeProject({
-      'index.tess': `Project
-  title = "Workers"
+      'index.tess': `Service
+  name = "Workers"
 
   Config
     workers = {{ process.cpus * 2 }}
@@ -629,8 +629,8 @@ describe('Runtime.test', () => {
   it('refuses to run while it runs a service', async () => {
     const [, { created, dir }] = await onFreePort(async (port) => {
       const dir = await writeProject({
-        'index.tess': `Project
-  title = "Idle"
+        'index.tess': `Service
+  name = "Idle"
   HttpListener(web)
     Config
       port = ${port}
@@ -751,8 +751,8 @@ describe('Runtime.test in debug mode (DBG-008, TEST-014)', () => {
 // dev.tess is a second main file, which imports one of them, and
 // dist/index.tess a bundle, which imports none.
 const LAYOUT: Record<string, string> = {
-  'src/index.tess': `Project
-  title = "Shop"
+  'src/index.tess': `Service
+  name = "Shop"
 
   Config
     rate = 2
@@ -768,8 +768,8 @@ const LAYOUT: Record<string, string> = {
           params
             weight = 1
 `,
-  'src/dev.tess': `Project
-  title = "Shop, for development"
+  'src/dev.tess': `Service
+  name = "Shop, for development"
 
   Config
     rate = 3
@@ -842,8 +842,8 @@ const LAYOUT: Record<string, string> = {
   Test(one)
     Workflow(@unused)
 `,
-  'dist/index.tess': `Project
-  title = "Shop"
+  'dist/index.tess': `Service
+  name = "Shop"
 
   Workflow(quote)
     Steps
@@ -984,7 +984,7 @@ describe('Runtime.test of a path', () => {
   it('reports a main file that can not be loaded, as the script of the files near it', async () => {
     const dir = await writeProject({
       ...LAYOUT,
-      'src/index.tess': 'Project\n  import "workflow/web/missing.tess"\n',
+      'src/index.tess': 'Service\n  import "workflow/web/missing.tess"\n',
     });
     const result = await (await runtime()).test(join(dir, 'src/workflow/web/checkout.test.tess'));
     expect(runs(dir, result.files)).toEqual([

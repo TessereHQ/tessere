@@ -23,7 +23,7 @@ import { Runtime } from '@tessere/runtime';
 import { distribution } from '@tessere/tessere';
 
 const runtime = await Runtime.create(distribution);
-const { diagnostics, project } = await runtime.start('index.tess');
+const { diagnostics, service } = await runtime.start('index.tess');
 for (const diagnostic of diagnostics) console.error(String(diagnostic));
 // ...
 await runtime.close();
@@ -47,11 +47,11 @@ const locator = await ServiceLocator.create('./services.yaml');
 
 // 2. Build the components a service model describes, such as one that
 //    @tessere/dsl produced from a script.
-const project = await new Builder(locator).build(model);
+const service = await new Builder(locator).build(model);
 
 // 3. Start the listeners, which handle each request in a session of the
 //    store the components were given. Stop them again on Ctrl+C or SIGTERM.
-const processor = new Processor(project, logger, locator.context);
+const processor = new Processor(service, logger, locator.context);
 await processor.start();
 await Promise.race([once(process, 'SIGINT'), once(process, 'SIGTERM')]);
 await processor.stop();
@@ -69,7 +69,7 @@ Give the `Processor` the store the components were given, `locator.context`, so 
 ```ts
 const context = new ExecutionContextStore();
 const logger = new Logger('info', context, [new ConsoleSink(undefined, true, 'stdout', 'json')]);
-const locator = new ServiceLocator({ root: 'Project', components, services: { Logger: logger }, engines, context });
+const locator = new ServiceLocator({ root: 'Service', components, services: { Logger: logger }, engines, context });
 ```
 
 ### Events

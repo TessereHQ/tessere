@@ -1,20 +1,20 @@
 {
-  "name": "@tessere/project",
+  "name": "@tessere/service",
   "version": "0.2.0",
-  "description": "The Tessere project: the root of a script, which instantiates and starts its components.",
+  "description": "The Tessere service: the root of a script, which instantiates and starts its components.",
   "keywords": [
     "tessere",
     "microservices",
-    "project"
+    "service"
   ],
-  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/components/project#readme",
+  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/components/service#readme",
   "bugs": {
     "url": "https://github.com/TessereHQ/tessere/issues"
   },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/TessereHQ/tessere.git",
-    "directory": "packages/components/project"
+    "directory": "packages/components/service"
   },
   "license": "Apache-2.0",
   "author": "Tessere Project",

@@ -259,7 +259,7 @@ export async function runWorker(
       await channel.send({ tessere: 'failed', error: messageOf(error) });
       return 1;
     }
-    if (result.project === null) {
+    if (result.service === null) {
       const errors = result.diagnostics.filter(({ severity }) => severity === 'error').map(String);
       await channel.send({ tessere: 'failed', error: `The script has errors: ${errors.join('; ')}` });
       return 1;

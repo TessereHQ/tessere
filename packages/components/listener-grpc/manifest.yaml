@@ -28,7 +28,7 @@ types:
           type: object
           description: >-
             The listener's settings: where it listens, the services it serves, and how. Each can come from the
-            project's config, as `port = {{ Number(config.grpc.port) }}`.
+            service's config, as `port = {{ Number(config.grpc.port) }}`.
           properties:
             port:
               type: integer

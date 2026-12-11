@@ -16,7 +16,7 @@ Requires Node.js 24 or later.
 
 ## Usage
 
-Declare an `McpConnector` once, directly in `Project`, with the server's Streamable HTTP endpoint:
+Declare an `McpConnector` once, directly in `Service`, with the server's Streamable HTTP endpoint:
 
 ```text
 Config

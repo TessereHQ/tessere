@@ -14,7 +14,7 @@ types:
           type: object
           description: >-
             The connector's settings: the API it calls, the headers it sends, and its timeout and retries. Each can
-            come from the project's config, as `baseUrl = {{ config.warehouse_url }}`.
+            come from the service's config, as `baseUrl = {{ config.warehouse_url }}`.
           properties:
             baseUrl:
               type: string

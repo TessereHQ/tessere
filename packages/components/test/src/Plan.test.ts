@@ -47,10 +47,10 @@ const agent = node('Agent', 'agent', 'assistant');
 
 function modelWith(suite: ServiceModelNode): ServiceModelNode {
   return node(
-    'Project',
-    'project',
+    'Service',
+    'service',
     undefined,
-    { title: 'Shop' },
+    { name: 'Shop' },
     {
       Logger: logger,
       Connectors: [api, db],
@@ -98,9 +98,9 @@ describe('planTests', () => {
   );
   const plan = planTests(modelWith(suite), 'TestSuite');
 
-  it('takes the test file out of the project, and finds its workflows and agents by id', () => {
-    expect(Object.keys(plan.project.children)).not.toContain('TestSuite');
-    expect(plan.project.attributes).toEqual({ title: 'Shop' });
+  it('takes the test file out of the service, and finds its workflows and agents by id', () => {
+    expect(Object.keys(plan.service.children)).not.toContain('TestSuite');
+    expect(plan.service.attributes).toEqual({ name: 'Shop' });
     expect(plan.suite).toBe(suite);
     expect([...plan.workflows.keys()]).toEqual(['cost', 'assistant']);
   });
@@ -243,7 +243,7 @@ describe('planTests', () => {
   });
 
   it('refuses a model without a test file', () => {
-    expect(() => planTests(node('Project', 'project', undefined), 'TestSuite')).toThrow(
+    expect(() => planTests(node('Service', 'service', undefined), 'TestSuite')).toThrow(
       'The script holds no TestSuite',
     );
   });

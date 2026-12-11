@@ -18,9 +18,9 @@ jest.setTimeout(30_000);
 // Keeps the system log out of the test output.
 const env = { LOG_LEVEL: 'fatal' };
 
-const SCRIPT = `Project
-  title = "Title of this project"
-  description = "A project that uses much of what the distribution's manifests declare"
+const SCRIPT = `Service
+  name = "Name of this service"
+  description = "A service that uses much of what the distribution's manifests declare"
   version = "1.0.0"
   license = "MIT"
 
@@ -420,7 +420,7 @@ describe('a script on the QA distribution', () => {
     ['timeout = 30_000', 'timeut = 30_000', 'DSL_UNKNOWN_ATTRIBUTE'],
     ['timeout = 30_000', 'timeout = "soon"', 'DSL_INVALID_VALUE'],
     ['method = "POST"', 'method = "FETCH"', 'DSL_INVALID_VALUE'],
-    ['title = "Title of this project"', 'title = %env(TITLE)%', 'DSL_NOT_ALLOWED'],
+    ['name = "Name of this service"', 'name = %env(NAME)%', 'DSL_NOT_ALLOWED'],
     ['license = "MIT"', 'license = {{ config.env }}', 'DSL_NOT_ALLOWED'],
     ['firstname = {{ request.body?.firstname }}', 'surname = {{ request.body?.firstname }}', 'DSL_INVALID_VALUE'],
     ['Workflow(@my-workflow)', 'Workflow(@nope)', 'DSL_UNRESOLVED_REFERENCE'],
@@ -493,7 +493,7 @@ describe('a script on the QA distribution', () => {
 
     it('builds the whole project', async () => {
       const model = await buildModel();
-      expect(model).toMatchObject({ type: 'Project', kind: 'project' });
+      expect(model).toMatchObject({ type: 'Service', kind: 'service' });
       expect(Object.keys(model.children).sort()).toEqual([
         'Agents',
         'Config',

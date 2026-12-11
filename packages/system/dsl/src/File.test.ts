@@ -22,8 +22,8 @@ const engines: ExpressionEngines = {
 
 const manifest: Manifest = {
   types: {
-    Project: {
-      kind: 'project',
+    Service: {
+      kind: 'service',
       id: 'none',
       schema: {
         additionalProperties: false,
@@ -60,7 +60,7 @@ const manifest: Manifest = {
 };
 
 function parseValue(source: string): unknown {
-  const [root] = new Parser(`Project
+  const [root] = new Parser(`Service
   page = ${source}`).parse();
   return root?.attributes[0]?.value;
 }
@@ -69,7 +69,7 @@ function parseValue(source: string): unknown {
 // files there are.
 function process(page: string, files: Record<string, string> = {}, attribute = 'page') {
   return processScript(
-    `Project
+    `Service
   ${attribute} = ${page}`,
     files,
   );
@@ -80,7 +80,7 @@ function processScript(script: string, files: Record<string, string> = {}, proje
     const source = path === 'scripts/main.tess' ? script : files[path];
     return source === undefined ? Promise.reject(new Error(`No such file: ${path}`)) : Promise.resolve(source);
   };
-  return new Dsl({ read, manifests: [manifest], engines, rootType: 'Project' }).process(
+  return new Dsl({ read, manifests: [manifest], engines, rootType: 'Service' }).process(
     'scripts/main.tess',
     projectRoot === undefined ? {} : { projectRoot },
   );
@@ -131,7 +131,7 @@ describe('%file(path)%', () => {
     expect(
       (
         await processScript(
-          `Project
+          `Service
   page = ${page}`,
           files,
           '.',
@@ -148,10 +148,10 @@ describe('%file(path)%', () => {
     expect(filePathProblem(`data:application/yaml;base64,${base64}`)).toBeUndefined();
     expect((await process(`%yaml("data:application/yaml;base64,${base64}")%`)).diagnostics).toEqual([]);
     expect((await process('%file("data:,%3Ch1%3EChat%3C%2Fh1%3E")%')).diagnostics).toEqual([]);
-    expect(await problems('Project\n  page = %json("data:application/json,%7Bnope")%')).toEqual([
+    expect(await problems('Service\n  page = %json("data:application/json,%7Bnope")%')).toEqual([
       expect.stringContaining("DSL_INVALID_FILE: The file 'data:application/json,%7Bnope' is not valid JSON"),
     ]);
-    expect(await problems('Project\n  page = %file("data:;base64,@@@")%')).toEqual([
+    expect(await problems('Service\n  page = %file("data:;base64,@@@")%')).toEqual([
       "DSL_INVALID_VALUE: 'page' reads a data URL that is not valid: The data of a base64 data URL is not valid base64",
     ]);
   });
@@ -241,7 +241,7 @@ describe('where a file can be read', () => {
   it('is any place that takes a literal, unlike the environment', async () => {
     expect(
       await problems(
-        `Project
+        `Service
   other
     nested = [%file("a.txt")%, %json("a.json")%]
   count = %json("a.json")%
@@ -254,7 +254,7 @@ describe('where a file can be read', () => {
         files,
       ),
     ).toEqual([]);
-    expect(await problems('Project\n  other = %env(PAGE)%')).toEqual([
+    expect(await problems('Service\n  other = %env(PAGE)%')).toEqual([
       "DSL_NOT_ALLOWED: A placeholder is not allowed in 'other'. Set it in Config and read it with {{ config.name }}",
     ]);
   });
@@ -262,7 +262,7 @@ describe('where a file can be read', () => {
   it('is not a reference, nor a value that must be known when the script is validated', async () => {
     expect(
       await problems(
-        `Project
+        `Service
   target = %file("a.txt")%
   follow = ["outcome.logged", %file("a.txt")%]
   Steps

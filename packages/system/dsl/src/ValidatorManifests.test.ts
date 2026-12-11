@@ -58,15 +58,15 @@ const manifest: Manifest = {
     },
   },
   types: {
-    Project: {
-      kind: 'project',
+    Service: {
+      kind: 'service',
       id: 'none',
       schema: {
         type: 'object',
-        required: ['title'],
+        required: ['name'],
         additionalProperties: false,
         properties: {
-          title: { type: 'string' },
+          name: { type: 'string' },
           count: { type: 'integer', minimum: 1, maximum: 5 },
           ratio: { type: 'number' },
           flag: { type: 'boolean' },
@@ -194,7 +194,7 @@ const manifest: Manifest = {
   },
 };
 
-const validator = new Validator([manifest], engines, 'Project');
+const validator = new Validator([manifest], engines, 'Service');
 
 function diagnostics(source: string): string[] {
   const [root] = new Parser(source, engines).parse();
@@ -211,11 +211,11 @@ function rootOf(root: Node | undefined): Node {
   return root;
 }
 
-// A valid project with `body` added to it, unless `body` sets the title itself.
+// A valid service with `body` added to it, unless `body` sets the name itself.
 function project(body: string): string {
-  const title = /^title\b/.test(body) ? '' : 'title = "t"';
-  return `Project
-${indent(title, 2)}
+  const name = /^name\b/.test(body) ? '' : 'name = "t"';
+  return `Service
+${indent(name, 2)}
 ${indent(body, 2)}`;
 }
 
@@ -229,7 +229,7 @@ describe('types', () => {
   });
 
   it('rejects a root block of another type', () => {
-    expect(diagnostics('Comp')).toEqual(['DSL_UNKNOWN_TYPE: The root block must be Project, not Comp']);
+    expect(diagnostics('Comp')).toEqual(['DSL_UNKNOWN_TYPE: The root block must be Service, not Comp']);
   });
 
   it('rejects an unknown type and lists what is accepted', () => {
@@ -253,8 +253,8 @@ describe('types', () => {
   it('does not reach a type further out when a nearer one hides it', () => {
     const shadow: Manifest = {
       types: {
-        Project: {
-          kind: 'project',
+        Service: {
+          kind: 'service',
           id: 'none',
           schema: { properties: { A: collection('outer') } },
         },
@@ -267,9 +267,9 @@ describe('types', () => {
         Top: { kind: 'top', id: 'none', schema: {} },
       },
     };
-    const [root] = new Parser('Project\n  A\n    Holder\n      B\n        Top').parse();
+    const [root] = new Parser('Service\n  A\n    Holder\n      B\n        Top').parse();
     expect(
-      new Validator([shadow], engines, 'Project')
+      new Validator([shadow], engines, 'Service')
         .validate(rootOf(root))
         .map(({ code, message }) => `${code}: ${message}`),
     ).toEqual(['DSL_TYPE_NOT_ACCEPTED: Top is not accepted here. Accepted here: none']);
@@ -300,7 +300,7 @@ describe('ids', () => {
   });
 
   it('rejects an id on the root block', () => {
-    expect(diagnostics('Project(a)\n  title = "t"')).toEqual(['DSL_ID_REQUIRED: Project does not take an id']);
+    expect(diagnostics('Service(a)\n  name = "t"')).toEqual(['DSL_ID_REQUIRED: Service does not take an id']);
   });
 
   it.each(['Maybe', 'Maybe(a)'])('allows %s when optional', (block) => {
@@ -376,7 +376,7 @@ ${indent(trees, 6)}`);
 
 describe('entries', () => {
   it('rejects an attribute that is not declared', () => {
-    expect(check('nope = 1')[0]).toMatch(/^DSL_UNKNOWN_ATTRIBUTE: Project has no 'nope'\. Available: title, count/);
+    expect(check('nope = 1')[0]).toMatch(/^DSL_UNKNOWN_ATTRIBUTE: Service has no 'nope'\. Available: name, count/);
   });
 
   it('rejects a child that is not declared, and nothing inside it', () => {
@@ -395,7 +395,7 @@ describe('entries', () => {
   });
 
   it('rejects a missing required attribute', () => {
-    expect(diagnostics('Project')).toEqual(["DSL_MISSING_REQUIRED: Project is missing 'title'"]);
+    expect(diagnostics('Service')).toEqual(["DSL_MISSING_REQUIRED: Service is missing 'name'"]);
   });
 
   it('rejects a missing required entry of a data child', () => {
@@ -405,19 +405,19 @@ describe('entries', () => {
   it("reads a block written under a collection's name as the collection, which has no id or attributes", () => {
     expect(check('Items(x)\n  a = 1\n  Item(a)')).toEqual([
       'DSL_ID_REQUIRED: Items is a collection, which takes no id',
-      "DSL_UNKNOWN_ATTRIBUTE: Items holds blocks only, so it can't have 'a': write it in Project",
+      "DSL_UNKNOWN_ATTRIBUTE: Items holds blocks only, so it can't have 'a': write it in Service",
     ]);
   });
 
   // A line that belongs one level up gets a hint, naming what takes it
   // there (DSL-015): its block, or the collection it is written under.
   it.each([
-    ['Data\n  port = 1\n  count = 2', "Data has no 'count'. Available: port. Project takes 'count'"],
+    ['Data\n  port = 1\n  count = 2', "Data has no 'count'. Available: port. Service takes 'count'"],
     [
       'Handlers\n  Handler(h)\n    Handler(i)',
       "Handler has no 'Handler'. Available: flow, params. Handlers takes Handler",
     ],
-    ['Any\n  Comp', 'Any holds only attributes, so it cannot contain the block Comp. Project takes Comp'],
+    ['Any\n  Comp', 'Any holds only attributes, so it cannot contain the block Comp. Service takes Comp'],
   ])('suggests that an entry may be indented one level too deep: %j', (source, message) => {
     expect(check(source)).toEqual([`DSL_UNKNOWN_ATTRIBUTE: ${message}: is it indented one level too deep?`]);
   });
@@ -426,9 +426,9 @@ describe('entries', () => {
     expect(check('Data\n  port = 1\n  nope = 2')).toEqual([
       "DSL_UNKNOWN_ATTRIBUTE: Data has no 'nope'. Available: port",
     ]);
-    // Two levels too deep: the collection Handlers, one up, takes no title.
-    expect(check('Handlers\n  Handler(h)\n    title = "x"')).toEqual([
-      "DSL_UNKNOWN_ATTRIBUTE: Handler has no 'title'. Available: flow, params",
+    // Two levels too deep: the collection Handlers, one up, takes no name.
+    expect(check('Handlers\n  Handler(h)\n    name = "x"')).toEqual([
+      "DSL_UNKNOWN_ATTRIBUTE: Handler has no 'name'. Available: flow, params",
     ]);
     const files: Record<string, string> = {
       'main.tess': project('Handlers\n  import "./a.tess"'),
@@ -474,7 +474,7 @@ describe('entries', () => {
     'rejects a name used twice in a block: %j',
     (source) => {
       expect(check(source)).toContain(
-        `DSL_DUPLICATE_NAME: '${source.split(/[ \n]/)[0] ?? ''}' appears more than once in Project`,
+        `DSL_DUPLICATE_NAME: '${source.split(/[ \n]/)[0] ?? ''}' appears more than once in Service`,
       );
     },
   );
@@ -521,8 +521,8 @@ describe('entries', () => {
 
 describe('values', () => {
   it.each([
-    ['title = "a"'],
-    ["title = 'a'"],
+    ['name = "a"'],
+    ["name = 'a'"],
     ['count = 1'],
     ['count = 5'],
     ['count = 2e0'],
@@ -563,9 +563,9 @@ describe('values', () => {
     ['flag = "true"', "'flag' must be of type boolean, not string"],
     ['nothing = 1', "'nothing' must be of type null, not number"],
     ['either = 1', "'either' must be of type string or null, not number"],
-    ['title = null', "'title' must be of type string, not null"],
-    ['title = [1]', "'title' must be of type string, not array"],
-    ['title\n  a = 1', "'title' must be of type string, not object"],
+    ['name = null', "'name' must be of type string, not null"],
+    ['name = [1]', "'name' must be of type string, not array"],
+    ['name\n  a = 1', "'name' must be of type string, not object"],
     ['mode = "c"', '\'mode\' must be one of "a", "b"'],
     ['fixed = "y"', '\'fixed\' must be "x"'],
     ['shape\n  a = 2', '\'shape\' must be one of {"a":1}'],
@@ -621,15 +621,15 @@ describe('values', () => {
 
 describe('where expressions, placeholders and references are allowed', () => {
   it('rejects an expression where the schema does not permit one', () => {
-    expect(check('title = {{ config }}')).toEqual(["DSL_NOT_ALLOWED: An expression is not allowed in 'title'"]);
+    expect(check('name = {{ config }}')).toEqual(["DSL_NOT_ALLOWED: An expression is not allowed in 'name'"]);
   });
 
   it('rejects a template where the schema does not permit one', () => {
-    expect(check('title = "a {{ config }}"')).toEqual(["DSL_NOT_ALLOWED: An expression is not allowed in 'title'"]);
+    expect(check('name = "a {{ config }}"')).toEqual(["DSL_NOT_ALLOWED: An expression is not allowed in 'name'"]);
   });
 
   it('allows a literal {{ in a string where expressions are not permitted', () => {
-    expect(check('title = "a \\{{ b }}"')).toEqual([]);
+    expect(check('name = "a \\{{ b }}"')).toEqual([]);
   });
 
   it('rejects an expression nested in a value that does not permit one', () => {
@@ -639,7 +639,7 @@ describe('where expressions, placeholders and references are allowed', () => {
   });
 
   it('does not check the names in an expression that is not allowed', () => {
-    expect(check('title = {{ nope }}')).toHaveLength(1);
+    expect(check('name = {{ nope }}')).toHaveLength(1);
   });
 
   it('allows a placeholder where the schema permits one', () => {
@@ -648,13 +648,13 @@ describe('where expressions, placeholders and references are allowed', () => {
   });
 
   it.each(['%env(A)%', '%secret(A)%'])('rejects %s where the schema does not permit one', (source) => {
-    expect(check(`title = ${source}`)).toEqual([
-      "DSL_NOT_ALLOWED: A placeholder is not allowed in 'title'. Set it in Config and read it with {{ config.name }}",
+    expect(check(`name = ${source}`)).toEqual([
+      "DSL_NOT_ALLOWED: A placeholder is not allowed in 'name'. Set it in Config and read it with {{ config.name }}",
     ]);
   });
 
   it('rejects a reference where the schema does not declare one', () => {
-    expect(check('title = @a')).toEqual(["DSL_NOT_ALLOWED: A reference is not allowed in 'title'"]);
+    expect(check('name = @a')).toEqual(["DSL_NOT_ALLOWED: A reference is not allowed in 'name'"]);
   });
 
   it('rejects anything but a reference where one is declared', () => {

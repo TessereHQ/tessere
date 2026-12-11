@@ -8,13 +8,13 @@ import type { OutlineSymbol } from './LanguageService';
 
 const manifest: Manifest = {
   types: {
-    Project: {
-      kind: 'project',
+    Service: {
+      kind: 'service',
       id: 'none',
       schema: {
         additionalProperties: false,
         properties: {
-          title: { type: 'string' },
+          name: { type: 'string' },
           Config: { type: 'object' },
           Listeners: {
             type: 'array',
@@ -52,8 +52,8 @@ function summary(symbols: readonly OutlineSymbol[]): Summary[] {
 
 describe('the outline of a file', () => {
   it('lists its blocks, each with those inside it, and what the manifests say each is', () => {
-    const source = `Project
-  title = "Shop"
+    const source = `Service
+  name = "Shop"
   Config
     port = 8080
   HttpListener(api)
@@ -70,9 +70,9 @@ describe('the outline of a file', () => {
     Inner`;
     expect(summary(service.symbols(source))).toEqual([
       [
-        'Project',
+        'Service',
         'block',
-        'project',
+        'service',
         [
           ['Config', 'child', undefined, []],
           [
@@ -119,7 +119,7 @@ describe('the outline of a file', () => {
   });
 
   it('gives each block the range of its header, and of its body', () => {
-    const [project] = service.symbols('Project\n  HttpListener(api)\n    Routes\n      Route\n\nOther');
+    const [project] = service.symbols('Service\n  HttpListener(api)\n    Routes\n      Route\n\nOther');
     expect(project?.children[0]).toMatchObject({
       start: { line: 1, column: 2 },
       end: { line: 3, column: 11 },
@@ -128,12 +128,12 @@ describe('the outline of a file', () => {
   });
 
   it('lists the blocks of a file it can read only in part', () => {
-    const symbols = service.symbols('Project\n  HttpListener(api\n    Routes\n      route = ?\n  Config');
+    const symbols = service.symbols('Service\n  HttpListener(api\n    Routes\n      route = ?\n  Config');
     expect(summary(symbols)).toEqual([
       [
-        'Project',
+        'Service',
         'block',
-        'project',
+        'service',
         [
           ['HttpListener(api)', 'block', 'listener', [['Routes', 'collection', undefined, []]]],
           ['Config', 'child', undefined, []],

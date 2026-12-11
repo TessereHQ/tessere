@@ -35,7 +35,7 @@ In a workspace you haven't trusted, the extension runs nothing that the workspac
 
 As you type, the extension offers what may be written where you are, from the manifests of the distribution that checks the script:
 
-- **On a new line in a block:** the entries it doesn't have yet, the required ones first, and the blocks of its kinds, such as the listeners, connectors and workflows a `Project` holds. Choosing a block writes its id's parentheses and its required entries below it: `Routes` writes its first `Route` with its `method`, `path` and `Handlers`.
+- **On a new line in a block:** the entries it doesn't have yet, the required ones first, and the blocks of its kinds, such as the listeners, connectors and workflows a `Service` holds. Choosing a block writes its id's parentheses and its required entries below it: `Routes` writes its first `Route` with its `method`, `path` and `Handlers`.
 - **Below a collection,** such as `Routes`: the types it holds.
 - **After an attribute's `=`:** the values its schema allows, such as `"GET"` or `true`, its default, an `@` reference to each definition of the kind it refers to, the names of events, and `{{ }}` or `%env()%` where an expression or a placeholder may be written.
 - **After `Type(@`,** such as `Workflow(@`: the ids it can refer to.
@@ -65,7 +65,7 @@ The hover comes from the manifests of the distribution that checks the script, s
 Files ending in `.tess` open as the Tessere language, and every part of a script has a colour of its own:
 
 - **Blocks:** the type of a block, such as `HttpListener`, its id in `HttpListener(api)`, and the reference in `Workflow(@check)`.
-- **Attributes and keys:** `title = "Shop"`, the keys of object values such as `Content-Type = "text/plain"` and `"@timestamp" = ...`, and the `- ` of list items.
+- **Attributes and keys:** `name = "Shop"`, the keys of object values such as `Content-Type = "text/plain"` and `"@timestamp" = ...`, and the `- ` of list items.
 - **Values:**
   - strings, with their escapes;
   - numbers in every form the DSL reads, such as `16_000`, `-1.5` and `0xFF`;
@@ -96,7 +96,7 @@ To see how a piece of a script is read, run **Developer: Inspect Editor Tokens a
 
 ### Debugging
 
-Set breakpoints on a script's routes, the calls of its handlers, its responders, its workflows, its agents and its steps, and press F5 with the script open: the extension runs it with `tessere debug`, in a terminal of its own, and VS Code pauses each request at the breakpoints it reaches, while the service goes on answering the others. Step over, into a workflow, a sub-workflow, an agent's tools or a step's connector call, and out of them; read what each definition sees, such as `request`, `params` and `state`, and the project's config; and evaluate expressions, written as between `{{ }}` in a script, in the Debug Console. Edit a breakpoint to give it a condition, a hit count, or a message to log in place of pausing, with expressions between `{ }`, such as `Order {params.id}`. Tick **Failures** in the Breakpoints view to pause where a failure is first reported. The Debug Console shows the service's app log too, from `info`, or from the configuration's `logLevel`. The values of the script's secrets show as `‹secret›`, and those that a schema marks `sensitive` as `‹sensitive›`.
+Set breakpoints on a script's routes, the calls of its handlers, its responders, its workflows, its agents and its steps, and press F5 with the script open: the extension runs it with `tessere debug`, in a terminal of its own, and VS Code pauses each request at the breakpoints it reaches, while the service goes on answering the others. Step over, into a workflow, a sub-workflow, an agent's tools or a step's connector call, and out of them; read what each definition sees, such as `request`, `params` and `state`, and the service's config; and evaluate expressions, written as between `{{ }}` in a script, in the Debug Console. Edit a breakpoint to give it a condition, a hit count, or a message to log in place of pausing, with expressions between `{ }`, such as `Order {params.id}`. Tick **Failures** in the Breakpoints view to pause where a failure is first reported. The Debug Console shows the service's app log too, from `info`, or from the configuration's `logLevel`. The values of the script's secrets show as `‹secret›`, and those that a schema marks `sensitive` as `‹sensitive›`.
 
 To debug tests, press F5 with a test file open, or run **Tessere: Debug Tests**, from the Command Palette, the editor's Run menu, or the menu of a test file or a folder in the Explorer: the extension runs them with `tessere test --debug`, one at a time, and pauses at the breakpoints of the tests, their mocks and the script. **Tessere: Debug Script** debugs the script open in the same way.
 

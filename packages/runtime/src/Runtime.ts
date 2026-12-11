@@ -9,7 +9,7 @@ import type {
   IListener,
   ILogger,
   ILogSink,
-  IProject,
+  IService,
   ITelemetryProvider,
   IWorkflow,
   LogInput,
@@ -168,8 +168,8 @@ export type TestRunResult = {
 };
 
 export type StartResult = {
-  /** The project that started. Null if the script has errors. */
-  project: IProject | null;
+  /** The service that started. Null if the script has errors. */
+  service: IService | null;
   /** The diagnostics from parsing and validating the script. */
   diagnostics: DslResult['diagnostics'];
 };
@@ -208,7 +208,7 @@ const RUNTIME_VERSION = (
   JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
 ).version;
 
-// An attribute of the root block given as text, such as its `title`.
+// An attribute of the root block given as text, such as its `name`.
 function textOf(model: ServiceModelNode, name: string): string | undefined {
   const value = model.attributes[name];
   return typeof value === 'string' ? value : undefined;
@@ -265,15 +265,15 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function isProject(value: unknown): value is IProject {
+function isService(value: unknown): value is IService {
   if (typeof value !== 'object' || value === null) {
     return false;
   }
-  const project = value as Partial<IProject>;
+  const service = value as Partial<IService>;
   return (
-    typeof project.getListeners === 'function' &&
-    typeof project.getWorkflow === 'function' &&
-    typeof project.getConfig === 'function'
+    typeof service.getListeners === 'function' &&
+    typeof service.getWorkflow === 'function' &&
+    typeof service.getConfig === 'function'
   );
 }
 
@@ -287,7 +287,7 @@ function isProject(value: unknown): value is IProject {
  *    distribution's manifests, which gives a service model. `bundle` also
  *    bundles it into one file.
  * 3. `start` has the `Builder` turn the service model into
- *    instances, and its `Processor` start the project's listeners.
+ *    instances, and its `Processor` start the service's listeners.
  * 4. `close` stops them again, and flushes the shared services.
  *
  * A runtime runs one service at a time, since the service uses the runtime's
@@ -441,7 +441,7 @@ export class Runtime {
     // Parse and validate. A script with errors has no service model.
     const { diagnostics, model } = await this.validate(script, options);
     if (model === null) {
-      return { diagnostics, project: null };
+      return { diagnostics, service: null };
     }
 
     // Start the telemetry before the build, so that what components do while
@@ -454,14 +454,14 @@ export class Runtime {
       throw error;
     }
 
-    // Build the instances. The root block, `Project`, must give an IProject,
+    // Build the instances. The root block, `Service`, must give an IService,
     // since that is what the Processor runs (CORE-038). They are built in a
     // session, so that the listeners' instances can be told by their blocks.
     const builder = new Builder(this.serviceLocator, this.env, this.read, rootOf(script, options));
     const session = await builder.session(model);
-    let project: unknown;
+    let service: unknown;
     try {
-      project = await session.instance(model);
+      service = await session.instance(model);
     } catch (error) {
       // What was logged and traced while it was built is delivered, as when
       // a listener can't start.
@@ -469,8 +469,8 @@ export class Runtime {
       await this.serviceLocator.close();
       throw error;
     }
-    if (!isProject(project)) {
-      throw new Error(`The root type '${this.serviceLocator.wiring.rootType}' does not implement IProject`);
+    if (!isService(service)) {
+      throw new Error(`The root type '${this.serviceLocator.wiring.rootType}' does not implement IService`);
     }
 
     // In debug mode, the debug session starts before the listeners, and waits
@@ -490,7 +490,7 @@ export class Runtime {
             secrets: session.secrets,
             options: debugOptions,
             versions: {
-              service: { name: textOf(model, 'title'), version: textOf(model, 'version') },
+              service: { name: textOf(model, 'name'), version: textOf(model, 'version') },
               distribution: { name, version },
               runtime: RUNTIME_VERSION,
             },
@@ -522,7 +522,7 @@ export class Runtime {
 
     // Start the listeners, which start their executions in the store the
     // components were given. If one fails, the log is still flushed.
-    const processor = new Processor(project, log, this.serviceLocator.context);
+    const processor = new Processor(service, log, this.serviceLocator.context);
     try {
       await processor.start(starts);
     } catch (error) {
@@ -532,7 +532,7 @@ export class Runtime {
     }
     this.processor = processor;
 
-    return { diagnostics, project };
+    return { diagnostics, service };
   }
 
   /**
@@ -753,7 +753,7 @@ export class Runtime {
       let instance: unknown;
       const mocks: unknown[] = [];
       try {
-        session = await new Builder(this.serviceLocator, test.env, this.read, root).session(plan.project, {
+        session = await new Builder(this.serviceLocator, test.env, this.read, root).session(plan.service, {
           substitutes: test.substitutes,
           given: { fixtures: test.fixtures },
           process: test.process,
@@ -777,7 +777,7 @@ export class Runtime {
           mock.replaces?.(this.serviceLocator.getType(target.type));
         }
       });
-      // A listener calls the project's workflows by id: each is built when
+      // A listener calls the service's workflows by id: each is built when
       // it is first called.
       const built = session;
       const source = {
@@ -785,7 +785,7 @@ export class Runtime {
         getWorkflow: async (id: string) => {
           const node = plan.workflows.get(id);
           if (node === undefined) {
-            throw new Error(`The project has no workflow or agent '${id}'`);
+            throw new Error(`The service has no workflow or agent '${id}'`);
           }
           return (await built.instance(node)) as IWorkflow;
         },
@@ -843,7 +843,7 @@ export class Runtime {
   /**
    * Starts the distribution's telemetry provider, if it has one, for the
    * service of a validated script (FW-017): with its name and version, from
-   * the `title` and `version` of its root block if they are given as text,
+   * the `name` and `version` of its root block if they are given as text,
    * the distribution, and the process it runs in. `start` calls it for the
    * worker it runs in. The primary of a service on several workers calls it
    * for its own records, since it builds nothing. `close` flushes it.
@@ -857,7 +857,7 @@ export class Runtime {
     }
     const { name, version } = this.distribution;
     const service = {
-      name: textOf(model, 'title'),
+      name: textOf(model, 'name'),
       version: textOf(model, 'version'),
       distribution: { name, version },
     };

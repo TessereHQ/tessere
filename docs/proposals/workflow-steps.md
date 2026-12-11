@@ -116,7 +116,7 @@ Nor does a wait end when the service stops. An HTTP listener that stops waits fo
 
 ## 4. Calling another workflow
 
-`WorkflowStep` runs another workflow of the project, and stores its result under the step's id. The keys of `params` are checked against the other workflow's `Params`, as a handler's are (DSL-063).
+`WorkflowStep` runs another workflow of the service, and stores its result under the step's id. The keys of `params` are checked against the other workflow's `Params`, as a handler's are (DSL-063).
 
 ```text
 Workflow(lookup-address)

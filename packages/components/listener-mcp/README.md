@@ -1,6 +1,6 @@
 # @tessere/listener-mcp
 
-Lets agents elsewhere, such as Claude, ChatGPT or an organization's own, use a project's workflows and agents as tools, over the [Model Context Protocol](https://modelcontextprotocol.io).
+Lets agents elsewhere, such as Claude, ChatGPT or an organization's own, use a service's workflows and agents as tools, over the [Model Context Protocol](https://modelcontextprotocol.io).
 
 > **Tessere is currently in BETA release. Any release may include breaking changes.**
 

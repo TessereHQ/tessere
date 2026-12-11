@@ -1,6 +1,6 @@
 # @tessere/agent
 
-Agents for Tessere: workflows whose steps a model chooses at run time. An agent gets instructions, a prompt and tools, which are workflows of the project and other agents. It calls the tools the model asks for, and returns the model's answer, checked against its `Result`. To a listener, an agent is a workflow: a handler calls it with `Agent(@id)`, and its result is `agent`.
+Agents for Tessere: workflows whose steps a model chooses at run time. An agent gets instructions, a prompt and tools, which are workflows of the service and other agents. It calls the tools the model asks for, and returns the model's answer, checked against its `Result`. To a listener, an agent is a workflow: a handler calls it with `Agent(@id)`, and its result is `agent`.
 
 The package also provides `PromptStep`, which asks a model once inside a workflow, and `AgentStep`, which runs an agent as a step. The models themselves come from their own packages, such as [@tessere/model-anthropic](../model-anthropic), [@tessere/model-openai](../model-openai) and [@tessere/model-bedrock](../model-bedrock).
 

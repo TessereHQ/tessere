@@ -39,7 +39,7 @@ types:
               minimum: 1
               maximum: 65535
               description: >-
-                The port to listen on. It can come from the project's config, as in `port = {{ Number(config.port) }}`.
+                The port to listen on. It can come from the service's config, as in `port = {{ Number(config.port) }}`.
               x-tessere: { expression: instantiation }
             host:
               type: string

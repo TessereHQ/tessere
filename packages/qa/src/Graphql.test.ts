@@ -59,8 +59,8 @@ const QUERY = `query Order($id: ID!) {
 }
 `;
 
-const SCRIPT = `Project
-  title = "Orders on GraphQL"
+const SCRIPT = `Service
+  name = "Orders on GraphQL"
 
   Config
     port = %env(PORT)%
@@ -388,8 +388,8 @@ describe('a GraphQL listener and connector', () => {
     const script = join(dir, 'index.tess');
     await writeFile(
       script,
-      `Project
-  title = "Orders with GraphiQL"
+      `Service
+  name = "Orders with GraphiQL"
 
   Config
     graphql_port = %env(GRAPHQL_PORT)%
@@ -442,8 +442,8 @@ describe('a GraphQL listener and connector', () => {
     const script = join(dir, 'index.tess');
     await writeFile(
       script,
-      `Project
-  title = "A connector with a wrong query"
+      `Service
+  name = "A connector with a wrong query"
 
   Config
     graphql_port = %env(GRAPHQL_PORT)%

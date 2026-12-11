@@ -3,10 +3,10 @@
 # creates only the expression engines and process, which checking a script
 # uses. It excludes a type, which the wiring leaves out.
 
-root: Project
+root: Service
 
 components:
-  - '@tessere/project'
+  - '@tessere/service'
   - package: '@tessere/workflow'
     exclude: [DelayStep]
 

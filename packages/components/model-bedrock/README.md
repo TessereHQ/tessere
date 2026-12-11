@@ -18,7 +18,7 @@ Without `apiKey` or `accessKeyId`, the calls are signed with the default AWS cre
 | ------------------ | --------- | ---------------------------------------------------------------------------------------------------------------- |
 | `region`           |           | The AWS region, such as `us-east-1`                                                                              |
 | `model`            |           | The model's id, an inference profile's id, or an ARN, such as `anthropic.claude-opus-5-5`                        |
-| `apiKey`           |           | A Bedrock API key, from the project's `Config`, such as `%secret(BEDROCK_API_KEY)%`                              |
+| `apiKey`           |           | A Bedrock API key, from the service's `Config`, such as `%secret(BEDROCK_API_KEY)%`                              |
 | `accessKeyId`      |           | With `secretAccessKey`, and for temporary credentials `sessionToken`, the credentials that sign the calls        |
 | `effort`           |           | How much the model thinks before it answers, for models that support it: `low`, `medium`, `high`, `xhigh`, `max` |
 | `maxTokens`        | `16_000`  | The most tokens one reply may have                                                                               |

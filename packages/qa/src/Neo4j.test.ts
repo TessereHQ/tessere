@@ -21,8 +21,8 @@ jest.setTimeout(30_000);
 // connector to the wire, and what the API makes of Neo4j's records. The
 // script is written to a directory of the test's own (NFR-018).
 
-const SCRIPT = `Project
-  title = "A shop's graph"
+const SCRIPT = `Service
+  name = "A shop's graph"
 
   Config
     port = %env(PORT)%

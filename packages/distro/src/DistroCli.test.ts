@@ -124,19 +124,19 @@ describe('the tessere-distro command', () => {
     const metadata = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8')) as {
       dependencies: Record<string, string>;
     };
-    metadata.dependencies['@tessere/project'] = '^0.4.2';
+    metadata.dependencies['@tessere/service'] = '^0.4.2';
     await writeFile(join(dir, 'package.json'), JSON.stringify(metadata));
     expect(await main(['check', '--dir', dir])).toBe(1);
     expect(output.errors).toEqual([
       'These ranges of package.json admit only one minor of major 0, as npm install writes them. tessere-distro update would widen them:',
-      '  @tessere/project: ^0.4.2 → >=0.4.2 <1.0.0',
+      '  @tessere/service: ^0.4.2 → >=0.4.2 <1.0.0',
     ]);
     output.results = [];
     expect(await main(['update', '--dir', dir])).toBe(0);
     expect(output.results).toEqual([
       'services.yaml is up to date',
       'Widened the ranges of package.json to every later release of major 0:',
-      '  @tessere/project: ^0.4.2 → >=0.4.2 <1.0.0',
+      '  @tessere/service: ^0.4.2 → >=0.4.2 <1.0.0',
       'Run npm install to bring package-lock.json in step.',
     ]);
     output.results = [];

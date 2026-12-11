@@ -2,7 +2,7 @@
 
 Status: accepted and implemented, 2026-11-23. The specification now holds its requirements: DSL-032 to DSL-036, DSL-043, DSL-045, DSL-126 to DSL-129 and DSL-116 to DSL-121 in the [DSL SPEC](../../packages/system/dsl/SPEC.md); `firstMatch` in CORE-018, and the forms of entries, in the [manifest SPEC](../../packages/system/manifest/SPEC.md); SCH-021 in the [schema SPEC](../../packages/system/schema/SPEC.md); and [OQ-1](../../SPEC.md#oq-1-dsl-syntax), resolved. Every script, document and test is converted, and every example builds the service model it built before, apart from source locations. Where the implementation differs from this text, the specification is right. Implementing it changed these details:
 
-- **Every collection keeps its name, except the project's definitions** ([section 7.1](#71-collections-keep-their-names)). The draft also wrote routes, sinks, queries and schedules directly in the block that holds them, since their order doesn't matter. In the converted scripts, an `HttpListener` then held its routes directly, beside its named `Handlers` and `Responders`, and nothing in the text said why. They keep their names, so that one rule remains, and no manifest gains `x-tessere.inline`.
+- **Every collection keeps its name, except the service's definitions** ([section 7.1](#71-collections-keep-their-names)). The draft also wrote routes, sinks, queries and schedules directly in the block that holds them, since their order doesn't matter. In the converted scripts, an `HttpListener` then held its routes directly, beside its named `Handlers` and `Responders`, and nothing in the text said why. They keep their names, so that one rule remains, and no manifest gains `x-tessere.inline`.
 
 - **`string | integer` is `DSL_SYNTAX`,** not `DSL_INVALID_VALUE`: `|` joins literal values in the grammar, so the parser rejects a type among them, with the same message.
 - **An unknown type word** is reported with the types, the formats and the form of a named schema there are, without a guess at the closest one.
@@ -38,8 +38,8 @@ It is written for the people who review changes to the [specification](../../SPE
 Here is [examples/hello](../../examples/hello/index.tess) as it is today, without its opening comment:
 
 ```hcl
-Project {
-  title = "Hello"
+Service {
+  name = "Hello"
 
   Config {
     port = %env(PORT, "8080")%
@@ -110,8 +110,8 @@ Project {
 And here it is with this proposal:
 
 ```text
-Project
-  title = "Hello"
+Service
+  name = "Hello"
 
   Config
     port = %env(PORT, "8080")%
@@ -163,7 +163,7 @@ The goal is a DSL that is easier to write, without giving up the checks that mak
 
 - **Choosing the right bracket.** A block's body is `{ }`, a collection is `[ ]`, an object value is `= { }`, and a list is `= [ ]`. The author must know which form each entry takes, since writing `Routes { }` or `Config [ ]` is an error (DSL-043), and that depends on whether the manifest declares a child or a collection.
 - **Matching closers.** 1,248 of the 3,929 lines that are neither blank nor comments, 32%, hold nothing but `}` or `]`. Each must match its opener, and an edit in the middle of a nested structure means finding the right one.
-- **Depth.** An HTTP responder's `body` holds its `message` 9 levels deep: `Project`, `HttpListener`, `Routes`, `Route`, `Handlers`, `Handler`, `Responders`, `Responder` and `body`. Each level adds a pair of brackets to match. The proposal removes the brackets, and keeps the levels: each collection's name says what its blocks are, and those of `Handlers` and `Responders` run in order ([section 7.1](#71-collections-keep-their-names)).
+- **Depth.** An HTTP responder's `body` holds its `message` 9 levels deep: `Service`, `HttpListener`, `Routes`, `Route`, `Handlers`, `Handler`, `Responders`, `Responder` and `body`. Each level adds a pair of brackets to match. The proposal removes the brackets, and keeps the levels: each collection's name says what its blocks are, and those of `Handlers` and `Responders` run in order ([section 7.1](#71-collections-keep-their-names)).
 - **Schemas.** A property takes at least four lines, and its object two more for `Properties [ ]`. 151 of the 184 properties in the examples, 82%, say `required = true`. A result holding a list of customers with three fields takes 26 lines.
 
 Every script in the examples is already indented by two spaces per level, so readers already follow the structure by its indentation. The brackets repeat what the indentation shows, and the author has to keep the two in agreement.
@@ -365,7 +365,7 @@ Only the notation changes. The service model keeps `required: true` on each requ
 
 ### 7.1 Collections keep their names
 
-DSL-126 lets a manifest mark a collection `x-tessere.inline`. The blocks of such a collection are written directly in the block that holds it, and each goes to the collection that accepts its type. The project's definitions use this today. Nothing in the DSL makes it specific to the project, so any collection could use it.
+DSL-126 lets a manifest mark a collection `x-tessere.inline`. The blocks of such a collection are written directly in the block that holds it, and each goes to the collection that accepts its type. The service's definitions use this today. Nothing in the DSL makes it specific to the service, so any collection could use it.
 
 **Every other collection keeps its name.** The draft of this proposal applied a rule: a collection would be inline when the order of its blocks doesn't matter, and their type names say what they are. That made four collections inline:
 
@@ -387,7 +387,7 @@ DSL-126 lets a manifest mark a collection `x-tessere.inline`. The blocks of such
 
 It was dropped when the proposal was accepted. Whether a collection's order matters depends on what its component does at run time, such as how a listener matches a route to a request, and a script can't show it. In the converted scripts, an `HttpListener` held its routes directly, beside its named `Handlers` and `Responders`, and a reader couldn't tell from the text why one collection had no name and the others did. One rule, that a collection is written under its name, is easier to learn, and it costs a level only in the four collections above.
 
-The project's definitions stay inline, in any order, as DSL-126 has them: they were inline before this proposal, and each one's type, such as `HttpListener` or `Workflow`, says what it is. The model records no difference between an inline collection and one written with its name, so the choice doesn't change any service model.
+The service's definitions stay inline, in any order, as DSL-126 has them: they were inline before this proposal, and each one's type, such as `HttpListener` or `Workflow`, says what it is. The model records no difference between an inline collection and one written with its name, so the choice doesn't change any service model.
 
 For the collections whose order matters, inline blocks would be wrong, not only harder to read. The blocks of an inline collection are gathered from wherever they are written in the body (DSL-126), which would let the text of an ordered collection contradict what runs. If a handler's responders were inline, this would be valid:
 
@@ -724,7 +724,7 @@ The hint for an entry indented too deep is the main answer to the drawback that 
 - **Optional by default, with `!` for required,** as GraphQL does. It would put a marker on 82% of properties, and keep the silent failure of [section 6.4](#64-required-unless-marked).
 - **`enum("NL", "DE", "FR")` instead of `|`.** It couldn't be mistaken for a union of types, but `|` reads as "or", as it does in TypeScript and CUE, and a union of types gets a precise diagnostic.
 - **Inline collections where order doesn't matter,** as the draft had it: routes, sinks, queries and schedules written directly in the block that holds them. It saves a level in each, but the rule depends on what components do at run time, which a script can't show ([section 7.1](#71-collections-keep-their-names)).
-- **Every collection inline, in any order,** as DSL-126 lets the project's definitions be. It would save a level for steps, handlers and responders, but the text could then split or reorder blocks that run in order, as [section 7.1](#71-collections-keep-their-names) shows.
+- **Every collection inline, in any order,** as DSL-126 lets the service's definitions be. It would save a level for steps, handlers and responders, but the text could then split or reorder blocks that run in order, as [section 7.1](#71-collections-keep-their-names) shows.
 - **Every collection inline, with a rule of order:** in a body, the blocks of an inline collection come after its other blocks. It would forbid the responder above the call, and every example already follows it. But attributes could still stand between the blocks, such as a handler's `store` between two responders, and a reader would still collect a collection's blocks from the body, rather than find them together under a name.
 - **A route's own handler,** in which a route takes a call and responders directly. It would save a level in 36 of 37 routes. But it needs the call types to move up to the listener, and a new manifest keyword, `atLeastOne`, so it is left for a proposal of its own.
 - **Descriptions as strings before their property,** as GraphQL writes them. That would give a bare string a meaning that depends on where it stands.

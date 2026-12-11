@@ -39,8 +39,8 @@ const list = (items: ManifestSchema): ManifestSchema => ({ type: 'array', items 
 
 const manifest: Manifest = {
   types: {
-    Project: {
-      kind: 'project',
+    Service: {
+      kind: 'service',
       id: 'none',
       schema: {
         type: 'object',
@@ -139,7 +139,7 @@ const manifest: Manifest = {
   },
 };
 
-const validator = new Validator([manifest], engines, 'Project');
+const validator = new Validator([manifest], engines, 'Service');
 
 function parse(source: string) {
   const [root] = new Parser(source, engines).parse();
@@ -170,13 +170,13 @@ const connectors = `Connectors
   Search(search)
   Bare(bare)`;
 
-// A project whose workflow has one step, written `step`.
+// A service whose workflow has one step, written `step`.
 function project(step: string, before = false): string {
   const workflows = `Workflows
   Workflow(w)
     Steps
 ${indent(step, 6)}`;
-  return `Project
+  return `Service
 ${indent(before ? `${workflows}\n${connectors}` : `${connectors}\n${workflows}`, 2)}`;
 }
 
@@ -280,7 +280,7 @@ describe('references within a definition', () => {
     ]);
   });
 
-  it("don't find a block of another connector, another kind, or a definition of the project", () => {
+  it("don't find a block of another connector, another kind, or a definition of the service", () => {
     expect(diagnostics(project(call('db', 'query = @orphans')))).toEqual([
       "DSL_UNRESOLVED_REFERENCE: @db has no query 'orphans'. Available: order-by-id, monthly",
     ]);

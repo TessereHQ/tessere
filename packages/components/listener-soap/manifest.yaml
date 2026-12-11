@@ -28,7 +28,7 @@ types:
           type: object
           description: >-
             The listener's settings: where it listens, the service it serves, and how. Each can come from the
-            project's config, as `port = {{ Number(config.soap.port) }}`.
+            service's config, as `port = {{ Number(config.soap.port) }}`.
           properties:
             port:
               type: integer

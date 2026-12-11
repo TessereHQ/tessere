@@ -466,11 +466,11 @@ class RunCommand implements IRuntimeCommand {
   // Runs the service in this process, as its only worker, until a signal
   // stops it.
   private async alone(runtime: Runtime, script: string, options: ScriptOptions, reports: boolean): Promise<number> {
-    const { diagnostics, project } = await runtime.start(script, options);
+    const { diagnostics, service } = await runtime.start(script, options);
     if (reports) {
       report(this.output, diagnostics);
     }
-    if (project === null) {
+    if (service === null) {
       await runtime.close();
       return 1;
     }
@@ -528,7 +528,7 @@ class RunCommand implements IRuntimeCommand {
       }
       try {
         const started = await runtime.start(script, options);
-        if (started.project === null) {
+        if (started.service === null) {
           report(this.output, started.diagnostics);
           throw new Error('The script has errors');
         }
@@ -689,7 +689,7 @@ class DebugCommand implements IRuntimeCommand {
       const started = await Promise.race([starting, ended.then(() => undefined)]);
       if (started !== undefined) {
         report(this.output, started.diagnostics);
-        if (started.project === null) {
+        if (started.service === null) {
           return 1;
         }
       }

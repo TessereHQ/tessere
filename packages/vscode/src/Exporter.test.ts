@@ -13,7 +13,7 @@ const EXPORT = {
   format: 1,
   distribution: { name: '@acme/tessere', version: '1.4.0' },
   dsl: '1.4.0',
-  root: 'Project',
+  root: 'Service',
   components: [],
   expressions: { default: 'js', engines: { js: { package: '@tessere/expression-javascript', scan: 'code' } } },
 };

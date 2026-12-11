@@ -36,8 +36,8 @@ handled". To watch the messages on the topics themselves, see compose.yaml.
 To stop Kafka use:
   docker compose -f examples/hello-kafka/compose.yaml down
 */
-Project
-  title = "Hello, Kafka"
+Service
+  name = "Hello, Kafka"
 
   Config
     port = %env(PORT, "8080")%

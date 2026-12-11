@@ -41,8 +41,8 @@ The terminal shows what happens to each call: the listener's records, such as
 "The call was answered", with its code, and, with APP_LOG_LEVEL=debug, the
 connector's records of each call it makes.
 */
-Project
-  title = "Hello, gRPC"
+Service
+  name = "Hello, gRPC"
 
   Config
     port = %env(PORT, "8080")%

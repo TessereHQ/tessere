@@ -138,8 +138,8 @@ async function whilePortTaken(body: () => Promise<void>): Promise<void> {
 
 // A route that answers with a greeting from a workflow, on the port PORT
 // gives.
-const HELLO = `Project
-  title = "Hello"
+const HELLO = `Service
+  name = "Hello"
 
   Config
     port = %env(PORT, "8080")%
@@ -173,8 +173,8 @@ const HELLO = `Project
 `;
 
 // A block of a type the distribution doesn't have.
-const BROKEN = `Project
-  title = "Broken"
+const BROKEN = `Service
+  name = "Broken"
 
   Nonsense(thing)
     value = 1
@@ -599,8 +599,8 @@ describe('tessere debug (CLI-005)', () => {
   });
 });
 
-const WHO = `Project
-  title = "Who"
+const WHO = `Service
+  name = "Who"
 
   Config
     port = %env(PORT, "8080")%
@@ -636,8 +636,8 @@ const WHO = `Project
 `;
 
 // A service whose only listener runs in one worker.
-const NIGHTLY = `Project
-  title = "Nightly"
+const NIGHTLY = `Service
+  name = "Nightly"
 
   ScheduleListener(jobs)
     Schedules
@@ -860,8 +860,8 @@ describe('the tessere command on several workers', () => {
 // A service whose greeting comes from a file it reads, whose punctuation
 // comes from the environment, and whose workflow it imports.
 const WATCHED = {
-  'index.tess': `Project
-  title = "Watched"
+  'index.tess': `Service
+  name = "Watched"
 
   Config
     port = %env(PORT, "8080")%
@@ -1093,7 +1093,7 @@ describe('tessere components (CLI-003)', () => {
     };
     expect(exported.format).toBe(1);
     expect(exported.distribution).toEqual({ name: '@tessere/test-distribution', version: '0.0.0' });
-    expect(exported.root).toBe('Project');
+    expect(exported.root).toBe('Service');
     expect(exported.components.map((component) => component.package)).toContain('@tessere/listener-http');
     expect(exported.expressions).toMatchObject({
       default: 'js',

@@ -252,8 +252,8 @@ const distribution: Distribution = {
   services: fileURLToPath(new URL('../test/services.yaml', import.meta.url)),
 };
 
-const HELLO = `Project
-  title = "Hello"
+const HELLO = `Service
+  name = "Hello"
 
   Config
     port = %env(PORT, "8080")%
@@ -431,7 +431,7 @@ describe('runWorker', () => {
   it('says why it could not start: a script with errors', async () => {
     const runtime = await Runtime.create(distribution, { env: { LOG_LEVEL: 'fatal' } });
     const primary = channel();
-    const script = await writeScript('Project\n  title = "Broken"\n\n  Nonsense(thing)\n    value = 1\n');
+    const script = await writeScript('Service\n  name = "Broken"\n\n  Nonsense(thing)\n    value = 1\n');
     expect(await runWorker(runtime, script, {}, { number: 1, count: 2 }, primary)).toBe(1);
     expect(primary.sent).toEqual([
       { tessere: 'failed', error: expect.stringMatching(/^The script has errors: .*Nonsense/) },

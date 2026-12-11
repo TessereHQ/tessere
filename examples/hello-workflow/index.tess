@@ -12,8 +12,8 @@ Then call it:
 
 Or use the RESTClient script in this directory.
 */
-Project
-  title = "Hello Workflow"
+Service
+  name = "Hello Workflow"
 
   Config
     pid = {{ process.pid }}

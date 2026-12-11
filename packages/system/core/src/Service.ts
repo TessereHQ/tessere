@@ -8,8 +8,8 @@ import type { IWorkflow } from './Workflow';
  * the components the script configures; the runtime starts and stops them
  * (FW-005).
  */
-export interface IProject {
-  getTitle(): string;
+export interface IService {
+  getName(): string;
   /** The global config, which every expression reads as `config` (DSL-092). */
   getConfig(): Config;
   getListeners(): readonly IListener[];
@@ -18,7 +18,7 @@ export interface IProject {
   /**
    * A workflow, or an agent, which is a workflow to the runtime, by its id.
    *
-   * @throws Error if the project has neither with that id.
+   * @throws Error if the service has neither with that id.
    */
   getWorkflow(id: string): IWorkflow;
 }

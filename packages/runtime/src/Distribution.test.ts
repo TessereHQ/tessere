@@ -33,7 +33,7 @@ describe('readDistribution', () => {
 
   it('gives the name its services.yaml gives the distribution as its title (DIST-011)', async () => {
     const dir = await packageDir(JSON.stringify({ name: '@acme/tessere', version: '1.2.3' }));
-    await writeFile(join(dir, 'services.yaml'), '# Acme\nname: Acme Distribution\nroot: Project\n');
+    await writeFile(join(dir, 'services.yaml'), '# Acme\nname: Acme Distribution\nroot: Service\n');
     expect(readDistribution(dir)).toEqual({
       name: '@acme/tessere',
       title: 'Acme Distribution',
@@ -43,10 +43,10 @@ describe('readDistribution', () => {
   });
 
   it.each([
-    ['gives no name', 'root: Project\n'],
+    ['gives no name', 'root: Service\n'],
     ['gives a name that is not text', 'name: 42\n'],
     ['gives an empty name', "name: '  '\n"],
-    ['is not a mapping', '- Project\n'],
+    ['is not a mapping', '- Service\n'],
     ["can't be parsed", 'name: [Acme\n'],
   ])('gives no title for a services.yaml that %s', async (_, definition) => {
     const dir = await packageDir(JSON.stringify({ name: '@acme/tessere', version: '1.2.3' }));

@@ -7,14 +7,14 @@ import type {
   IConnector,
   IListener,
   ILogSink,
-  IProject,
+  IService,
   IWorkflow,
   ListenerContext,
   LogEntry,
   LogRecord,
 } from '@tessere/core';
 import { NOOP_TELEMETRY, RecordingTelemetry } from '@tessere/core';
-import { Service } from './Service';
+import { Tessere } from './Tessere';
 
 // The manifests of the test's own component packages: a listener with
 // events, a nested type with events of its own, a step whose events take
@@ -113,11 +113,11 @@ class Sink implements ILogSink {
   }
 }
 
-async function serviceOf(env: Record<string, string> = {}) {
+async function tessereOf(env: Record<string, string> = {}) {
   const from = await project({ 'fake-listener': LISTENER });
   const sink = new Sink();
-  const service = await Service.create({ components: ['fake-listener'], from, env, sinks: [sink] });
-  return { service, sink };
+  const tessere = await Tessere.create({ components: ['fake-listener'], from, env, sinks: [sink] });
+  return { tessere, sink };
 }
 
 // A listener that records what it is started with, and the execution values
@@ -165,9 +165,9 @@ class Listener implements IListener {
   }
 }
 
-function projectOf(listeners: IListener[], config: Config = {}): IProject {
+function serviceOf(listeners: IListener[], config: Config = {}): IService {
   return {
-    getTitle: () => 'Fake',
+    getName: () => 'Fake',
     getConfig: () => config,
     getListeners: () => listeners,
     getConnectors: (): IConnector[] => [],
@@ -179,55 +179,55 @@ function projectOf(listeners: IListener[], config: Config = {}): IProject {
 }
 
 // The records written so far, once the logger has delivered them.
-async function delivered(service: Service, sink: Sink): Promise<LogRecord[]> {
-  await service.logger.flush();
+async function delivered(tessere: Tessere, sink: Sink): Promise<LogRecord[]> {
+  await tessere.logger.flush();
   return sink.records;
 }
 
-describe('Service.create', () => {
+describe('Tessere.create', () => {
   it('reads the manifests of its components, from the file it is given', async () => {
-    const { service } = await serviceOf();
-    expect(() => service.events('FakeListener', 'api')).not.toThrow();
+    const { tessere } = await tessereOf();
+    expect(() => tessere.events('FakeListener', 'api')).not.toThrow();
   });
 
   it('fails for a package that cannot be found, or has no manifest', async () => {
     const from = await project({ plain: undefined });
-    await expect(Service.create({ components: ['missing'], from })).rejects.toThrow(/missing/);
-    await expect(Service.create({ components: ['plain'], from })).rejects.toThrow(
+    await expect(Tessere.create({ components: ['missing'], from })).rejects.toThrow(/missing/);
+    await expect(Tessere.create({ components: ['plain'], from })).rejects.toThrow(
       "The package 'plain' has no component manifest",
     );
   });
 
   it('fails when two packages provide the same type', async () => {
     const from = await project({ 'fake-listener': LISTENER, rival: RIVAL });
-    await expect(Service.create({ components: ['fake-listener', 'rival'], from })).rejects.toThrow(
+    await expect(Tessere.create({ components: ['fake-listener', 'rival'], from })).rejects.toThrow(
       "The packages 'fake-listener' and 'rival' both provide the type 'FakeListener' (CORE-022)",
     );
   });
 
   it('writes to the console by default, in the format LOG_FORMAT names', async () => {
     const from = await project({ 'fake-listener': LISTENER });
-    await expect(Service.create({ components: [], from, env: { LOG_FORMAT: 'xml' } })).rejects.toThrow(
+    await expect(Tessere.create({ components: [], from, env: { LOG_FORMAT: 'xml' } })).rejects.toThrow(
       "'xml' is not a format of the console sink",
     );
-    const service = await Service.create({ components: [], from, env: { LOG_FORMAT: 'json', LOG_LEVEL: 'fatal' } });
-    expect(service.logger).toBeDefined();
+    const tessere = await Tessere.create({ components: [], from, env: { LOG_FORMAT: 'json', LOG_LEVEL: 'fatal' } });
+    expect(tessere.logger).toBeDefined();
   });
 
   it('reads the level of the log from LOG_LEVEL', async () => {
-    const { service, sink } = await serviceOf({ LOG_LEVEL: 'warn' });
-    const events = service.events('FakeListener', 'api');
+    const { tessere, sink } = await tessereOf({ LOG_LEVEL: 'warn' });
+    const events = tessere.events('FakeListener', 'api');
     events.emit('thing.happened');
-    service.logger.warn('Careful');
-    expect((await delivered(service, sink)).map(({ message }) => message)).toEqual(['Careful']);
+    tessere.logger.warn('Careful');
+    expect((await delivered(tessere, sink)).map(({ message }) => message)).toEqual(['Careful']);
   });
 });
 
-describe('Service.events', () => {
+describe('Tessere.events', () => {
   it('gives an emitter whose events have the level and message the manifest declares', async () => {
-    const { service, sink } = await serviceOf();
-    service.events('FakeListener', 'api').emit('thing.happened', { count: 1 });
-    expect(await delivered(service, sink)).toEqual([
+    const { tessere, sink } = await tessereOf();
+    tessere.events('FakeListener', 'api').emit('thing.happened', { count: 1 });
+    expect(await delivered(tessere, sink)).toEqual([
       expect.objectContaining({
         level: 'INFO',
         stream: 'app',
@@ -239,84 +239,84 @@ describe('Service.events', () => {
   });
 
   it('leaves out an event below the level of the log', async () => {
-    const { service, sink } = await serviceOf();
-    service.events('FakeListener', 'api').emit('thing.traced');
-    expect(await delivered(service, sink)).toEqual([]);
+    const { tessere, sink } = await tessereOf();
+    tessere.events('FakeListener', 'api').emit('thing.traced');
+    expect(await delivered(tessere, sink)).toEqual([]);
   });
 
   it('refuses an event the type does not declare', async () => {
-    const { service } = await serviceOf();
+    const { tessere } = await tessereOf();
     expect(() => {
-      service.events('FakeListener', 'api').emit('thing.unknown');
+      tessere.events('FakeListener', 'api').emit('thing.unknown');
     }).toThrow("The type 'FakeListener' does not declare the event 'thing.unknown'");
   });
 
   it('finds a nested type by its qualified name', async () => {
-    const { service, sink } = await serviceOf();
-    service.events('FakeListener/Part').emit('part.done');
-    expect(await delivered(service, sink)).toEqual([
+    const { tessere, sink } = await tessereOf();
+    tessere.events('FakeListener/Part').emit('part.done');
+    expect(await delivered(tessere, sink)).toEqual([
       expect.objectContaining({ level: 'WARN', message: 'A part is done' }),
     ]);
   });
 
   it('takes the level and message of an event from the attributes that name them', async () => {
-    const { service, sink } = await serviceOf();
-    service.events('Note', 'note', { level: 'error', message: 'Out of tea' }).emit('note.logged');
-    expect(await delivered(service, sink)).toEqual([
+    const { tessere, sink } = await tessereOf();
+    tessere.events('Note', 'note', { level: 'error', message: 'Out of tea' }).emit('note.logged');
+    expect(await delivered(tessere, sink)).toEqual([
       expect.objectContaining({ level: 'ERROR', message: 'Out of tea', component: 'note' }),
     ]);
-    expect(() => service.events('Note', 'note')).toThrow('which is not given');
+    expect(() => tessere.events('Note', 'note')).toThrow('which is not given');
   });
 
   it('takes the message of an event when it is emitted, for an attribute that is a run-time value', async () => {
-    const { service, sink } = await serviceOf();
-    service.events('Memo', 'memo', { level: 'error' }).emit('memo.logged', undefined, 'Out of tea at noon');
-    expect(await delivered(service, sink)).toEqual([
+    const { tessere, sink } = await tessereOf();
+    tessere.events('Memo', 'memo', { level: 'error' }).emit('memo.logged', undefined, 'Out of tea at noon');
+    expect(await delivered(tessere, sink)).toEqual([
       expect.objectContaining({ level: 'ERROR', message: 'Out of tea at noon', component: 'memo' }),
     ]);
   });
 
   it('ties the events to the execution they are emitted in', async () => {
-    const { service, sink } = await serviceOf();
-    const events = service.events('FakeListener', 'api');
-    await service.context.execute({}, () => {
+    const { tessere, sink } = await tessereOf();
+    const events = tessere.events('FakeListener', 'api');
+    await tessere.context.execute({}, () => {
       events.emit('thing.happened');
       return Promise.resolve();
     });
-    const [record] = await delivered(service, sink);
+    const [record] = await delivered(tessere, sink);
     expect(record?.session?.id).toEqual(expect.any(String));
   });
 
   it('fails for a type none of its packages provides, or one without events', async () => {
-    const { service } = await serviceOf();
-    expect(() => service.events('HttpListener', 'api')).toThrow(
-      "None of the service's components provides the type 'HttpListener': add its package to components",
+    const { tessere } = await tessereOf();
+    expect(() => tessere.events('HttpListener', 'api')).toThrow(
+      "None of the components provides the type 'HttpListener': add its package to components",
     );
-    expect(() => service.events('FakeListener/Missing')).toThrow("the type 'FakeListener/Missing'");
-    expect(() => service.events('Quiet', 'quiet')).toThrow(
+    expect(() => tessere.events('FakeListener/Missing')).toThrow("the type 'FakeListener/Missing'");
+    expect(() => tessere.events('Quiet', 'quiet')).toThrow(
       "The type 'Quiet' declares no events, so its components take no emitter",
     );
   });
 });
 
-describe('Service.start and stop', () => {
+describe('Tessere.start and stop', () => {
   it('starts the listeners with the config, in executions of its context', async () => {
-    const { service } = await serviceOf();
+    const { tessere } = await tessereOf();
     const listener = new Listener(undefined, () => ({
-      config: service.context.values().config,
-      session: service.context.session(),
+      config: tessere.context.values().config,
+      session: tessere.context.session(),
     }));
-    await service.start(projectOf([listener], { greeting: 'Hello' }));
+    await tessere.start(serviceOf([listener], { greeting: 'Hello' }));
     expect(listener.started?.config).toEqual({ greeting: 'Hello' });
     expect(listener.handled).toEqual({ config: { greeting: 'Hello' }, session: { id: expect.any(String) } });
-    await service.stop();
+    await tessere.stop();
     expect(listener.stopped).toBe(1);
   });
 
   it('writes that the service started and stopped, and delivers the log on stop', async () => {
-    const { service, sink } = await serviceOf();
-    await service.start(projectOf([new Listener()]));
-    await service.stop();
+    const { tessere, sink } = await tessereOf();
+    await tessere.start(serviceOf([new Listener()]));
+    await tessere.stop();
     expect(sink.records.map(({ message }) => message)).toEqual([
       'The service started',
       'The service stopped all listeners',
@@ -324,43 +324,43 @@ describe('Service.start and stop', () => {
     expect(sink.flushes).toBeGreaterThan(0);
   });
 
-  it('runs one project at a time', async () => {
-    const { service } = await serviceOf();
-    await service.start(projectOf([new Listener()]));
-    await expect(service.start(projectOf([]))).rejects.toThrow("The service already runs the project 'Fake'");
-    await service.stop();
-    await service.start(projectOf([]));
-    await service.stop();
+  it('runs one service at a time', async () => {
+    const { tessere } = await tessereOf();
+    await tessere.start(serviceOf([new Listener()]));
+    await expect(tessere.start(serviceOf([]))).rejects.toThrow("Tessere already runs the service 'Fake'");
+    await tessere.stop();
+    await tessere.start(serviceOf([]));
+    await tessere.stop();
   });
 
   it('delivers the log when a listener cannot start, and gives its error', async () => {
-    const { service, sink } = await serviceOf();
+    const { tessere, sink } = await tessereOf();
     const started = new Listener();
-    await expect(service.start(projectOf([started, new Listener(new Error('port in use'))]))).rejects.toThrow(
+    await expect(tessere.start(serviceOf([started, new Listener(new Error('port in use'))]))).rejects.toThrow(
       'port in use',
     );
     expect(started.stopped).toBe(1);
     expect(sink.flushes).toBeGreaterThan(0);
-    // It runs no project, so it can start one again.
-    await service.start(projectOf([]));
-    await service.stop();
+    // It runs no service, so it can start one again.
+    await tessere.start(serviceOf([]));
+    await tessere.stop();
   });
 
-  it('only delivers the log when it runs no project', async () => {
-    const { service, sink } = await serviceOf();
-    await service.stop();
+  it('only delivers the log when it runs no service', async () => {
+    const { tessere, sink } = await tessereOf();
+    await tessere.stop();
     expect(sink.flushes).toBe(1);
   });
 });
 
-describe('Service.run', () => {
+describe('Tessere.run', () => {
   it.each(['SIGINT', 'SIGTERM'] as const)(
-    'stops the project on %s, and stops listening for signals',
+    'stops the service on %s, and stops listening for signals',
     async (signal) => {
-      const { service } = await serviceOf();
+      const { tessere } = await tessereOf();
       const listener = new Listener();
       const before = { SIGINT: process.listenerCount('SIGINT'), SIGTERM: process.listenerCount('SIGTERM') };
-      const running = service.run(projectOf([listener]));
+      const running = tessere.run(serviceOf([listener]));
       // Once it waits for a signal, send one as the process would receive it.
       while (process.listenerCount(signal) === before[signal]) {
         await new Promise((resolve) => setTimeout(resolve, 10));
@@ -374,9 +374,9 @@ describe('Service.run', () => {
     },
   );
 
-  it('gives the error of a project that cannot start, without waiting for a signal', async () => {
-    const { service } = await serviceOf();
-    await expect(service.run(projectOf([new Listener(new Error('port in use'))]))).rejects.toThrow('port in use');
+  it('gives the error of a service that cannot start, without waiting for a signal', async () => {
+    const { tessere } = await tessereOf();
+    await expect(tessere.run(serviceOf([new Listener(new Error('port in use'))]))).rejects.toThrow('port in use');
   });
 });
 
@@ -385,51 +385,49 @@ describe('telemetry (FW-016, FW-017)', () => {
     const from = await project({ 'fake-listener': LISTENER });
     const sink = new Sink();
     const telemetry = new RecordingTelemetry();
-    const service = await Service.create({ components: ['fake-listener'], from, sinks: [sink], telemetry });
-    return { service, sink, telemetry };
+    const tessere = await Tessere.create({ components: ['fake-listener'], from, sinks: [sink], telemetry });
+    return { tessere, sink, telemetry };
   }
 
   it('gives a component the handle that names its type, its id and its package', async () => {
-    const { service, telemetry } = await traced();
-    await service.telemetryOf('FakeListener', 'api').span('work', {}, () => undefined);
-    await service.telemetryOf('FakeListener/Part').span('part', {}, () => undefined);
+    const { tessere, telemetry } = await traced();
+    await tessere.telemetryOf('FakeListener', 'api').span('work', {}, () => undefined);
+    await tessere.telemetryOf('FakeListener/Part').span('part', {}, () => undefined);
     expect(telemetry.spans.map(({ component }) => component)).toEqual([
       { type: 'FakeListener', id: 'api', package: { name: 'fake-listener', version: '1.0.0' } },
       { type: 'FakeListener/Part', id: undefined, package: { name: 'fake-listener', version: '1.0.0' } },
     ]);
-    expect(() => service.telemetryOf('Missing')).toThrow(
-      "None of the service's components provides the type 'Missing'",
-    );
+    expect(() => tessere.telemetryOf('Missing')).toThrow("None of the components provides the type 'Missing'");
   });
 
   it('gives handles that record nothing without telemetry', async () => {
-    const { service } = await serviceOf();
-    expect(service.telemetry).toBeUndefined();
-    expect(service.telemetryOf('FakeListener', 'api')).toBe(NOOP_TELEMETRY);
+    const { tessere } = await tessereOf();
+    expect(tessere.telemetry).toBeUndefined();
+    expect(tessere.telemetryOf('FakeListener', 'api')).toBe(NOOP_TELEMETRY);
   });
 
-  it('starts the telemetry with the project, and flushes it after the log when the project stops', async () => {
-    const { service, sink, telemetry } = await traced();
-    await service.start(projectOf([new Listener()]));
+  it('starts the telemetry with the service, and flushes it after the log when the service stops', async () => {
+    const { tessere, sink, telemetry } = await traced();
+    await tessere.start(serviceOf([new Listener()]));
     expect(telemetry.services).toEqual([{ name: 'Fake' }]);
-    await service.stop();
+    await tessere.stop();
     expect(telemetry.flushes).toBe(1);
     expect(sink.flushes).toBeGreaterThan(0);
   });
 
   it('ties the log of the service to the trace of the code that writes it', async () => {
-    const { service, sink, telemetry } = await traced();
+    const { tessere, sink, telemetry } = await traced();
     await telemetry.handle('Test').span('work', {}, () => {
-      service.logger.info('traced');
+      tessere.logger.info('traced');
     });
-    await service.stop();
+    await tessere.stop();
     const [span] = telemetry.spans;
     expect(sink.records[0]?.trace).toEqual({ id: span?.traceId, spanId: span?.spanId, sampled: true });
   });
 
   it('flushes the telemetry when a listener cannot start', async () => {
-    const { service, telemetry } = await traced();
-    await expect(service.start(projectOf([new Listener(new Error('port in use'))]))).rejects.toThrow('port in use');
+    const { tessere, telemetry } = await traced();
+    await expect(tessere.start(serviceOf([new Listener(new Error('port in use'))]))).rejects.toThrow('port in use');
     expect(telemetry.flushes).toBe(1);
   });
 });

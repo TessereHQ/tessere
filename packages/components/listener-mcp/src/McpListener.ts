@@ -217,7 +217,7 @@ function errorOf(error: string, problems?: readonly unknown[]): CallToolResult {
 }
 
 /**
- * Lets agents elsewhere, such as Claude or ChatGPT, use a project's workflows
+ * Lets agents elsewhere, such as Claude or ChatGPT, use a service's workflows
  * and agents as tools, over the Model Context Protocol's Streamable HTTP
  * transport (LMCP-001): the script type `McpListener`. Each request is handled
  * in an execution of its own (LSN-007), with the request as `request`.
@@ -628,7 +628,7 @@ export class McpListener implements IListener, IInjectable {
   }
 
   // What the debug points of a call expose of its execution (EXC-002): its
-  // values, without the project's config, which the debugger shows beside
+  // values, without the service's config, which the debugger shows beside
   // them.
   private executionValues(): Record<string, unknown> {
     const values = this.current.getStore()?.values() ?? {};

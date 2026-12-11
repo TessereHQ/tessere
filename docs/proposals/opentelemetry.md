@@ -397,13 +397,13 @@ services:
 **When the engine runs** (FW-017):
 
 1. `Runtime.start` validates the script. A script with errors starts nothing, telemetry included.
-2. It starts the provider, with the service's name and version, from the `title` and `version` of the script's root block if it has them, its distribution's name and version, and its worker. The provider receives the system log, to which it writes one record when it starts: which signals it exports, and where.
+2. It starts the provider, with the service's name and version, from the `name` and `version` of the script's root block if it has them, its distribution's name and version, and its worker. The provider receives the system log, to which it writes one record when it starts: which signals it exports, and where.
 3. It builds the script, then starts the listeners.
 4. `Runtime.close` stops the listeners, closes the connectors, and flushes the other shared services, the logger among them, then flushes the provider, last (section 3.13). A start that fails flushes it too.
 
 `validate`, `test` and `bundle` never start it, nor does `tessere-distro`. The primary of a service on several workers starts it for its own records, without building anything (section 3.8).
 
-**Services in TypeScript.** `Service` of `@tessere/framework` takes a provider, `Service.create({ components, telemetry })`, gives each component its handle with `telemetryOf(type, id)`, as it gives its emitter with `events(type, id)`, and starts and flushes the provider as `tessere run` does (FW-013 to FW-015). With the engine in library mode (section 6), the spans go to whatever SDK the application has set up itself.
+**Services in TypeScript.** `Tessere` of `@tessere/framework` takes a provider, `Tessere.create({ components, telemetry })`, gives each component its handle with `telemetryOf(type, id)`, as it gives its emitter with `events(type, id)`, and starts and flushes the provider as `tessere run` does (FW-013 to FW-015). With the engine in library mode (section 6), the spans go to whatever SDK the application has set up itself.
 
 ## 6. The engine
 
@@ -415,7 +415,7 @@ services:
 
 | Variable                                                                                                             | What it sets                                                                                                             | By default                                          |
 | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------- |
-| `OTEL_SERVICE_NAME`                                                                                                  | `service.name`                                                                                                           | The `title` of the script's root block              |
+| `OTEL_SERVICE_NAME`                                                                                                  | `service.name`                                                                                                           | The `name` of the script's root block               |
 | `OTEL_RESOURCE_ATTRIBUTES`                                                                                           | More attributes of the resource, such as `deployment.environment.name=production`                                        | None                                                |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`, and for one signal `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `…_METRICS_…` and `…_LOGS_…` | Where to send                                                                                                            | `http://localhost:4318`                             |
 | `OTEL_EXPORTER_OTLP_PROTOCOL`                                                                                        | `http/protobuf` or `http/json`                                                                                           | `http/protobuf`                                     |
@@ -434,7 +434,7 @@ gRPC is left out at first: its exporter would bring `@grpc/grpc-js` into every i
 
 | Attribute                                           | Value                                                                                                       |
 | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `service.name`                                      | `OTEL_SERVICE_NAME`, else the `title` of the script's root block                                            |
+| `service.name`                                      | `OTEL_SERVICE_NAME`, else the `name` of the script's root block                                             |
 | `service.version`                                   | The `version` of the script's root block, if it gives one                                                   |
 | `service.instance.id`                               | A UUID made when the process starts: each worker, and the primary, has its own (section 3.8)                |
 | `telemetry.distro.name`, `telemetry.distro.version` | The distribution's name and version (DIST-004), such as `@tessere/tessere`                                  |
@@ -680,7 +680,7 @@ The first two rows are what OBS-006 is about. It is a rule rather than a number:
 
 **`@tessere/framework`**
 
-- `Service.create` takes a provider, `telemetry(type, id)` gives a component its handle, and `start` and `stop` start and flush the provider.
+- `Tessere.create` takes a provider, `telemetry(type, id)` gives a component its handle, and `start` and `stop` start and flush the provider.
 
 **`@tessere/distro`**
 

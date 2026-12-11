@@ -44,7 +44,7 @@ describe('loadWiring', () => {
   it('creates only the expression engines and process, so that a service that cannot be created is no matter', async () => {
     await expect(ServiceLocator.create(wiring, {})).rejects.toThrow("Cannot create the shared service 'Broken'");
     const loaded = await loadWiring(wiring, {});
-    expect(loaded.wiring.rootType).toBe('Project');
+    expect(loaded.wiring.rootType).toBe('Service');
     expect(loaded.wiring.testRootType).toBeUndefined();
     expect(loaded.wiring.process).toBeUndefined();
     expect(Object.keys(loaded.wiring.engines.engines)).toEqual(['js']);
@@ -55,7 +55,7 @@ describe('loadWiring', () => {
 
   it('leaves out the types a component entry excludes', async () => {
     const { wiring: loaded, components } = await loadWiring(wiring, {});
-    expect(components.map(({ name }) => name)).toEqual(['@tessere/project', '@tessere/workflow']);
+    expect(components.map(({ name }) => name)).toEqual(['@tessere/service', '@tessere/workflow']);
     const workflow = loaded.manifests[1];
     expect(workflow?.types).toHaveProperty('Workflow');
     expect(workflow?.types).not.toHaveProperty('DelayStep');
@@ -71,7 +71,7 @@ describe('Runtime.export', () => {
       format: 1,
       distribution: { name: '@tessere/test-distribution', version: '0.0.0' },
       dsl: versionOf('@tessere/dsl'),
-      root: 'Project',
+      root: 'Service',
       testRoot: 'TestSuite',
       expressions: {
         default: 'js',
@@ -85,7 +85,7 @@ describe('Runtime.export', () => {
       },
     });
     expect(exported.components.map((component) => component.package)).toEqual([
-      '@tessere/project',
+      '@tessere/service',
       '@tessere/config',
       '@tessere/workflow',
       '@tessere/listener-http',

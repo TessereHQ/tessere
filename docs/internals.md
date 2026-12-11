@@ -29,7 +29,7 @@ system/*  <──  components/*  <──  runtime  <──  distro  <──  dis
 
 | Layer             | Package                                             | What it is                                                                                                                                                                                                                                                                                                                                                        |
 | ----------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **System**        | `@tessere/core` and the others in `packages/system` | What Tessere is built from, which every distribution has: `@tessere/core`, the interfaces and types every other package shares (listeners, connectors, workflows, the project, expressions, logging, events and the service model); the DSL, `@tessere/dsl`, with `@tessere/manifest` and `@tessere/schema`; and the CLI, `@tessere/cli`, with `@tessere/console` |
+| **System**        | `@tessere/core` and the others in `packages/system` | What Tessere is built from, which every distribution has: `@tessere/core`, the interfaces and types every other package shares (listeners, connectors, workflows, the service, expressions, logging, events and the service model); the DSL, `@tessere/dsl`, with `@tessere/manifest` and `@tessere/schema`; and the CLI, `@tessere/cli`, with `@tessere/console` |
 | **Components**    | `@tessere/<component>`                              | What extends Tessere, each its own package, which a distribution chooses: the workflow engine, listeners, connectors, sinks, the logger and the expression engines                                                                                                                                                                                                |
 | **Runtime**       | `@tessere/runtime`                                  | Loads a distribution, creates components from a service model, and runs them: `ServiceLocator`, `Builder` and `Processor`; and the runtime engine, `Runtime`, that every distribution runs scripts on                                                                                                                                                             |
 | **Distro**        | `@tessere/distro`                                   | What every distribution is built on: the `tessere` command, `main`, on the runtime engine, and `tessere-distro`, which sets a distribution up                                                                                                                                                                                                                     |
@@ -52,8 +52,8 @@ The rules that keep the layers apart:
 
 1. **Load the distribution.** `ServiceLocator.create(services.yaml)` reads the service definition, loads the manifest and the module of each component package it lists, checks that every type's class is exported, and creates the shared services. The result is the **service locator**, which can create an instance of any type by name.
 2. **Read the script.** `Dsl.process` parses the script and the files it imports, checks them against the manifests, and produces the **service model**: a tree of nodes, one per block, each with its type, kind, id, attributes and children. Expressions, placeholders and references stay marked objects, with a `$__value__` key, because nothing is evaluated yet.
-3. **Build.** `Builder.build` turns each node into values, children first. It evaluates the project's `Config`, then every value its manifest marks as evaluated at instantiation. It compiles every value marked as evaluated at run time into an `IResolver`. It hands the values to `ServiceLocator.instantiate`, which checks them against the type's schema, converting strings where the schema expects numbers or booleans, and calls the class as `construct` says. The root node gives the project, an `IProject`.
-4. **Start.** `Processor.start` starts each of the project's listeners with a workflow resolver, which runs a workflow by id, and the project's config.
+3. **Build.** `Builder.build` turns each node into values, children first. It evaluates the service's `Config`, then every value its manifest marks as evaluated at instantiation. It compiles every value marked as evaluated at run time into an `IResolver`. It hands the values to `ServiceLocator.instantiate`, which checks them against the type's schema, converting strings where the schema expects numbers or booleans, and calls the class as `construct` says. The root node gives the service, an `IService`.
+4. **Start.** `Processor.start` starts each of the service's listeners with a workflow resolver, which runs a workflow by id, and the service's config.
 5. **Stop.** On `SIGINT` or `SIGTERM`, `Processor.stop` stops the listeners, each of which lets the requests in progress finish. `ServiceLocator.close` then flushes the shared services that hold anything back, such as the logger.
 
 | Step    | Package                               | Code                                                                                                    |
@@ -91,8 +91,8 @@ tessere run --script index.tess
    ├─ Dsl.process       Parses the script and checks it against the manifests.
    │                    The result is a service model: a tree of blocks.
    ├─ Builder.build     Turns each block into values, and has the service locator
-   │                    check them and create the instance. The root block gives a Project.
-   └─ Processor.start   Starts the project's listeners.
+   │                    check them and create the instance. The root block gives a Service.
+   └─ Processor.start   Starts the service's listeners.
                         The HTTP listener opens port 8080.
 ```
 
@@ -198,18 +198,18 @@ Cannot build HttpListener 'api' at index.tess:19:5: Config.port must be an integ
 
 The builder evaluates values in two ways:
 
-- **When the service starts.** The project's `Config` block is evaluated first, top to bottom, so that every other value can read `config`. `%env(NAME)%` and `%secret(NAME)%` are read from the environment at this point.
+- **When the service starts.** The service's `Config` block is evaluated first, top to bottom, so that every other value can read `config`. `%env(NAME)%` and `%secret(NAME)%` are read from the environment at this point.
 - **For each request.** A property the manifest marks `expression: runtime`, such as a workflow call's `params` or a responder's `body`, is compiled once and given to the component as a resolver. The component calls `resolve(context)` for each request, with names such as `request` or `workflow` in the context.
 
 A reference such as `connector = @billing` gives the same instance as the `HttpConnector(billing)` block itself, because each block is built once, and so does an alias such as `Handler(@check-token)`.
 
-The root block, `Project`, gives a [`Project`](../packages/components/project/src/index.ts) instance. It holds the listeners, workflows and config.
+The root block, `Service`, gives a [`Service`](../packages/components/service/src/index.ts) instance. It holds the listeners, workflows and config.
 
 ### Starting
 
-Once the script is valid, and before it is built, `Runtime.start` starts the distribution's telemetry provider, if it has one, so that what components do while they are built, such as checking their queries, is recorded too. `Processor.start` then gets the project's config and starts each listener with three things:
+Once the script is valid, and before it is built, `Runtime.start` starts the distribution's telemetry provider, if it has one, so that what components do while they are built, such as checking their queries, is recorded too. `Processor.start` then gets the service's config and starts each listener with three things:
 
-- a **workflow resolver**, a function that runs a workflow by id: `(id, params) => project.getWorkflow(id).run(params, config)`. Listeners never see the project.
+- a **workflow resolver**, a function that runs a workflow by id: `(id, params) => service.getWorkflow(id).run(params, config)`. Listeners never see the service.
 - the **config**, for the listener's own expressions.
 - **`execute`**, which starts the execution of a request ([A request](#a-request)).
 
@@ -328,7 +328,7 @@ types:
 | `construct`   | The constructor's arguments, `args`, and methods to call after it, `calls` (CORE-020)              |
 | `types`       | Nested types, visible only inside blocks of this type, such as `HttpListener`'s `Route` (CORE-021) |
 
-The kinds are `project`, `config`, `connector`, `listener`, `route`, `handler`, `call`, `validator`, `responder`, `workflow`, `step`, `sink`, `logger`, `model` and `agent`. Core defines them, so a new kind is a change to Core.
+The kinds are `service`, `config`, `connector`, `listener`, `route`, `handler`, `call`, `validator`, `responder`, `workflow`, `step`, `sink`, `logger`, `model` and `agent`. Core defines them, so a new kind is a change to Core.
 
 #### The schema
 
@@ -340,7 +340,7 @@ The schema describes a block as an object, and each of its properties is one ent
 | Upper-case name, `type: object`                         | A data child, holding attributes | `Config`, with `port = 8080` below it      |
 | Upper-case name, `x-tessere.component`                  | A component child                | `Handler`, with its entries below it       |
 | Upper-case name, `type: array` of `x-tessere.component` | A collection of components       | `Routes`, with `Route(a)` below it         |
-| The same, with `x-tessere.inline`                       | The blocks it holds              | `HttpListener(api)`, directly in `Project` |
+| The same, with `x-tessere.inline`                       | The blocks it holds              | `HttpListener(api)`, directly in `Service` |
 
 `x-tessere` says how a value may be written (CORE-018):
 
@@ -354,7 +354,7 @@ The schema describes a block as an object, and each of its properties is one ent
 | `keysOf`       | `{ reference, schema, partial? }`                           | The keys of this object must be parameters of the schema block, such as `Params`, of the definition a reference points to; with `partial`, they needn't include the required ones                                                                                                                              |
 | `schema`       | `true`, or `{ rules?, optional? }`                          | The child, or each block of the collection, is written in the schema language of scripts, such as a workflow's `Params`; `rules` lets it give `Rules`, `optional` no schema at all                                                                                                                             |
 | `schemas`      | `{ <name>: { child, of? } }`                                | Inside the block or property, the name has the shape of a schema block, such as `params` of `Params`, so that what an expression reads of it is checked                                                                                                                                                        |
-| `inline`       | `true`, on a collection                                     | The collection's blocks are written directly in the block that holds it, without the collection's name. Only the project uses it, for its definitions, such as its listeners, since their types say what they are                                                                                              |
+| `inline`       | `true`, on a collection                                     | The collection's blocks are written directly in the block that holds it, without the collection's name. Only the service uses it, for its definitions, such as its listeners, since their types say what they are                                                                                              |
 | `exactlyOne`   | A list of entry names, on a type's schema                   | A block gives exactly one of these entries                                                                                                                                                                                                                                                                     |
 | `atMostOne`    | A list of entry names, on a type's schema                   | A block gives one of these entries or none, such as a handler's `Workflow` or `Agent`                                                                                                                                                                                                                          |
 | `atLeastOne`   | A list of entry names, on a type's schema                   | A block gives at least one of these entries, and may give several, such as a validator's parts and its `condition`                                                                                                                                                                                             |
@@ -608,7 +608,7 @@ Tests are Jest files next to the code, `src/**/*.test.ts`, run by `npm test`. ES
 | `IConnector`         | `getId`, `getDescription`, `getType`, `getConfig`, `do(request)`, and `close()` if it holds something        | Connectors, such as `HttpConnector`                              | `ConnectorStep`                      |
 | `IToolProvider`      | `listTools(signal)`, `callTool(name, args, signal)`                                                          | Connectors whose system offers tools, such as `McpConnector`     | Agents, through `Connector(@id)`     |
 | `IWorkflow`          | `getId`, `getDescription`, `getSignature`, `run(params, config)`                                             | `Workflow`, `Agent`                                              | The workflow resolver, agents' tools |
-| `IProject`           | `getTitle`, `getConfig`, `getListeners`, `getConnectors`, `getWorkflows`, `getWorkflow(id)`                  | The root type, `Project`                                         | `Processor`                          |
+| `IService`           | `getName`, `getConfig`, `getListeners`, `getConnectors`, `getWorkflows`, `getWorkflow(id)`                   | The root type, `Service`                                         | `Processor`                          |
 | `WorkflowResolver`   | `(workflowId, params) => Promise<result>`                                                                    | `Processor`                                                      | Listeners                            |
 | `IResolver`          | `resolve(context)`                                                                                           | Expression engines, and the builder for plain values             | Components with run-time values      |
 | `IExpressionEngine`  | `scan`, `check(source)`, `compile(source, scope)`                                                            | `@tessere/expression-javascript`, `@tessere/expression-mustache` | The DSL and the builder              |
@@ -624,7 +624,7 @@ Tests are Jest files next to the code, `src/**/*.test.ts`, run by `npm test`. ES
 | `IDebuggerProvider`  | `forComponent(component)`, `start(service, log)`, `stop()`                                                   | `DebugAdapter` in `@tessere/debugger-dap`                        | The runtime, in debug mode           |
 | `DomainError`        | An `Error` subclass with a stable `code`                                                                     | Components' expected errors                                      | Workflows, listeners                 |
 
-Kinds whose shape depends on the component that holds them, `route`, `handler`, `call`, `validator` and `responder`, have no Core interface (CORE-019), and the runtime doesn't run them: the listener does. `@tessere/listener-http` has its own `Route`, `Handler`, `Validator` and `WorkflowCall` classes, and declares `IHttpResponder` in [Http.ts](../packages/components/listener-http/src/Http.ts), which `HttpResponder` implements. A `Validator` checks a request before a handler calls anything, with the engine of `@tessere/schema` for the shape of its parts, as [the draft proposal](proposals/http-validators.md) describes. `Handler` from `@tessere/project` is a simpler handler, one workflow per route, which the placeholders of other listeners still use. `@tessere/listener-openapi` doesn't have handlers of its own: an `OpenApiListener` builds an `HttpListener`, with a route for each operation of its document and a check of each, which the HTTP listener runs around the route's handlers, and its manifest copies the HTTP listener's nested types, whose classes it exports, since manifests can't refer to each other's ([the draft proposal](proposals/openapi-listener.md)). `@tessere/connector-openapi` is built the same way on a connector: an `OpenApiConnector` holds an `HttpConnector`, which it calls through, and its manifest copies the HTTP connector's settings, response and events ([its draft proposal](proposals/openapi-connector.md)). What the two read of an OpenAPI document is in `@tessere/openapi`, a package without types for scripts. In the same way, what the Kafka listener and connector share, the connection, Kafka's client, the formats of keys and values, and the errors, is in `@tessere/kafka` ([their draft proposal](proposals/kafka.md)). Steps are the workflow component's own: `IStep`, `StepContext` and `StepOutcome` are in [`@tessere/workflow`](../packages/components/workflow/src/Context.ts).
+Kinds whose shape depends on the component that holds them, `route`, `handler`, `call`, `validator` and `responder`, have no Core interface (CORE-019), and the runtime doesn't run them: the listener does. `@tessere/listener-http` has its own `Route`, `Handler`, `Validator` and `WorkflowCall` classes, and declares `IHttpResponder` in [Http.ts](../packages/components/listener-http/src/Http.ts), which `HttpResponder` implements. A `Validator` checks a request before a handler calls anything, with the engine of `@tessere/schema` for the shape of its parts, as [the draft proposal](proposals/http-validators.md) describes. `Handler` from `@tessere/service` is a simpler handler, one workflow per route, which the placeholders of other listeners still use. `@tessere/listener-openapi` doesn't have handlers of its own: an `OpenApiListener` builds an `HttpListener`, with a route for each operation of its document and a check of each, which the HTTP listener runs around the route's handlers, and its manifest copies the HTTP listener's nested types, whose classes it exports, since manifests can't refer to each other's ([the draft proposal](proposals/openapi-listener.md)). `@tessere/connector-openapi` is built the same way on a connector: an `OpenApiConnector` holds an `HttpConnector`, which it calls through, and its manifest copies the HTTP connector's settings, response and events ([its draft proposal](proposals/openapi-connector.md)). What the two read of an OpenAPI document is in `@tessere/openapi`, a package without types for scripts. In the same way, what the Kafka listener and connector share, the connection, Kafka's client, the formats of keys and values, and the errors, is in `@tessere/kafka` ([their draft proposal](proposals/kafka.md)). Steps are the workflow component's own: `IStep`, `StepContext` and `StepOutcome` are in [`@tessere/workflow`](../packages/components/workflow/src/Context.ts).
 
 ## Kinds of component
 
@@ -632,7 +632,7 @@ Kinds whose shape depends on the component that holds them, `route`, `handler`, 
 
 A listener receives events from outside, such as HTTP requests or Kafka messages, and starts workflows. It implements `IListener`:
 
-- `start(context)` resolves once the listener is ready to receive events, and rejects if it can't start, such as when its port is in use. The `ListenerContext` holds `workflowResolver`, which runs a workflow by its id; `config`, the project's config, which every expression the listener evaluates reads as `config`; and `execute`.
+- `start(context)` resolves once the listener is ready to receive events, and rejects if it can't start, such as when its port is in use. The `ListenerContext` holds `workflowResolver`, which runs a workflow by its id; `config`, the service's config, which every expression the listener evaluates reads as `config`; and `execute`.
 - `stop()` stops accepting events, and resolves once the events in progress have finished, within a timeout of the listener's.
 
 For each event, a listener:
@@ -646,7 +646,7 @@ For each event, a listener:
 
 A listener whose events nobody waits for skips step 5, and its event of step 6 is all there is of the outcome. `ScheduleListener` is one: its events are the times its schedules are due, which it waits for itself, each handled in an execution with `schedule` as its value. Since nothing outside holds the process open for it, `tessere run` keeps the process alive until it is stopped. `FilesystemListener` is another: its events are the changes to files that its watchers match, filtered where the watcher sees them, so that a change no watcher matches is not an event at all. It keeps the changes to one file in order, and bounds how many it handles at once ([the draft proposal](proposals/filesystem.md)). `KafkaListener` is a third: its events are the messages of its routes' topics, which it reads as a member of a consumer group. It hands each message to a queue of its partition at once, so that the client never waits for a run, which would have the group take it for dead, and handles the messages of a partition one after another. It commits a message's offset only once its handling has ended, and lets the runs of partitions the group takes away finish before it commits them and lets them go ([the draft proposal](proposals/kafka.md)). `AmqpListener` is a fourth: its events are the messages of its routes' addresses, which a broker gives it as one of their consumers, up to a number it may hold unsettled. It settles a message only once its handling has ended, so that the broker gives a message whose consumer was lost to another ([the draft proposal](proposals/amqp.md)).
 
-What a route, a handler or a responder is depends on the protocol, so the listener's package declares those types and their interfaces. It can reuse `Handler` from `@tessere/project` if its handlers need nothing else.
+What a route, a handler or a responder is depends on the protocol, so the listener's package declares those types and their interfaces. It can reuse `Handler` from `@tessere/service` if its handlers need nothing else.
 
 A service can run on several workers, processes on one machine that each run the whole service ([Running on several workers](reference.md#running-on-several-workers)). Whether a listener may run in each of them depends on its protocol, so its type says so in its manifest, as `workers`, beside its `schema`. `workers: all` is for a listener that serves connections, such as the HTTP listener: the cluster module of Node.js shares its port between the workers and hands each connection to one of them, so it must keep nothing that a later event needs in memory. It is also for a listener whose protocol shares the events out itself, such as the Kafka listener, each of whose workers is a member of its consumer group. `workers: one` is for a listener that acts on what every process sees, such as a timetable, a directory, or a notification that every connection gets: the runtime starts it in the first worker only. A type that doesn't say is `one`, so that a listener is never run twice by mistake; a type of another kind can't say. Either way, `start` and `stop` don't change: each worker builds and starts its listeners as a service of one process does.
 
@@ -700,7 +700,7 @@ The DSL and the builder use the same engines, so a script that validates also co
 
 ### Models
 
-A model type calls an LLM provider for agents and prompt steps. It is of kind `model`, so a script writes it directly in `Project`, as one of the project's models, and it implements `IModel` from `@tessere/agent`, usually by extending `AbstractModel`, which emits `call.completed` and `call.failed` for it:
+A model type calls an LLM provider for agents and prompt steps. It is of kind `model`, so a script writes it directly in `Service`, as one of the service's models, and it implements `IModel` from `@tessere/agent`, usually by extending `AbstractModel`, which emits `call.completed` and `call.failed` for it:
 
 ```ts
 export class MistralModel extends AbstractModel {
@@ -740,10 +740,10 @@ import { Runtime } from '@tessere/runtime';
 import { distribution } from '@tessere/tessere';
 
 const runtime = await Runtime.create(distribution);
-const { diagnostics, project } = await runtime.start('examples/hello/index.tess');
+const { diagnostics, service } = await runtime.start('examples/hello/index.tess');
 for (const diagnostic of diagnostics) console.error(String(diagnostic));
 
-if (project !== null) {
+if (service !== null) {
   await Promise.race([once(process, 'SIGINT'), once(process, 'SIGTERM')]); // Ctrl+C or SIGTERM
 }
 // Stops the service, if it started, and flushes the log.
@@ -761,10 +761,10 @@ import { Builder, Processor, ServiceLocator } from '@tessere/runtime';
 const locator = await ServiceLocator.create('./services.yaml');
 
 // The components a service model describes, such as one @tessere/dsl made from a script.
-const project = await new Builder(locator).build(model);
+const service = await new Builder(locator).build(model);
 
 // Start the listeners, and stop them again.
-const processor = new Processor(project, logger, locator.context);
+const processor = new Processor(service, logger, locator.context);
 await processor.start();
 // ...
 await processor.stop();
@@ -782,15 +782,15 @@ const listener = await locator.instantiate('HttpListener', {
 
 The [runtime's README](../packages/runtime/README.md) has the details.
 
-To create the components with `new` instead, without a script or a service definition, use `Service` of `@tessere/framework`. It holds what a distribution gives the components of a script: the execution context, the logger, and an emitter for each component's events, read from the manifests of the packages you name. It runs the project as `tessere run` does:
+To create the components with `new` instead, without a script or a service definition, use `Tessere` of `@tessere/framework`. It holds what a distribution gives the components of a script: the execution context, the logger, and an emitter for each component's events, read from the manifests of the packages you name. It runs the service as `tessere run` does:
 
 ```ts
-import { Service } from '@tessere/framework';
+import { Tessere } from '@tessere/framework';
 
-const service = await Service.create({ components: ['@tessere/workflow', '@tessere/listener-http'] });
-const greet = new Workflow('greet', service.context, service.events('Workflow', 'greet'), { params, result, steps });
-// ... the listener, and a Project that holds both.
-await service.run(project);
+const tessere = await Tessere.create({ components: ['@tessere/workflow', '@tessere/listener-http'] });
+const greet = new Workflow('greet', tessere.context, tessere.events('Workflow', 'greet'), { params, result, steps });
+// ... the listener, and a Service that holds both.
+await tessere.run(service);
 ```
 
 Where a script writes an expression, give a resolver: `resolver` of `@tessere/core` makes one of a function of the names in scope. [examples/hello-typescript](../examples/hello-typescript/index.ts) is hello-workflow wired up this way, and [the framework's README](../packages/framework/README.md) has the details.

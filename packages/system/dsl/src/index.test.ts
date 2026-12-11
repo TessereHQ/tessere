@@ -80,18 +80,18 @@ describe('Tokenizer', () => {
 
 describe('Parser', () => {
   it('visualizes tokens, attributes, and nested instances', () => {
-    const result = visualize('Project(root)\n  name = "x"\n  Child');
+    const result = visualize('Service(root)\n  name = "x"\n  Child');
     expect(result).toContain('=== Token Visualization ===');
-    expect(result).toContain('Token: type=IDENTIFIER, value=Project');
+    expect(result).toContain('Token: type=IDENTIFIER, value=Service');
     expect(result).toContain('=== AST Visualization ===\nTotal nodes: 1');
-    expect(result).toContain('INSTANCE: Project(root)');
+    expect(result).toContain('INSTANCE: Service(root)');
     expect(result).toContain('name = "x"');
     expect(result).toContain('INSTANCE: Child');
-    expect(() => visualize('Project {')).toThrow(UnexpectedTokenException);
+    expect(() => visualize('Service {')).toThrow(UnexpectedTokenException);
   });
 
   it('visualizes blocks, imports and the new value kinds', () => {
-    const result = visualize(`Project
+    const result = visualize(`Service
   a = %env(A)%
   b = %secret(B)%
   c = {{ config.c }}
@@ -121,8 +121,8 @@ describe('Parser', () => {
   });
 
   it('parses nested instances and literals', () => {
-    const parser = new Parser(`Project(root)
-  title = 'hello'
+    const parser = new Parser(`Service(root)
+  name = 'hello'
   count = 0x10
   enabled = true
   Child(first)
@@ -133,10 +133,10 @@ describe('Parser', () => {
     expect(nodes).toHaveLength(1);
     expect(nodes[0]).toMatchObject({
       kind: NodeKind.Instance,
-      name: 'Project',
+      name: 'Service',
       id: 'root',
       attributes: [
-        { name: 'title', value: "'hello'" },
+        { name: 'name', value: "'hello'" },
         { name: 'count', value: '0x10' },
         { name: 'enabled', value: 'true' },
       ],
@@ -158,16 +158,16 @@ describe('Parser', () => {
   });
 
   it.each([
-    'Project\n  value = [1, 2',
-    'Project\n  value = "unterminated',
-    'Project {',
-    'Project\n  Child(id) {',
+    'Service\n  value = [1, 2',
+    'Service\n  value = "unterminated',
+    'Service {',
+    'Service\n  Child(id) {',
     'type Person { name string }',
-    'Project\n  target = A.',
-    'Project\n   a = 1',
-    'Project\n\ta = 1',
-    'Project\n  a = 1\n    b = 2',
-    'Project\n  Child\n      a = 1',
+    'Service\n  target = A.',
+    'Service\n   a = 1',
+    'Service\n\ta = 1',
+    'Service\n  a = 1\n    b = 2',
+    'Service\n  Child\n      a = 1',
   ])('reports malformed or unsupported input: %s', (source) => {
     expect(() => new Parser(source).parse()).toThrow(UnexpectedTokenException);
   });

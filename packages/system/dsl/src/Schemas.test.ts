@@ -36,7 +36,7 @@ const engines: ExpressionEngines = {
   },
 };
 
-// The workflow, project and handler types, as their manifests declare the
+// The workflow, service and handler types, as their manifests declare the
 // schema blocks.
 const manifest: Manifest = {
   formats: {
@@ -44,8 +44,8 @@ const manifest: Manifest = {
     iban: { type: 'string', export: 'isIban' },
   },
   types: {
-    Project: {
-      kind: 'project',
+    Service: {
+      kind: 'service',
       id: 'none',
       schema: {
         type: 'object',
@@ -121,7 +121,7 @@ const manifest: Manifest = {
   },
 };
 
-const validator = new Validator([manifest], engines, 'Project');
+const validator = new Validator([manifest], engines, 'Service');
 
 function parse(source: string) {
   const [root] = new Parser(source, engines).parse();
@@ -135,16 +135,16 @@ function diagnostics(source: string): string[] {
   return validator.validate(parse(source)).map(({ code, message }) => `${code}: ${message}`);
 }
 
-// A project whose workflow `w` has these entries.
+// A service whose workflow `w` has these entries.
 function workflow(body: string, more = ''): string {
-  return `Project
+  return `Service
   Workflows
     Workflow(w)
 ${indent(body, 6)}
 ${indent(more, 2)}`;
 }
 
-// A project whose workflow `w` has a Params with these entries.
+// A service whose workflow `w` has a Params with these entries.
 function params(body: string, more = ''): string[] {
   return diagnostics(
     workflow(
@@ -155,7 +155,7 @@ ${indent(body, 2)}`,
   );
 }
 
-const valid = `Project
+const valid = `Service
   Schemas
     Schema(address)
       city: string
@@ -359,7 +359,7 @@ describe('schema blocks', () => {
     ]);
   });
 
-  it('give an id no other definition of the project has', () => {
+  it('give an id no other definition of the service has', () => {
     expect(diagnostics(workflow('', 'Schemas\n  Schema(w): string'))).toEqual([
       "DSL_DUPLICATE_ID: The id 'w' is already used by another definition",
     ]);
@@ -560,7 +560,7 @@ Steps
 
   it("check a handler's responders against the Result of what it calls", () => {
     const handler = (body: string) =>
-      diagnostics(`Project
+      diagnostics(`Service
   Workflows
     Workflow(w)
       Result

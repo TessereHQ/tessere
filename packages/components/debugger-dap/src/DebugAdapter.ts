@@ -349,7 +349,7 @@ export class DebugAdapter implements IDebuggerProvider, IEventSubscriber {
     }
   }
 
-  // The project's config, which the debugger shows beside every point.
+  // The service's config, which the debugger shows beside every point.
   private get config(): Config {
     return this.service?.config ?? {};
   }
@@ -1125,7 +1125,7 @@ export class DebugAdapter implements IDebuggerProvider, IEventSubscriber {
   }
 
   // What a frame shows: what its last point exposed, under the point's name,
-  // and the project's config.
+  // and the service's config.
   private scopes(args: Arguments): unknown {
     const { thread, frame } = this.frameOf(args);
     const scopes: unknown[] = [];

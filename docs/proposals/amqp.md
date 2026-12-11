@@ -63,8 +63,8 @@ What AMQP 1.0 leaves out, the components leave out too: it has no notion of exch
 ## 3. Consuming a queue
 
 ```text
-Project
-  title = "Fulfilment"
+Service
+  name = "Fulfilment"
 
   Config
     amqp

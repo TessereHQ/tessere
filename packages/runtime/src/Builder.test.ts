@@ -61,7 +61,7 @@ class Pool {
 
 const types: Record<string, ManifestType> = {
   Root: {
-    kind: 'project',
+    kind: 'service',
     export: 'Thing',
     id: 'none',
     schema: {

@@ -70,7 +70,7 @@ export interface IWorkflow {
   /**
    * Runs the workflow once.
    *
-   * @param config The project's global config, which every expression in the
+   * @param config The service's global config, which every expression in the
    *   workflow reads as `config` (DSL-103).
    * @throws WorkflowParamsError if the parameters are not valid (WF-002).
    */

@@ -109,7 +109,7 @@ class Build {
   private readonly written = new Map<string, DefinitionEntry>();
   // The blocks enclosing the one being filled, the root first.
   private readonly ancestors: Node[] = [];
-  // The project's named schemas, by id (DSL-120).
+  // The service's named schemas, by id (DSL-120).
   private readonly schemas = new Map<string, Node>();
   private readonly named: NamedSchemas = (id) => this.schemas.get(id);
 
@@ -290,7 +290,7 @@ class Build {
     return Object.fromEntries(Object.entries(value));
   }
 
-  // A named schema of the project's `Schemas` (DSL-120), as data: its id and
+  // A named schema of the service's `Schemas` (DSL-120), as data: its id and
   // its schema. A block that refers to it has it written out in place.
   private namedSchema(node: Node): ServiceModelValue {
     const schema = readSchema(node, this.named, this.formats) ?? { type: 'any' };

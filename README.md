@@ -92,8 +92,8 @@ The [`tessere`](tessere) script in the repository's root runs the command from t
 [examples/hello-workflow](examples/hello-workflow/index.tess) answers `POST /hello` with a greeting that a workflow builds:
 
 ```
-Project
-  title = "Hello Workflow"
+Service
+  name = "Hello Workflow"
 
   Config
     port = %env(PORT, "8080")%

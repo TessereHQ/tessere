@@ -13,7 +13,7 @@ OpenAIModel(gpt)
 
 | Setting            | Default   | Meaning                                                                                                  |
 | ------------------ | --------- | -------------------------------------------------------------------------------------------------------- |
-| `apiKey`           |           | The API key, from the project's `Config`, such as `%secret(OPENAI_API_KEY)%`                             |
+| `apiKey`           |           | The API key, from the service's `Config`, such as `%secret(OPENAI_API_KEY)%`                             |
 | `model`            |           | The model's id at OpenAI                                                                                 |
 | `organization`     |           | The organization the calls are billed to                                                                 |
 | `effort`           |           | How much the model reasons before it answers: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` |

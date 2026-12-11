@@ -30,7 +30,7 @@ A debugger then attaches to the port. In VS Code, the Tessere extension launches
 
 - **Breakpoints** go on routes, calls, responders, workflows, agents, steps, tests and mocks. A breakpoint can have a condition, an expression as written between `{{ }}` in a script, which pauses where its value is truthy.
 - **Stepping** goes from one debug point to the next: over, into a workflow, a step's connector call or a sub-workflow, and out of them.
-- **Variables** show what the definition paused at exposes, such as `request`, `params` or `state`, and **Config**, the project's config. The debug console and watches evaluate expressions against them.
+- **Variables** show what the definition paused at exposes, such as `request`, `params` or `state`, and **Config**, the service's config. The debug console and watches evaluate expressions against them.
 - **Failures**, ticked in the Breakpoints view, pauses where a failure is first reported, before it goes on.
 
 Each execution pauses by itself: while one request is paused, the service goes on answering the others.

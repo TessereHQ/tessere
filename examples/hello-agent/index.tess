@@ -17,8 +17,8 @@ or to see the answer streamed as events, use:
     -d '{"question":"What does it cost to send a 2 kg parcel to Germany?"}' \
     -N -H 'accept: text/event-stream'
 */
-Project
-  title = "Shipping assistant"
+Service
+  name = "Shipping assistant"
 
   Config
     port = %env(PORT, "8080")%
@@ -96,7 +96,7 @@ Project
     Result
       answer: string
 
-    // The agent's tools are workflows of this project, or other agents.
+    // The agent's tools are workflows of this service, or other agents.
     // The model can use the shipping-cost workflow as a tool: the workflow's 
     // id is the tool's name and the workflow Params define to tool input.
     Tools

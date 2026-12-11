@@ -14,7 +14,7 @@ types:
           type: object
           description: >-
             The connector's settings: the directory it works in, and what it may do there. Each can come from the
-            project's config, as `root = {{ config.orders_dir }}`.
+            service's config, as `root = {{ config.orders_dir }}`.
           properties:
             root:
               type: string

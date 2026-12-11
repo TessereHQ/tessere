@@ -43,7 +43,7 @@
       "path": "../components/logger"
     },
     {
-      "path": "../components/project"
+      "path": "../components/service"
     },
     {
       "path": "../components/sink-console"

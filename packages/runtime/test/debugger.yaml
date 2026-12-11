@@ -3,11 +3,11 @@
 # so that a test can see when the runtime starts and stops it, with what, and
 # the points the components report.
 
-root: Project
+root: Service
 testRoot: TestSuite
 
 components:
-  - '@tessere/project'
+  - '@tessere/service'
   - '@tessere/config'
   - '@tessere/workflow'
   - '@tessere/listener-http'

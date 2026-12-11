@@ -30,8 +30,8 @@ shop:, and may not run the commands that reach every key or the server
 itself, such as KEYS and FLUSHALL (compose.yaml). index.test.tess tests it,
 without Redis: tessere test --path examples/hello-redis
 */
-Project
-  title = "Hello, Redis"
+Service
+  name = "Hello, Redis"
 
   Config
     port = %env(PORT, "8080")%

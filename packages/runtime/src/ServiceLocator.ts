@@ -42,7 +42,7 @@ export type ServiceDefinition = {
    * that it shows by its package's name.
    */
   name?: string;
-  /** The type of a script's root block, such as `Project`. */
+  /** The type of a script's root block, such as `Service`. */
   root: string;
   /**
    * The type of a test file's root block, such as `TestSuite`, which `tessere
@@ -97,7 +97,7 @@ export type ComponentPackage = {
 
 /** What a service locator is configured with (FW-011). */
 export type ServiceLocatorOptions = {
-  /** The type of a script's root block, such as `Project`. */
+  /** The type of a script's root block, such as `Service`. */
   root: string;
   /** The type of a test file's root block, such as `TestSuite`. Undefined for none. */
   testRoot?: string | undefined;

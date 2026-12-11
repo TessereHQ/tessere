@@ -1,6 +1,6 @@
 # @tessere/listener-mcp specification
 
-This document specifies the MCP listener, which lets agents elsewhere use a project's workflows and agents as tools, over the [Model Context Protocol](https://modelcontextprotocol.io). It is part of the Tessere specification: read [section 3.4 of the top-level SPEC.md](../../../SPEC.md#34-listeners) first, which holds the requirements every listener meets.
+This document specifies the MCP listener, which lets agents elsewhere use a service's workflows and agents as tools, over the [Model Context Protocol](https://modelcontextprotocol.io). It is part of the Tessere specification: read [section 3.4 of the top-level SPEC.md](../../../SPEC.md#34-listeners) first, which holds the requirements every listener meets.
 
 ## 1. Manifest
 

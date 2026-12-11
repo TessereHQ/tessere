@@ -64,7 +64,7 @@ export type RootOptions = {
   rules: boolean;
   /** It may give no schema at all, such as a workflow's `Result` that only resolves. */
   optional: boolean;
-  /** It is a named schema, written `Schema(name)` in the project's `Schemas`. */
+  /** It is a named schema, written `Schema(name)` in the service's `Schemas`. */
   named: boolean;
 };
 
@@ -157,7 +157,7 @@ export class SchemaValidation<P> {
 
   /**
    * Checks a block that a manifest marks as a schema, such as a workflow's
-   * `Params`, or a named schema in the project's `Schemas`.
+   * `Params`, or a named schema in the service's `Schemas`.
    *
    * @param property The manifest's property, whose `properties` are the
    *   block's own entries, such as a `Result`'s `resolver`.

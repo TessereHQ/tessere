@@ -25,8 +25,8 @@ jest.setTimeout(30_000);
 const env = { LOG_LEVEL: 'fatal' };
 
 const SCRIPTS: Record<string, string> = {
-  'valid.tess': `Project
-  title = "A project that uses each engine"
+  'valid.tess': `Service
+  name = "A service that uses each engine"
 
   Config
     port = %env(PORT, "8080")%
@@ -71,8 +71,8 @@ const SCRIPTS: Record<string, string> = {
             message: "#{config.greeting}, #{util.lodash.capitalize params.name}!"
           }}
 `,
-  'mistakes.tess': `Project
-  title = "A project with mistakes"
+  'mistakes.tess': `Service
+  name = "A service with mistakes"
 
   Config
     pool = {{ process.nothing * 2 }}
@@ -106,8 +106,8 @@ const SCRIPTS: Record<string, string> = {
       DataStep(id)
         resolver = {{ ({ id: util.uuid() }) }}
 `,
-  'expression.tess': `Project
-  title = "A project with an expression that doesn't parse"
+  'expression.tess': `Service
+  name = "A service with an expression that doesn't parse"
 
   Config
     pool = {{ 2 * }}

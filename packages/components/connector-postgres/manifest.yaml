@@ -14,7 +14,7 @@ types:
           type: object
           description: >-
             The connector's settings: where the database is, how it connects, and its limits. Each can come from the
-            project's config, as `host = {{ config.pg.host }}`.
+            service's config, as `host = {{ config.pg.host }}`.
           properties:
             connectionString:
               type: string
@@ -44,7 +44,7 @@ types:
             password:
               type: string
               description: >-
-                The role's password, from a secret: `%secret(NAME)%` in the project's `Config`, read as
+                The role's password, from a secret: `%secret(NAME)%` in the service's `Config`, read as
                 `{{ config.name }}`.
               x-tessere: { expression: instantiation }
             ssl:

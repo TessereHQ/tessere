@@ -4,11 +4,11 @@
 # lives in the package, and not in a temporary directory, because the
 # packages it lists are resolved from where it is.
 
-root: Project
+root: Service
 testRoot: TestSuite
 
 components:
-  - '@tessere/project'
+  - '@tessere/service'
   - '@tessere/config'
   - '@tessere/workflow'
   - '@tessere/listener-http'

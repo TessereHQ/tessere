@@ -33,7 +33,7 @@ types:
           type: object
           description: >-
             The connector's settings: where Redis is, how it connects and signs in, and its limits. Each can come from
-            the project's config, as `url = {{ config.redis.url }}`.
+            the service's config, as `url = {{ config.redis.url }}`.
           properties:
             url:
               type: string
@@ -48,7 +48,7 @@ types:
             password:
               type: string
               description: >-
-                Its password, or Redis's requirepass alone, from a secret: `%secret(NAME)%` in the project's `Config`,
+                Its password, or Redis's requirepass alone, from a secret: `%secret(NAME)%` in the service's `Config`,
                 read as `{{ config.name }}`.
               x-tessere: { expression: instantiation }
             # No default: the builder would pass it as given, which a url that

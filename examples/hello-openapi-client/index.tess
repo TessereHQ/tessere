@@ -22,8 +22,8 @@ is answered with 500, and the log says what is wrong, as call.rejected:
 
 Or use the RESTClient script in this directory.
 */
-Project
-  title = "Hello, OpenAPI client"
+Service
+  name = "Hello, OpenAPI client"
 
   Config
     port = %env(PORT, "8081")%

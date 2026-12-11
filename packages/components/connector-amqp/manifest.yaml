@@ -16,7 +16,7 @@ types:
           type: object
           description: >-
             The connector's settings: the brokers, and how it connects to them and signs in. Each can come from the
-            project's config, as `brokers = {{ config.amqp.brokers }}`. Those from `brokers` to `vhost` are an
+            service's config, as `brokers = {{ config.amqp.brokers }}`. Those from `brokers` to `vhost` are an
             `AmqpListener`'s too.
           properties:
             brokers:
@@ -60,7 +60,7 @@ types:
             password:
               type: string
               description: >-
-                The user's password, from a secret: `%secret(NAME)%` in the project's `Config`, read as
+                The user's password, from a secret: `%secret(NAME)%` in the service's `Config`, read as
                 `{{ config.name }}`.
               x-tessere: { expression: instantiation }
             vhost:

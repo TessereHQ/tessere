@@ -27,7 +27,7 @@ describe('enginesFor', () => {
       format: 1,
       distribution: { name: '@acme/tessere', version: '1.0.0' },
       dsl: '1.0.0',
-      root: 'Project',
+      root: 'Service',
       components: [],
       expressions: {
         default: 'js',
@@ -55,7 +55,7 @@ describe('enginesFor', () => {
       format: 1,
       distribution: { name: '@acme/tessere', version: '1.0.0' },
       dsl: '1.0.0',
-      root: 'Project',
+      root: 'Service',
       components: [],
       expressions: {
         default: 'js',

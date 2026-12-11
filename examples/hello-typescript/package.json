@@ -17,7 +17,7 @@
     "@tessere/core": "^0",
     "@tessere/framework": "^0",
     "@tessere/listener-http": "^0",
-    "@tessere/project": "^0",
+    "@tessere/service": "^0",
     "@tessere/workflow": "^0"
   },
   "devDependencies": {

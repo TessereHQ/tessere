@@ -8,7 +8,7 @@ Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microserv
 
 ## Usage
 
-Declare a `MysqlConnector` once, directly in `Project`, with where the database is and the statements the service runs:
+Declare a `MysqlConnector` once, directly in `Service`, with where the database is and the statements the service runs:
 
 ```text
 Config

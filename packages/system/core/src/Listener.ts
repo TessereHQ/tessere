@@ -5,12 +5,12 @@ import type { WorkflowResolver } from './Workflow';
 /** What the runtime starts a listener with (LSN-001). */
 export type ListenerContext = {
   /**
-   * Runs a workflow of the project, by its id, and returns its result. The
+   * Runs a workflow of the service, by its id, and returns its result. The
    * listener decides when, and what to do with the result.
    */
   readonly workflowResolver: WorkflowResolver;
   /**
-   * The project's global config, which every expression the listener
+   * The service's global config, which every expression the listener
    * evaluates can read as `config` (DSL-103).
    */
   readonly config: Config;

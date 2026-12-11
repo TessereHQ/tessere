@@ -6,7 +6,7 @@ Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microserv
 
 ## Usage
 
-Declare a `Neo4jConnector` once, directly in `Project`, with where Neo4j is and the queries the service runs:
+Declare a `Neo4jConnector` once, directly in `Service`, with where Neo4j is and the queries the service runs:
 
 ```text
 Config

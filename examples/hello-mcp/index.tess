@@ -16,8 +16,8 @@ Or try it with the MCP Inspector:
 
 Or send the JSON-RPC requests in the RESTClient script in this directory.
 */
-Project
-  title = "Shipping tools"
+Service
+  name = "Shipping tools"
 
   Config
     port = %env(PORT, "8080")%
