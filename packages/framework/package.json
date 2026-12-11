@@ -1,6 +1,6 @@
 {
   "name": "@tessere/framework",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Tessere from TypeScript: a service that gives components created with new what a distribution gives a script's, and runs them.",
   "keywords": [
     "tessere",

@@ -1,6 +1,6 @@
 {
   "name": "@tessere/connector-filesystem",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Filesystem connector for Tessere: reads and writes files inside a root directory that no path can leave.",
   "keywords": [
     "tessere",

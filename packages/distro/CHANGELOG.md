@@ -1,5 +1,11 @@
 # @tessere/distro
 
+## 0.5.0
+
+### Minor Changes
+
+- [#320](https://github.com/TessereHQ/tessere/pull/320) [`5235820`](https://github.com/TessereHQ/tessere/commit/5235820f127dad10ade43e2030562ead70688fe7) Thanks [@northern](https://github.com/northern)! - **Breaking:** `tessere-distro init` writes `root: Service`, and depends on `@tessere/service` in place of `@tessere/project`. A distribution that wires `@tessere/project` replaces it with `@tessere/service` in its `package.json`, writes `root: Service` in its `services.yaml`, and runs `tessere-distro update`.
+
 ## 0.4.0
 
 ### Minor Changes

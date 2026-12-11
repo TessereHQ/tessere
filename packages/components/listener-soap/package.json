@@ -1,6 +1,6 @@
 {
   "name": "@tessere/listener-soap",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "SOAP listener component for Tessere: serves the operations of a SOAP service, as its WSDL declares them, and runs a workflow or agent for each call.",
   "keywords": [
     "tessere",

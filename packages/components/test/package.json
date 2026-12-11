@@ -1,6 +1,6 @@
 {
   "name": "@tessere/test",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Tests of Tessere scripts: test files, mocks of a script's definitions, expectations and their report, which tessere test runs.",
   "keywords": [
     "tessere",

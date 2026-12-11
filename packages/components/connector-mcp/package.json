@@ -1,6 +1,6 @@
 {
   "name": "@tessere/connector-mcp",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "MCP connector for Tessere: tools of remote MCP servers, for workflows and agents.",
   "keywords": [
     "tessere",

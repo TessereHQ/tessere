@@ -1,6 +1,6 @@
 {
   "name": "@tessere/connector-redis",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Redis connector for Tessere: one command a step, on keys whose shape the script fixes, and values that stay values.",
   "keywords": [
     "tessere",

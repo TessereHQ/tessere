@@ -1,5 +1,13 @@
 # @tessere/runtime
 
+## 0.4.0
+
+### Minor Changes
+
+- [#320](https://github.com/TessereHQ/tessere/pull/320) [`5235820`](https://github.com/TessereHQ/tessere/commit/5235820f127dad10ade43e2030562ead70688fe7) Thanks [@northern](https://github.com/northern)! - **Breaking:** The system log's records of the service starting and stopping name it as `service`, in place of `project`.
+
+- [#320](https://github.com/TessereHQ/tessere/pull/320) [`5235820`](https://github.com/TessereHQ/tessere/commit/5235820f127dad10ade43e2030562ead70688fe7) Thanks [@northern](https://github.com/northern)! - **Breaking:** `Runtime.start` gives the `service` it started, in place of `project`.
+
 ## 0.3.0
 
 ### Minor Changes

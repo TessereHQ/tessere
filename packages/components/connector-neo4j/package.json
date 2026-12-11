@@ -1,6 +1,6 @@
 {
   "name": "@tessere/connector-neo4j",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Neo4j connector for Tessere: Cypher fixed in the script, values sent apart from it as parameters.",
   "keywords": [
     "tessere",

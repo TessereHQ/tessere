@@ -1,5 +1,11 @@
 # @tessere/connector-neo4j
 
+## 0.2.1
+
+### Patch Changes
+
+- [#320](https://github.com/TessereHQ/tessere/pull/320) [`5235820`](https://github.com/TessereHQ/tessere/commit/5235820f127dad10ade43e2030562ead70688fe7) Thanks [@northern](https://github.com/northern)! - Its documentation, and the descriptions the editor shows, name a script's root block `Service`, and its config the service's.
+
 ## 0.2.0
 
 ### Minor Changes

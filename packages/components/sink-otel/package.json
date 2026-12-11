@@ -1,6 +1,6 @@
 {
   "name": "@tessere/sink-otel",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "OpenTelemetry log sink for Tessere: exports log records over OTLP, with the trace and span of the code that wrote them.",
   "keywords": [
     "tessere",

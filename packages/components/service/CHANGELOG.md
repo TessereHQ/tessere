@@ -1,5 +1,11 @@
 # @tessere/service
 
+## 0.3.0
+
+### Minor Changes
+
+- [#320](https://github.com/TessereHQ/tessere/pull/320) [`5235820`](https://github.com/TessereHQ/tessere/commit/5235820f127dad10ade43e2030562ead70688fe7) Thanks [@northern](https://github.com/northern)! - **Breaking:** `@tessere/project` is now `@tessere/service`, and its type `Project` is `Service`, of kind `service`, whose `title` is now `name`. From TypeScript, `new Service({ name })` replaces `new Project({ title })`.
+
 ## 0.2.0
 
 ### Minor Changes

@@ -1,6 +1,6 @@
 {
   "name": "@tessere/listener-grpc",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "gRPC listener component for Tessere: serves the unary methods of gRPC services, as .proto files declare them, and runs a workflow or agent for each call.",
   "keywords": [
     "tessere",
