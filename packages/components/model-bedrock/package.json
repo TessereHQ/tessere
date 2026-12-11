@@ -47,7 +47,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@aws-sdk/client-bedrock-runtime": "^3.1185.0",
+    "@aws-sdk/client-bedrock-runtime": "^3.1186.0",
     "@tessere/agent": "^0",
     "@tessere/core": "^0"
   }
