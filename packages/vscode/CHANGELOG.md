@@ -1,5 +1,15 @@
 # tessere
 
+## 0.5.0
+
+### Minor Changes
+
+- [#320](https://github.com/TessereHQ/tessere/pull/320) [`5235820`](https://github.com/TessereHQ/tessere/commit/5235820f127dad10ade43e2030562ead70688fe7) Thanks [@northern](https://github.com/northern)! - **Breaking:** A script's root block is now `Service`, in place of `Project`, and its `title` is now `name`: write `Service` and `name = "Shop"` where a script wrote `Project` and `title = "Shop"`.
+
+- Released with the Standard Distribution 0.5.0, whose export it bundles, and with:
+  - `@tessere/core` 0.4.0
+  - `@tessere/dsl` 0.3.2
+
 ## 0.4.1
 
 ### Patch Changes

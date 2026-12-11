@@ -1,6 +1,6 @@
 {
   "name": "@tessere/model-bedrock",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Models on Amazon Bedrock, through the Converse API, for Tessere agents.",
   "keywords": [
     "tessere",

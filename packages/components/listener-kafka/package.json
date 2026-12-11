@@ -1,6 +1,6 @@
 {
   "name": "@tessere/listener-kafka",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Kafka listener for Tessere: consumes the messages of Kafka topics, as a member of a consumer group, and runs a workflow or agent for each.",
   "keywords": [
     "tessere",

@@ -1,5 +1,11 @@
 # @tessere/framework
 
+## 0.3.0
+
+### Minor Changes
+
+- [#320](https://github.com/TessereHQ/tessere/pull/320) [`5235820`](https://github.com/TessereHQ/tessere/commit/5235820f127dad10ade43e2030562ead70688fe7) Thanks [@northern](https://github.com/northern)! - **Breaking:** `Service` is now `Tessere`, whose `start` and `run` take a `Service` of `@tessere/service`, in place of a `Project` of `@tessere/project`.
+
 ## 0.2.0
 
 ### Minor Changes

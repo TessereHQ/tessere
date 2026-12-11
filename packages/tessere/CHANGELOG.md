@@ -1,5 +1,50 @@
 # @tessere/tessere
 
+## 0.5.0
+
+### Minor Changes
+
+- [#320](https://github.com/TessereHQ/tessere/pull/320) [`5235820`](https://github.com/TessereHQ/tessere/commit/5235820f127dad10ade43e2030562ead70688fe7) Thanks [@northern](https://github.com/northern)! - **Breaking:** The system log's records of the service starting and stopping name it as `service`, in place of `project`.
+
+- [#320](https://github.com/TessereHQ/tessere/pull/320) [`5235820`](https://github.com/TessereHQ/tessere/commit/5235820f127dad10ade43e2030562ead70688fe7) Thanks [@northern](https://github.com/northern)! - **Breaking:** A script's root block is now `Service`, in place of `Project`, and its `title` is now `name`: write `Service` and `name = "Shop"` where a script wrote `Project` and `title = "Shop"`.
+
+- Released with:
+  - `@tessere/agent` 0.2.2
+  - `@tessere/config` 0.2.1
+  - `@tessere/connector-amqp` 0.2.1
+  - `@tessere/connector-filesystem` 0.2.1
+  - `@tessere/connector-graphql` 0.2.1
+  - `@tessere/connector-grpc` 0.2.1
+  - `@tessere/connector-http` 0.2.1
+  - `@tessere/connector-kafka` 0.2.1
+  - `@tessere/connector-mcp` 0.2.1
+  - `@tessere/connector-mongodb` 0.2.1
+  - `@tessere/connector-mysql` 0.2.1
+  - `@tessere/connector-neo4j` 0.2.1
+  - `@tessere/connector-postgres` 0.2.1
+  - `@tessere/connector-redis` 0.2.1
+  - `@tessere/connector-soap` 0.2.1
+  - `@tessere/core` 0.4.0
+  - `@tessere/debugger-dap` 0.2.2
+  - `@tessere/distro` 0.5.0
+  - `@tessere/dsl` 0.3.2
+  - `@tessere/listener-amqp` 0.2.1
+  - `@tessere/listener-graphql` 0.2.1
+  - `@tessere/listener-grpc` 0.2.1
+  - `@tessere/listener-http` 0.2.1
+  - `@tessere/listener-kafka` 0.2.1
+  - `@tessere/listener-mcp` 0.2.1
+  - `@tessere/listener-openapi` 0.2.1
+  - `@tessere/listener-soap` 0.2.1
+  - `@tessere/logger` 0.2.1
+  - `@tessere/model-anthropic` 0.2.2
+  - `@tessere/model-bedrock` 0.2.2
+  - `@tessere/model-openai` 0.2.1
+  - `@tessere/runtime` 0.4.0
+  - `@tessere/service` 0.3.0
+  - `@tessere/sink-otel` 0.2.1
+  - `@tessere/test` 0.3.0
+
 ## 0.4.1
 
 ### Patch Changes

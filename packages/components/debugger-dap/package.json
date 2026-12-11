@@ -1,6 +1,6 @@
 {
   "name": "@tessere/debugger-dap",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "The debug session of Tessere: pauses the executions of a service in debug mode, and speaks the Debug Adapter Protocol to a debugger, such as VS Code's.",
   "keywords": [
     "tessere",
