@@ -5,7 +5,7 @@
       "url": "https://api.githubcopilot.com/mcp/",
       "headers": {
         "Authorization": "Bearer ${GITHUB_PAT}",
-        "X-MCP-Toolsets": "default,actions"
+        "X-MCP-Toolsets": "default,actions,dependabot,code_security,secret_protection"
       }
     }
   }
