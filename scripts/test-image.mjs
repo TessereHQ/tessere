@@ -37,9 +37,13 @@ import { randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { connect, createServer } from 'node:net';
 import { join } from 'node:path';
+import { parse } from 'yaml';
 import { root } from './workspace.mjs';
 
 const { name, version } = JSON.parse(readFileSync(join(root, 'packages/tessere/package.json'), 'utf8'));
+// The name the distribution's service definition gives it, which the tessere command shows
+// (DIST-011).
+const title = parse(readFileSync(join(root, 'packages/tessere/services.yaml'), 'utf8')).name ?? name;
 const image = `tessere-image-check:${process.pid}`;
 const service = `${image}-service`;
 const broken = `${image}-broken`;
@@ -246,8 +250,8 @@ try {
   });
   assert.equal(build.status, 0, 'The image could not be built.');
 
-  step('--version names the distribution (DIST-004)');
-  assert.equal(dockerOk(['run', '--rm', image, '--version']), `${name} ${version}`);
+  step('--version names the distribution (DIST-004, DIST-011)');
+  assert.equal(dockerOk(['run', '--rm', image, '--version']), `${title} ${version}`);
 
   step('validate works on mounted files (RT-013)');
   const mount = ['--volume', `${dir}:/work`];

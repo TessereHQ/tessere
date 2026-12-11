@@ -27,6 +27,12 @@ import { ExecutionContextStore } from './ExecutionContextStore';
  * CORE-035). The Standard Distribution's ships with `@tessere/tessere`.
  */
 export type ServiceDefinition = {
+  /**
+   * The name the `tessere` command shows for the distribution, such as
+   * `Tessere Standard Distribution` (DIST-011). Undefined for a distribution
+   * that it shows by its package's name.
+   */
+  name?: string;
   /** The type of a script's root block, such as `Project`. */
   root: string;
   /**
@@ -160,6 +166,19 @@ function isProcessValues(value: unknown): value is IProcessValues {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+// Reads a service definition, which must give the distribution a name as
+// text, if it gives one (DIST-011).
+async function readDefinition(file: string): Promise<ServiceDefinition> {
+  const definition = parse(await readFile(file, 'utf8')) as ServiceDefinition;
+  const { name } = definition as { name?: unknown };
+  if (name !== undefined && (typeof name !== 'string' || name.trim() === '')) {
+    throw new Error(
+      `The service definition's name, which the tessere command shows for the distribution, must be text, not ${JSON.stringify(name)}`,
+    );
+  }
+  return definition;
 }
 
 // Whether a property holds child blocks rather than data.
@@ -416,7 +435,7 @@ export type LoadedWiring = {
  */
 export async function loadWiring(servicesFile: string, env: Environment = process.env): Promise<LoadedWiring> {
   const file = resolvePath(servicesFile);
-  const definition = parse(await readFile(file, 'utf8')) as ServiceDefinition;
+  const definition = await readDefinition(file);
   const require = createRequire(file);
 
   const components: Omit<ComponentPackage, 'module'>[] = [];
@@ -610,7 +629,7 @@ export class ServiceLocator implements IServiceLocator {
     // Read the service definition. `require` resolves package names as
     // Node.js would for a file in the definition's folder.
     const file = resolvePath(servicesFile);
-    const definition = parse(await readFile(file, 'utf8')) as ServiceDefinition;
+    const definition = await readDefinition(file);
     const require = createRequire(file);
 
     // Load the component packages, and create the shared services, such as

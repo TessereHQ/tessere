@@ -11,13 +11,14 @@ import { distribution } from './index';
 // (NFR-019).
 
 describe('the Standard Distribution', () => {
-  it('is this package, by its name and version (DIST-004), with its services.yaml (DIST-007)', () => {
+  it('is this package, by its name and version (DIST-004), with its services.yaml (DIST-007), which names it (DIST-011)', () => {
     const { name, version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
       name: string;
       version: string;
     };
     expect(distribution).toEqual({
       name,
+      title: 'Tessere Standard Distribution',
       version,
       services: fileURLToPath(new URL('../services.yaml', import.meta.url)),
     });

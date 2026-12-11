@@ -71,7 +71,7 @@ import { main, readDistribution } from '@tessere/distro';
 process.exitCode = await main(readDistribution(fileURLToPath(new URL('..', import.meta.url))));
 ```
 
-`main` parses the command line and runs the command, `validate`, `run`, `bundle` or `test`, and resolves with the exit code. `tessere --version` prints the distribution's name and version, and the system log names them when a service starts. The command runs scripts on the runtime engine of [`@tessere/runtime`](../runtime), which you can use directly to run scripts from your own code. [Building a distribution](../../docs/distro.md) has the whole package, and its image.
+`main` parses the command line and runs the command, `validate`, `run`, `bundle` or `test`, and resolves with the exit code. `tessere --version` prints the distribution's name and version, and the system log names them when a service starts. The name is the package's, unless the distribution's `services.yaml` gives one to show, such as `name: Acme Distribution`, which `tessere --version`, the help and `tessere components` show instead. The command runs scripts on the runtime engine of [`@tessere/runtime`](../runtime), which you can use directly to run scripts from your own code. [Building a distribution](../../docs/distro.md) has the whole package, and its image.
 
 ## License
 

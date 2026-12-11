@@ -151,11 +151,15 @@ const json: Option = {
   default: false,
 };
 
+// The name the command shows for a distribution: the one its service
+// definition gives it, or else its package's (DIST-011).
+const titleOf = ({ name, title }: Distribution): string => title ?? name;
+
 // The command line of a distribution's `tessere` command, whose banner names
-// the distribution and its version (DIST-004).
-const programOf = ({ name, version }: Distribution): Program => ({
-  title: name,
-  version,
+// the distribution and its version (DIST-004, DIST-011).
+const programOf = (distribution: Distribution): Program => ({
+  title: titleOf(distribution),
+  version: distribution.version,
   name: 'tessere',
   options: [
     {
@@ -721,7 +725,7 @@ class ComponentsCommand implements IRuntimeCommand {
       const documentation = LanguageService.fromExport(exported).document(parameters.type);
       if (documentation === undefined) {
         this.output.writeError(
-          `${exported.distribution.name} has no type '${parameters.type}': tessere components lists those it has`,
+          `${titleOf(this.distribution)} has no type '${parameters.type}': tessere components lists those it has`,
         );
         return 1;
       }
@@ -737,7 +741,7 @@ class ComponentsCommand implements IRuntimeCommand {
       }
     }
     const width = Math.max(0, ...[...kinds.values()].flat().map(([name]) => name.length));
-    const lines = [`${exported.distribution.name} ${exported.distribution.version}`];
+    const lines = [`${titleOf(this.distribution)} ${this.distribution.version}`];
     for (const kind of [...kinds.keys()].sort()) {
       lines.push('', `<highlight>${kind}</highlight>`);
       for (const [name, description] of (kinds.get(kind) ?? []).sort(([a], [b]) => a.localeCompare(b))) {
@@ -859,7 +863,7 @@ export async function main(
   interpreter.setConsole(output);
 
   if (options?.version === true) {
-    output.write(`${distribution.name} ${distribution.version}`);
+    output.write(`${titleOf(distribution)} ${distribution.version}`);
     return 0;
   }
   if (!interpreter.init()) {

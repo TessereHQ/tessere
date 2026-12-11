@@ -13,7 +13,7 @@ import type {
 import { LogLevel, NOOP_DEBUGGER, NOOP_TELEMETRY, RecordingDebugger, RecordingTelemetry } from '@tessere/core';
 import type { ManifestType } from '@tessere/manifest';
 import type { ComponentPackage } from './ServiceLocator';
-import { ServiceLocator } from './ServiceLocator';
+import { loadWiring, ServiceLocator } from './ServiceLocator';
 import { ExecutionContextStore } from './ExecutionContextStore';
 
 const engine: IExpressionEngine = {
@@ -1012,6 +1012,37 @@ describe('ServiceLocator.create', () => {
       await rm(folder, { recursive: true, force: true });
     }
   });
+
+  it('loads a definition that gives the distribution a name (DIST-011)', async () => {
+    const folder = await distribution("['@Subscriber']", [], ['name: Acme Distribution']);
+    try {
+      const file = join(folder, 'services.yaml');
+      expect((await ServiceLocator.create(file, {})).wiring.rootType).toBe('Root');
+      expect((await loadWiring(file, {})).wiring.rootType).toBe('Root');
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ['a number', '42', '42'],
+    ['empty text', "'  '", '"  "'],
+    ['nothing', '', 'null'],
+    ['a list', '[Acme]', '["Acme"]'],
+  ])(
+    'refuses a name for the distribution that is %s, when the definition is loaded (DIST-011)',
+    async (_, name, shown) => {
+      const folder = await distribution("['@Subscriber']", [], [`name: ${name}`]);
+      try {
+        const file = join(folder, 'services.yaml');
+        const message = `The service definition's name, which the tessere command shows for the distribution, must be text, not ${shown}`;
+        await expect(ServiceLocator.create(file, {})).rejects.toThrow(message);
+        await expect(loadWiring(file, {})).rejects.toThrow(message);
+      } finally {
+        await rm(folder, { recursive: true, force: true });
+      }
+    },
+  );
 
   it('gives each component a handle from the provider it names under telemetry, with its package (CORE-047)', async () => {
     const folder = await distribution("['@Subscriber']", [], ["telemetry: '@Telemetry'"]);

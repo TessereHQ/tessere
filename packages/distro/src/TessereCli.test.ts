@@ -189,6 +189,16 @@ describe('the tessere command', () => {
     expect(output.errors).toEqual([]);
   });
 
+  it("shows the distribution by the name its service definition gives it, instead of its package's (DIST-011)", async () => {
+    const titled: Distribution = { ...distribution, title: 'Test Distribution' };
+    expect(await main(titled, ['--version'])).toBe(0);
+    expect(await main(titled, ['--help'])).toBe(0);
+    const [version, help = ''] = output.results;
+    expect(version).toBe('Test Distribution 0.0.0');
+    expect(help).toContain('Test Distribution version 0.0.0');
+    expect(help).not.toContain('@tessere/test-distribution');
+  });
+
   it('refuses a command it does not have, and one without its arguments', async () => {
     expect(await main(distribution, ['launch'])).toBe(1);
     expect(output.errors).toEqual([expect.stringContaining("Unknown command: 'launch'")]);
@@ -1019,6 +1029,17 @@ describe('tessere components (CLI-003)', () => {
     expect(output.errors).toEqual([
       "@tessere/test-distribution has no type 'Nothing': tessere components lists those it has",
     ]);
+  });
+
+  it('names the distribution by the name its service definition gives it (DIST-011), and its export by its package', async () => {
+    const titled: Distribution = { ...distribution, title: 'Test Distribution' };
+    expect(await main(titled, ['components'])).toBe(0);
+    expect(output.results[0]?.split('\n')[0]).toBe('Test Distribution 0.0.0');
+    expect(await main(titled, ['components', '--type', 'Nothing'])).toBe(1);
+    expect(output.errors).toEqual(["Test Distribution has no type 'Nothing': tessere components lists those it has"]);
+    expect(await main(titled, ['components', '--json'])).toBe(0);
+    const exported = JSON.parse(output.results.at(-1) ?? '') as { distribution: unknown };
+    expect(exported.distribution).toEqual({ name: '@tessere/test-distribution', version: '0.0.0' });
   });
 
   it("prints the distribution's export with --json, for tools such as editors (DIST-005)", async () => {
