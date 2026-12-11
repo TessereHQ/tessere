@@ -708,7 +708,7 @@ A sink delivers records to one destination. Sinks are components named `sink-<ty
 
 ## 10. Debugging
 
-The logger reports no debug points (DBG-011): it records what executions do, and takes part in none of their flow, so a script's `Logger`, of kind `logger`, takes no breakpoint ([core SPEC, section 5](../../core/SPEC.md#5-debugging)). While an execution is paused, the logger goes on writing the records of the others, and delivering them to its sinks.
+The logger reports no debug points (DBG-011): it records what executions do, and takes part in none of their flow, so a script's `Logger`, of kind `logger`, takes no breakpoint ([core SPEC, section 5](../../system/core/SPEC.md#5-debugging)). While an execution is paused, the logger goes on writing the records of the others, and delivering them to its sinks.
 
 In debug mode, the debug session writes the records that the app log writes to the debug console, from the level the debugger asks for, as well as to the sinks, which get them as before (DBG-017, [OQ-22](../../../SPEC.md#oq-22-logs-in-debug-sessions), resolved). The session is one more subscriber to events (CORE-041), so the logger changes nothing for it.
 

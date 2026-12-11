@@ -1,20 +1,21 @@
 {
-  "name": "@tessere/console",
+  "name": "@tessere/manifest",
   "version": "0.2.0",
-  "description": "General-purpose console component, used by Tessere for the tessere command.",
+  "description": "Reads Tessere component manifests and checks values against the types they declare.",
   "keywords": [
     "tessere",
     "microservices",
-    "console"
+    "manifest",
+    "json-schema"
   ],
-  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/components/console#readme",
+  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/system/manifest#readme",
   "bugs": {
     "url": "https://github.com/TessereHQ/tessere/issues"
   },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/TessereHQ/tessere.git",
-    "directory": "packages/components/console"
+    "directory": "packages/system/manifest"
   },
   "license": "Apache-2.0",
   "author": "Tessere Project",
@@ -40,6 +41,8 @@
     "access": "public"
   },
   "dependencies": {
-    "chalk": "^6.0.1"
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
+    "yaml": "^2.9.1"
   }
 }

@@ -35,7 +35,7 @@ Its one argument, which a service definition may give, lists the values it gives
 
 ## 3. Debugging
 
-The config reports no debug points (DBG-011): a script's `Config`, of kind `config`, is evaluated once, when the service starts, before any execution, and takes no part in one, so it takes no breakpoint ([section 5 of the core SPEC](../../core/SPEC.md#5-debugging)). The debug session shows the project's config beside every point instead, as **Config**, and an expression evaluated in a session reads it as `config`, as the script's expressions do (DBG-005). The values that its `%secret(NAME)%` placeholders resolve to show as `‹secret›` there, as wherever they appear in what the session sends, since the builder gives the session the values of the script's secrets (NFR-002); a value derived from a secret, such as a part of it, isn't caught.
+The config reports no debug points (DBG-011): a script's `Config`, of kind `config`, is evaluated once, when the service starts, before any execution, and takes no part in one, so it takes no breakpoint ([section 5 of the core SPEC](../../system/core/SPEC.md#5-debugging)). The debug session shows the project's config beside every point instead, as **Config**, and an expression evaluated in a session reads it as `config`, as the script's expressions do (DBG-005). The values that its `%secret(NAME)%` placeholders resolve to show as `‹secret›` there, as wherever they appear in what the session sends, since the builder gives the session the values of the script's secrets (NFR-002); a value derived from a secret, such as a part of it, isn't caught.
 
 ## Status
 

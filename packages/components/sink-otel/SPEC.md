@@ -47,7 +47,7 @@ The runtime flushes the engine after the other shared services, the logger among
 
 ## 4. Debugging
 
-The sink reports no debug points (DBG-011): it delivers the records of the app log, and takes no part in an execution's flow, so a script's `OpenTelemetrySink`, of kind `sink`, takes no breakpoint ([section 5 of the core SPEC](../../core/SPEC.md#5-debugging)). In debug mode, the debug session writes the records that the app log writes to the debug console, from the level the debugger asks for (DBG-017), and the sink gets them as before, since the session is one more subscriber to events (CORE-041). While an execution is paused, the sink goes on exporting the records of the others, in its batches.
+The sink reports no debug points (DBG-011): it delivers the records of the app log, and takes no part in an execution's flow, so a script's `OpenTelemetrySink`, of kind `sink`, takes no breakpoint ([section 5 of the core SPEC](../../system/core/SPEC.md#5-debugging)). In debug mode, the debug session writes the records that the app log writes to the debug console, from the level the debugger asks for (DBG-017), and the sink gets them as before, since the session is one more subscriber to events (CORE-041). While an execution is paused, the sink goes on exporting the records of the others, in its batches.
 
 ## 5. Unit tests
 

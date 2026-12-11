@@ -1,6 +1,6 @@
 # @tessere/expression-mustache specification
 
-This document specifies the Mustache expression engine. It is part of the Tessere specification: read [the DSL SPEC, section 9](../dsl/SPEC.md#9-expressions) first, and CORE-035 in the [Core SPEC](../../core/SPEC.md) for the contract of an engine.
+This document specifies the Mustache expression engine. It is part of the Tessere specification: read [the DSL SPEC, section 9](../../system/dsl/SPEC.md#9-expressions) first, and CORE-035 in the [Core SPEC](../../system/core/SPEC.md) for the contract of an engine.
 
 > This document is a first draft.
 

@@ -42,7 +42,7 @@ Its type declares `workers: one` ([the draft proposal for workers](../../../docs
 
 ## 3. Debugging
 
-The listener reports its debug points (CORE-011, DBG-011) through its handle, `$debug`, as [section 5 of the core SPEC](../../core/SPEC.md#5-debugging) describes. Each change a watcher handles is a frame of its own, `Watcher(id)`, at the watcher, the first of its execution, whose thread is named after the change, as `created inbox/order-7.json`. The workflow or agent that its call starts runs in the same execution, so its frames are held by the watcher's.
+The listener reports its debug points (CORE-011, DBG-011) through its handle, `$debug`, as [section 5 of the core SPEC](../../system/core/SPEC.md#5-debugging) describes. Each change a watcher handles is a frame of its own, `Watcher(id)`, at the watcher, the first of its execution, whose thread is named after the change, as `created inbox/order-7.json`. The workflow or agent that its call starts runs in the same execution, so its frames are held by the watcher's.
 
 | Point     | At                                                                                                 | Exposes                                                                            |
 | --------- | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |

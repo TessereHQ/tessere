@@ -1,6 +1,6 @@
 # @tessere/distro specification
 
-This document specifies `@tessere/distro`, the base of every distribution: the `tessere` command, and `tessere-distro`, the tool for building distributions. It is part of the Tessere specification: read [section 5.4 of the top-level SPEC.md](../../SPEC.md#54-building-a-distribution) first, which explains what a distribution is, [section 5.3](../../SPEC.md#53-the-tessere-command), which holds the requirements of the `tessere` command, and [the Core SPEC, section 8](../core/SPEC.md#8-service-definition), which specifies the service definition. Conventions for requirement IDs, keywords and status are in [About this document](../../SPEC.md#about-this-document).
+This document specifies `@tessere/distro`, the base of every distribution: the `tessere` command, and `tessere-distro`, the tool for building distributions. It is part of the Tessere specification: read [section 5.4 of the top-level SPEC.md](../../SPEC.md#54-building-a-distribution) first, which explains what a distribution is, [section 5.3](../../SPEC.md#53-the-tessere-command), which holds the requirements of the `tessere` command, and [the Core SPEC, section 8](../system/core/SPEC.md#8-service-definition), which specifies the service definition. Conventions for requirement IDs, keywords and status are in [About this document](../../SPEC.md#about-this-document).
 
 ## 1. Purpose
 
@@ -8,7 +8,7 @@ A distribution is built on `@tessere/distro` (DIST-001, DIST-006). Its bin runs 
 
 A distribution chooses its components twice: as dependencies in its `package.json`, which decide what is installed with it, and in its service definition, `services.yaml`, which decides what scripts can use (DIST-001). The two must agree, since the service locator resolves each package the definition names from the distribution's folder. `tessere-distro` makes `package.json` the place where the choice is made: it sets a distribution up, and brings the parts of `services.yaml` that follow from the dependencies in step with them. A distribution's maintainer runs it apart from the distribution's own `tessere` command, which DSL authors use.
 
-`@tessere/distro` depends on `@tessere/runtime`, on whose runtime engine the `tessere` command runs scripts, and whose service locator `tessere-distro` loads a definition with, and on the CLI component and its console. It exports `readDistribution` and the `Distribution` type of `@tessere/runtime` too, so that a distribution's own code imports only this package. Nothing depends on it, except distributions.
+`@tessere/distro` depends on `@tessere/runtime`, on whose runtime engine the `tessere` command runs scripts, and whose service locator `tessere-distro` loads a definition with, and on the CLI and its console. It exports `readDistribution` and the `Distribution` type of `@tessere/runtime` too, so that a distribution's own code imports only this package. Nothing depends on it, except distributions.
 
 ## 2. Setting a distribution up
 
@@ -35,7 +35,7 @@ Everything else in the file is the maintainer's, and kept as it is written, comm
 
 ## 4. The `tessere` command
 
-The `tessere` command is `main(distribution, args)` ([src/TessereCli.ts](src/TessereCli.ts)), built on the CLI component and the runtime engine of `@tessere/runtime` (RT-014). A distribution's bin calls it with the distribution, and sets the exit code of its process to what it resolves with; it reads the command line of the process when it is given no arguments. The CLI component takes no positional values, so a script is named with `--script`:
+The `tessere` command is `main(distribution, args)` ([src/TessereCli.ts](src/TessereCli.ts)), built on the CLI and the runtime engine of `@tessere/runtime` (RT-014). A distribution's bin calls it with the distribution, and sets the exit code of its process to what it resolves with; it reads the command line of the process when it is given no arguments. The CLI takes no positional values, so a script is named with `--script`:
 
 | Command                                                 | Does                                                                                                   |
 | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |

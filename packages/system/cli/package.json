@@ -1,21 +1,21 @@
 {
-  "name": "@tessere/dsl",
+  "name": "@tessere/cli",
   "version": "0.2.0",
-  "description": "The Tessere DSL: parses and validates scripts into service models.",
+  "description": "General-purpose command-line component, used by Tessere for the tessere command.",
   "keywords": [
     "tessere",
     "microservices",
-    "dsl",
-    "parser"
+    "cli",
+    "command-line"
   ],
-  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/components/dsl#readme",
+  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/system/cli#readme",
   "bugs": {
     "url": "https://github.com/TessereHQ/tessere/issues"
   },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/TessereHQ/tessere.git",
-    "directory": "packages/components/dsl"
+    "directory": "packages/system/cli"
   },
   "license": "Apache-2.0",
   "author": "Tessere Project",
@@ -41,9 +41,6 @@
     "access": "public"
   },
   "dependencies": {
-    "@tessere/core": "^0",
-    "@tessere/manifest": "^0",
-    "@tessere/schema": "^0",
-    "yaml": "^2.9.1"
+    "@tessere/console": "^0"
   }
 }

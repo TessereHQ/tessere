@@ -1,14 +1,14 @@
 # @tessere/manifest specification
 
-This document specifies component manifests, the format in which a component package declares the types it provides to scripts, and `@tessere/manifest`, the package that reads them and checks values against them. It is part of the Tessere specification: read [section 3.5 of the top-level SPEC.md](../../../SPEC.md#35-dsl-and-cli) first, for the package's role. Conventions for requirement IDs, keywords and status are in [About this document](../../../SPEC.md#about-this-document).
+This document specifies component manifests, the format in which a component package declares the types it provides to scripts, and `@tessere/manifest`, the package that reads them and checks values against them. It is part of the Tessere specification: read [section 2.5 of the top-level SPEC.md](../../../SPEC.md#25-the-dsl-manifest-and-schema) first, for the package's role in the System. Conventions for requirement IDs, keywords and status are in [About this document](../../../SPEC.md#about-this-document).
 
-> First draft, together with the [DSL component specification](../dsl/SPEC.md). The requirements keep the `CORE-` IDs they had when the format was part of `@tessere/core`, since an ID names its topic, not its location.
+> First draft, together with the [DSL specification](../dsl/SPEC.md). The requirements keep the `CORE-` IDs they had when the format was part of `@tessere/core`, since an ID names its topic, not its location.
 
 ## 1. Component manifests
 
-A component manifest describes the types a component package provides, and how to instantiate each one: one JSON Schema for the type's blocks, covering their attributes, their data and the components they hold, and the constructor arguments and method calls that build an instance. It is the component's half of the service wiring. The distribution's service definition ([Core SPEC, section 8](../../core/SPEC.md#8-service-definition)) supplies the other half: which packages are included, and the shared services injected into them.
+A component manifest describes the types a component package provides, and how to instantiate each one: one JSON Schema for the type's blocks, covering their attributes, their data and the components they hold, and the constructor arguments and method calls that build an instance. It is the component's half of the service wiring. The distribution's service definition ([Core SPEC, section 8](../core/SPEC.md#8-service-definition)) supplies the other half: which packages are included, and the shared services injected into them.
 
-Because the manifest lives in the component's package, every distribution that includes the component gets the same rules, and custom components bring their own. The DSL component validates scripts against manifests ([DSL SPEC](../dsl/SPEC.md)), the runtime engine instantiates components from them, and editor tooling and `tessere components` (CLI-003) read them.
+Because the manifest lives in the component's package, every distribution that includes the component gets the same rules, and custom components bring their own. The DSL validates scripts against manifests ([DSL SPEC](../dsl/SPEC.md)), the runtime engine instantiates components from them, and editor tooling and `tessere components` (CLI-003) read them.
 
 A type's `schema` describes a block of that type as a JSON object. Each property is one entry of the block, and its name decides how it is written in a script (DSL-034):
 
@@ -131,9 +131,9 @@ types:
               args: [$id, params]
 ```
 
-A route's `Handler` is a nested type of the listener, as its `Route` is: core defines no interface for handlers ([CORE-019](../../core/SPEC.md#1-component-contract)), and the listener runs them. The id of a handler's `Workflow` is a reference to a workflow (DSL-107), and the keys of its `params` must match that workflow's `Params` schema. The scope of the listener's `Routes`, `[request, session, workflow, vars]`, applies to every expression inside them.
+A route's `Handler` is a nested type of the listener, as its `Route` is: core defines no interface for handlers ([CORE-019](../core/SPEC.md#1-component-contract)), and the listener runs them. The id of a handler's `Workflow` is a reference to a workflow (DSL-107), and the keys of its `params` must match that workflow's `Params` schema. The scope of the listener's `Routes`, `[request, session, workflow, vars]`, applies to every expression inside them.
 
-These are excerpts. Each component package's own `manifest.yaml`, such as [listener-http/manifest.yaml](../listener-http/manifest.yaml), is authoritative. Together, the manifests of the packages in [examples/extended/services.yaml](../../../examples/extended/services.yaml) declare every type used by [examples/extended/index.tess](../../../examples/extended/index.tess).
+These are excerpts. Each component package's own `manifest.yaml`, such as [listener-http/manifest.yaml](../../components/listener-http/manifest.yaml), is authoritative. Together, the manifests of the packages in [examples/extended/services.yaml](../../../examples/extended/services.yaml) declare every type used by [examples/extended/index.tess](../../../examples/extended/index.tess).
 
 Requirements:
 
@@ -217,7 +217,7 @@ Requirements:
 
 - **CORE-037** (MUST) A property whose schema has `x-tessere.expression: runtime` MUST be passed to the component as one `IResolver` for the whole value, which produces the value with every expression, template and nested value in it evaluated against the context the component gives it (DSL-092, DSL-103). This MUST hold whether or not the value contains an expression, so that a `body` with `message = {{ workflow.message }}` below it, and one with `message = "ok"`, both arrive as a resolver. A component evaluates such a value only through that resolver.
 
-- **CORE-039** (MUST) A type MAY declare the events its instances emit ([logger SPEC, section 6](../logger/SPEC.md#6-events)), under `events`, by name. Each MUST have:
+- **CORE-039** (MUST) A type MAY declare the events its instances emit ([logger SPEC, section 6](../../components/logger/SPEC.md#6-events)), under `events`, by name. Each MUST have:
   - `level`: `trace`, `debug`, `info`, `warn`, `error` or `fatal`, the same for every occurrence (LOG-022).
   - `message`: a sentence for people, which becomes the message of the app record.
   - `description` (optional): when the event is emitted, for documentation.
@@ -246,15 +246,15 @@ Requirements:
   - Documentation: `title`, `description` and `examples`.
   - Reuse: `$defs`, at the top level of the manifest, and `$ref` to one of its definitions, as `#/$defs/<name>`.
 
-  Combinators and conditionals, such as `oneOf`, `anyOf`, `allOf`, `not`, `if`/`then`/`else`, `patternProperties` and `dependentSchemas`, MUST NOT be used. The DSL component interprets manifest schemas itself (DSL-024), and this profile keeps every rule something it can check at a precise location in a script, explain in a diagnostic, and offer as completion. Keywords are added to the profile only when the DSL component supports them.
+  Combinators and conditionals, such as `oneOf`, `anyOf`, `allOf`, `not`, `if`/`then`/`else`, `patternProperties` and `dependentSchemas`, MUST NOT be used. The DSL interprets manifest schemas itself (DSL-024), and this profile keeps every rule something it can check at a precise location in a script, explain in a diagnostic, and offer as completion. Keywords are added to the profile only when the DSL supports them.
 
 ## 2. Manifest verification
 
-Manifests are written by component authors, and they are checked when a component is built and published, not when a script is parsed. By the time a component is published, its manifest is valid, so the DSL component can rely on it.
+Manifests are written by component authors, and they are checked when a component is built and published, not when a script is parsed. By the time a component is published, its manifest is valid, so the DSL can rely on it.
 
 - **CORE-030** (MUST) `@tessere/manifest` MUST publish a meta-schema for component manifests: a JSON Schema that a manifest MUST validate against, covering the manifest's structure, the profile (CORE-029) and the options of the `x-tessere` keyword (CORE-018).
 - **CORE-031** (MUST) The Tessere project MUST provide a way to verify a component package's manifest, for component authors to run before they publish. Verification MUST validate the manifest against the meta-schema (CORE-030), and MUST also check the rules a schema cannot express:
-  - Each type's `export` exists in the package and, where Core defines an interface for its `kind`, implements it ([CORE-019](../../core/SPEC.md#1-component-contract)).
+  - Each type's `export` exists in the package and, where Core defines an interface for its `kind`, implements it ([CORE-019](../core/SPEC.md#1-component-contract)).
   - Property names follow CORE-028, and upper-case properties have one of the forms it allows.
   - Every `construct` argument, and every value of an argument written as an object, names a property of the type's schema, a special value (`$id`, `$target`, `$attributes`, `$events`, `$context`, `$formats`), or a shared service (CORE-020), and `$target` only for a type whose id is a reference.
   - Every name in an `exactlyOne` or `atMostOne` is a property of the type's schema, and none of them is `required`.
@@ -269,11 +269,11 @@ Manifests are written by component authors, and they are checked when a componen
   - No `default` contains the reserved key `$__value__` (CORE-036).
   - Every type of kind `connector` declares its `request` (CONN-008).
 - **CORE-032** (MUST) Tessere's own component packages MUST pass manifest verification in the packaging check (`npm run test:packages`), so that CI and the pre-commit hook reject an invalid manifest.
-- **CORE-033** (SHOULD) When a service definition is loaded (CORE-022), the runtime SHOULD check each manifest against the meta-schema and reject an invalid one with an error that names the package, so that an unverified custom component fails clearly rather than inside the DSL component.
+- **CORE-033** (SHOULD) When a service definition is loaded (CORE-022), the runtime SHOULD check each manifest against the meta-schema and reject an invalid one with an error that names the package, so that an unverified custom component fails clearly rather than inside the DSL.
 
 ## 3. Checking values
 
-The DSL component checks a script against the manifests before anything runs. The runtime checks again when it instantiates a component (FW-003), because a value can be known only when the service starts, such as an environment variable or an expression evaluated then, and because a library user creates components without a script (FW-009). Both use this package, so a type's schema means the same everywhere.
+The DSL checks a script against the manifests before anything runs. The runtime checks again when it instantiates a component (FW-003), because a value can be known only when the service starts, such as an environment variable or an expression evaluated then, and because a library user creates components without a script (FW-009). Both use this package, so a type's schema means the same everywhere.
 
 `ValuesChecker.check(type, values)` checks the values of one instance against its type's schema:
 

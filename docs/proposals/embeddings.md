@@ -446,7 +446,7 @@ EmbedStep ──texts, purpose──> IEmbedder.embed ──provider's SDK──
 
 | Package                       | Change                                                                                                                                                    | Files                                                                                                           |
 | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Core                          | The kind `embedder`, in CORE-019's list. Core's code doesn't change: it has no list of kinds, and the kind has no interface                               | [core SPEC](../../packages/core/SPEC.md)                                                                        |
+| Core                          | The kind `embedder`, in CORE-019's list. Core's code doesn't change: it has no list of kinds, and the kind has no interface                               | [core SPEC](../../packages/system/core/SPEC.md)                                                                 |
 | `@tessere/agent`              | `IEmbedder`, `AbstractEmbedder` and `EmbedStep`; the codes `EMBED_INVALID_TEXT`, `EMBED_TOO_MANY_TEXTS`, `EMBED_WRONG_DIMENSIONS` and `EMBED_CALL_FAILED` | `manifest.yaml`, `src/Embedder.ts`, `src/AbstractEmbedder.ts`, `src/EmbedStep.ts`, `src/Errors.ts`              |
 | `@tessere/project`            | The inline collection `Embedders`                                                                                                                         | `manifest.yaml`, `src/index.ts`                                                                                 |
 | `@tessere/workflow`           | An optional method of `IStep` that says how a step's value is shown in `step.completed`                                                                   | `src/Context.ts`, `src/Runner.ts`                                                                               |
@@ -505,7 +505,7 @@ Each has a recommendation.
 If the proposal is accepted:
 
 - CORE-019's list of kinds gains `embedder`, which, like `model`, has no Core interface: its contract is `@tessere/agent`'s.
-- [Section 3.8 of the SPEC](../../SPEC.md#38-models-and-agents) adds embedders to its table, and AGT-042 says that another provider of embeddings needs no change to the DSL, the runtime or Core either.
+- [Section 3.7 of the SPEC](../../SPEC.md#37-models-and-agents) adds embedders to its table, and AGT-042 says that another provider of embeddings needs no change to the DSL, the runtime or Core either.
 - The [agent SPEC](../../packages/components/agent/SPEC.md) gets a section of requirements for embedders, beside section 3's for models, and `EmbedStep` in section 6, with ids given then, since ids are never reused; and its manifest table lists the step.
 - The SPECs of `model-openai` and `model-bedrock` add their embedders, and `model-voyage` gets a SPEC.
 - The [Postgres connector's SPEC](../../packages/components/connector-postgres/SPEC.md) says, in CPG-007, how a parameter of pgvector's types is sent.

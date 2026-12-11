@@ -628,7 +628,7 @@ A template is a string with one or more expressions in it. It always gives a str
 
 ## Schemas
 
-A schema describes the shape of a value. Tessere checks values against it, applies its defaults, and gives MCP clients and models its JSON Schema. [Specification](../packages/components/schema/SPEC.md)
+A schema describes the shape of a value. Tessere checks values against it, applies its defaults, and gives MCP clients and models its JSON Schema. [Specification](../packages/system/schema/SPEC.md)
 
 ```text
 Params

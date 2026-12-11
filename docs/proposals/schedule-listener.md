@@ -2,7 +2,7 @@
 
 Status: draft, 2026-11-22. Phases 1 and 2 are implemented; the specification's requirements wait for the proposal to be accepted (section 12).
 
-This proposal adds a listener that starts workflows and agents on a timetable. A new component, `@tessere/listener-schedule`, provides `ScheduleListener`: a list of schedules, each a cron expression and the one workflow or agent to run when it is due. It meets LSN-006, which asks the Standard Distribution for "a schedule listener that starts workflows on a timer", and is the `listener-schedule` that [section 3.6 of the specification](../../SPEC.md#36-standard-components) proposes.
+This proposal adds a listener that starts workflows and agents on a timetable. A new component, `@tessere/listener-schedule`, provides `ScheduleListener`: a list of schedules, each a cron expression and the one workflow or agent to run when it is due. It meets LSN-006, which asks the Standard Distribution for "a schedule listener that starts workflows on a timer", and is the `listener-schedule` that [section 3.5 of the specification](../../SPEC.md#35-standard-components) proposes.
 
 It is written for the people who review changes to the [specification](../../SPEC.md): engineering, and the BA/EA product side. Nothing here is a requirement yet. Section 12 says what would change in the specification if the proposal is accepted.
 
@@ -222,7 +222,7 @@ Timetable (croner) ──next time──> ScheduleListener ──execute({ sched
 If the proposal is accepted:
 
 - A new section of requirements, `LSCH-`, is added to the [listener-schedule SPEC](../../packages/components/listener-schedule/SPEC.md): the syntax of expressions and what is refused, time zones and the rules of daylight saving time, never early and at most once, late and missed times, overlap, `enabled`, the `schedule` value, how each time is run and how it ends, starting and draining, and the events. They get their ids then, since ids are never reused.
-- LSN-006 names `ScheduleListener`, with cron expressions and time zones, as the Standard Distribution's schedule listener; the roadmap's P4 notes it; section 3.6 no longer lists `listener-schedule` as proposed.
+- LSN-006 names `ScheduleListener`, with cron expressions and time zones, as the Standard Distribution's schedule listener; the roadmap's P4 notes it; section 3.5 no longer lists `listener-schedule` as proposed.
 - CLI-002 says that `tessere run` runs until it is stopped, whatever its listeners hold open.
 - The [logger SPEC](../../packages/components/logger/SPEC.md)'s table of events adds the listener's, and DSL-092's table of what expressions read adds `schedule`.
 - The open questions of section 11 become open questions of the specification.

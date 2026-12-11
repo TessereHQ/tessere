@@ -1,6 +1,6 @@
 # Proposal: debugging scripts in VS Code
 
-Status: accepted, 2026-12-04, and implemented, in both its phases ([#149](https://github.com/TessereHQ/tessere/issues/149)). The specification now holds its requirements: CORE-011 and CORE-014, amended, in [section 2.4 of SPEC.md](../../SPEC.md#24-debugging); FW-019 in [section 4.3](../../SPEC.md#43-instantiating-components); DBG-008 and DBG-012, amended, and DBG-013 to DBG-018 in [section 4.6](../../SPEC.md#46-debug-sessions); CLI-004 and CLI-005 in [section 5.3](../../SPEC.md#53-the-tessere-command); DBG-001 to DBG-007 and EXT-002, which refer to [section 1 of the vscode SPEC](../../packages/vscode/SPEC.md#1-debugging); the debug points of every kind, the rules for those added later, and the contract, as CORE-049, with CORE-050 for the service definition, in the [Core SPEC](../../packages/core/SPEC.md#5-debugging); `$debug` in CORE-020 and `debugger: true` in CORE-044, in the [manifest SPEC](../../packages/components/manifest/SPEC.md); the session in [the debugger-dap SPEC](../../packages/components/debugger-dap/SPEC.md); `tessere debug` in the [distro SPEC](../../packages/distro/SPEC.md), and `tessere test --debug` there and in TEST-014 and section 3 of the [test SPEC](../../packages/components/test/SPEC.md#3-debugging); [OQ-13](../../SPEC.md#oq-13-shared-abstractions-and-base-classes-in-core), resolved for debugging and the execution context, and [OQ-22](../../SPEC.md#oq-22-logs-in-debug-sessions), resolved; and the open questions of section 16 as [OQ-61](../../SPEC.md#oq-61-the-debug-port) to [OQ-72](../../SPEC.md#oq-72-failures-that-a-catch-handles). Where the implementation differs from this text, the specification is authoritative. Building phase 1 changed these details:
+Status: accepted, 2026-12-04, and implemented, in both its phases ([#149](https://github.com/TessereHQ/tessere/issues/149)). The specification now holds its requirements: CORE-011 and CORE-014, amended, in [section 2.4 of SPEC.md](../../SPEC.md#24-debugging); FW-019 in [section 4.3](../../SPEC.md#43-instantiating-components); DBG-008 and DBG-012, amended, and DBG-013 to DBG-018 in [section 4.6](../../SPEC.md#46-debug-sessions); CLI-004 and CLI-005 in [section 5.3](../../SPEC.md#53-the-tessere-command); DBG-001 to DBG-007 and EXT-002, which refer to [section 1 of the vscode SPEC](../../packages/vscode/SPEC.md#1-debugging); the debug points of every kind, the rules for those added later, and the contract, as CORE-049, with CORE-050 for the service definition, in the [Core SPEC](../../packages/system/core/SPEC.md#5-debugging); `$debug` in CORE-020 and `debugger: true` in CORE-044, in the [manifest SPEC](../../packages/system/manifest/SPEC.md); the session in [the debugger-dap SPEC](../../packages/components/debugger-dap/SPEC.md); `tessere debug` in the [distro SPEC](../../packages/distro/SPEC.md), and `tessere test --debug` there and in TEST-014 and section 3 of the [test SPEC](../../packages/components/test/SPEC.md#3-debugging); [OQ-13](../../SPEC.md#oq-13-shared-abstractions-and-base-classes-in-core), resolved for debugging and the execution context, and [OQ-22](../../SPEC.md#oq-22-logs-in-debug-sessions), resolved; and the open questions of section 16 as [OQ-61](../../SPEC.md#oq-61-the-debug-port) to [OQ-72](../../SPEC.md#oq-72-failures-that-a-catch-handles). Where the implementation differs from this text, the specification is authoritative. Building phase 1 changed these details:
 
 - **A connection becomes the debugger with its first request,** not when it connects, so that the extension's check that the port listens takes nothing, and one that asks nothing is closed after 10 seconds (section 8).
 - **The session frames DAP's messages itself,** a few dozen lines, rather than with `@vscode/debugadapter`, so that it depends on nothing but Core (section 8).
@@ -248,10 +248,10 @@ The tables above cover the kinds, the step types and the components that exist. 
 
 ## 6. Core's debugging contract
 
-Core defines what components report through, in a new module, `packages/core/src/Debugger.ts`. It names nothing of DAP, though its terms follow it:
+Core defines what components report through, in a new module, `packages/system/core/src/Debugger.ts`. It names nothing of DAP, though its terms follow it:
 
 ```ts
-// packages/core/src/Debugger.ts (sketch)
+// packages/system/core/src/Debugger.ts (sketch)
 
 /**
  * What a component reports its debug points through (CORE-011). Each instance
@@ -513,7 +513,7 @@ The extension gains no dependency, since VS Code speaks DAP to the session itsel
 
 **`@tessere/framework`**
 
-- Unchanged. A service defined in code gets the no-op, since its definitions have no place in a script ([OQ-16](../../SPEC.md#oq-16-dsl-and-cli-as-components), [#102](https://github.com/TessereHQ/tessere/issues/102), after 1.0).
+- Unchanged. A service defined in code gets the no-op, since its definitions have no place in a script ([OQ-16](../../SPEC.md#oq-16-the-dsl-and-cli-as-system-packages), [#102](https://github.com/TessereHQ/tessere/issues/102), after 1.0).
 
 **`packages/vscode`**
 
@@ -575,8 +575,8 @@ If the proposal is accepted:
 - **Appendix C** names the session's address and the masking.
 - **The roadmap**: P2's debugging becomes the phases of section 15.
 - **The glossary** gains **Frame** and **Thread**, and **Debug session** says that it is a component.
-- **[The core SPEC](../../packages/core/SPEC.md)**: section 5 holds the points of section 5, with the rules of "As Tessere grows" and the list of the kinds with points; section 6 holds the contract, as **CORE-049** (MUST); section 8 gains **CORE-050** (MUST): a service definition MAY name its debugger under `debugger`, which MUST implement `IDebuggerProvider`.
-- **[The manifest SPEC](../../packages/components/manifest/SPEC.md)**: CORE-020 gains `$debug`, and CORE-044 `debugger: true`.
+- **[The core SPEC](../../packages/system/core/SPEC.md)**: section 5 holds the points of section 5, with the rules of "As Tessere grows" and the list of the kinds with points; section 6 holds the contract, as **CORE-049** (MUST); section 8 gains **CORE-050** (MUST): a service definition MAY name its debugger under `debugger`, which MUST implement `IDebuggerProvider`.
+- **[The manifest SPEC](../../packages/system/manifest/SPEC.md)**: CORE-020 gains `$debug`, and CORE-044 `debugger: true`.
 - **[The components SPEC](../../packages/components/SPEC.md#naming)**: the table of names gains `debugger-<type>`.
 - **Every component's SPEC**: its debugging section says which points it reports and how, or why it has none (DBG-011), and the component leaves the exemptions of the `specs` step of `npm run lint`. The workflow's meets WF-040.
 - **[The test SPEC](../../packages/components/test/SPEC.md)**: section 3, and TEST-014 gains `--debug`.

@@ -33,7 +33,7 @@ Its type declares `workers: one` ([the draft proposal for workers](../../../docs
 
 ## 3. Debugging
 
-The listener reports its debug points (CORE-011, DBG-011) through its handle, `$debug`, as [section 5 of the core SPEC](../../core/SPEC.md#5-debugging) describes. Each time a schedule runs is a frame of its own, `Schedule(id)`, at the schedule, the first of its execution, whose thread is named after the schedule and the time it was due, as `nightly 2026-11-24T06:00:00.000Z`. The workflow or agent that its call starts runs in the same execution, so its frames are held by the schedule's. A time that is skipped, because the schedule's last run is still going, runs nothing of the script, and has no frame.
+The listener reports its debug points (CORE-011, DBG-011) through its handle, `$debug`, as [section 5 of the core SPEC](../../system/core/SPEC.md#5-debugging) describes. Each time a schedule runs is a frame of its own, `Schedule(id)`, at the schedule, the first of its execution, whose thread is named after the schedule and the time it was due, as `nightly 2026-11-24T06:00:00.000Z`. The workflow or agent that its call starts runs in the same execution, so its frames are held by the schedule's. A time that is skipped, because the schedule's last run is still going, runs nothing of the script, and has no frame.
 
 | Point     | At                                                                                                 | Exposes                                                                            |
 | --------- | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |

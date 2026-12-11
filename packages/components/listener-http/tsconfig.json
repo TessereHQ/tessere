@@ -5,5 +5,5 @@
     "outDir": "dist"
   },
   "include": ["src"],
-  "references": [{ "path": "../../core" }, { "path": "../schema" }]
+  "references": [{ "path": "../../system/core" }, { "path": "../../system/schema" }]
 }

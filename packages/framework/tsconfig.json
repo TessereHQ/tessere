@@ -7,13 +7,13 @@
   "include": ["src"],
   "references": [
     {
-      "path": "../core"
+      "path": "../system/core"
     },
     {
       "path": "../components/logger"
     },
     {
-      "path": "../components/manifest"
+      "path": "../system/manifest"
     },
     {
       "path": "../runtime"

@@ -7,19 +7,19 @@
   "include": ["src"],
   "references": [
     {
-      "path": "../components/cli"
+      "path": "../system/cli"
     },
     {
-      "path": "../components/console"
+      "path": "../system/console"
     },
     {
       "path": "../runtime"
     },
     {
-      "path": "../components/dsl"
+      "path": "../system/dsl"
     },
     {
-      "path": "../components/manifest"
+      "path": "../system/manifest"
     },
     {
       "path": "../components/config"

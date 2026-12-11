@@ -7,16 +7,16 @@
   "include": ["src"],
   "references": [
     {
-      "path": "../components/manifest"
+      "path": "../system/manifest"
     },
     {
-      "path": "../core"
+      "path": "../system/core"
     },
     {
-      "path": "../components/dsl"
+      "path": "../system/dsl"
     },
     {
-      "path": "../components/schema"
+      "path": "../system/schema"
     },
     {
       "path": "../components/test"

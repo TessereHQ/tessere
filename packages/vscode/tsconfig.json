@@ -7,10 +7,10 @@
   "include": ["src"],
   "references": [
     {
-      "path": "../core"
+      "path": "../system/core"
     },
     {
-      "path": "../components/dsl"
+      "path": "../system/dsl"
     },
     {
       "path": "../components/expression-coffeescript"

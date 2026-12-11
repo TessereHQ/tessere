@@ -7,7 +7,7 @@
   "include": ["src"],
   "references": [
     {
-      "path": "../../core"
+      "path": "../../system/core"
     },
     {
       "path": "../kafka"

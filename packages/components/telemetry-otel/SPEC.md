@@ -105,7 +105,7 @@ The engine waits for the attributes the detectors find asynchronously, such as t
 
 ## 9. Debugging
 
-The engine reports no debug points (DBG-011): it records what executions do, as spans, metrics and logs, and takes part in none of their flow, and it provides no type to scripts, so that nothing of it takes a breakpoint ([section 5 of the core SPEC](../../core/SPEC.md#5-debugging)). While an execution is paused, its spans stay open, so that their durations hold the time it spent paused, and the engine goes on recording the other executions, and exporting what they give.
+The engine reports no debug points (DBG-011): it records what executions do, as spans, metrics and logs, and takes part in none of their flow, and it provides no type to scripts, so that nothing of it takes a breakpoint ([section 5 of the core SPEC](../../system/core/SPEC.md#5-debugging)). While an execution is paused, its spans stay open, so that their durations hold the time it spent paused, and the engine goes on recording the other executions, and exporting what they give.
 
 ## 10. Unit tests
 

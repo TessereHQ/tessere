@@ -71,6 +71,26 @@ export default defineConfig(
     },
   },
 
+  // SYS-001: the system packages are what Tessere is built from, so they depend
+  // only on each other, never on a component, the runtime or a distribution.
+  {
+    files: ['packages/system/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              regex: '^@tessere/(?!(?:core|cli|console|dsl|manifest|schema)(?:/|$))',
+              message:
+                'A system package depends only on the other system packages: core, cli, console, dsl, manifest and schema (SYS-001).',
+            },
+          ],
+        },
+      ],
+    },
+  },
+
   // Root-level scripts and config files are plain JavaScript run by Node, outside any tsconfig.
   {
     files: ['**/*.{js,mjs,cjs}'],

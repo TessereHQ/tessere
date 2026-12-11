@@ -7,10 +7,10 @@
   "include": ["src"],
   "references": [
     {
-      "path": "../../core"
+      "path": "../../system/core"
     },
     {
-      "path": "../schema"
+      "path": "../../system/schema"
     }
   ]
 }

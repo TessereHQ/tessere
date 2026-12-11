@@ -58,7 +58,7 @@
       "path": "../components/debugger-dap"
     },
     {
-      "path": "../components/dsl"
+      "path": "../system/dsl"
     },
     {
       "path": "../components/expression-coffeescript"
@@ -133,7 +133,7 @@
       "path": "../components/workflow"
     },
     {
-      "path": "../core"
+      "path": "../system/core"
     },
     {
       "path": "../runtime"

@@ -38,4 +38,4 @@ export const BUNDLED_ENGINES: readonly string[] = [
 
 /** Where the DSL's specification explains each diagnostic code (DSL-100). */
 export const DIAGNOSTICS_HELP =
-  'https://github.com/TessereHQ/tessere/blob/main/packages/components/dsl/SPEC.md#11-diagnostics';
+  'https://github.com/TessereHQ/tessere/blob/main/packages/system/dsl/SPEC.md#11-diagnostics';

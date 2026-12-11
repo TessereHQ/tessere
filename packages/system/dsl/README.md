@@ -108,9 +108,9 @@ argument: an engine of templates, such as Mustache, is scanned as text. Without
 them, every expression is scanned as code. The parser doesn't check the text of
 an expression: the validator does, and `Dsl.checkSyntax` checks the expressions
 of a file read on its own. See
-[`@tessere/expression-javascript`](../expression-javascript),
-[`@tessere/expression-mustache`](../expression-mustache) and
-[`@tessere/expression-coffeescript`](../expression-coffeescript).
+[`@tessere/expression-javascript`](../../components/expression-javascript),
+[`@tessere/expression-mustache`](../../components/expression-mustache) and
+[`@tessere/expression-coffeescript`](../../components/expression-coffeescript).
 
 To load a script and its imports, use `ParserLoader`. You give it a function that
 reads a file, and it returns one AST in which each `Import` node is replaced by

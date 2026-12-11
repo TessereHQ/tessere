@@ -5,21 +5,22 @@
 This document holds Tessere's product requirements and technical specification. It is a living document: it starts incomplete and is refined through review.
 
 - **Status:** Draft, 2026-11-03.
-- **Structure:** section 1 gives the overview. Sections 2 to 5 each describe one layer of Tessere (Core, Components, Runtime, Distributions), and each builds on the ones before it. Section 6 describes the VS Code extension, a pillar of its own, and section 7 the DSL. The appendices give a combined view of topics that touch several layers.
-- **Specification documents:** this file is the top-level specification. It describes each layer only as far as needed to understand how the layers fit together. Each layer, and each component, has its own `SPEC.md` next to its code with the details:
-  - [packages/core/SPEC.md](packages/core/SPEC.md): Core
+- **Structure:** section 1 gives the overview. Sections 2 to 5 each describe one layer of Tessere (System, Components, Runtime, Distributions), and each builds on the ones before it. Section 6 describes the VS Code extension, a pillar of its own, and section 7 the DSL. The appendices give a combined view of topics that touch several layers.
+- **Specification documents:** this file is the top-level specification. It describes each layer only as far as needed to understand how the layers fit together. Each layer, each system package and each component has its own `SPEC.md` next to its code with the details:
+  - [packages/system/core/SPEC.md](packages/system/core/SPEC.md): Core
+  - [packages/system/dsl/SPEC.md](packages/system/dsl/SPEC.md): the DSL and the structure of scripts
+  - [packages/system/manifest/SPEC.md](packages/system/manifest/SPEC.md): component manifests and the service wiring's format
+  - [packages/system/cli/SPEC.md](packages/system/cli/SPEC.md): the CLI
   - [packages/components/SPEC.md](packages/components/SPEC.md): rules for all components
   - [packages/components/workflow/SPEC.md](packages/components/workflow/SPEC.md): the workflow component
   - [packages/components/connector-http/SPEC.md](packages/components/connector-http/SPEC.md): the HTTP connector
-  - [packages/components/cli/SPEC.md](packages/components/cli/SPEC.md): the CLI component
-  - [packages/components/dsl/SPEC.md](packages/components/dsl/SPEC.md): the DSL component and the structure of scripts
   - [packages/components/logger/SPEC.md](packages/components/logger/SPEC.md): logging, the logger component and log sinks
   - [packages/runtime/SPEC.md](packages/runtime/SPEC.md): the runtime and its runtime engine
   - [packages/distro/SPEC.md](packages/distro/SPEC.md): the base of every distribution: the `tessere` command, and `tessere-distro`, the tool that sets a distribution up and keeps its service definition in step with its package
   - [packages/tessere/SPEC.md](packages/tessere/SPEC.md): the Standard Distribution, and its image
   - [packages/vscode/SPEC.md](packages/vscode/SPEC.md): the VS Code extension
 
-  Every other component also has a `SPEC.md` in its package folder, most of them skeletons for now. More will be added as layers and components are specified. When a detail is specified in a layer's `SPEC.md`, this file links to it rather than repeating it, so the two cannot drift apart.
+  Every other system package and component also has a `SPEC.md` in its package folder, most of them skeletons for now. More will be added as layers and components are specified. When a detail is specified in a layer's `SPEC.md`, this file links to it rather than repeating it, so the two cannot drift apart.
 
 - **SPEC.md and README.md:** `SPEC.md` files are written for the people and agents who build Tessere: precise, low-level, requirement-based. `README.md` files are written for end-users who use Tessere: focused on usage, in a more conversational and applicable style.
 - **Requirement IDs:** each requirement has an ID made of a topic prefix and a number, such as `WF-001`. IDs are unique across all `SPEC.md` files, and each requirement lives in exactly one of them: in the document, and the section, of the layer it constrains. The prefix names the topic, not the location. IDs are never reused; a dropped requirement is marked _Withdrawn_ rather than deleted.
@@ -76,25 +77,25 @@ One person may hold several of these roles. A small team may have a single engin
 
 ### 1.4 Architecture at a glance
 
-Tessere is built in four layers, each depending only on the layers below it, plus the VS Code extension, a pillar of its own.
+Tessere is built in four layers, each depending only on the layers below it, plus the VS Code extension, a pillar of its own. The System is what Tessere is: every distribution has it. Components are how Tessere is extended: each distribution chooses its own.
 
 | Layer                 | What it is                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | Section                                      |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| **Core**              | The interfaces and types that define how Tessere works: workflows, steps, listeners, connectors, errors, logging and debugging. No implementations.                                                                                                                                                                                                                                                                                                                                | [2. Core](#2-core)                           |
-| **Components**        | Implementations of the Core interfaces, each published as its own package: the workflow engine, listeners, connectors, and the DSL and the CLI.                                                                                                                                                                                                                                                                                                                                    | [3. Components](#3-components)               |
+| **System**            | The packages Tessere is built from, which every distribution has and no service definition names: `@tessere/core`, the interfaces and types that define how Tessere works (workflows, steps, listeners, connectors, errors, logging and debugging); the DSL, with the manifest reader and the schema language; and the CLI, with its console.                                                                                                                                      | [2. System](#2-system)                       |
+| **Components**        | Implementations of the Core interfaces that extend Tessere, each published as its own package, which a distribution chooses in its service definition: the workflow engine, listeners, connectors, models, log sinks and expression engines.                                                                                                                                                                                                                                       | [3. Components](#3-components)               |
 | **Runtime**           | What every distribution is built on, and Tessere from TypeScript and Node.js: the service locator and its service wiring, the service lifecycle, tool integration and the runtime engine. Anything a distribution can do with a script, a developer can do with the runtime, wired up in TypeScript instead of the DSL.                                                                                                                                                            | [4. Runtime](#4-runtime)                     |
 | **Distributions**     | What users install and run: the runtime wired with a chosen set of components, with the `tessere` command and the tooling of `@tessere/distro`, which every distribution is built on. The Standard Distribution wires the standard components, and is published as the `@tessere/tessere` npm package, which provides the `tessere` command when installed globally as an NPM package, and as a Docker image built from that package. Custom distributions are built the same way. | [5. Distributions](#5-distributions)         |
 | **VS Code extension** | The editor extension DSL authors use to write, validate and debug scripts. It is a client of a running service and of a distribution's exported service wiring, not part of the service.                                                                                                                                                                                                                                                                                           | [6. VS Code extension](#6-vs-code-extension) |
 
-The **DSL** ([section 7](#7-dsl)) is the script that authors write. It is implemented by a component, `@tessere/dsl`, and is typically used in context of a distribution ([3.5](#35-dsl-and-cli)).
+The **DSL** ([section 7](#7-dsl)) is the script that authors write. It is implemented by a system package, `@tessere/dsl`, and is typically used in context of a distribution ([2.5](#25-the-dsl-manifest-and-schema)).
 
 Dependencies flow one way:
 
 ```
-core  <──  components/*  <──  runtime  <──  distro  <──  distributions: tessere (the Standard Distribution) and custom ones
+system/*  <──  components/*  <──  runtime  <──  distro  <──  distributions: tessere (the Standard Distribution) and custom ones
 ```
 
-`core` depends on no other package. Components may depend on `core` and on other components, never on the runtime. The runtime depends on `core`, and on the components its runtime engine is built from: the DSL and the test component. `@tessere/distro` depends on the runtime, and on the CLI component and its console, which its `tessere` command is built on. `@tessere/framework` depends on the runtime, and on the logger and the console sink, which it chooses for a service wired up in TypeScript; nothing depends on it. None of them decides which components a service uses: that is declared in a service definition, which each distribution provides, as does a developer who uses the runtime as a library ([4.2](#42-service-locator-and-service-wiring)). A distribution, such as the Standard Distribution, depends on `@tessere/distro` and on the components it wires in, and on nothing else, so that a component it leaves out is not installed with it. The VS Code extension sits outside this chain: it connects to a service running in debug mode and reads a distribution's exported service wiring (DIST-005). Which packages it builds on is specified in its own `SPEC.md`.
+The system packages depend only on each other (SYS-001), and `core` on no other package. Components may depend on the system packages and on other components, never on the runtime. The runtime depends on the system packages and on the test component: its runtime engine is built from the DSL and the test component. `@tessere/distro` depends on the runtime, and on the CLI and its console, which its `tessere` command is built on. `@tessere/framework` depends on the runtime, and on the logger and the console sink, which it chooses for a service wired up in TypeScript; nothing depends on it. None of them decides which components a service uses: that is declared in a service definition, which each distribution provides, as does a developer who uses the runtime as a library ([4.2](#42-service-locator-and-service-wiring)). A distribution, such as the Standard Distribution, depends on `@tessere/distro` and on the components it wires in, and on nothing else, so that a component it leaves out is not installed with it. The VS Code extension sits outside this chain: it connects to a service running in debug mode and reads a distribution's exported service wiring (DIST-005). Which packages it builds on is specified in its own `SPEC.md`.
 
 There are three ways to use Tessere:
 
@@ -108,10 +109,14 @@ The repository is a TypeScript monorepo of separately published npm packages und
 
 | Package                            | Path                                          | Layer             |
 | ---------------------------------- | --------------------------------------------- | ----------------- |
-| `@tessere/core`                    | `packages/core`                               | Core              |
+| `@tessere/core`                    | `packages/system/core`                        | System            |
+| `@tessere/dsl`                     | `packages/system/dsl`                         | System            |
+| `@tessere/manifest`                | `packages/system/manifest`                    | System            |
+| `@tessere/schema`                  | `packages/system/schema`                      | System            |
+| `@tessere/cli`                     | `packages/system/cli`                         | System            |
+| `@tessere/console`                 | `packages/system/console`                     | System            |
 | `@tessere/project`                 | `packages/components/project`                 | Components        |
 | `@tessere/logger`                  | `packages/components/logger`                  | Components        |
-| `@tessere/schema`                  | `packages/components/schema`                  | Components        |
 | `@tessere/sink-console`            | `packages/components/sink-console`            | Components        |
 | `@tessere/sink-otel`               | `packages/components/sink-otel`               | Components        |
 | `@tessere/telemetry-otel`          | `packages/components/telemetry-otel`          | Components        |
@@ -147,18 +152,14 @@ The repository is a TypeScript monorepo of separately published npm packages und
 | `@tessere/connector-mongodb`       | `packages/components/connector-mongodb`       | Components        |
 | `@tessere/connector-neo4j`         | `packages/components/connector-neo4j`         | Components        |
 | `@tessere/connector-redis`         | `packages/components/connector-redis`         | Components        |
-| `@tessere/console`                 | `packages/components/console`                 | Components        |
 | `@tessere/workflow`                | `packages/components/workflow`                | Components        |
 | `@tessere/agent`                   | `packages/components/agent`                   | Components        |
 | `@tessere/model-anthropic`         | `packages/components/model-anthropic`         | Components        |
 | `@tessere/model-bedrock`           | `packages/components/model-bedrock`           | Components        |
 | `@tessere/model-openai`            | `packages/components/model-openai`            | Components        |
-| `@tessere/dsl`                     | `packages/components/dsl`                     | Components        |
-| `@tessere/manifest`                | `packages/components/manifest`                | Components        |
 | `@tessere/expression-coffeescript` | `packages/components/expression-coffeescript` | Components        |
 | `@tessere/expression-javascript`   | `packages/components/expression-javascript`   | Components        |
 | `@tessere/expression-mustache`     | `packages/components/expression-mustache`     | Components        |
-| `@tessere/cli`                     | `packages/components/cli`                     | Components        |
 | `@tessere/test`                    | `packages/components/test`                    | Components        |
 | `@tessere/runtime`                 | `packages/runtime`                            | Runtime           |
 | `@tessere/framework`               | `packages/framework`                          | Runtime           |
@@ -167,13 +168,13 @@ The repository is a TypeScript monorepo of separately published npm packages und
 | `@tessere/qa` (private)            | `packages/qa`                                 | Tests (NFR-019)   |
 | `tessere.tessere` (a `.vsix`)      | `packages/vscode`                             | VS Code extension |
 
-In short, a request flows like this: a **listener** receives an event, maps it to the **parameters** of a **workflow** and executes the workflow. The workflow runs its steps, calling external systems through **connectors**, and returns a **result**. The listener maps the result to a response. [2.3 Request flow](#23-request-flow) describes this in terms of the Core interfaces. An **agent** is a workflow whose steps a **model** chooses at run time, with the project's workflows and other agents as its tools ([3.8](#38-models-and-agents)).
+In short, a request flows like this: a **listener** receives an event, maps it to the **parameters** of a **workflow** and executes the workflow. The workflow runs its steps, calling external systems through **connectors**, and returns a **result**. The listener maps the result to a response. [2.3 Request flow](#23-request-flow) describes this in terms of the Core interfaces. An **agent** is a workflow whose steps a **model** chooses at run time, with the project's workflows and other agents as its tools ([3.7](#37-models-and-agents)).
 
 ### 1.5 Capabilities that span layers
 
 Capabilities such as durability, debugging and observability are not layers of their own. Each layer takes the part that fits its role:
 
-- **Core** defines the contracts. Where many components need the same capability, Core MAY also provide a shared abstraction or base classes for it, such as an abstraction over OpenTelemetry, so that components do not depend on third-party packages directly ([2.1](#21-purpose-and-rules)).
+- **Core** defines the contracts. Where many components need the same capability, Core MAY also provide a shared abstraction or base classes for it, such as an abstraction over OpenTelemetry, so that components do not depend on third-party packages directly ([2.1](#21-core)).
 - **Components** implement those contracts and contain the technology-specific behavior.
 - **The runtime** integrates the specific tools, such as a debug session or a telemetry exporter.
 - **The VS Code extension** is the user interface for the capabilities that DSL authors use directly, such as debugging.
@@ -198,7 +199,7 @@ The base of Tessere, every package of this repository, is open source under the 
 
 ### 1.7 Versioning
 
-All Tessere pillars are versioned together by major version: Core, every component, the runtime, `@tessere/distro`, the Standard Distribution's package and its image, and the VS Code extension. Version 1 of the runtime works with version 1 of the components and version 1 of Core. A user can therefore point every Tessere dependency at the latest release within a major version and know that they work together.
+All Tessere pillars are versioned together by major version: every system package, Core included, every component, the runtime, `@tessere/distro`, the Standard Distribution's package and its image, and the VS Code extension. Version 1 of the runtime works with version 1 of the components and version 1 of Core. A user can therefore point every Tessere dependency at the latest release within a major version and know that they work together.
 
 Versions follow [semantic versioning](https://semver.org): a major version may break compatibility, and minor and patch versions **MUST NOT**. Within a major version, packages still release minor and patch versions independently.
 
@@ -226,9 +227,19 @@ These rules apply to the code of every Tessere package, so that a developer can 
 - **NFR-018** (MUST) Tests MUST be self-contained. Every script, document and data file a test uses MUST be its own: written in the test file, or kept in its package for its tests, such as in a `test/` directory. A test, unit or end-to-end, MUST NOT read, import, copy or run anything in [examples](examples) or [docs](docs), even to save writing a script that one of them already holds. Those are documentation, and change for their readers: a test that relied on one would test something else whenever it changed, or fail for a reason that has nothing to do with the code. A test that needs a script like an example's writes a script of its own, with only what it checks. That the scripts of the examples and the docs stay valid is checked instead by `npm run lint`, whose `examples` step validates each against its distribution, in CI and the pre-commit hook. How components apply this is in [packages/components/SPEC.md](packages/components/SPEC.md#unit-tests).
 - **NFR-019** (MUST) Tests that run scripts across components, end to end, MUST live in [packages/qa](packages/qa), a private package that is never published, and run on its distribution, which wires the components they use. A distribution's own tests MUST cover only what the distribution adds: its name and version, its bin, and its wiring, such as which environment variable reaches which service. They MUST NOT test what its components do, which their packages test, and end to end, `packages/qa`. A distribution holds what it is built from, and nothing a component's change would break; the Standard Distribution can then move to a repository of its own without taking the components' tests with it. The runtime's tests run scripts too, on a distribution of their own, to test the runtime engine.
 
-## 2. Core
+## 2. System
 
-### 2.1 Purpose and rules
+The System is the set of packages Tessere is built from. Every distribution has them, through the runtime and `@tessere/distro`, which are built on them; no service definition names them, and no script refers to them by type name. They live in `packages/system/`:
+
+- `@tessere/core` defines how Tessere works: the interfaces and types every other package builds on ([2.1](#21-core) to [2.4](#24-debugging)).
+- `@tessere/dsl`, `@tessere/manifest` and `@tessere/schema` read scripts, and the manifests and schemas scripts are checked against ([2.5](#25-the-dsl-manifest-and-schema)).
+- `@tessere/cli` and `@tessere/console` run commands and write their output ([2.6](#26-the-cli-and-console)).
+
+A package belongs to the System when Tessere can't work without it, and no distribution chooses it. A package that extends Tessere, which a distribution may leave out or replace, is a component ([section 3](#3-components)), even one that nearly every distribution wires in, such as the workflow or the logger. Like a component, each system package has its own `SPEC.md`, with its details and its status.
+
+- **SYS-001** (MUST) A system package MUST depend only on other system packages, and never on a component, the runtime, `@tessere/framework`, `@tessere/distro` or a distribution, so that what Tessere is built from can't change with what extends it. `@tessere/core` depends on none (CORE-002). Components and the layers above them MAY depend on system packages. ESLint enforces the rule for the packages in `packages/system/`.
+
+### 2.1 Core
 
 `@tessere/core` defines how Tessere works. Every other layer builds on it: components implement its interfaces, and the runtime composes components through them. Because Core is the foundation, it must be small, stable and free of protocol- and product-specific concepts.
 
@@ -253,11 +264,11 @@ Core is mostly interfaces and types. It MAY also hold shared functionality that 
 | Debugging           | What each kind of component must do in debug mode ([2.4](#24-debugging)).                               |
 | Shared abstractions | Functionality many components need, such as telemetry (CORE-013).                                       |
 
-The interfaces themselves are specified in [packages/core/SPEC.md](packages/core/SPEC.md). Two requirements apply across all of them, because the runtime depends on them:
+The interfaces themselves are specified in [packages/system/core/SPEC.md](packages/system/core/SPEC.md). Two requirements apply across all of them, because the runtime depends on them:
 
 - **CORE-001** (MUST) Every component instance MUST expose an id, a description, a type and its configuration. All component interfaces MUST follow the same convention.
 - **CORE-006** (MUST) Each component type MUST publish a machine-readable configuration schema, in its package's component manifest (CORE-016), so that configuration can be validated and the service wiring exposed to tools (FW-004).
-- **CORE-015** (MUST) Core MUST define the service model: the parsed form of a script, made up of the components the script configures and the parameters for each, the workflows, and the listeners with their routes and mappings. The DSL component produces it, and the runtime engine starts the (micro)service from it ([4.8](#48-the-runtime-engine)). Defining it in Core lets the DSL component and the runtime engine share it without depending on each other ([OQ-17](#oq-17-the-runtime-engine)).
+- **CORE-015** (MUST) Core MUST define the service model: the parsed form of a script, made up of the components the script configures and the parameters for each, the workflows, and the listeners with their routes and mappings. The DSL produces it, and the runtime engine starts the (micro)service from it ([4.8](#48-the-runtime-engine)). Defining it in Core lets the DSL and the runtime engine share it without depending on each other ([OQ-17](#oq-17-the-runtime-engine)).
 
 ### 2.3 Request flow
 
@@ -323,7 +334,7 @@ Debugging capabilities and the VS Code extension are separate things. Core and t
 
 For v1, VS Code is the only debugger Tessere supports, so these requirements MAY be shaped around VS Code debugging and the Debug Adapter Protocol it uses. A tool-agnostic design is a candidate for v2, informed by what v1 teaches.
 
-- **CORE-011** (MUST) Each Core interface for a kind of component that takes part in an execution MUST define that component's debug points and what it exposes at each, as [section 5 of the core SPEC](packages/core/SPEC.md#5-debugging) does for every kind. Every debug point MUST be at a definition of the script, such as a route, a step or a connector's call, and MUST carry its source location, unless only stepping, pausing or a failure reaches it, as a workflow's end. A breakpoint goes on a definition of a kind with points (`BREAKPOINT_KINDS`), and pauses at the points there that the core SPEC says a breakpoint pauses at. At minimum:
+- **CORE-011** (MUST) Each Core interface for a kind of component that takes part in an execution MUST define that component's debug points and what it exposes at each, as [section 5 of the core SPEC](packages/system/core/SPEC.md#5-debugging) does for every kind. Every debug point MUST be at a definition of the script, such as a route, a step or a connector's call, and MUST carry its source location, unless only stepping, pausing or a failure reaches it, as a workflow's end. A breakpoint goes on a definition of a kind with points (`BREAKPOINT_KINDS`), and pauses at the points there that the core SPEC says a breakpoint pauses at. At minimum:
   - **Listener:** an incoming event is a debug point, before the workflow starts, exposing the event and the mapped parameters. Replying SHOULD also be a debug point, exposing the result and the response.
   - **Workflow:** the start of each step is a debug point, exposing the parameters and state. The workflow MUST report when an execution starts and finishes and when a step fails, MUST support continue, step over, step into and step out, and MUST evaluate expressions against the state of a paused execution.
   - **Connector:** each call has a debug point before the operation, exposing the request, and one after, exposing the response or error.
@@ -332,13 +343,38 @@ For v1, VS Code is the only debugger Tessere supports, so these requirements MAY
 
 - **CORE-014** (MAY) Core MAY provide an abstract base class for each kind of component that already implements its debugging requirements, so that implementations inherit them. It provides none: the code that calls connectors and models, and the workflow's step runner, report most points, what remains depends on each component's definitions, which Core can't see, and the debugger handle (CORE-049) makes a component's points a few lines ([OQ-13](#oq-13-shared-abstractions-and-base-classes-in-core), resolved for debugging).
 
-The debug points of every kind, the contract components report them through (CORE-049), and the rules for the kinds, step types and components added later, are in [section 5 of the core SPEC](packages/core/SPEC.md#5-debugging), from [the debugging proposal](docs/proposals/debugging.md).
+The debug points of every kind, the contract components report them through (CORE-049), and the rules for the kinds, step types and components added later, are in [section 5 of the core SPEC](packages/system/core/SPEC.md#5-debugging), from [the debugging proposal](docs/proposals/debugging.md).
+
+### 2.5 The DSL, manifest and schema
+
+Three system packages read scripts, and the manifests and schemas that scripts are checked against. They are tools rather than parts of a service:
+
+- **`@tessere/dsl`** parses a script, validates it against the distribution's service wiring and the components' configuration schemas, and turns it into a service model (CORE-015) from which the runtime engine starts the service ([4.8](#48-the-runtime-engine)). The language itself is described in [section 7](#7-dsl).
+- **`@tessere/manifest`** reads component manifests and checks values against the types they declare. It owns the manifest format: its types, its meta-schema (CORE-030), resolving `$ref`s, and checking an instance's values (FW-003). The DSL and the runtime both use it, so a type's schema means the same in both, and neither depends on the other. Its details are in [packages/system/manifest/SPEC.md](packages/system/manifest/SPEC.md).
+- **`@tessere/schema`** is the schema language of scripts: it checks values against the schemas a script writes, such as in its `Params`, `Result` and `Output` blocks, and exports them as JSON Schema. The DSL checks a script's schemas with it, and the components that take values a schema describes, such as the workflow, agents and the HTTP listener, check those values with it, so that a schema means the same everywhere. Its details are in [packages/system/schema/SPEC.md](packages/system/schema/SPEC.md).
+
+None of them is a type that scripts use, so a distribution doesn't list them in its service definition. The runtime engine uses the DSL, so every distribution has it ([section 5](#5-distributions)). A developer who uses the runtime as a library defines services in code and doesn't use the DSL (FW-009). Which Core interfaces the DSL implements is open ([OQ-16](#oq-16-the-dsl-and-cli-as-system-packages)).
+
+- **DSL-017** (MUST) The DSL MUST be implemented as a system package, `@tessere/dsl`, that produces service models (CORE-015). It MUST NOT depend on the runtime, nor on any component (SYS-001). The runtime engine uses it ([4.8](#48-the-runtime-engine)); a service built in TypeScript doesn't need it (FW-009).
+
+### 2.6 The CLI and console
+
+- **`@tessere/cli`** is a general-purpose CLI. It parses command lines and runs commands, but does not define any: it is given a **CLI definition** that lists the commands and provides the code for each. It knows nothing about Tessere and can be used outside it. `@tessere/distro` holds the CLI definition for the `tessere` command, which every distribution provides ([5.3](#53-the-tessere-command)). Its details are in [packages/system/cli/SPEC.md](packages/system/cli/SPEC.md).
+- **`@tessere/console`** writes the output of commands to the terminal: text with color tags, and a quiet mode. It is general-purpose too. Its details are in [packages/system/console/SPEC.md](packages/system/console/SPEC.md).
+
+The `tessere` command of `@tessere/distro` is built on them, so every distribution has them ([section 5](#5-distributions)). Neither implements a Core interface.
+
+- **CLI-010** (MUST) The CLI MUST be implemented as a general-purpose system package, `@tessere/cli`, that runs the commands of a CLI definition it is given. It MUST NOT define any commands itself, and SHOULD NOT depend on any other Tessere package except `@tessere/console`, which it uses for its output and which is general-purpose too, so that it can be used outside Tessere.
+
+### 2.7 Status
+
+SYS-001 is implemented: the packages in `packages/system/` import only each other, and `npm run lint` refuses any other `@tessere` import there with an ESLint rule. Each system package records its own status in its `SPEC.md`, such as [core](packages/system/core/SPEC.md#status), [dsl](packages/system/dsl/SPEC.md#status) and [cli](packages/system/cli/SPEC.md#status).
 
 ## 3. Components
 
 ### 3.1 What a component is
 
-A component is a package that implements one or more Core interfaces. Most components are what services are made of, such as workflows, listeners and connectors: a script refers to them by type name, and the runtime makes the registered components available ([4.2](#42-service-locator-and-service-wiring)). The DSL and the CLI are components of a different kind: the runtime engine and the `tessere` command are built from them, and scripts do not refer to them. So is the logger, which a distribution wires in as a shared service (LOG-013). The CLI is general-purpose and implements no Core interface at all ([3.5](#35-dsl-and-cli)).
+A component is a package that implements one or more Core interfaces, and extends Tessere: a distribution chooses it, in its service definition, or a developer wires it in code ([4.2](#42-service-locator-and-service-wiring)). Most components are what services are made of, such as workflows, listeners and connectors: a script refers to them by type name, and the runtime makes the registered components available. Others are shared services a distribution wires in, such as the logger (LOG-013), log sinks and expression engines. What every distribution has, and none chooses, such as the DSL and the CLI, is not a component but a system package ([section 2](#2-system)).
 
 Components that implement a kind of integration are named `<kind>-<type>`, such as `connector-http` or `listener-kafka`. Rules for all components, including naming, are in [packages/components/SPEC.md](packages/components/SPEC.md); each component's details are in its own `SPEC.md`.
 
@@ -366,7 +402,7 @@ Execution semantics, the step types, state, error handling and the mechanics of 
 A workflow is made of steps. Each step has a type, such as calling a connector or branching on a condition, and step types are components in their own right, so a distribution can add its own.
 
 - **WF-001** (MUST) A workflow MUST have an id, a description and an ordered list of steps.
-- **WF-002** (MUST) A workflow MUST declare its parameters in its `Params` block, as a schema in the schema language of scripts ([schema SPEC](packages/components/schema/SPEC.md), DSL-115): usually an object whose properties are the parameters, each with its type, whether it is required, and an optional default, but any value a schema describes, such as one string. A workflow without `Params` takes no parameters. The parameters MUST be the workflow's only input, and MUST be available to its expressions as `params`. The engine MUST check the parameters against the schema before the first step runs, applying its defaults, and then against the rules of `Params`, if any (WF-045), and MUST reject invalid parameters with an error that holds each problem (SCH-030), or the error of each rule that does not hold.
+- **WF-002** (MUST) A workflow MUST declare its parameters in its `Params` block, as a schema in the schema language of scripts ([schema SPEC](packages/system/schema/SPEC.md), DSL-115): usually an object whose properties are the parameters, each with its type, whether it is required, and an optional default, but any value a schema describes, such as one string. A workflow without `Params` takes no parameters. The parameters MUST be the workflow's only input, and MUST be available to its expressions as `params`. The engine MUST check the parameters against the schema before the first step runs, applying its defaults, and then against the rules of `Params`, if any (WF-045), and MUST reject invalid parameters with an error that holds each problem (SCH-030), or the error of each rule that does not hold.
 - **WF-008** (MUST) A workflow MUST declare its result in its `Result` block: the shape of what it returns, as a schema in the schema language of scripts (SCH-001), and how it is built (WF-042). The DSL MUST reject a workflow without a `Result`, or whose `Result` gives no schema, so that every workflow says what its callers get; one whose result is not checked says so with the type `any`. When the workflow finishes, the engine MUST build the result from the state, check it against the schema, and return it to the caller. A result that does not match is a fault of the script, not of the caller, and MUST fail the workflow ([OQ-24](#oq-24-checking-results-in-production)).
 - **WF-009** (MUST) A workflow MUST be independent of the protocol that starts it. It MUST NOT receive or refer to protocol-specific concepts such as HTTP requests, headers or status codes, so that any listener able to supply its parameters can start it.
 - **WF-012** (MUST) Each step type MUST be implemented as a component, registered through the service locator, so that a distribution MAY add its own step types.
@@ -475,28 +511,15 @@ A draft of the GraphQL listener, `GraphqlListener`, is in [the GraphQL proposal]
 
 A draft of the SOAP listener, `SoapListener`, is in [the SOAP proposal](docs/proposals/soap.md), with the SOAP connector and `@tessere/soap`, which both build on. The listener serves the operations of a WSDL's service, in SOAP 1.1 and 1.2, document/literal and rpc/literal, one route for each operation, whose handlers run for each call as an HTTP route's do, each with its workflow or agent and its responders, which answer with a response message that must fit the operation's output, or with a fault, one the WSDL declares, with its typed detail, or one of SOAP's own. It checks each call's envelope, header blocks and message against the WSDL before anything runs, reads its WS-Security username token and timestamp and its WS-Addressing headers, publishes its WSDL when asked, and serves HTTPS, with mutual TLS, when it is given a certificate. The [listener-soap SPEC](packages/components/listener-soap/SPEC.md) says what is implemented, and the [soap SPEC](packages/components/soap/SPEC.md) what the two share.
 
-### 3.5 DSL and CLI
-
-The DSL, the CLI and the manifest reader are components too, but they are tools rather than parts of a service:
-
-- **`@tessere/dsl`** parses a script, validates it against the distribution's service wiring and the components' configuration schemas, and turns it into a service model (CORE-015) from which the runtime engine starts the service ([4.8](#48-the-runtime-engine)). The language itself is described in [section 7](#7-dsl).
-- **`@tessere/manifest`** reads component manifests and checks values against the types they declare. It owns the manifest format: its types, its meta-schema (CORE-030), resolving `$ref`s, and checking an instance's values (FW-003). The DSL component and the runtime both use it, so a type's schema means the same in both, and neither depends on the other. Its details are in [packages/components/manifest/SPEC.md](packages/components/manifest/SPEC.md).
-- **`@tessere/cli`** is a general-purpose CLI. It parses command lines and runs commands, but does not define any: it is given a **CLI definition** that lists the commands and provides the code for each. It knows nothing about Tessere and can be used outside it. `@tessere/distro` holds the CLI definition for the `tessere` command, which every distribution provides ([5.3](#53-the-tessere-command)). Its details are in [packages/components/cli/SPEC.md](packages/components/cli/SPEC.md).
-
-Neither is a type that scripts use, so a distribution doesn't list them in its service definition. The runtime engine uses the DSL, and the `tessere` command of `@tessere/distro` the CLI, so every distribution has them ([section 5](#5-distributions)). A developer who uses the runtime as a library defines services in code and uses neither (FW-009). Which Core interfaces the DSL component implements is open ([OQ-16](#oq-16-dsl-and-cli-as-components)).
-
-- **DSL-017** (MUST) The DSL MUST be implemented as a component, `@tessere/dsl`, that produces service models (CORE-015). It MUST NOT depend on the runtime. The runtime engine uses it ([4.8](#48-the-runtime-engine)); a service built in TypeScript doesn't need it (FW-009).
-- **CLI-010** (MUST) The CLI MUST be implemented as a general-purpose component, `@tessere/cli`, that runs the commands of a CLI definition it is given. It MUST NOT define any commands itself, and SHOULD NOT depend on any other Tessere package except `@tessere/console`, which it uses for its output and which is general-purpose too, so that it can be used outside Tessere.
-
-### 3.6 Standard components
+### 3.5 Standard components
 
 The component packages listed in [1.4](#14-architecture-at-a-glance) are the starting list. Also proposed are `workflow-temporal` (DUR-011), `listener-schedule` (LSN-006), now a draft in [the proposal](docs/proposals/schedule-listener.md), `listener-filesystem` and `connector-filesystem`, drafts in [the filesystem proposal](docs/proposals/filesystem.md), the listeners `listener-postgres`, on Postgres's notifications (`LISTEN` and `NOTIFY`), and `listener-mongodb`, on a collection's change streams, and the log sinks `sink-file` and `sink-splunk`, to a Splunk HTTP Event Collector; `sink-otel` (LOG-018) is a draft in [the OpenTelemetry proposal](docs/proposals/opentelemetry.md). Which components go into the Standard Distribution and which are commercial is open ([OQ-6](#oq-6-licensing-model)); the minimum for the Standard Distribution is set by DIST-003.
 
-### 3.7 Status
+### 3.6 Status
 
-Each component records its status in its own `SPEC.md` (NFR-011), such as [workflow](packages/components/workflow/SPEC.md#status), [listener-http](packages/components/listener-http/SPEC.md#status) and [cli](packages/components/cli/SPEC.md#status). Every component in [1.4](#14-architecture-at-a-glance) is scaffolded with placeholder classes for the types in its draft manifest.
+Each component records its status in its own `SPEC.md` (NFR-011), such as [workflow](packages/components/workflow/SPEC.md#status), [listener-http](packages/components/listener-http/SPEC.md#status) and [logger](packages/components/logger/SPEC.md#status). Every component in [1.4](#14-architecture-at-a-glance) is scaffolded with placeholder classes for the types in its draft manifest.
 
-### 3.8 Models and agents
+### 3.7 Models and agents
 
 An **agent** is a workflow whose steps a model chooses at run time, rather than the script's author. It gets instructions, a prompt and tools, which are the project's workflows and other agents; it runs the tools the model asks for, and returns the model's answer, checked against its result. Models are the LLMs agents think with, one component type per provider. The design, and the alternatives considered, are in [the proposal](docs/proposals/ai-agents.md).
 
@@ -523,7 +546,7 @@ A draft of memory for agents, in which an agent's conversation is kept by the se
 
 ### 4.1 Responsibilities
 
-The runtime, `@tessere/runtime`, is what every distribution is built on, and Tessere for TypeScript and Node.js developers. Anything a distribution does with a DSL script, a developer can do with the runtime in TypeScript. It provides the service locator and its service wiring, manages the service lifecycle, and integrates tools such as the debugger and telemetry exporters. The runtime is where technology-specific tools meet the technology-agnostic contracts of Core. It also holds the runtime engine, which runs a script with the DSL component ([4.8](#48-the-runtime-engine)), so that every distribution runs scripts the same way. The `tessere` command, which `@tessere/distro` builds on the runtime engine and the CLI component, gives every distribution the same commands ([5.3](#53-the-tessere-command)).
+The runtime, `@tessere/runtime`, is what every distribution is built on, and Tessere for TypeScript and Node.js developers. Anything a distribution does with a DSL script, a developer can do with the runtime in TypeScript. It provides the service locator and its service wiring, manages the service lifecycle, and integrates tools such as the debugger and telemetry exporters. The runtime is where technology-specific tools meet the technology-agnostic contracts of Core. It also holds the runtime engine, which runs a script with the DSL ([4.8](#48-the-runtime-engine)), so that every distribution runs scripts the same way. The `tessere` command, which `@tessere/distro` builds on the runtime engine and the CLI, gives every distribution the same commands ([5.3](#53-the-tessere-command)).
 
 The runtime does not decide which components a service uses. Which components can be instantiated is declared in the service wiring, provided by whoever uses the runtime: the Standard Distribution ([section 5](#5-distributions)), a custom distribution, or a developer's own project. Its details are in [packages/runtime/SPEC.md](packages/runtime/SPEC.md).
 
@@ -533,7 +556,7 @@ The runtime does not decide which components a service uses. Which components ca
 
 ### 4.2 Service locator and service wiring
 
-The **service wiring** says which components (services, in dependency injection terms) can be instantiated, how, and which other components are injected into each. It has two halves. Each component package publishes a **component manifest** with its types, their schemas and how to construct them (CORE-016). A distribution's **service definition**, a YAML file, lists the component packages it includes and the shared services, such as the logger, injected into them (CORE-022). The manifest format is specified in [packages/components/manifest/SPEC.md](packages/components/manifest/SPEC.md), and the service definition in [packages/core/SPEC.md](packages/core/SPEC.md#8-service-definition). A distribution's service definition is provided by whoever builds the distribution, and DSL authors never see it (DIST-007). Keywords in a script refer to the components it declares (DSL-002).
+The **service wiring** says which components (services, in dependency injection terms) can be instantiated, how, and which other components are injected into each. It has two halves. Each component package publishes a **component manifest** with its types, their schemas and how to construct them (CORE-016). A distribution's **service definition**, a YAML file, lists the component packages it includes and the shared services, such as the logger, injected into them (CORE-022). The manifest format is specified in [packages/system/manifest/SPEC.md](packages/system/manifest/SPEC.md), and the service definition in [packages/system/core/SPEC.md](packages/system/core/SPEC.md#8-service-definition). A distribution's service definition is provided by whoever builds the distribution, and DSL authors never see it (DIST-007). Keywords in a script refer to the components it declares (DSL-002).
 
 - **FW-001** (MUST) The runtime MUST provide a service locator from which components are instantiated by name, with the components they depend on injected.
 - **FW-011** (MUST) The service locator MUST be configurable from a service definition (CORE-022) and the manifests of the component packages it lists (CORE-016). For library use, it SHOULD also be configurable in TypeScript (FW-009).
@@ -603,11 +626,11 @@ The OpenTelemetry integration of [the draft proposal](docs/proposals/opentelemet
 The end user provides only a DSL script, and a distribution runs it. The logic that does this is the **runtime engine**, `Runtime` in `@tessere/runtime`, which every distribution's `tessere` command runs. When a distribution starts a service, for example with `tessere run`, the runtime engine:
 
 1. Loads the distribution's service definition into the service locator (FW-011).
-2. Has the DSL component parse and validate the script (DSL-012), producing the service model (CORE-015).
+2. Has the DSL parse and validate the script (DSL-012), producing the service model (CORE-015).
 3. Instantiates, through the service locator, each component the service model refers to, by its name in the service wiring and with the parameters the script gives it (FW-003). For example, a script that configures an `HttpListener` on host `localhost` and port `1234` makes the runtime engine instantiate the `HttpListener` entry of the service wiring with that host and port.
 4. Starts the listeners.
 
-The steps are split between the layers ([OQ-17](#oq-17-the-runtime-engine), resolved). The runtime loads the distribution into the service locator (`ServiceLocator`), which instantiates and validates each component from its manifest alone, builds the instances a service model describes through it (`Builder`), and runs the root instance, an `IProject` (`Processor`, CORE-038). The DSL component produces the service model. `@tessere/project` provides `Project`, which only holds the components. `Runtime` calls these in order, and every distribution's commands call it, so a custom distribution gets the same behavior.
+The steps are split between the layers ([OQ-17](#oq-17-the-runtime-engine), resolved). The runtime loads the distribution into the service locator (`ServiceLocator`), which instantiates and validates each component from its manifest alone, builds the instances a service model describes through it (`Builder`), and runs the root instance, an `IProject` (`Processor`, CORE-038). The DSL produces the service model. `@tessere/project` provides `Project`, which only holds the components. `Runtime` calls these in order, and every distribution's commands call it, so a custom distribution gets the same behavior.
 
 - **RT-015** (MUST) The runtime engine MUST validate the whole service model against the service wiring before it starts anything: every component the script refers to MUST exist in the service wiring, its parameters MUST match the component's configuration schema, and references between definitions MUST resolve. A script that fails validation MUST NOT start.
 
@@ -668,9 +691,9 @@ The Tessere project also publishes the Standard Distribution as a Docker image, 
 
 ### 5.3 The `tessere` command
 
-The `tessere` command is provided by every distribution, through its npm package or its image: the Standard Distribution's, and a custom distribution's. `@tessere/distro` holds its CLI definition: the commands below and the code that runs each one, built on the runtime engine and the DSL component. The general-purpose CLI component (CLI-010) parses the command line and runs them. A distribution's bin runs the command with the distribution: its name, its version and its service definition. Because the command runs inside a distribution, it knows that distribution's components. Every distribution's command is named `tessere`, so that scripts, documentation and Dockerfiles work on any of them; two distributions can't both be installed globally on one machine, but each can be installed in a project of its own, or used through its image.
+The `tessere` command is provided by every distribution, through its npm package or its image: the Standard Distribution's, and a custom distribution's. `@tessere/distro` holds its CLI definition: the commands below and the code that runs each one, built on the runtime engine and the DSL. The general-purpose CLI (CLI-010) parses the command line and runs them. A distribution's bin runs the command with the distribution: its name, its version and its service definition. Because the command runs inside a distribution, it knows that distribution's components. Every distribution's command is named `tessere`, so that scripts, documentation and Dockerfiles work on any of them; two distributions can't both be installed globally on one machine, but each can be installed in a project of its own, or used through its image.
 
-- **RT-014** (MUST) `@tessere/distro` MUST hold the CLI definition for the `tessere` command: the commands in this section and their code. It MUST start the CLI component with that definition, for the distribution it is given, and every distribution's `tessere` command MUST be that definition.
+- **RT-014** (MUST) `@tessere/distro` MUST hold the CLI definition for the `tessere` command: the commands in this section and their code. It MUST start the CLI with that definition, for the distribution it is given, and every distribution's `tessere` command MUST be that definition.
 
 - **CLI-001** (MUST) `tessere validate <script>` MUST run full validation (DSL-012) and exit non-zero on errors, so that it can run in CI. It, `tessere run` and `tessere bundle` MUST take the script's project root (DSL-123), which defaults to the script's directory.
 - **CLI-002** (MUST) `tessere run <script>` MUST start the service locally.
@@ -744,13 +767,13 @@ A draft of errors as you type, completion and hover, in which the extension chec
 
 ## 7. DSL
 
-> This section is a starting point. The structural syntax of scripts is drafted in [packages/components/dsl/SPEC.md](packages/components/dsl/SPEC.md), based on [examples/extended/index.tess](examples/extended/index.tess). Expressions are written in the language of a registered engine, JavaScript by default ([OQ-2](#oq-2-expression-language)).
+> This section is a starting point. The structural syntax of scripts is drafted in [packages/system/dsl/SPEC.md](packages/system/dsl/SPEC.md), based on [examples/extended/index.tess](examples/extended/index.tess). Expressions are written in the language of a registered engine, JavaScript by default ([OQ-2](#oq-2-expression-language)).
 
 ### 7.1 Purpose
 
 The DSL is how BAs, EAs and SMEs describe a service. A script says which events the service listens for, which workflow each one starts, what each workflow's parameters and result are, what steps it runs and how data moves between them.
 
-The DSL is implemented by the DSL component, `@tessere/dsl` ([3.5](#35-dsl-and-cli)). It validates a script against the distribution's service wiring and turns it into a service model, from which the runtime engine starts the service ([4.8](#48-the-runtime-engine)). The DSL is part of the distributions only; a developer using the runtime as a library wires the service up in TypeScript instead (FW-009).
+The DSL is implemented by the DSL, `@tessere/dsl` ([2.5](#25-the-dsl-manifest-and-schema)). It validates a script against the distribution's service wiring and turns it into a service model, from which the runtime engine starts the service ([4.8](#48-the-runtime-engine)). The DSL is part of the distributions only; a developer using the runtime as a library wires the service up in TypeScript instead (FW-009).
 
 ### 7.2 Working assumptions
 
@@ -759,7 +782,7 @@ The DSL is implemented by the DSL component, `@tessere/dsl` ([3.5](#35-dsl-and-c
 - **A3.** A script defines component instances (such as connectors) and their configuration; workflows with their parameters, result and steps; and listeners with their routes and mappings.
 - **A4.** Each block in a script names a component type from the manifests of the distribution's components, and is validated against that manifest. The DSL itself knows no component types (DSL-020).
 - **A5.** Mappings and steps use an expression language to read the state and compute values ([OQ-2](#oq-2-expression-language)).
-- **A6.** A script has a structural part, blocks that configure and group components, and a logic part, expressions between `{{ }}`. The structural syntax, whose structure is its indentation, is specified in the DSL component's `SPEC.md` ([OQ-1](#oq-1-dsl-syntax)); expressions are written in the language of a registered engine, JavaScript by default ([OQ-2](#oq-2-expression-language)).
+- **A6.** A script has a structural part, blocks that configure and group components, and a logic part, expressions between `{{ }}`. The structural syntax, whose structure is its indentation, is specified in the DSL's `SPEC.md` ([OQ-1](#oq-1-dsl-syntax)); expressions are written in the language of a registered engine, JavaScript by default ([OQ-2](#oq-2-expression-language)).
 
 ### 7.3 Content
 
@@ -783,7 +806,7 @@ The DSL is implemented by the DSL component, `@tessere/dsl` ([3.5](#35-dsl-and-c
 
 ### 7.5 Status
 
-The structural syntax has a first draft in [packages/components/dsl/SPEC.md](packages/components/dsl/SPEC.md#status), and `@tessere/dsl` is scaffolded. Expressions are JavaScript by default ([OQ-2](#oq-2-expression-language)), checked and compiled by an expression engine.
+The structural syntax has a first draft in [packages/system/dsl/SPEC.md](packages/system/dsl/SPEC.md#status), and `@tessere/dsl` is scaffolded. Expressions are JavaScript by default ([OQ-2](#oq-2-expression-language)), checked and compiled by an expression engine.
 
 ## 8. Roadmap
 
@@ -791,7 +814,7 @@ Proposed phases. Each phase is complete when its listed requirements' MUSTs are 
 
 | Phase                            | Scope                                                                                                                                                                                                                                                                   | Requirements                                                                                                                                                                                                                                                                          |
 | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **P0. Foundations**              | Core contracts and the service model; in-memory workflow engine; HTTP listener and connector; service locator and service definition; first DSL component and runtime engine; `@tessere/tessere` with `tessere validate` and `run`                                      | VER, CORE (except CORE-011, CORE-014, CORE-049 and CORE-050), WF (except WF-040), CONN (except the PostgreSQL connector of CONN-007), LSN, RSP, DSL (after OQ-1), FW-001 to FW-006, FW-009 to FW-011, CLI-001 to CLI-003, CLI-008, CLI-010, RT-010 to RT-012, RT-014, RT-015, NFR-007 |
+| **P0. Foundations**              | Core contracts and the service model; in-memory workflow engine; HTTP listener and connector; service locator and service definition; first DSL and runtime engine; `@tessere/tessere` with `tessere validate` and `run`                                                | VER, CORE (except CORE-011, CORE-014, CORE-049 and CORE-050), WF (except WF-040), CONN (except the PostgreSQL connector of CONN-007), LSN, RSP, DSL (after OQ-1), FW-001 to FW-006, FW-009 to FW-011, CLI-001 to CLI-003, CLI-008, CLI-010, RT-010 to RT-012, RT-014, RT-015, NFR-007 |
 | **P1. Images and distributions** | Standard Distribution image, distribution template                                                                                                                                                                                                                      | RT (except RT-010 to RT-012, RT-014 and RT-015), DIST, OBS-002, LOG (except LOG-018, LOG-041 and LOG-042)                                                                                                                                                                             |
 | **P2. Authoring and debugging**  | Debugging, in two phases: workflows over HTTP, with the debug session, `tessere debug` and the extension's launch and attach; then every component, `tessere test --debug`, the app log in the debug console and the extension's commands. Diagnostics; testing scripts | CORE-011, CORE-014, CORE-049, CORE-050, WF-040, DBG, EXT, CLI-004 to CLI-007, CLI-009, TEST, FW-018, FW-019, DSL-015, DSL-016                                                                                                                                                         |
 | **P3. Durable workflows**        | Durability in the standard `Workflow`                                                                                                                                                                                                                                   | DUR-001 to DUR-010, DUR-012, LOG-042                                                                                                                                                                                                                                                  |
@@ -802,7 +825,7 @@ Proposed phases. Each phase is complete when its listed requirements' MUSTs are 
 
 ### OQ-1. DSL syntax
 
-_Resolved._ Scripts are written in a custom textual language of blocks, attributes and schemas, whose structure is its indentation, two spaces for each level, with `-` for the items of a list and expressions between `{{ }}` (DSL-032). It is validated entirely from component manifests (DSL-020), so the cost of the parser and language server does not grow with the number of components, and it can tell an author where a line belongs, which a YAML parser cannot, since it knows no manifest. Schemas have a notation of their own, `name: type` (DSL-116). The syntax is specified in [packages/components/dsl/SPEC.md](packages/components/dsl/SPEC.md), and the design, with the alternatives considered, among them YAML itself, braces and closing keywords, is in [the proposal for scripts without braces](docs/proposals/indented-syntax.md).
+_Resolved._ Scripts are written in a custom textual language of blocks, attributes and schemas, whose structure is its indentation, two spaces for each level, with `-` for the items of a list and expressions between `{{ }}` (DSL-032). It is validated entirely from component manifests (DSL-020), so the cost of the parser and language server does not grow with the number of components, and it can tell an author where a line belongs, which a YAML parser cannot, since it knows no manifest. Schemas have a notation of their own, `name: type` (DSL-116). The syntax is specified in [packages/system/dsl/SPEC.md](packages/system/dsl/SPEC.md), and the design, with the alternatives considered, among them YAML itself, braces and closing keywords, is in [the proposal for scripts without braces](docs/proposals/indented-syntax.md).
 
 The options considered at first were:
 
@@ -927,7 +950,7 @@ A draft answer, the first option, is in [the OpenTelemetry proposal](docs/propos
 
 **Debugging.** _Resolved._ Core provides no base classes for debugging, but a contract, the debugger handle (CORE-014, CORE-049): the workflow's step runner and the code that calls connectors and models report most points, and the rest depend on each component's definitions, which a base class couldn't see ([the debugging proposal, section 7](docs/proposals/debugging.md#7-no-base-classes)).
 
-**Execution context.** The runtime keeps executions with `AsyncLocalStorage` (EXC-002), and a component can keep a value of its own for the code it runs, under a key (EXC-006), as the workflow does for the app log's level. Should telemetry and debugging keep their context there too, such as the current span or a paused execution, or in a store of their own? Related: where a record's trace and span ids come from, and under which names a layout reads them, which the logger leaves until tracing is designed ([logger SPEC, section 8](packages/components/logger/SPEC.md#8-layouts)). _Resolved for debugging:_ a debugger keeps the frames of an execution in the execution context, under a key of its own (EXC-006, [core SPEC, section 5](packages/core/SPEC.md#5-debugging)). For telemetry it stays open.
+**Execution context.** The runtime keeps executions with `AsyncLocalStorage` (EXC-002), and a component can keep a value of its own for the code it runs, under a key (EXC-006), as the workflow does for the app log's level. Should telemetry and debugging keep their context there too, such as the current span or a paused execution, or in a store of their own? Related: where a record's trace and span ids come from, and under which names a layout reads them, which the logger leaves until tracing is designed ([logger SPEC, section 8](packages/components/logger/SPEC.md#8-layouts)). _Resolved for debugging:_ a debugger keeps the frames of an execution in the execution context, under a key of its own (EXC-006, [core SPEC, section 5](packages/system/core/SPEC.md#5-debugging)). For telemetry it stays open.
 
 **Other capabilities.** The same pattern may suit other functionality many components need. Candidates include configuration validation against a component's schema (CORE-006), retries with backoff (CONN-003), health reporting (CONN-006), and resolving secret references (CONN-004). Which of these belong in Core?
 
@@ -944,20 +967,20 @@ VER-001 puts all packages on the same major version, while minor and patch versi
 
 The choice also decides how the release tooling is configured, such as Changesets' `fixed` or `linked` package groups.
 
-### OQ-16. DSL and CLI as components
+### OQ-16. The DSL and CLI as system packages
 
-The DSL and the CLI are components (DSL-017, CLI-010), and components never depend on the runtime. Questions this raises:
+The DSL and the CLI are system packages (DSL-017, CLI-010), and system packages never depend on the runtime (SYS-001). Questions this raises:
 
-- **How does the CLI drive the runtime?** _Resolved._ The CLI is a general-purpose component that does not drive the runtime. `@tessere/distro` holds the CLI definition, including the code of each command, and that code uses the runtime engine and the DSL component directly (CLI-010, RT-014). Every distribution runs it.
-- **Which Core interfaces does the DSL component implement?** It produces service models (CORE-015) and validates scripts against the service wiring (DSL-013), so Core also needs an interface for reading the service wiring.
-- **Does the runtime still depend on any component?** _Resolved._ It depends on the components its runtime engine is built from, `@tessere/dsl` and `@tessere/test`, and on `@tessere/manifest` and `@tessere/schema`, which it reads manifests and values with. `@tessere/distro` adds `@tessere/cli` with `@tessere/console`, which its `tessere` command is built on. It provides no component types: a library user, or a distribution, wires every type it uses, `Workflow` included (FW-009).
+- **How does the CLI drive the runtime?** _Resolved._ The CLI is a general-purpose system package that does not drive the runtime. `@tessere/distro` holds the CLI definition, including the code of each command, and that code uses the runtime engine and the DSL directly (CLI-010, RT-014). Every distribution runs it.
+- **Which Core interfaces does the DSL implement?** It produces service models (CORE-015) and validates scripts against the service wiring (DSL-013), so Core also needs an interface for reading the service wiring.
+- **Does the runtime still depend on any component?** _Resolved._ It depends on one component, `@tessere/test`, which its runtime engine is built from with the DSL, and on the system packages `@tessere/dsl`, `@tessere/manifest` and `@tessere/schema`, which it reads scripts, manifests and values with. `@tessere/distro` adds `@tessere/cli` with `@tessere/console`, which its `tessere` command is built on. It provides no component types: a library user, or a distribution, wires every type it uses, `Workflow` included (FW-009).
 - **How do services defined in code debug?** Debug points carry the source location of their definition in the script (CORE-011). For a service defined in TypeScript, the location could be the TypeScript source, debugged with the standard Node.js debugger, or library users may not get Tessere debugging at all. Until it is answered, a service defined in code isn't debugged: its components get the no-op debugger handle.
 
 ### OQ-17. The runtime engine
 
 _Resolved:_ the runtime provides the loading, building and running of a service, which needs no knowledge of the root type beyond `IProject` (CORE-038), and its runtime engine, `Runtime`, calls them for the `tessere` command of every distribution ([4.8](#48-the-runtime-engine)).
 
-The runtime engine loads the service definition into the service locator, has the DSL component parse the script, and instantiates and starts the components the service model refers to ([4.8](#48-the-runtime-engine)). Where does it live?
+The runtime engine loads the service definition into the service locator, has the DSL parse the script, and instantiates and starts the components the service model refers to ([4.8](#48-the-runtime-engine)). Where does it live?
 
 - **A Project component** that takes a project (the script's files and settings) and runs the steps. As a component, custom distributions reuse it as-is. This is the current proposal: a script's root block is `Project` (DSL-072, CORE-023), provided by a `@tessere/project` component.
 - **The `tessere` command** (RT-014), with `tessere run`, `debug` and `test` each carrying out the steps.
@@ -1284,8 +1307,8 @@ A client following a run gets the events it names, with `workflow` and `step` (R
 | **Thread**                | In debugging, an execution, or a part of one that runs alongside the rest, such as a step of a concurrent bundle, which pauses and goes on by itself.                                                                                                                                                                               |
 | **Script**                | One or more DSL documents that together define a service: its listeners, routes, workflows and component configuration.                                                                                                                                                                                                             |
 | **Service**               | Has two meanings, so it is always used with the words around it. On its own, and in _service model_ and _service lifecycle_, it means the microservice a script defines. In _service locator_, _service definition_ and _service wiring_, it has its dependency injection meaning: a component the service locator can instantiate. |
-| **Service model**         | The parsed form of a script: the components it configures and their parameters, workflows, and listeners with their routes and mappings. Produced by the DSL component; the runtime engine starts the service from it. Defined in Core.                                                                                             |
-| **Runtime engine**        | `Runtime`, in `@tessere/runtime`: the logic that loads a distribution's service definition, has the DSL component parse the script, and instantiates and starts the components the script configures. Every distribution's `tessere` command runs it. Not to be confused with the workflow engine.                                  |
+| **Service model**         | The parsed form of a script: the components it configures and their parameters, workflows, and listeners with their routes and mappings. Produced by the DSL; the runtime engine starts the service from it. Defined in Core.                                                                                                       |
+| **Runtime engine**        | `Runtime`, in `@tessere/runtime`: the logic that loads a distribution's service definition, has the DSL parse the script, and instantiates and starts the components the script configures. Every distribution's `tessere` command runs it. Not to be confused with the workflow engine.                                            |
 | **Service definition**    | A YAML file, part of a distribution, that configures the service locator: which component packages are included, and the shared services injected into their components. Provided by the distribution maintainer; DSL authors never see it.                                                                                         |
 | **Service wiring**        | The components a distribution can instantiate and how they are injected into one another, as declared by its service definition and its components' manifests. Scripts are validated against it.                                                                                                                                    |
 | **Service Locator**       | The runtime's dependency injection container. It is configured from a service definition and instantiates components by name, injecting their dependencies.                                                                                                                                                                         |

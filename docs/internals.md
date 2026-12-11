@@ -24,25 +24,25 @@ The specifications are the authority on what each part must do. This guide expla
 Tessere is built in layers. Each depends only on the layers below it:
 
 ```
-core  <──  components/*  <──  runtime  <──  distro  <──  distributions: tessere (the Standard Distribution) and your own
+system/*  <──  components/*  <──  runtime  <──  distro  <──  distributions: tessere (the Standard Distribution) and your own
 ```
 
-| Layer             | Package                          | What it is                                                                                                                                                                                            |
-| ----------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Core**          | `@tessere/core`                  | The interfaces and types every other package shares: listeners, connectors, workflows, the project, expressions, logging, events and the service model. No implementations                            |
-| **Components**    | `@tessere/<component>`           | Implementations, each its own package: the workflow engine, listeners, connectors, sinks, the logger, the DSL, the expression engines and the CLI                                                     |
-| **Runtime**       | `@tessere/runtime`               | Loads a distribution, creates components from a service model, and runs them: `ServiceLocator`, `Builder` and `Processor`; and the runtime engine, `Runtime`, that every distribution runs scripts on |
-| **Distro**        | `@tessere/distro`                | What every distribution is built on: the `tessere` command, `main`, on the runtime engine, and `tessere-distro`, which sets a distribution up                                                         |
-| **Distributions** | `@tessere/tessere`, and your own | The Standard Distribution: `@tessere/distro` wired with the standard components. A custom distribution is a package like it                                                                           |
+| Layer             | Package                                             | What it is                                                                                                                                                                                                                                                                                                                                                        |
+| ----------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **System**        | `@tessere/core` and the others in `packages/system` | What Tessere is built from, which every distribution has: `@tessere/core`, the interfaces and types every other package shares (listeners, connectors, workflows, the project, expressions, logging, events and the service model); the DSL, `@tessere/dsl`, with `@tessere/manifest` and `@tessere/schema`; and the CLI, `@tessere/cli`, with `@tessere/console` |
+| **Components**    | `@tessere/<component>`                              | What extends Tessere, each its own package, which a distribution chooses: the workflow engine, listeners, connectors, sinks, the logger and the expression engines                                                                                                                                                                                                |
+| **Runtime**       | `@tessere/runtime`                                  | Loads a distribution, creates components from a service model, and runs them: `ServiceLocator`, `Builder` and `Processor`; and the runtime engine, `Runtime`, that every distribution runs scripts on                                                                                                                                                             |
+| **Distro**        | `@tessere/distro`                                   | What every distribution is built on: the `tessere` command, `main`, on the runtime engine, and `tessere-distro`, which sets a distribution up                                                                                                                                                                                                                     |
+| **Distributions** | `@tessere/tessere`, and your own                    | The Standard Distribution: `@tessere/distro` wired with the standard components. A custom distribution is a package like it                                                                                                                                                                                                                                       |
 
 The rules that keep the layers apart:
 
-- `core` depends on no other package.
-- Components may depend on `core` and on other components, never on the runtime, `distro` or a distribution.
-- The runtime depends on `core` and components: those it reads manifests and values with, and those its runtime engine is built from (the DSL and the test component). It doesn't decide which components a service uses: the distribution's service definition does.
+- A system package depends only on other system packages (SYS-001), and `core` on none. An ESLint rule refuses any other `@tessere` import in `packages/system`.
+- Components may depend on system packages and on other components, never on the runtime, `distro` or a distribution.
+- The runtime depends on system packages and components: the manifest reader and the schema language, which it reads manifests and values with, and the DSL and the test component, which its runtime engine is built from. It doesn't decide which components a service uses: the distribution's service definition does.
 - `@tessere/distro` depends on the runtime, and on the CLI and its console, which its `tessere` command is built from.
 - A distribution depends on `@tessere/distro` and on the components it wires, and on nothing else, so that a component it leaves out isn't installed with it.
-- Code shared between components belongs in `core` or in another component, not in the runtime.
+- Code shared between components belongs in `core`, in another system package or in another component, not in the runtime.
 
 `tsc -b` project references reject a dependency cycle between packages, and the madge check in `npm run lint` rejects one within a package.
 
@@ -60,7 +60,7 @@ The rules that keep the layers apart:
 | ------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | Command | `@tessere/distro`, `@tessere/runtime` | [TessereCli.ts](../packages/distro/src/TessereCli.ts), [Runtime.ts](../packages/runtime/src/Runtime.ts) |
 | Load    | `@tessere/runtime`                    | [ServiceLocator.ts](../packages/runtime/src/ServiceLocator.ts)                                          |
-| Read    | `@tessere/dsl`                        | [Dsl.ts](../packages/components/dsl/src/Dsl.ts)                                                         |
+| Read    | `@tessere/dsl`                        | [Dsl.ts](../packages/system/dsl/src/Dsl.ts)                                                             |
 | Build   | `@tessere/runtime`                    | [Builder.ts](../packages/runtime/src/Builder.ts)                                                        |
 | Run     | `@tessere/runtime`                    | [Processor.ts](../packages/runtime/src/Processor.ts)                                                    |
 
@@ -102,7 +102,7 @@ tessere run --script index.tess
 | Command line       | `@tessere/distro`  | [TessereCli.ts](../packages/distro/src/TessereCli.ts)                                        |
 | Runtime            | `@tessere/runtime` | [Runtime.ts](../packages/runtime/src/Runtime.ts)                                             |
 | Service locator    | `@tessere/runtime` | [ServiceLocator.ts](../packages/runtime/src/ServiceLocator.ts)                               |
-| Parse and validate | `@tessere/dsl`     | [Dsl.ts](../packages/components/dsl/src/Dsl.ts)                                              |
+| Parse and validate | `@tessere/dsl`     | [Dsl.ts](../packages/system/dsl/src/Dsl.ts)                                                  |
 | Build              | `@tessere/runtime` | [Builder.ts](../packages/runtime/src/Builder.ts)                                             |
 | Run                | `@tessere/runtime` | [Processor.ts](../packages/runtime/src/Processor.ts)                                         |
 
@@ -282,7 +282,7 @@ A component outside this repository is an ordinary npm package with the same `pa
 
 ### The manifest
 
-`manifest.yaml` declares each type the package provides: its kind, the export that implements it, a JSON Schema for its blocks, how an instance is built, and the events it emits. It is data only, so tools read it without running the component (CORE-016, CORE-017). The [manifest SPEC](../packages/components/manifest/SPEC.md) is the full reference.
+`manifest.yaml` declares each type the package provides: its kind, the export that implements it, a JSON Schema for its blocks, how an instance is built, and the events it emits. It is data only, so tools read it without running the component (CORE-016, CORE-017). The [manifest SPEC](../packages/system/manifest/SPEC.md) is the full reference.
 
 ```yaml
 # Manifest of @acme/connector-sms: the types it provides to scripts.
@@ -368,7 +368,7 @@ A DSL ignores an option it doesn't know, so that an editor's older DSL can check
 
 A manifest's schemas use a profile of JSON Schema 2020-12 (CORE-029): `type`, `properties`, `required`, `additionalProperties`, `items`, `minItems`, `maxItems`, `enum`, `const`, `default`, `format`, `pattern`, `minimum`, `maximum`, `minLength`, `maxLength`, `title`, `description`, `examples`, and `$defs` with `$ref` at the top level. Combinators and conditionals, such as `oneOf` and `if`, are not allowed: the DSL checks schemas itself, at a precise place in the script, and this profile keeps every rule one it can explain.
 
-A manifest can also add formats to the schema language of scripts, under `formats` at its top level, each a `pattern` or the `export` of a function that checks a value. A component whose blocks check values against a script's schemas, as a workflow does, names `$formats` among its `construct.args` to receive them, and checks values with `@tessere/schema` ([SPEC](../packages/components/schema/SPEC.md)).
+A manifest can also add formats to the schema language of scripts, under `formats` at its top level, each a `pattern` or the `export` of a function that checks a value. A component whose blocks check values against a script's schemas, as a workflow does, names `$formats` among its `construct.args` to receive them, and checks values with `@tessere/schema` ([SPEC](../packages/system/schema/SPEC.md)).
 
 Choose the timing of each expression carefully:
 
@@ -600,7 +600,7 @@ Tests are Jest files next to the code, `src/**/*.test.ts`, run by `npm test`. ES
 
 ## Core contracts
 
-`@tessere/core` defines what the other packages share. Its [SPEC](../packages/core/SPEC.md) has the requirements.
+`@tessere/core` defines what the other packages share. Its [SPEC](../packages/system/core/SPEC.md) has the requirements.
 
 | Contract             | Methods                                                                                                      | Implemented by                                                   | Used by                              |
 | -------------------- | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- | ------------------------------------ |

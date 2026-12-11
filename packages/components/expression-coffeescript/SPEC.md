@@ -1,6 +1,6 @@
 # @tessere/expression-coffeescript specification
 
-This document specifies the CoffeeScript expression engine. It is part of the Tessere specification: read [the DSL SPEC, section 9](../dsl/SPEC.md#9-expressions) first, CORE-035 in the [Core SPEC](../../core/SPEC.md) for the contract of an engine, and [the JavaScript engine's SPEC](../expression-javascript/SPEC.md), whose rules this engine applies.
+This document specifies the CoffeeScript expression engine. It is part of the Tessere specification: read [the DSL SPEC, section 9](../../system/dsl/SPEC.md#9-expressions) first, CORE-035 in the [Core SPEC](../../system/core/SPEC.md) for the contract of an engine, and [the JavaScript engine's SPEC](../expression-javascript/SPEC.md), whose rules this engine applies.
 
 > This document is a first draft.
 

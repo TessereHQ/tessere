@@ -7,16 +7,16 @@
   "include": ["src"],
   "references": [
     {
-      "path": "../../core"
+      "path": "../../system/core"
     },
     {
       "path": "../agent"
     },
     {
-      "path": "../manifest"
+      "path": "../../system/manifest"
     },
     {
-      "path": "../schema"
+      "path": "../../system/schema"
     },
     {
       "path": "../workflow"

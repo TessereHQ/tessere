@@ -127,7 +127,7 @@ A listener of another component can run an `HttpListener`, as the [OpenAPI liste
 
 ## 4. Debugging
 
-The listener reports its debug points (CORE-011, DBG-011) through its handle, `$debug`, as [section 5 of the core SPEC](../../core/SPEC.md#5-debugging) describes. Each request a route takes runs in a frame of its own, `Route(id)`, at the route, the first of its execution, whose thread is named after the request, as `GET /greet/Ada`. A workflow or an agent that a handler calls runs in the same execution, so its frames are held by the route's. A request that matches no route has no frame.
+The listener reports its debug points (CORE-011, DBG-011) through its handle, `$debug`, as [section 5 of the core SPEC](../../system/core/SPEC.md#5-debugging) describes. Each request a route takes runs in a frame of its own, `Route(id)`, at the route, the first of its execution, whose thread is named after the request, as `GET /greet/Ada`. A workflow or an agent that a handler calls runs in the same execution, so its frames are held by the route's. A request that matches no route has no frame.
 
 | Point     | At                                                                                                                                                                                                    | Exposes                                                                                               |
 | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
