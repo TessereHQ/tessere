@@ -1,6 +1,6 @@
 {
   "name": "@tessere/soap",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "SOAP for Tessere's SOAP listener and connector: XML, WSDL and XML Schema, messages as values, envelopes and faults, WS-Security and WS-Addressing, and the HTTP server and client.",
   "keywords": [
     "tessere",

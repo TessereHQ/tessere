@@ -1,5 +1,11 @@
 # @tessere/agent
 
+## 0.2.1
+
+### Patch Changes
+
+- [#317](https://github.com/TessereHQ/tessere/pull/317) [`f9b3c40`](https://github.com/TessereHQ/tessere/commit/f9b3c40f96100f1492988105ab6dbb772b75d4df) Thanks [@northern](https://github.com/northern)! - An agent reads a model's reply that opens a code fence and never closes it at once. A long such reply could take seconds.
+
 ## 0.2.0
 
 ### Minor Changes

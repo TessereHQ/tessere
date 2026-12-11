@@ -1,5 +1,12 @@
 # tessere
 
+## 0.4.1
+
+### Patch Changes
+
+- Released with the Standard Distribution 0.4.1, whose export it bundles, and with:
+  - `@tessere/dsl` 0.3.1
+
 ## 0.4.0
 
 ### Minor Changes
