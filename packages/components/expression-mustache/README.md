@@ -28,6 +28,33 @@ A template always produces a string. `{{name}}` escapes HTML, which suits HTML a
 
 A tag inside a section may read the section's value rather than the context, so only names at the top level of a template are checked against the names in scope.
 
+## Helpers
+
+A template finds on `util` the helpers that the distribution mounts on the engine in its `services.yaml`, and calls them as Mustache's lambdas: `{{util.today}}` writes what the function gives, and a section, `{{#util.upper}}…{{/util.upper}}`, calls the function that it gives with the section's text and a function that renders it.
+
+```js
+// lib/mustache.js, a file of the distribution's own
+export function upper() {
+  return (text, render) => render(text).toUpperCase();
+}
+```
+
+```yaml
+services:
+  MustacheExpressions:
+    class: '@tessere/expression-mustache#ExpressionEngine'
+    util:
+      upper: './lib/mustache.js#upper'
+```
+
+```text
+title = (mus){{
+  {{#util.upper}}Order {{params.id}}{{/util.upper}}
+}}
+```
+
+An engine without helpers, as in `@tessere/tessere`, gives its templates no `util`.
+
 ## License
 
 [Apache-2.0](LICENSE)

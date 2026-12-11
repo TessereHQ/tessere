@@ -2,7 +2,12 @@ import { traverse, types as t } from '@babel/core';
 import type { NodePath } from '@babel/core';
 import { parse, parseExpression } from '@babel/parser';
 import type { ParserOptions } from '@babel/parser';
+import { readUtil } from '@tessere/core';
+import type { UtilDescription } from '@tessere/core';
 import { LANGUAGE_NAMES, isBuiltin } from './Builtins';
+
+/** The name under which expressions find the helpers a distribution mounts (CORE-051). */
+export const UTIL = 'util';
 
 // The name of the run-time check that dynamic property keys are rewritten to
 // call. An expression cannot use this name itself.
@@ -83,6 +88,12 @@ const COMPILED_SYNTAX: ReadonlySet<string> = new Set(['FunctionExpression', 'For
 export type AnalyzeOptions = {
   /** True for JavaScript that a compiler emits rather than a person writes. */
   compiled?: boolean;
+  /**
+   * The helpers that expressions find on `util`, which they are checked
+   * against. Undefined for an engine without helpers, whose expressions have
+   * no `util`.
+   */
+  util?: UtilDescription | undefined;
 };
 
 const PARSER_OPTIONS: ParserOptions = {
@@ -114,7 +125,7 @@ export type Analysis = {
   /** The context names the expression uses, with where each is first used. */
   names: Map<string, Position>;
   reads: Set<string>;
-  /** False when the expression may use a helper that differs between runs. */
+  /** False when the expression may use a helper that gives a different value on each run. */
   deterministic: boolean;
   /**
    * The names a body of statements declares at its top level with `let` or
@@ -199,8 +210,9 @@ function isMember(node: t.Node | null | undefined): node is t.MemberExpression |
   return t.isMemberExpression(node) || t.isOptionalMemberExpression(node);
 }
 
-// The dotted path read at this identifier, such as "config.key_a".
-function readPath(path: NodePath<t.Identifier>): string {
+// The names read at this identifier, such as ["config", "key_a"], up to the
+// first that is only known at run time.
+function readParts(path: NodePath<t.Identifier>): string[] {
   const parts = [path.node.name];
   let current: NodePath = path;
   for (;;) {
@@ -215,7 +227,12 @@ function readPath(path: NodePath<t.Identifier>): string {
     parts.push(key);
     current = current.parentPath;
   }
-  return parts.join('.');
+  return parts;
+}
+
+// The dotted path read at this identifier, such as "config.key_a".
+function readPath(path: NodePath<t.Identifier>): string {
+  return readParts(path).join('.');
 }
 
 function assignmentRoot(target: t.Node): string | null {
@@ -271,12 +288,10 @@ function checkObjectProperty(path: NodePath<t.ObjectProperty>): void {
   }
 }
 
-// `util` on its own may be passed around and used to reach `util.uuid`.
-const VARYING_PATHS: ReadonlySet<string> = new Set(['util', 'util.uuid']);
-
 function checkIdentifier(
   path: NodePath<t.Identifier>,
   analysis: Pick<Analysis, 'names' | 'reads' | 'deterministic'>,
+  util: UtilDescription | undefined,
 ): void {
   const { node } = path;
   if (node.name === KEY_GUARD) {
@@ -286,7 +301,17 @@ function checkIdentifier(
     return;
   }
   if (isBuiltin(node.name)) {
-    if (VARYING_PATHS.has(readPath(path))) {
+    return;
+  }
+  // What it reads of the helpers must be mounted, and makes the expression
+  // vary if it can reach a helper that does (EXJS-011, EXJS-012). `util`
+  // read as a whole, or by a key only known at run time, can reach them all.
+  if (node.name === UTIL && util !== undefined) {
+    const read = readUtil(util, readParts(path).slice(1));
+    if (read.problem !== undefined) {
+      reject(read.problem, node);
+    }
+    if (read.varies) {
       analysis.deterministic = false;
     }
     return;
@@ -326,7 +351,7 @@ export function analyze(source: string, options: AnalyzeOptions = {}): Analysis 
         reject(`${node.type} is not allowed in an expression`, node);
       }
       if (path.isIdentifier()) {
-        checkIdentifier(path, analysis);
+        checkIdentifier(path, analysis, options.util);
       } else if (path.isUnaryExpression({ operator: 'delete' })) {
         reject('delete is not allowed in an expression', node);
       } else if ((path.isArrowFunctionExpression() || path.isFunctionExpression()) && path.node.async) {

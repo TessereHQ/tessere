@@ -5,24 +5,55 @@ import type {
   ExpressionScan,
   IExpressionEngine,
   IResolver,
+  UtilDescription,
 } from '@tessere/core';
-import { ExpressionEngine as JavaScriptEngine, HELPER_NAMES } from '@tessere/expression-javascript';
+import type { ExpressionEngine as JavaScriptEngine } from '@tessere/expression-javascript';
 import { translate } from './Translator';
+
+function isJavaScriptEngine(value: unknown): value is JavaScriptEngine {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const { compiled, names } = value as Partial<JavaScriptEngine>;
+  return typeof compiled === 'function' && Array.isArray(names);
+}
 
 /**
  * Pours CoffeeScript: compiles it to JavaScript, which the JavaScript engine
- * then checks and evaluates (EXCS-001), with the same names, helpers and
- * limits.
+ * it is given then checks and evaluates (EXCS-001), with the same names,
+ * helpers and limits.
  */
 export class ExpressionEngine implements IExpressionEngine {
   // CoffeeScript seldom needs braces, while its comments, `//` operator and
   // multi-line strings would confuse a scan for JavaScript (EXCS-004).
   readonly scan: ExpressionScan = 'text';
 
-  private readonly javascript = new JavaScriptEngine({ compiled: true });
+  // The JavaScript engine in its mode for compiled code (EXJS-005), with the
+  // helpers mounted on it.
+  private readonly javascript: JavaScriptEngine;
+
+  /**
+   * @param javascript The distribution's JavaScript engine, which checks and
+   *   evaluates what CoffeeScript compiles to, with its helpers and its
+   *   limits: in `services.yaml`, `args: ['@JavaScriptExpressions']`.
+   * @throws Error if it isn't `@tessere/expression-javascript`'s engine.
+   */
+  constructor(javascript: JavaScriptEngine) {
+    if (!isJavaScriptEngine(javascript)) {
+      throw new Error(
+        "The CoffeeScript engine runs on the JavaScript engine of @tessere/expression-javascript: give it as its argument, as args: ['@JavaScriptExpressions']",
+      );
+    }
+    this.javascript = javascript.compiled();
+  }
+
+  /** What its expressions find on `util`: the JavaScript engine's helpers (CORE-051). */
+  get util(): UtilDescription {
+    return this.javascript.util;
+  }
 
   check(source: string, scope?: readonly string[]): ExpressionCheck {
-    const translation = translate(source, [...HELPER_NAMES, ...(scope ?? [])]);
+    const translation = translate(source, [...this.javascript.names, ...(scope ?? [])]);
     if ('error' in translation) {
       return {
         errors: [translation.error],
@@ -41,7 +72,7 @@ export class ExpressionEngine implements IExpressionEngine {
   }
 
   compile(source: string, scope: readonly string[]): IResolver {
-    const translation = translate(source, [...HELPER_NAMES, ...scope]);
+    const translation = translate(source, [...this.javascript.names, ...scope]);
     if ('error' in translation) {
       const { message, line, column } = translation.error;
       throw new ExpressionError(message, line, column);

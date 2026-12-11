@@ -505,6 +505,31 @@ describe('update and check', () => {
     expect((parse(await services(dir)) as Record<string, unknown>).debugger).toBeUndefined();
   });
 
+  it('refuse a service that a package declares, which needs a service the distribution lacks', async () => {
+    const dir = await distribution();
+    const manifest = (args: string) =>
+      `types: {}\nservices:\n  AcmeCoffee:\n    export: Engine\n    args: ${args}\n    expressions: coffee\n`;
+    const module =
+      'export class Engine {\n  check() {}\n  compile() {\n    return { resolve: () => undefined };\n  }\n}\n';
+    await install(dir, '@acme/expression-coffee', manifest("['@AcmeJavaScript']"), module);
+    await dependencies(dir, (all) => {
+      all['@acme/expression-coffee'] = '^1.0.0';
+    });
+    await expect(update(dir)).rejects.toThrow(
+      "The shared service AcmeCoffee, which @acme/expression-coffee declares, needs @AcmeJavaScript, which the distribution doesn't have: add the package that declares it, or define it under services",
+    );
+    expect(await services(dir)).toBe(SERVICES);
+
+    await install(dir, '@acme/expression-coffee', manifest("['@JavaScriptExpressions']"), module);
+    expect((await update(dir)).changes).toEqual([
+      '+ service AcmeCoffee (@acme/expression-coffee#Engine)',
+      '+ expression engine coffee',
+    ]);
+    expect(parse(await services(dir))).toMatchObject({
+      services: { AcmeCoffee: { args: ['@JavaScriptExpressions'] } },
+    });
+  });
+
   it('warn about an engine whose indicator is taken, and a component that is a devDependency', async () => {
     const dir = await distribution();
     await install(
@@ -548,8 +573,7 @@ describe('update and check', () => {
   it('make a new engine the default when there is none', async () => {
     const dir = await distribution();
     const source = (await services(dir))
-      .replace('  JavaScriptExpressions:\n', '')
-      .replace("    class: '@tessere/expression-javascript#ExpressionEngine'\n", '')
+      .replace(/ {2}JavaScriptExpressions:\n(?: {4}.*\n)+/, '')
       .replace(/expressions:\n {2}default: js\n {2}engines:\n {4}js: '@JavaScriptExpressions'\n/, '');
     await writeFile(join(dir, 'services.yaml'), source);
     expect((await update(dir)).changes).toEqual([

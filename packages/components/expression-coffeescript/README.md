@@ -29,9 +29,29 @@ summary = (pour){{
 
 An expression's last expression gives its value, so it needs no `return`. Start a multi-line expression on the line after `{{`. Its lines are read as they are indented in the script.
 
+The engine runs on the distribution's JavaScript engine, which it is given as its argument in `services.yaml`, and whose helpers it shares. It can be the default engine all the same:
+
+```yaml
+services:
+  JavaScriptExpressions:
+    class: '@tessere/expression-javascript#ExpressionEngine'
+    util:
+      slugify: './lib/util.js#slugify'
+  CoffeeScriptExpressions:
+    class: '@tessere/expression-coffeescript#ExpressionEngine'
+    args: ['@JavaScriptExpressions']
+
+expressions:
+  default: pour
+  engines:
+    pour: '@CoffeeScriptExpressions'
+```
+
+`tessere-distro update` writes its `args` when it adds the engine to a distribution.
+
 ## What an expression can use
 
-The same as a JavaScript expression: the names in its scope, which are read-only, and the engine's helpers, such as `util.lodash` and `Math`. Comprehensions, ranges, destructuring, the existential operator `?`, string interpolation and functions with `->` or `=>` all work.
+The same as a JavaScript expression: the names in its scope, which are read-only, the language's helpers, such as `Math`, and the helpers the distribution mounts on its JavaScript engine, such as `util.lodash` in `@tessere/tessere`. Comprehensions, ranges, destructuring, the existential operator `?`, string interpolation and functions with `->` or `=>` all work.
 
 ## What an expression cannot use
 

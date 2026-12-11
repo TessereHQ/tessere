@@ -364,7 +364,12 @@ export class Runtime {
         engines: Object.fromEntries(
           Object.entries(wiring.engines.engines).map(([selector, engine]) => [
             selector,
-            { package: engines[selector]?.name ?? '', ...withVersion(engines[selector]?.version), scan: engine.scan },
+            {
+              package: engines[selector]?.name ?? '',
+              ...withVersion(engines[selector]?.version),
+              scan: engine.scan,
+              ...(engine.util === undefined ? {} : { util: engine.util }),
+            },
           ]),
         ),
       },

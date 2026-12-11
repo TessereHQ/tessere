@@ -1,37 +1,5 @@
-import { randomUUID } from 'node:crypto';
-import { ExpressionError } from '@tessere/core';
-import dayjs from 'dayjs';
-import type { ConfigType } from 'dayjs';
-import utc from 'dayjs/plugin/utc.js';
-import { JSONPath } from 'jsonpath-plus';
-import lodash from 'lodash';
-
-dayjs.extend(utc);
-
 // Names of the language itself, always available.
 export const LANGUAGE_NAMES: ReadonlySet<string> = new Set(['undefined', 'NaN', 'Infinity']);
-
-// Not offered to expressions: these compile strings to code, reach lodash's
-// internals, run later, or give a different result on every run, which durable
-// workflows cannot replay.
-const OMITTED_FROM_LODASH: ReadonlySet<string> = new Set([
-  'template',
-  'templateSettings',
-  'runInContext',
-  'mixin',
-  'noConflict',
-  'chain',
-  'random',
-  'shuffle',
-  'sample',
-  'sampleSize',
-  'now',
-  'uniqueId',
-  'debounce',
-  'throttle',
-  'delay',
-  'defer',
-]);
 
 function pick(source: object, names: readonly string[]): Readonly<Record<string, unknown>> {
   const copy: Record<string, unknown> = {};
@@ -41,34 +9,9 @@ function pick(source: object, names: readonly string[]): Readonly<Record<string,
   return Object.freeze(copy);
 }
 
-function curatedLodash(): Readonly<Record<string, unknown>> {
-  return Object.freeze(Object.fromEntries(Object.entries(lodash).filter(([name]) => !OMITTED_FROM_LODASH.has(name))));
-}
-
-function date(value: ConfigType): dayjs.Dayjs {
-  if (value === undefined || value === null) {
-    throw new ExpressionError('util.date needs a value: the current time would differ on every run');
-  }
-  return dayjs.utc(value);
-}
-
-function jsonpath(json: object, path: string): unknown[] {
-  return JSONPath({ path, json, eval: 'safe', wrap: true }) as unknown[];
-}
-
-function text(helper: string, value: unknown): string {
-  if (typeof value !== 'string') {
-    throw new ExpressionError(`${helper} needs a string`);
-  }
-  return value;
-}
-
-const base64 = Object.freeze({
-  encode: (value: unknown) => Buffer.from(text('util.base64.encode', value)).toString('base64'),
-  decode: (value: unknown) => Buffer.from(text('util.base64.decode', value), 'base64').toString(),
-});
-
-// Copies, so that an expression can never change the real objects.
+// The helpers of the language, which every expression has, as copies, so
+// that an expression can never change the real objects. `util` holds what a
+// distribution mounts on the engine instead (EXJS-010).
 const BUILTINS: Readonly<Record<string, unknown>> = Object.freeze({
   Math: pick(
     Math,
@@ -96,14 +39,6 @@ const BUILTINS: Readonly<Record<string, unknown>> = Object.freeze({
   Boolean: Object.freeze((value: unknown) => Boolean(value)),
   parseInt: Number.parseInt,
   parseFloat: Number.parseFloat,
-  util: Object.freeze({
-    lodash: curatedLodash(),
-    jsonpath,
-    date,
-    base64,
-    // Differs on every run, so the engine reports its use: see EXJS-011.
-    uuid: () => randomUUID(),
-  }),
 });
 
 export const BUILTIN_NAMES: readonly string[] = Object.keys(BUILTINS);

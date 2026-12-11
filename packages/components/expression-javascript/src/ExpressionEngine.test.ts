@@ -1,8 +1,28 @@
 import { describe, expect, it } from '@jest/globals';
 import { ExpressionError } from '@tessere/core';
+import type { Util } from '@tessere/core';
 import { ExpressionEngine } from './ExpressionEngine';
 
 const engine = new ExpressionEngine();
+
+// Helpers that a distribution could mount (CORE-051).
+const helpers: Util = {
+  text: {
+    value: { upper: (value: string) => value.toUpperCase(), lower: (value: string) => value.toLowerCase() },
+    varies: false,
+  },
+  count: { value: (list: unknown[]) => list.length, varies: false },
+  set: {
+    value: (target: Record<string, unknown>, key: string, value: unknown) => {
+      target[key] = value;
+      return true;
+    },
+    varies: false,
+  },
+  uuid: { value: () => 'a-random-id', varies: true },
+  lookup: { value: () => Promise.resolve(1), varies: false },
+};
+const helped = engine.withUtil(helpers);
 
 function createContext(): Record<string, unknown> {
   return {
@@ -21,8 +41,8 @@ function createContext(): Record<string, unknown> {
 
 const scope = ['config', 'params', 'request', 'steps'];
 
-function evaluate(source: string): Promise<unknown> {
-  return engine.compile(source, scope).resolve(createContext());
+function evaluate(source: string, by: ExpressionEngine = engine): Promise<unknown> {
+  return by.compile(source, scope).resolve(createContext());
 }
 
 describe('values', () => {
@@ -87,40 +107,71 @@ describe('transformations', () => {
   });
 });
 
-describe('util', () => {
-  it('offers lodash', async () => {
-    await expect(
-      evaluate("util.lodash.mapValues(util.lodash.groupBy(params.users, 'country'), g => g.length)"),
-    ).resolves.toEqual({ NL: 2, AU: 1 });
+describe('util (CORE-051, EXJS-012)', () => {
+  it('offers the helpers that a distribution mounts', async () => {
+    await expect(evaluate('util.text.upper(config.key_a) + util.count(params.users)', helped)).resolves.toBe('FOO3');
   });
 
-  it.each(['template', 'runInContext', 'mixin', 'chain', 'random', 'shuffle', 'sample', 'now', 'uniqueId', 'debounce'])(
-    'does not offer lodash.%s',
-    async (name) => {
-      await expect(evaluate(`typeof util.lodash.${name}`)).resolves.toBe('undefined');
-    },
-  );
-
-  it('offers JSONPath queries, including filters', async () => {
-    await expect(evaluate("util.jsonpath(params, '$.users[?(@.age > 18)].name')")).resolves.toEqual(['Ann', 'Cy']);
+  it('has no util without helpers', () => {
+    expect(engine.check("util.text.upper('a')").reads).toEqual(['util.text.upper']);
+    expect(() => engine.compile("util.text.upper('a')", scope)).toThrow("'util' is not available here");
+    expect(() => engine.withUtil({}).compile("util.text.upper('a')", scope)).toThrow("'util' is not available here");
   });
 
-  it('does not run code in a JSONPath filter', async () => {
-    await expect(
-      evaluate('util.jsonpath(params, "$.users[?(@.constructor.constructor(\'return process\')())]")'),
-    ).rejects.toThrow();
+  it('reports a helper that is not mounted, with those that are', () => {
+    expect(helped.check("config.a + util.txt.upper('a')").errors).toEqual([
+      { message: "util has no 'txt'. It has: count, lookup, set, text, uuid", line: 0, column: 11 },
+    ]);
+    expect(helped.check("util.text.title('a')").errors[0]?.message).toBe(
+      "util.text has no 'title'. It has: lower, upper",
+    );
+    expect(() => helped.compile("util.text['title']('a')", scope)).toThrow("util.text has no 'title'");
   });
 
-  it('parses and formats dates in UTC', async () => {
-    await expect(
-      evaluate("util.date('2026-03-01T23:30:00+11:00').add(1, 'day').format('YYYY-MM-DD HH:mm')"),
-    ).resolves.toBe('2026-03-02 12:30');
+  it('does not report what it reads of util among the reads', () => {
+    expect(helped.check('util.text.upper(config.key_a)').reads).toEqual(['config.key_a']);
   });
 
-  it('refuses the current time', async () => {
-    await expect(evaluate('util.date()')).rejects.toThrow('needs a value');
+  it('fails an expression whose helper gives a promise', async () => {
+    await expect(evaluate('util.lookup()', helped)).rejects.toThrow(
+      'util.lookup gave a promise: a helper must give its value synchronously',
+    );
   });
 
+  it('cannot change the helpers', async () => {
+    await expect(evaluate('const t = util.text\nt.upper = 1\nreturn 1', helped)).rejects.toThrow(TypeError);
+    expect((helpers.text?.value as { upper: (value: string) => string }).upper('a')).toBe('A');
+  });
+
+  it('describes its helpers, and none without them', () => {
+    expect(engine.util).toEqual({});
+    expect(helped.util.uuid).toEqual({ kind: 'function', varies: true });
+    expect(helped.util.text?.members).toEqual({ upper: { kind: 'function' }, lower: { kind: 'function' } });
+  });
+
+  it('gives util among its names only with helpers', () => {
+    expect(engine.names).not.toContain('util');
+    expect(helped.names).toContain('util');
+    expect(helped.names).toContain('Math');
+  });
+
+  it('keeps its helpers in the mode for compiled code (EXJS-005)', async () => {
+    const compiled = helped.compiled();
+    const source = '(function (t) { return util.text.upper(t) })(config.env)';
+    expect(helped.check(source).errors[0]?.message).toBe('FunctionExpression is not allowed in an expression');
+    expect(compiled.check(source).errors).toEqual([]);
+    await expect(evaluate(source, compiled)).resolves.toBe('PROD');
+    expect(compiled.util).toEqual(helped.util);
+  });
+
+  it('refuses helpers that it cannot mount', () => {
+    expect(() => engine.withUtil({ find: { value: async () => Promise.resolve(1), varies: false } })).toThrow(
+      'util.find is an async function',
+    );
+  });
+});
+
+describe('builtins', () => {
   it('does not offer Math.random', async () => {
     await expect(evaluate('typeof Math.random')).resolves.toBe('undefined');
     await expect(evaluate('Math.round(1.5)')).resolves.toBe(2);
@@ -215,11 +266,11 @@ describe('the context is read-only', () => {
     'params.users.sort()',
     "params.users.push('x')",
     'const c = config\nc.env = 1\nreturn c',
-    "util.lodash.set(config, 'env', 1) && (() => { throw 'x' })",
+    "util.set(config, 'env', 1) && (() => { throw 'x' })",
   ])('cannot change it through %s', async (source) => {
     const context = createContext();
     const before = structuredClone(context);
-    await engine
+    await helped
       .compile(source, scope)
       .resolve(context)
       .catch(() => undefined);
@@ -263,26 +314,16 @@ describe('the context is read-only', () => {
 });
 
 describe('check', () => {
-  it('offers base64 and refuses anything but a string', async () => {
-    await expect(evaluate("util.base64.encode('hi')")).resolves.toBe('aGk=');
-    await expect(evaluate("util.base64.decode('aGk=')")).resolves.toBe('hi');
-    await expect(evaluate('util.base64.encode(1)')).rejects.toThrow('util.base64.encode needs a string');
-  });
-
-  it('offers a uuid', async () => {
-    await expect(evaluate('util.uuid()')).resolves.toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
-    );
-  });
-
   it.each([
     ['util.uuid()', false],
     ['const u = util\nreturn u.uuid()', false],
     ["util['uuid']()", false],
-    ["util.base64.encode('a')", true],
+    ['util[config.helper]()', false],
+    ["util.text.upper('a')", true],
+    ['const t = util.text\nreturn t.upper(config.a)', true],
     ['config.a', true],
-  ])('reports whether %s is deterministic', (source, deterministic) => {
-    expect(engine.check(source).deterministic).toBe(deterministic);
+  ])('reports whether %s is deterministic, from what its helpers say (EXJS-011)', (source, deterministic) => {
+    expect(helped.check(source).deterministic).toBe(deterministic);
   });
 
   it.each([
@@ -309,7 +350,14 @@ describe('check', () => {
   });
 
   it('does not mistake a local variable for util', () => {
+    expect(helped.check('[{ uuid: 1 }].map(util => util.uuid)').deterministic).toBe(true);
     expect(engine.check('const util = { uuid: 1 }\nreturn util.uuid').deterministic).toBe(true);
+  });
+
+  it('refuses a declaration that hides util, when it has helpers', () => {
+    expect(helped.check('const util = 1\nreturn util').errors[0]?.message).toBe(
+      "'util' is already a name of the expression, so it cannot be declared here. Use another name",
+    );
   });
 
   it('reports what an expression reads', () => {
@@ -321,9 +369,9 @@ describe('check', () => {
   });
 
   it('does not report locals, parameters or builtins', () => {
-    expect(
-      engine.check('const a = config.x\nreturn [1].map(n => n + a + Math.PI + util.lodash.VERSION)').reads,
-    ).toEqual(['config.x']);
+    expect(helped.check('const a = config.x\nreturn [1].map(n => n + a + Math.PI + util.count([]))').reads).toEqual([
+      'config.x',
+    ]);
   });
 
   it.each([
@@ -368,7 +416,9 @@ describe('compile', () => {
   });
 
   it('refuses a scope that uses a reserved name', () => {
-    expect(() => engine.compile('1', ['util'])).toThrow('reserved');
+    expect(() => engine.compile('1', ['Math'])).toThrow('reserved');
+    expect(() => helped.compile('1', ['util'])).toThrow("The name 'util' is reserved for the engine");
+    expect(engine.compile('util', ['util'])).toBeDefined();
   });
 
   it('reports a name missing from the context', async () => {

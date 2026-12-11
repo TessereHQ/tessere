@@ -48,6 +48,62 @@ describe('enginesFor', () => {
     expect(engines.xq).toBeInstanceOf(UncheckedEngine);
     expect(engines.xq?.scan).toBe('text');
   });
+
+  // The export of a distribution whose engines have these helpers.
+  function exportWith(js: object | undefined, mus: object | undefined) {
+    return readExport({
+      format: 1,
+      distribution: { name: '@acme/tessere', version: '1.0.0' },
+      dsl: '1.0.0',
+      root: 'Project',
+      components: [],
+      expressions: {
+        default: 'js',
+        engines: {
+          js: { package: '@tessere/expression-javascript', scan: 'code', ...(js === undefined ? {} : { util: js }) },
+          mus: { package: '@tessere/expression-mustache', scan: 'text', ...(mus === undefined ? {} : { util: mus }) },
+          pour: {
+            package: '@tessere/expression-coffeescript',
+            scan: 'text',
+            ...(js === undefined ? {} : { util: js }),
+          },
+        },
+      },
+    });
+  }
+
+  it('checks util against the helpers the export describes (CORE-051)', () => {
+    const { engines } = enginesFor(
+      exportWith(
+        { slug: { kind: 'function' }, uuid: { kind: 'function', varies: true } },
+        { upper: { kind: 'function' } },
+      ),
+    );
+    expect(engines.js?.check("util.slug('A b')").errors).toEqual([]);
+    expect(engines.js?.check("util.slugify('A b')").errors[0]?.message).toBe(
+      "util has no 'slugify'. It has: slug, uuid",
+    );
+    expect(engines.js?.check('util.uuid()').deterministic).toBe(false);
+    expect(engines.pour?.check('util.uuid()').deterministic).toBe(false);
+    expect(engines.pour?.check('util.slugify "A"').errors).toHaveLength(1);
+    expect(engines.mus?.check('{{#util.upper}}a{{/util.upper}}').errors).toEqual([]);
+    expect(engines.mus?.check('{{util.lower}}').errors).toHaveLength(1);
+  });
+
+  it('checks no util for engines that the export says have no helpers', () => {
+    const { engines } = enginesFor(exportWith({}, {}));
+    expect(engines.js?.check('util.uuid()').reads).toEqual(['util.uuid']);
+    expect(() => engines.js?.compile('util.uuid()', [])).toThrow("'util' is not available here");
+  });
+
+  it("checks util as it was built in, for the export of a distribution that doesn't describe helpers", () => {
+    const { engines } = enginesFor(exportWith(undefined, undefined));
+    expect(engines.js?.check("util.lodash.groupBy([], 'a')").errors).toEqual([]);
+    expect(engines.js?.check('util.uuid()').deterministic).toBe(false);
+    expect(engines.pour?.check('util.base64.encode "a"').errors).toEqual([]);
+    expect(engines.js?.check('util.random()').errors).toHaveLength(1);
+    expect(engines.mus?.check('{{util.uuid}}').reads).toEqual(['util.uuid']);
+  });
 });
 
 describe('UncheckedEngine', () => {

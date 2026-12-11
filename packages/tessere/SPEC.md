@@ -2,7 +2,7 @@
 
 This document specifies `@tessere/tessere`, the Standard Distribution, in detail. It is part of the Tessere specification: read [section 5 of the top-level SPEC.md](../../SPEC.md#5-distributions) first, which explains the Standard Distribution's role and holds its requirements. Conventions for requirement IDs, keywords and status are in [About this document](../../SPEC.md#about-this-document).
 
-The runtime engine is `@tessere/runtime`'s, specified in [packages/runtime/SPEC.md](../runtime/SPEC.md), and the `tessere` command is `@tessere/distro`'s, specified in [packages/distro/SPEC.md](../distro/SPEC.md). This package holds only what makes the Standard Distribution: its service definition, its dependencies, its bin and its image. It is built as any distribution is, so it is also the example of how to build one (RT-012).
+The runtime engine is `@tessere/runtime`'s, specified in [packages/runtime/SPEC.md](../runtime/SPEC.md), and the `tessere` command is `@tessere/distro`'s, specified in [packages/distro/SPEC.md](../distro/SPEC.md). This package holds only what makes the Standard Distribution: its service definition, its dependencies, the helpers its expressions find on `util`, its bin and its image. It is built as any distribution is, so it is also the example of how to build one (RT-012).
 
 ## 1. Service definition
 
@@ -18,11 +18,23 @@ A script sizes what it runs to the machine it runs on, such as a pool of connect
 
 An author debugs a script with `tessere debug` and VS Code (DBG-001, CLI-005). The Standard Distribution names the debug session of [`@tessere/debugger-dap`](../components/debugger-dap/SPEC.md) under `debugger` (CORE-050), which speaks the Debug Adapter Protocol (DBG-012). Only `tessere debug` turns debug mode on, as `tessere test --debug` will (DBG-008), so `tessere run`, and the image's default command, never debug (DBG-008).
 
+### Helpers
+
+What expressions find on `util` is the distribution's (CORE-051), and so are the libraries it comes from. The Standard Distribution's are in [src/util.ts](src/util.ts), built on lodash, Day.js and jsonpath-plus, which are its own dependencies, and its `services.yaml` mounts them by its own name, from `@tessere/tessere/util`, a subpath that its `package.json` exports, as it names a component's class. They are a curated choice: what a script needs to reshape data, without what would run text as code, reach outside the expression, or give a different value on every run unmarked.
+
+- **RT-020** (MUST) The Standard Distribution MUST mount `lodash`, `jsonpath`, `date`, `base64` and `uuid` on its JavaScript engine, which CoffeeScript shares (EXCS-001), with `uuid` marked `varies: true`, and nothing on Mustache.
+- **RT-021** (MUST) `util.lodash` MUST be a frozen object of lodash 4's functions, without `template`, `templateSettings`, `runInContext`, `mixin`, `noConflict` and `chain`, which compile text to code or reach lodash's internals, `debounce`, `throttle`, `delay` and `defer`, which run later, and `random`, `shuffle`, `sample`, `sampleSize`, `now` and `uniqueId`, which give a different value on every run.
+- **RT-022** (MUST) `util.jsonpath(data, path)` MUST give the values that a JSONPath query matches, as a list, and MUST evaluate a filter safely, never as code.
+- **RT-023** (MUST) `util.date(value)` MUST give a Day.js date in UTC, and MUST fail without a value, or with `null`, with `util.date needs a value: the current time would differ on every run`.
+- **RT-024** (MUST) `util.base64.encode` and `util.base64.decode` MUST take a string only, and fail on anything else with `util.base64.encode needs a string` or `util.base64.decode needs a string`.
+- **RT-025** (MUST) `util.uuid()` MUST give a random UUID of version 4.
+
 ## 2. The package
 
 The package depends on `@tessere/distro` and on exactly the component packages its service definition names, as components or as the classes of shared services (DIST-001), as `tessere-distro init` sets up every distribution (DIST-008). Its tests use `@tessere/runtime`, a devDependency. Its `services.yaml` is kept in step with its dependencies with `tessere-distro update`, and the `distributions` step of `npm run lint` checks it with `tessere-distro check` (DIST-010). It imports only the public exports of its dependencies, as a distribution outside this repository would (RT-012).
 
 - [src/index.ts](src/index.ts) exports `distribution`, the `Distribution` that `readDistribution` reads from this package: its name and version, and its `services.yaml`.
+- [src/util.ts](src/util.ts) exports the helpers that `services.yaml` mounts (RT-020), which the package exports as `@tessere/tessere/util`.
 - [src/bin.ts](src/bin.ts), the package's `tessere` bin, runs `main`, the `tessere` command of `@tessere/distro`, with that distribution, and sets the exit code of the process to what it gives.
 
 ## 3. Starting a service
@@ -60,6 +72,6 @@ The image is built from the package as npm installs it, by [Dockerfile](Dockerfi
 
 ## Status
 
-The Standard Distribution holds only its wiring: `services.yaml`, its dependencies, and a bin that runs the `tessere` command of `@tessere/distro`, which names it and its version (DIST-004, DIST-011). Its tests cover only what it adds (NFR-019): `StandardDistribution.test.ts` its name, the name its service definition gives it, its version and its service definition, that `LOG_FORMAT` reaches its console sink, and `TESSERE_TELEMETRY` its OpenTelemetry engine, and that it debugs with `@tessere/debugger-dap`'s session, which only debug mode starts, `bin.test.ts` its bin, and `DockerWrapper.test.ts` the `docker/tessere` script. What its components do is tested in their packages, and end to end in [packages/qa](../qa). The system log is written in the format `LOG_FORMAT` names, by default for reading on a terminal and as JSON lines elsewhere (RT-016). A script's `Config` reads `process` from `ProcessValues`, and `StandardDistribution.test.ts` checks the names it gives (RT-018).
+The Standard Distribution holds only its wiring: `services.yaml`, its dependencies, the helpers it mounts, and a bin that runs the `tessere` command of `@tessere/distro`, which names it and its version (DIST-004, DIST-011). Its tests cover only what it adds (NFR-019): `StandardDistribution.test.ts` its name, the name its service definition gives it, its version and its service definition, that `LOG_FORMAT` reaches its console sink, and `TESSERE_TELEMETRY` its OpenTelemetry engine, and that it debugs with `@tessere/debugger-dap`'s session, which only debug mode starts, and which helpers it mounts on each engine (RT-020), `util.test.ts` those helpers (RT-021 to RT-025), `bin.test.ts` its bin, and `DockerWrapper.test.ts` the `docker/tessere` script. What its components do is tested in their packages, and end to end in [packages/qa](../qa). The system log is written in the format `LOG_FORMAT` names, by default for reading on a terminal and as JSON lines elsewhere (RT-016). A script's `Config` reads `process` from `ProcessValues`, and `StandardDistribution.test.ts` checks the names it gives (RT-018).
 
 The Docker image is built from the package, and `npm run test:image` checks RT-001 to RT-004, RT-013 and the `tessere` script (RT-017), with a debug session through it (DBG-007), in CI. The `publish-image` job of CI publishes it from each push to `main` whose checks pass, for `linux/amd64` and `linux/arm64` (RT-005), to GitHub's container registry, as `ghcr.io/tesserehq/tessere:main` and `:sha-<commit>`, and, from a release of the Standard Distribution, installed from the registry, with its shrinkwrap, as `:<x.y.z>`, `:<x.y>` and `:latest`, and from 1.0 `:<x>` (CONTRIBUTING.md, "Releasing"). No release is published yet. Not yet done: liveness and readiness endpoints (RT-006) and a configurable grace period on `SIGTERM` (RT-007).

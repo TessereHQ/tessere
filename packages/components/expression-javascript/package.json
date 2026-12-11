@@ -47,12 +47,6 @@
   "dependencies": {
     "@babel/core": "^8.1.5",
     "@babel/parser": "^8.1.2",
-    "@tessere/core": "^0",
-    "dayjs": "^1.11.23",
-    "jsonpath-plus": "^11.3.0",
-    "lodash": "^4.18.1"
-  },
-  "devDependencies": {
-    "@types/lodash": "^4.17.28"
+    "@tessere/core": "^0"
   }
 }

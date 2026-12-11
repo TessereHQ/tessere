@@ -26,6 +26,19 @@ await resolver.resolve({ config: { env: 'PROD' } }); // true
 
 An expression is a single expression, whose result is its value, or a body of statements, whose `return` gives its value. A body that does not return produces `undefined`.
 
+`withUtil` gives an engine whose expressions find helpers on `util`, as a distribution mounts them in its `services.yaml`:
+
+```ts
+import { randomUUID } from 'node:crypto';
+
+const helped = new ExpressionEngine().withUtil({
+  slugify: { value: (text: string) => text.toLowerCase().replaceAll(' ', '-'), varies: false },
+  // A helper whose value differs between runs: a workflow's steps can't call it.
+  uuid: { value: () => randomUUID(), varies: true },
+});
+await helped.compile('util.slugify(params.title)', ['params']).resolve({ params: { title: 'Green Tea' } }); // 'green-tea'
+```
+
 ```text
 total = {{ params.items.length * 2 }}
 
@@ -39,11 +52,7 @@ adults = {{
 
 - The names in its scope, such as `config`, `params` and `state`. They are read-only.
 - `Math`, `JSON`, `Number`, `String`, `Boolean`, `parseInt` and `parseFloat`, and `Object` and `Array` with their data helpers, such as `Object.keys`.
-- `util.lodash`: [lodash](https://lodash.com), without the functions that compile strings to code, run later or differ between runs.
-- `util.jsonpath(data, path)`: a [JSONPath](https://www.npmjs.com/package/jsonpath-plus) query, which returns an array of matches.
-- `util.date(value)`: a [Day.js](https://day.js.org) date in UTC. It needs a value, because the current time would differ between runs.
-- `util.base64.encode(text)` and `util.base64.decode(text)`: Base64 for strings.
-- `util.uuid()`: a random UUID. It differs on every run, so it can only be used where an expression runs once, such as in `Config`.
+- On `util`, the helpers that the distribution mounts on the engine, and nothing else. `@tessere/tessere` mounts helpers of its own: `util.lodash`, `util.jsonpath`, `util.date`, `util.base64` and `util.uuid`. A helper the distribution marks as varying, such as `util.uuid()`, can only be used where an expression runs once, such as in `Config`. An engine without helpers gives its expressions no `util`.
 
 ## What an expression cannot use
 

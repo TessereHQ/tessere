@@ -2,9 +2,12 @@
 # service to distributions: the CoffeeScript expression engine, which
 # tessere-distro update adds to a distribution that depends on this package,
 # under the indicator that selects it in a script, (pour){{ ... }} (CORE-044).
+# It runs on the distribution's JavaScript engine, with its helpers, which it
+# is given as its argument (EXCS-001).
 types: {}
 
 services:
   CoffeeScriptExpressions:
     export: ExpressionEngine
+    args: ['@JavaScriptExpressions']
     expressions: pour

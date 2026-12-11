@@ -467,11 +467,13 @@ function updateServices(
     }
   }
 
+  const added: { name: string; owner: string; args: unknown }[] = [];
   for (const { name: owner, manifest } of found) {
     for (const [name, declared] of Object.entries(manifest.services ?? {})) {
       if (services.has(name)) {
         continue;
       }
+      added.push({ name, owner, args: declared.args });
       const definition = `${owner}#${declared.export}`;
       services.set(
         name,
@@ -500,6 +502,18 @@ function updateServices(
       }
       if (declared.debugger === true) {
         addNamed(document, 'debugger', name, changes, warnings);
+      }
+    }
+  }
+
+  // A service that a package declares may run on another, as the CoffeeScript
+  // engine runs on the JavaScript engine: that one must be there too.
+  for (const { name, owner, args } of added) {
+    for (const value of stringsIn(args)) {
+      if (value.startsWith('@') && !services.has(value.slice(1))) {
+        throw new Error(
+          `The shared service ${name}, which ${owner} declares, needs @${value.slice(1)}, which the distribution doesn't have: add the package that declares it, or define it under services`,
+        );
       }
     }
   }

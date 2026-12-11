@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, jest } from '@jest/globals';
+import { standInUtil } from '@tessere/core';
 import type { IExpressionEngine } from '@tessere/core';
+import type { ExportedEngine } from '@tessere/dsl';
 import { Dsl, dslOptionsOf, LanguageService, readExport } from '@tessere/dsl';
 import { ExpressionEngine as CoffeeScriptEngine } from '@tessere/expression-coffeescript';
 import { ExpressionEngine as JavaScriptEngine } from '@tessere/expression-javascript';
@@ -65,10 +67,13 @@ const SCRIPT = `Project
 // What a validator never reports of an entry that completion offered there.
 const NEVER = ['DSL_UNKNOWN_ATTRIBUTE', 'DSL_UNKNOWN_TYPE', 'DSL_TYPE_NOT_ACCEPTED', 'DSL_DUPLICATE_NAME'];
 
-const ENGINES: Readonly<Record<string, () => IExpressionEngine>> = {
-  '@tessere/expression-javascript': () => new JavaScriptEngine(),
-  '@tessere/expression-coffeescript': () => new CoffeeScriptEngine(),
-  '@tessere/expression-mustache': () => new MustacheEngine(),
+// The standard engines, with stand-ins for the helpers the export describes,
+// as the extension builds them.
+const ENGINES: Readonly<Record<string, (engine: ExportedEngine) => IExpressionEngine>> = {
+  '@tessere/expression-javascript': ({ util }) => new JavaScriptEngine().withUtil(standInUtil(util ?? {})),
+  '@tessere/expression-coffeescript': ({ util }) =>
+    new CoffeeScriptEngine(new JavaScriptEngine().withUtil(standInUtil(util ?? {}))),
+  '@tessere/expression-mustache': ({ util }) => new MustacheEngine().withUtil(standInUtil(util ?? {})),
 };
 
 // What a snippet writes when its tab stops are left as they are: a choice's
@@ -96,7 +101,7 @@ beforeAll(async () => {
       if (create === undefined) {
         throw new Error(`The distribution's engine ${engine.package} is not a standard one`);
       }
-      return [selector, create()];
+      return [selector, create(engine)];
     }),
   );
   dsl = new Dsl(dslOptionsOf(exported, engines, () => Promise.resolve(source)));
