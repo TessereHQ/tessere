@@ -1,5 +1,15 @@
 # @tessere/tessere
 
+## 0.4.1
+
+### Patch Changes
+
+- Released with:
+  - `@tessere/agent` 0.2.1
+  - `@tessere/debugger-dap` 0.2.1
+  - `@tessere/dsl` 0.3.1
+  - `@tessere/soap` 0.2.1
+
 ## 0.4.0
 
 ### Minor Changes

@@ -1,5 +1,13 @@
 # @tessere/dsl
 
+## 0.3.1
+
+### Patch Changes
+
+- [#317](https://github.com/TessereHQ/tessere/pull/317) [`f9b3c40`](https://github.com/TessereHQ/tessere/commit/f9b3c40f96100f1492988105ab6dbb772b75d4df) Thanks [@northern](https://github.com/northern)! - A hover's table keeps a description's `\|` in its cell, where it split the cell in two.
+
+- [#317](https://github.com/TessereHQ/tessere/pull/317) [`f9b3c40`](https://github.com/TessereHQ/tessere/commit/f9b3c40f96100f1492988105ab6dbb772b75d4df) Thanks [@northern](https://github.com/northern)! - The language service finds the id at a position, and completes a value, at once on a very long line, which could take seconds before.
+
 ## 0.3.0
 
 ### Minor Changes

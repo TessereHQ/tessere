@@ -1,5 +1,13 @@
 # @tessere/soap
 
+## 0.2.1
+
+### Patch Changes
+
+- [#317](https://github.com/TessereHQ/tessere/pull/317) [`f9b3c40`](https://github.com/TessereHQ/tessere/commit/f9b3c40f96100f1492988105ab6dbb772b75d4df) Thanks [@northern](https://github.com/northern)! - A SOAP server checks the digits of a long `xs:decimal` value at once. A value with a long run of zeros in its fraction could hold the server for seconds, or minutes for a large request.
+
+- [#317](https://github.com/TessereHQ/tessere/pull/317) [`f9b3c40`](https://github.com/TessereHQ/tessere/commit/f9b3c40f96100f1492988105ab6dbb772b75d4df) Thanks [@northern](https://github.com/northern)! - A SOAP server that serves its WSDL without a `publicUrl` answers at once, whatever the request's `Host` header holds. A header with a long run of slashes slowed each answer.
+
 ## 0.2.0
 
 ### Minor Changes

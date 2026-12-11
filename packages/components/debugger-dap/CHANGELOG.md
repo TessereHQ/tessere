@@ -1,5 +1,11 @@
 # @tessere/debugger-dap
 
+## 0.2.1
+
+### Patch Changes
+
+- [#317](https://github.com/TessereHQ/tessere/pull/317) [`f9b3c40`](https://github.com/TessereHQ/tessere/commit/f9b3c40f96100f1492988105ab6dbb772b75d4df) Thanks [@northern](https://github.com/northern)! - The debugger translates paths at once with a `pathMappings` entry that holds a long run of separators.
+
 ## 0.2.0
 
 ### Minor Changes
