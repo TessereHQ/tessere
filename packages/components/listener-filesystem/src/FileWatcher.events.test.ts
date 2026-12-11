@@ -79,20 +79,38 @@ async function watching(options: { paths?: string[]; settle?: number; poll?: num
     { sandbox: Sandbox.open(root), paths: ['inbox'], settle: 0, poll: 0, ...options },
     { change: (change) => changes.push(change), error: (error) => errors.push(error) },
   );
-  const send = async (event: string, path: string) => {
+  // Sends a chokidar event, which the watcher takes at once.
+  const report = (event: string, path: string): void => {
     chokidar.emit('all', event, join(root, path));
+  };
+  const send = async (event: string, path: string) => {
+    report(event, path);
     return after(20);
   };
+  // The changes reported so far.
+  const reported = () =>
+    changes.map(({ kind, path, size }) => `${kind} ${path}${size === undefined ? '' : ` ${size}`}`);
   // Resolves with the changes reported so far, after `ms` milliseconds.
   const after = async (ms: number) => {
     await sleep(ms);
-    return changes.map(({ kind, path, size }) => `${kind} ${path}${size === undefined ? '' : ` ${size}`}`);
+    return reported();
   };
-  return { send, after, changes };
+  return { report, send, reported, after, changes };
 }
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// Resolves once `condition` holds, or after `timeout` milliseconds if it
+// never does. A test that waits for what a look does, rather than for as long
+// as a look should take, holds on a machine that pauses, as a busy CI runner
+// does, for garbage collection or slow disks.
+async function until(condition: () => boolean, timeout = 2000): Promise<void> {
+  const deadline = Date.now() + timeout;
+  while (!condition() && Date.now() < deadline) {
+    await sleep(10);
+  }
 }
 
 describe('watchFiles', () => {
@@ -170,28 +188,43 @@ describe('watchFiles', () => {
     });
 
     it('watches afresh a watched path that appeared without chokidar noticing', async () => {
-      const { send, after } = await watching({ paths: ['later', 'inbox', 'prices.yaml'], rescan: 300 });
+      const { report, reported, after } = await watching({ paths: ['later', 'inbox', 'prices.yaml'], rescan: 300 });
       await mkdir(join(root, 'later'));
       await writeFile(join(root, 'later', 'a.json'), 'a');
       await writeFile(join(root, 'prices.yaml'), 'tea: 3');
-      // After the look that starting asked for, before the one watching afresh did.
-      expect((await after(450)).sort()).toEqual(['created later/a.json 1', 'created prices.yaml 6']);
+      // The look that starting asked for has them watched afresh, and asks for
+      // another look.
+      await until(() => chokidar.rewatched.length > 0);
       expect(chokidar.rewatched).toEqual(['later', 'prices.yaml']);
-      // Watched afresh, chokidar reports them, and they are not watched afresh again.
-      await send('addDir', 'later');
-      await send('add', 'later/a.json');
-      await send('add', 'prices.yaml');
-      await after(500);
+      // Watched afresh, chokidar reports them. It reports them all before that
+      // look, so that it finds none unreported: sent one at a time, a look
+      // could come between them.
+      report('addDir', 'later');
+      report('add', 'later/a.json');
+      report('add', 'prices.yaml');
+      await until(() => reported().length === 2);
+      expect(reported().sort()).toEqual(['created later/a.json 1', 'created prices.yaml 6']);
+      // They are not watched afresh again, by that look or by the one that the
+      // directory asked for after it.
+      await after(700);
       expect(chokidar.rewatched).toEqual(['later', 'prices.yaml']);
     });
 
     it('looks again after a directory appears', async () => {
-      const { send, after } = await watching({ rescan: 200 });
-      expect(await after(300)).toEqual([]);
+      // A file that chokidar does not report: once the look that starting
+      // asked for has reported it, that look is done, and the directory below
+      // appears after it.
+      await writeFile(join(root, 'inbox', 'first.json'), 'a');
+      const { send, reported } = await watching({ rescan: 200 });
+      await until(() => reported().length > 0);
+      expect(reported()).toEqual(['created inbox/first.json 1']);
       await mkdir(join(root, 'inbox', 'sub'));
       await writeFile(join(root, 'inbox', 'sub', 'a.json'), 'a');
-      expect(await send('addDir', 'inbox/sub')).toEqual([]);
-      expect(await after(400)).toEqual(['created inbox/sub/a.json 1']);
+      // chokidar reports the directory, not the file in it, which only a look
+      // finds: none is due until the directory asks for one.
+      expect(await send('addDir', 'inbox/sub')).toEqual(['created inbox/first.json 1']);
+      await until(() => reported().length > 1);
+      expect(reported()).toEqual(['created inbox/first.json 1', 'created inbox/sub/a.json 1']);
     });
 
     it('looks again later for a directory that appears while it is going to look', async () => {
