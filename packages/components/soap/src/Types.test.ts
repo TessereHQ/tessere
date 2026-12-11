@@ -186,6 +186,14 @@ describe('facets', () => {
     expect(read(money, '123.40')).toBe('123.40');
     expect(read(money, '1.234')).toEqual({ problem: 'has more than 2 digits after its point' });
     expect(read(money, '12345.6')).toEqual({ problem: 'has more than 5 digits' });
+    expect(read(money, '1.2000')).toBe('1.2000');
+  });
+
+  it('check the digits of a long value in time linear in its length', () => {
+    const money = restrict(builtinType('decimal'), name, { fractionDigits: 2 });
+    const started = performance.now();
+    expect(read(money, `0.${'0'.repeat(200_000)}1`)).toEqual({ problem: 'has more than 2 digits after its point' });
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 
   it('change whitespace as a restriction says', () => {

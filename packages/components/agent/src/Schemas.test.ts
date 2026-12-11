@@ -70,8 +70,17 @@ describe('parseJson', () => {
     ['not json', undefined],
     ['{ broken', undefined],
     ['```\nnot json\n```', undefined],
+    ['```json{"a":1}```', { a: 1 }],
+    ['```\n{"a":1}\n``` and ```\n{"b":2}\n```', { a: 1 }],
+    ['```json\n{"a":1}', { a: 1 }],
   ])('reads %j', (text, value) => {
     expect(parseJson(text)).toEqual(value);
+  });
+
+  it('reads a long text with a fence it never closes in time linear in its length', () => {
+    const started = performance.now();
+    expect(parseJson(`\`\`\`${' '.repeat(200_000)}x`)).toBeUndefined();
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 });
 

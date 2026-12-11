@@ -180,6 +180,30 @@ describe('LanguageService.hover', () => {
     expect(hover).toContain('| **`Session?`** | child | any attributes, may be an expression, evaluated as it runs |');
   });
 
+  it("escapes a description's bars in a table, and the backslashes just before them, but no other backslash", () => {
+    const own = new LanguageService({
+      components: [
+        {
+          manifest: {
+            types: {
+              Project: {
+                kind: 'project',
+                id: 'none',
+                schema: {
+                  type: 'object',
+                  properties: { separator: { type: 'string', description: 'Splits on \\| or |, as \\d does' } },
+                },
+              },
+            },
+          },
+        },
+      ],
+    });
+    expect(own.hover('Project', { line: 0, column: 1 })?.contents).toContain(
+      '| **`separator?`** | string — Splits on \\\\\\| or \\|, as \\d does |',
+    );
+  });
+
   it('describes a child that declares no attributes by what it takes', () => {
     expect(hoverAt('Project\n  HttpListener(api)\n    |Session\n')).toBe(
       '**Session?** · child of `HttpListener`\n\nany attributes, may be an expression, evaluated as it runs',

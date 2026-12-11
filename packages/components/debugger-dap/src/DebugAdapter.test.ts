@@ -803,8 +803,16 @@ describe('paths', () => {
     ['/home/me/apples/index.tess', '/home/me/app', '/srv/app', undefined],
     ['C:\\Users\\me\\app\\lib\\steps.tess', 'c:\\users\\me\\app', '/srv/app', '/srv/app/lib/steps.tess'],
     ['/srv/app/lib/steps.tess', '/srv/app', 'C:\\Users\\me\\app', 'C:\\Users\\me\\app\\lib\\steps.tess'],
+    ['/home/me/app/index.tess', '/home/me/app/\\/', '/srv/app\\/', '/srv/app/index.tess'],
   ])('%s, from %s to %s, is %s', (path, from, to, translated) => {
     expect(translate(path, from, to)).toBe(translated);
+  });
+
+  it('translates in time linear in the length of a mapping', () => {
+    const from = `/a${'/'.repeat(200_000)}b`;
+    const started = performance.now();
+    expect(translate(`${from}/index.tess`, from, '/srv/app')).toBe('/srv/app/index.tess');
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 });
 

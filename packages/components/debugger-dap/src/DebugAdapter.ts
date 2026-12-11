@@ -175,7 +175,7 @@ const DRIVE = /^[A-Za-z]:/;
  * separator; undefined for a path outside the folder.
  */
 export function translate(path: string, from: string, to: string): string | undefined {
-  const root = from.replace(/[\\/]+$/, '');
+  const root = withoutTrailingSeparators(from);
   const head = path.slice(0, root.length);
   const same = DRIVE.test(root) ? head.toLowerCase() === root.toLowerCase() : head === root;
   const rest = path.slice(root.length);
@@ -184,7 +184,18 @@ export function translate(path: string, from: string, to: string): string | unde
   }
   const separator = to.includes('\\') && !to.includes('/') ? '\\' : '/';
   const parts = rest.split(/[\\/]+/).filter((part) => part !== '');
-  return [to.replace(/[\\/]+$/, ''), ...parts].join(separator);
+  return [withoutTrailingSeparators(to), ...parts].join(separator);
+}
+
+// A path without the separators it ends with, of either kind. Trimmed with a
+// loop, since /[\\/]+$/ takes time quadratic in a run of separators that
+// isn't at the end.
+function withoutTrailingSeparators(path: string): string {
+  let end = path.length;
+  while (end > 0 && (path[end - 1] === '/' || path[end - 1] === '\\')) {
+    end -= 1;
+  }
+  return path.slice(0, end);
 }
 
 // The name of a file, from its path, whatever its separator.

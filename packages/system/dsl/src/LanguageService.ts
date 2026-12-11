@@ -266,9 +266,34 @@ function literal(value: unknown): string {
   return code(JSON.stringify(value));
 }
 
-// Text that goes in a cell of a Markdown table.
+// Text that goes in a cell of a Markdown table. A `|` would end the cell, so
+// it is escaped, and so are the backslashes just before one, which would
+// otherwise escape each other and leave the `|` to end the cell. Other
+// backslashes stay as they are, since a code span shows them as written.
 function cell(text: string): string {
-  return text.replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ');
+  const parts = text.split('|');
+  const escaped = parts.map((part, index) => {
+    if (index === parts.length - 1) {
+      return part;
+    }
+    let start = part.length;
+    while (start > 0 && part[start - 1] === '\\') {
+      start -= 1;
+    }
+    return part.slice(0, start) + part.slice(start).repeat(2);
+  });
+  return escaped.join('\\|').replace(/\s*\n\s*/g, ' ');
+}
+
+// Where the value being written starts: after the last space, `[` or `,`.
+// Found with a loop, since /[^\s[,]*$/ takes time quadratic in a long run of
+// other characters that one of them follows.
+function valueStart(written: string): number {
+  let start = written.length;
+  while (start > 0 && !/[\s[,]/.test(written[start - 1] ?? '')) {
+    start -= 1;
+  }
+  return start;
 }
 
 // An entry's name, marked `!` if it is required, and `?` if it isn't, as a
@@ -520,7 +545,9 @@ function detailOf(...parts: (string | undefined | false)[]): string | undefined 
 
 // A header with an id, as in `Route(price)` or `Workflow(@price)`, and an
 // import or a file placeholder with its path.
-const HEADER_ID = /([A-Z]\w*)\((@?)([A-Za-z_][\w-]*)\)/g;
+// A match starts only at the start of a word, which keeps it from taking time
+// quadratic in a long word that no `(` follows.
+const HEADER_ID = /(?<!\w)([A-Z]\w*)\((@?)([A-Za-z_][\w-]*)\)/g;
 const IMPORT_LINK = /^(\s*import\s+)(["'])((?:(?!\2).)+)\2/;
 const FILE_LINK = /%(?:file|json|yaml)\(\s*(["'])((?:(?!\1).)+)\1\s*\)%/g;
 
@@ -1078,7 +1105,7 @@ export class LanguageService {
     }
     const scope = enterScope(place.scope, schema);
     // The value being written: after the `=`, or after a list's `[` or `,`.
-    const token = /[^\s[,]*$/.exec(written)?.[0] ?? '';
+    const token = written.slice(valueStart(written));
     const start = position.column - token.length;
     const end = position.column + (/^[^\s\],]*/.exec(after)?.[0].length ?? 0);
     const space = written === '' ? ' ' : '';

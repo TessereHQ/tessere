@@ -727,12 +727,13 @@ describe('SoapServer publishing its WSDL', () => {
     url: string,
     options: Partial<SoapServerOptions> = {},
     tls: HttpRequest['tls'] = null,
+    host = 'h:8080',
   ): Promise<Read & { outcomes: ServerOutcome[] }> => {
     const { server, outcomes } = serverOf(replying({}), { contract: files, publishWsdl: true, ...options });
     const answer = await server.handle({
       method: 'GET',
       url,
-      headers: { host: 'h:8080' },
+      headers: { host },
       body: new Uint8Array(),
       tls,
     });
@@ -753,6 +754,13 @@ describe('SoapServer publishing its WSDL', () => {
       'location="https://api.example/soap/ping"',
     );
     expect((await get('/ping?wsdl', {}, { certificate: null })).text).toContain('location="https://h:8080/ping"');
+  });
+
+  it('serves the WSDL in time linear in the length of the Host header', async () => {
+    const started = performance.now();
+    const wsdl = await get('/ping?wsdl', {}, null, `h${'/'.repeat(200_000)}x`);
+    expect(wsdl.status).toBe(200);
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 
   it('serves the files it imports, at the server', async () => {
