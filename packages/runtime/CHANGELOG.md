@@ -1,5 +1,13 @@
 # @tessere/runtime
 
+## 0.3.0
+
+### Minor Changes
+
+- [#310](https://github.com/TessereHQ/tessere/pull/310) [`8278e2a`](https://github.com/TessereHQ/tessere/commit/8278e2a0de791e3224f0cb7dcd022ba6376a6b04) Thanks [@northern](https://github.com/northern)! - A `Distribution` has a `title`, the name its `services.yaml` gives it to show people, which `readDistribution` reads. Loading a service definition whose `name` isn't text fails, and says why.
+
+- [#313](https://github.com/TessereHQ/tessere/pull/313) [`fd8dba9`](https://github.com/TessereHQ/tessere/commit/fd8dba9cc6737dd4410fbbc455c8721b53107f16) Thanks [@northern](https://github.com/northern)! - A distribution mounts the helpers its expressions find on `util` in its `services.yaml`, under `util` on an expression engine's service: each the export of a module of Node.js, of a package or of a file of its own, as `slugify: './lib/util.js#slugify'`, with `varies: true` for one whose value differs between runs. `tessere components --json` describes each engine's helpers, without their code. Loading a definition fails, and says why, for a helper that isn't there, an async one, or `util` on a service that takes none.
+
 ## 0.2.0
 
 ### Minor Changes

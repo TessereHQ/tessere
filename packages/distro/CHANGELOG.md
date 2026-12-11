@@ -1,5 +1,13 @@
 # @tessere/distro
 
+## 0.4.0
+
+### Minor Changes
+
+- [#310](https://github.com/TessereHQ/tessere/pull/310) [`8278e2a`](https://github.com/TessereHQ/tessere/commit/8278e2a0de791e3224f0cb7dcd022ba6376a6b04) Thanks [@northern](https://github.com/northern)! - A distribution can give itself a name to show people, as `name` in its `services.yaml`, such as `name: Acme Distribution`. Its `tessere` command shows it in place of the package's name in its help, with `--version` and in `tessere components`.
+
+- [#313](https://github.com/TessereHQ/tessere/pull/313) [`fd8dba9`](https://github.com/TessereHQ/tessere/commit/fd8dba9cc6737dd4410fbbc455c8721b53107f16) Thanks [@northern](https://github.com/northern)! - `tessere-distro init` mounts one helper on the JavaScript engine in `services.yaml`, `util.uuid()`, from Node.js and marked as varying, with comments on how to mount your own, from Node.js, a package or a file of the distribution's. `update` refuses to add a service whose arguments need one the distribution doesn't have, such as the CoffeeScript engine without the JavaScript engine, and says which.
+
 ## 0.3.0
 
 ### Minor Changes

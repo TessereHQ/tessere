@@ -1,6 +1,6 @@
 {
   "name": "@tessere/distro",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "The base of every Tessere distribution: the tessere command, and the tessere-distro tool that sets a distribution up and keeps its services.yaml in step with its package.json.",
   "keywords": [
     "tessere",

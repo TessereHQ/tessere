@@ -1,5 +1,24 @@
 # tessere
 
+## 0.4.0
+
+### Minor Changes
+
+- [#313](https://github.com/TessereHQ/tessere/pull/313) [`fd8dba9`](https://github.com/TessereHQ/tessere/commit/fd8dba9cc6737dd4410fbbc455c8721b53107f16) Thanks [@northern](https://github.com/northern)! - The extension checks what an expression calls on `util` against the helpers the distribution mounts on each engine, and reports one it doesn't have, with those it has. With a distribution of an earlier release, it checks the helpers that were built in then.
+
+- Released with the Standard Distribution 0.4.0, whose export it bundles, and with:
+  - `@tessere/core` 0.3.0
+  - `@tessere/dsl` 0.3.0
+  - `@tessere/expression-coffeescript` 0.3.0
+  - `@tessere/expression-javascript` 0.3.0
+  - `@tessere/expression-mustache` 0.3.0
+  - `@tessere/manifest` 0.2.1
+  - `@tessere/schema` 0.2.1
+
+### Patch Changes
+
+- [#308](https://github.com/TessereHQ/tessere/pull/308) [`f991fc3`](https://github.com/TessereHQ/tessere/commit/f991fc3fa7da3520498143f6885cc143648cc7eb) Thanks [@northern](https://github.com/northern)! - A diagnostic's code links to its explanation in the DSL's specification at its new place in the repository.
+
 ## 0.3.0
 
 ### Minor Changes

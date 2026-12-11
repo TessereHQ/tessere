@@ -1,5 +1,11 @@
 # @tessere/console
 
+## 0.2.1
+
+### Patch Changes
+
+- [#308](https://github.com/TessereHQ/tessere/pull/308) [`f991fc3`](https://github.com/TessereHQ/tessere/commit/f991fc3fa7da3520498143f6885cc143648cc7eb) Thanks [@northern](https://github.com/northern)! - The package's homepage and repository links lead to its new folder in the repository, `packages/system`.
+
 ## 0.2.0
 
 ### Minor Changes
