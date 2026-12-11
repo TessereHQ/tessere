@@ -1,5 +1,31 @@
 # @tessere/tessere
 
+## 0.4.0
+
+### Minor Changes
+
+- [#310](https://github.com/TessereHQ/tessere/pull/310) [`8278e2a`](https://github.com/TessereHQ/tessere/commit/8278e2a0de791e3224f0cb7dcd022ba6376a6b04) Thanks [@northern](https://github.com/northern)! - The `tessere` command calls the Standard Distribution "Tessere Standard Distribution" in its help, with `--version` and in `tessere components`. The system log, telemetry and `tessere components --json` still name it `@tessere/tessere`.
+
+- Released with:
+  - `@tessere/cli` 0.2.1
+  - `@tessere/console` 0.2.1
+  - `@tessere/core` 0.3.0
+  - `@tessere/distro` 0.4.0
+  - `@tessere/dsl` 0.3.0
+  - `@tessere/expression-coffeescript` 0.3.0
+  - `@tessere/expression-javascript` 0.3.0
+  - `@tessere/expression-mustache` 0.3.0
+  - `@tessere/listener-schedule` 0.2.1
+  - `@tessere/manifest` 0.2.1
+  - `@tessere/model-anthropic` 0.2.1
+  - `@tessere/model-bedrock` 0.2.1
+  - `@tessere/runtime` 0.3.0
+  - `@tessere/schema` 0.2.1
+
+### Patch Changes
+
+- [#313](https://github.com/TessereHQ/tessere/pull/313) [`fd8dba9`](https://github.com/TessereHQ/tessere/commit/fd8dba9cc6737dd4410fbbc455c8721b53107f16) Thanks [@northern](https://github.com/northern)! - The JavaScript engine's helpers, `util.lodash`, `util.jsonpath`, `util.date`, `util.base64` and `util.uuid`, are the Standard Distribution's own, which it exports as `@tessere/tessere/util` and mounts by that name in its `services.yaml`, and CoffeeScript runs on its JavaScript engine. Scripts see no change.
+
 ## 0.3.0
 
 ### Minor Changes

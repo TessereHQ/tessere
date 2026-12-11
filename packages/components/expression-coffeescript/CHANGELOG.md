@@ -1,5 +1,11 @@
 # @tessere/expression-coffeescript
 
+## 0.3.0
+
+### Minor Changes
+
+- [#313](https://github.com/TessereHQ/tessere/pull/313) [`fd8dba9`](https://github.com/TessereHQ/tessere/commit/fd8dba9cc6737dd4410fbbc455c8721b53107f16) Thanks [@northern](https://github.com/northern)! - **Breaking:** the CoffeeScript engine runs on the distribution's JavaScript engine, which it is given as its argument, `args: ['@JavaScriptExpressions']` in `services.yaml`, and shares its helpers on `util`. `tessere-distro update` writes the argument when it adds the engine; a distribution that wires CoffeeScript itself adds it. It can still be the default engine.
+
 ## 0.2.0
 
 ### Minor Changes

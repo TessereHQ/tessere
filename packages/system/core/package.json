@@ -1,6 +1,6 @@
 {
   "name": "@tessere/core",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Shared interfaces and types for Tessere components.",
   "keywords": [
     "tessere",

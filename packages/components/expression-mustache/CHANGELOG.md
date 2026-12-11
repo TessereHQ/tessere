@@ -1,5 +1,11 @@
 # @tessere/expression-mustache
 
+## 0.3.0
+
+### Minor Changes
+
+- [#313](https://github.com/TessereHQ/tessere/pull/313) [`fd8dba9`](https://github.com/TessereHQ/tessere/commit/fd8dba9cc6737dd4410fbbc455c8721b53107f16) Thanks [@northern](https://github.com/northern)! - A distribution can mount helpers on the Mustache engine, which templates find on `util` and call as Mustache's lambdas, as `{{#util.upper}}Order {{params.id}}{{/util.upper}}`. A top-level tag that reads a helper that isn't mounted is an error, which lists those that are.
+
 ## 0.2.0
 
 ### Minor Changes
