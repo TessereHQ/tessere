@@ -103,6 +103,20 @@ export function toStrict(schema: JsonSchema): JsonSchema | undefined {
   return isClosedAndComplete(schema) ? (convert(schema, true) as JsonSchema) : undefined;
 }
 
+// The text of the first code fence in a text, without its `json` tag, or
+// undefined if it has none. Found with indexOf, since a regular expression
+// for it takes time quadratic in the text after an opening fence that isn't
+// closed, which a model's reply can hold.
+function fencedText(text: string): string | undefined {
+  const open = text.indexOf('```');
+  const close = open === -1 ? -1 : text.indexOf('```', open + 3);
+  if (close === -1) {
+    return undefined;
+  }
+  const inside = text.slice(open + 3, close);
+  return (inside.startsWith('json') ? inside.slice(4) : inside).trimStart();
+}
+
 /**
  * The value a model's text holds as JSON, or undefined if it holds none. Text
  * around a JSON object, such as a code fence, is ignored.
@@ -112,7 +126,7 @@ export function parseJson(text: string): unknown {
   try {
     return JSON.parse(trimmed);
   } catch {
-    const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(trimmed)?.[1];
+    const fenced = fencedText(trimmed);
     const start = trimmed.indexOf('{');
     const end = trimmed.lastIndexOf('}');
     const candidate = fenced ?? (start !== -1 && end > start ? trimmed.slice(start, end + 1) : undefined);

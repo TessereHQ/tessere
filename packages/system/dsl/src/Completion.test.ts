@@ -229,6 +229,15 @@ describe('completing a value', () => {
     expect(find(partial, '"GET"')).toMatchObject({ insert: '"GET"', start: 17, end: 19 });
   });
 
+  it('finds the value being written in time linear in the length of its line', async () => {
+    const started = performance.now();
+    const long = await complete(
+      `Project\n  HttpListener(api)\n    Routes\n      Route\n        method = "${'G'.repeat(200_000)} "G|`,
+    );
+    expect(find(long, '"GET"')).toMatchObject({ start: 200_019, end: 200_021 });
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
   it('offers true and false, and a default', async () => {
     expect(labels(await complete('Project\n  HttpListener(api)\n    Config\n      tls = |'))).toEqual([
       'true',

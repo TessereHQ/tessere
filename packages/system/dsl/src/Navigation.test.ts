@@ -211,6 +211,14 @@ describe('navigating a file', () => {
     expect(service.idAt(source, { line: 2, column: 18 })).toMatchObject({ id: 'price', reference: true, start: 16 });
     expect(service.idAt(source, { line: 3, column: 11 })).toMatchObject({ id: 'price', reference: true, type: 'Call' });
     expect(service.idAt(source, { line: 2, column: 6 })).toBeUndefined();
+    // Only at the start of a word.
+    expect(service.idAt('Project\n  xRoute(a)', { line: 1, column: 10 })).toBeUndefined();
+  });
+
+  it('finds the id at a position in time linear in the length of its line', () => {
+    const started = performance.now();
+    expect(service.idAt(`Project\n  ${'A'.repeat(200_000)}`, { line: 1, column: 4 })).toBeUndefined();
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 
   it('links the files that imports and file placeholders name, but not data URLs or comments', () => {

@@ -884,7 +884,7 @@ export class SoapServer {
       return textAnswer(404, 'Not Found');
     }
     const host = header(request.headers, 'host') ?? 'localhost';
-    const base = (this.options.publicUrl ?? `${request.tls === null ? 'http' : 'https'}://${host}`).replace(/\/+$/, '');
+    const base = withoutTrailing(this.options.publicUrl ?? `${request.tls === null ? 'http' : 'https'}://${host}`, '/');
     const rewritten = rewriteDocument(
       document,
       this.options.contract,
@@ -1059,6 +1059,18 @@ export class SoapServer {
     });
     response.end(answer.body);
   }
+}
+
+// A text without the characters it ends with that are `character`. Trimmed
+// with a loop, since a regular expression such as /\/+$/ takes time
+// quadratic in a run of them that isn't at the end, which a request's Host
+// header can hold.
+function withoutTrailing(text: string, character: string): string {
+  let end = text.length;
+  while (end > 0 && text[end - 1] === character) {
+    end -= 1;
+  }
+  return text.slice(0, end);
 }
 
 // A script's HTTP headers, by lower-case name, without Content-Type and Content-Length, which are the server's.

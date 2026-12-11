@@ -671,7 +671,7 @@ function checkFacets(type: SimpleType, lexical: string, items: number | undefine
     if (isDecimalType(type) && (facets.totalDigits !== undefined || facets.fractionDigits !== undefined)) {
       const [whole = '', fraction = ''] = lexical.replace(/^[+-]/, '').split('.');
       const integerDigits = whole.replace(/^0+/, '');
-      const fractionDigits = fraction.replace(/0+$/, '');
+      const fractionDigits = withoutTrailingZeros(fraction);
       if (facets.fractionDigits !== undefined && fractionDigits.length > facets.fractionDigits) {
         return `has more than ${String(facets.fractionDigits)} digits after its point`;
       }
@@ -681,6 +681,17 @@ function checkFacets(type: SimpleType, lexical: string, items: number | undefine
     }
   }
   return undefined;
+}
+
+// The digits of a fraction without the zeros it ends with. Trimmed with a
+// loop, since /0+$/ takes time quadratic in a run of zeros that isn't at the
+// end, which a request's value can hold.
+function withoutTrailingZeros(digits: string): string {
+  let end = digits.length;
+  while (end > 0 && digits[end - 1] === '0') {
+    end -= 1;
+  }
+  return digits.slice(0, end);
 }
 
 function lengthOf(type: SimpleType, lexical: string): number | undefined {
