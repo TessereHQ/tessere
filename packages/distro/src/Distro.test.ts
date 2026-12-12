@@ -593,6 +593,21 @@ describe('update and check', () => {
     expect((await update(dir)).changes).toEqual(['+ root Service', '+ testRoot TestSuite']);
   });
 
+  it('set the root App for a distribution of command-line apps, which depends on @tessere/app and not @tessere/service', async () => {
+    const dir = await distribution();
+    await dependencies(dir, (all) => {
+      Reflect.deleteProperty(all, '@tessere/service');
+      all['@tessere/app'] = range;
+    });
+    await writeFile(join(dir, 'services.yaml'), (await services(dir)).replace('root: Service\n', ''));
+    expect((await update(dir)).changes).toEqual([
+      '- component @tessere/service',
+      '+ component @tessere/app',
+      '+ root App',
+    ]);
+    expect(parse(await services(dir))).toMatchObject({ root: 'App' });
+  });
+
   it('refuse to leave a definition without what it refers to', async () => {
     const dir = await distribution();
     const refusals: [string, string][] = [

@@ -8,6 +8,9 @@
       "path": "packages/components/agent"
     },
     {
+      "path": "packages/components/app"
+    },
+    {
       "path": "packages/system/cli"
     },
     {
@@ -168,6 +171,9 @@
     },
     {
       "path": "packages/tessere"
+    },
+    {
+      "path": "packages/tessere-cli"
     },
     {
       "path": "packages/qa"

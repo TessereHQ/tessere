@@ -1,6 +1,6 @@
 # Tessere Reference
 
-The details of everything a script author uses: the `tessere` command, the script language, expressions, every block of the Standard Distribution, log records and events, and diagnostics. For an introduction to each topic, see the [User Guide](user-guide.md).
+The details of everything a script author uses: the `tessere` command, the script language, expressions, every block of the Standard Distribution, and the [App](#app) of the CLI Distribution, log records and events, and diagnostics. For an introduction to each topic, see the [User Guide](user-guide.md).
 
 > Tessere is in early development. This reference describes the Standard Distribution as it is today, and marks what is planned as **Not available yet**. Each block's authoritative definition is the `manifest.yaml` of its package, linked from its section.
 
@@ -56,6 +56,17 @@ tessere <command> [arguments] [options]
 Without arguments, `tessere` shows its commands, and a command without its arguments shows how to use it, such as `tessere test` without `--path`. Results, such as `index.tess is valid`, go to stdout. Problems and progress go to stderr, and so does the service's log when a `ConsoleSink` is set to `stderr`.
 
 When it stops, `tessere run` stops each listener, which stops accepting requests and gives those in progress its `drainTimeout` to finish, and then flushes the logs.
+
+### Running an app
+
+A script whose root block is [App](#app) is a command-line app, which runs on a distribution of apps, such as the CLI Distribution, `@tessere/tessere-cli`, whose command is `tessere-cli`. Every command above works for it as for a service, with that command's name. `run` and `debug` run the app once, with its command line after `--`:
+
+```bash
+tessere-cli run --script teashop.tess -- quote --country NL --json
+tessere-cli debug --script teashop.tess -- quote --country NL
+```
+
+What follows `--` is the app's: the command's own options come before it, so that the app's `-v` is the app's. Without a line, the app shows its help. The command exits with the app's exit code, or with 1 for a script with errors. `--watch` and `--workers` are refused for an app, which runs once, in one process, and so is a line after `--` for a service, and for any command but `run` and `debug`. The log goes to stderr in the CLI Distribution, from `warn` up unless `LOG_LEVEL` says otherwise, so that stdout holds only what the app writes.
 
 ### Restarting on changes
 
@@ -418,6 +429,9 @@ Every expression is checked when you validate, and compiled when the service sta
 | An `McpListener`'s `Tools`                                                               | `config`, `request`, `session`                                                |
 | The `Events` of a tool's `Progress`                                                      | The names of its tool, and `event`                                            |
 | A `ScheduleListener`'s `Session`                                                         | `config`, `schedule`                                                          |
+| A `Command`'s `Session`                                                                  | `config`, `command`                                                           |
+| A `Command`'s `Workflow` or `Agent`                                                      | `config`, `command`, `session`                                                |
+| An `App`'s and a `Command`'s `Outputs`                                                   | `config`, `command`, `session`, `workflow`, `agent`, `error`                  |
 | A `ScheduleListener`'s `Schedules`                                                       | `config`, `schedule`, `session`                                               |
 | A `FilesystemListener`'s `Session`                                                       | `config`, `file`                                                              |
 | A `FilesystemListener`'s `Watchers`                                                      | `config`, `file`, `session`                                                   |
@@ -445,6 +459,7 @@ Every expression is checked when you validate, and compiled when the service sta
 | `args`                                         | A GraphQL field's arguments ([GraphqlListener](#graphqllistener))                                                                                                                                                                                                           |
 | `parent`                                       | The object a GraphQL field is a field of, `null` for a field of `Query` or `Mutation` ([GraphqlListener](#graphqllistener))                                                                                                                                                 |
 | `schedule`                                     | The schedule that is due, and when ([ScheduleListener](#schedulelistener))                                                                                                                                                                                                  |
+| `command`                                      | The command line that runs a [Command](#app): `name`; `arguments` and `options`, by id, as text, or `true` and `false` for a switch, with the defaults of the options the line doesn't give                                                                                 |
 | `file`                                         | The file that changed, and how ([FilesystemListener](#filesystemlistener))                                                                                                                                                                                                  |
 | `session`                                      | The request's session: its `id`, and what the listener's `Session` gave                                                                                                                                                                                                     |
 | `workflow`                                     | The result of the workflow a handler of this request called; undefined until it has run                                                                                                                                                                                     |
@@ -1123,6 +1138,101 @@ Service                                      // the root block: exactly one per 
                 statusCode = 200
                 body
                   message = "Hello"
+```
+
+### App
+
+The root block of a script that describes a command-line app, in a distribution of apps such as the CLI Distribution. It holds what a [Service](#service) does, with **commands** in place of listeners. It takes no id. [Manifest](../packages/components/app/manifest.yaml)
+
+| Attribute     | Value                                                                      | Required | Expression |
+| ------------- | -------------------------------------------------------------------------- | -------- | ---------- |
+| `name`        | String, for people to read, which the help's first line shows              | Yes      | —          |
+| `command`     | The word users type, of lower-case letters, digits and `-`, as `teashop`   | Yes      | —          |
+| `description` | String                                                                     |          | —          |
+| `version`     | String, which `--version` shows                                            | Yes      | —          |
+| `authors`     | List of objects, each with `name`, required, and `email`, an email address |          | —          |
+| `license`     | String                                                                     |          | —          |
+
+| Block                                                      | What it is                                                                                                      |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `Config`                                                   | The app's [Config](#config)                                                                                     |
+| `Logger`                                                   | The app log's settings, a [Logger](#logger)                                                                     |
+| `Options`                                                  | `Option(id)` blocks: the options every command takes, after `--quiet`, `--nocolor`, `--version` and `--help`    |
+| `Outputs`                                                  | `Output(id)` blocks: those commands reuse, as `Output(@id)`, and `Output(failed)`, for every command that fails |
+| A command                                                  | `Command(id)`, at least one                                                                                     |
+| A model, a connector, an agent, a workflow, a named schema | As in a [Service](#service)                                                                                     |
+
+**`Command(id)`**: the id is the word that selects the command, whatever its case.
+
+| Attribute or block            | What it is                                                                                       | Required |
+| ----------------------------- | ------------------------------------------------------------------------------------------------ | -------- |
+| `description`                 | What the help says of the command                                                                | Yes      |
+| `Arguments`                   | `Argument(id)` blocks: what every line that runs the command must give                           |          |
+| `Options`                     | `Option(id)` blocks: what it may give                                                            |          |
+| `Session`                     | The session's values, from `command` (a run-time expression)                                     |          |
+| `Workflow(@id)`, `Agent(@id)` | Exactly one: the call, with its `params`, which read `command` and `session`                     | Yes      |
+| `Outputs`                     | `Output(id)` blocks, or `Output(@id)` of the app's: the first whose `condition` holds is written |          |
+
+**`Argument(id)`** and **`Option(id)`**: the id is the name `command.arguments` and `command.options` give its value by.
+
+| Attribute     | Value                                                                                                         | Default                                           |
+| ------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| `description` | What the help says of it                                                                                      | Required                                          |
+| `type`        | `value`, the text after its directive; `switch`, no text, `true` when given; `enum`, one of `values`          | `value`                                           |
+| `directives`  | List of how it is written, as `["-c", "--country"]`                                                           | `["--<id>"]`                                      |
+| `values`      | For an `enum` only, the values it takes                                                                       |                                                   |
+| `example`     | What the help shows for it after the command's name                                                           | Its first directive, then its id but for a switch |
+| `default`     | For an `Option` only: its value when the line doesn't give it, `true` or `false` for a switch, text otherwise | `false` for a switch, undefined otherwise         |
+
+**`Output(id)`**:
+
+| Attribute   | Value                                                                                             | Expression |
+| ----------- | ------------------------------------------------------------------------------------------------- | ---------- |
+| `condition` | Whether this output is written. Without one, it always is                                         | Run time   |
+| `stdout`    | What goes to stdout: text as it is, with color tags shown on a terminal, or anything else as JSON | Run time   |
+| `stderr`    | What goes to stderr, in the same way                                                              | Run time   |
+| `exitCode`  | An integer from 0 to 125                                                                          | —          |
+
+A command writes the first of its outputs whose condition holds, other than `Output(failed)`. With none, it writes nothing, and exits with 0. `--quiet` leaves stdout empty. When a command fails, it writes its `Output(failed)`, or else the app's, with `error`, and exits with its `exitCode`, 1 by default; without one, it writes `<command> <name>: <message>` to stderr, and exits with 1. A line the app can't read, such as one without a required argument, shows the command's help on stderr, runs nothing, and exits with 1. `--help` and `--version` exit with 0.
+
+| Exit code | When                                                                                      |
+| --------- | ----------------------------------------------------------------------------------------- |
+| 0         | The command completed, and its output gave no other; `--help`, `--version`, an empty line |
+| 1         | The command failed, or the line can't be read, or the script has errors                   |
+| 2 to 125  | An output's `exitCode`                                                                    |
+
+An app at a glance, as [examples/hello-app](../examples/hello-app/index.tess) has it:
+
+```text
+App
+  name = "Hello, app"
+  command = "hello-app"
+  version = "1.0.0"
+
+  Options
+    Option(json)
+      description = "Print the result as JSON"
+      type = "switch"
+      directives = ["-j", "--json"]
+
+  Command(hello)
+    description = "Greets someone"
+    Arguments
+      Argument(name)
+        description = "Who to greet"
+        directives = ["-n", "--name"]
+    Workflow(@greet)
+      params
+        name = {{ command.arguments.name }}
+    Outputs
+      Output(json)
+        condition = {{ command.options.json }}
+        stdout = {{ workflow }}
+      Output(text)
+        stdout = {{ workflow.greeting }}
+
+  Workflow(greet)
+    ...
 ```
 
 ### Config
@@ -6758,6 +6868,18 @@ One for each step that calls, with `operation`, as the step names it, and one fo
 | `call.completed` | `debug` | The server answered, with the response, a fault, or an answer of HTTP, which the step stores | `status`, the HTTP status; `fault`, the fault's code, when it answered with one; `attempts`, how many times it was called, when more than once; `ignored`, the paths of what the answer held that its schema doesn't declare; `duration` |
 | `call.retried`   | `info`  | A call that got no answer is tried again                                                     | `attempt`, the one that failed, from 1; `error`                                                                                                                                                                                          |
 | `call.failed`    | `warn`  | The call got no answer, or its request couldn't be made, or its answer read                  | `code`, the connector's, such as `SOAP_UNAVAILABLE`; `error`; `duration`                                                                                                                                                                 |
+
+### App events
+
+Each command line that runs a command ends in exactly one of `command.completed` and `command.failed`. Each has `command`, its name, and those of a run `workflow` or `agent`, the id of what it calls.
+
+| Event               | Level   | When                                                                                     | Data                                                                                                                                       |
+| ------------------- | ------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `session.unmapped`  | `warn`  | The command's `Session` failed, didn't give an object, or gave `id`                      | `error`                                                                                                                                    |
+| `command.started`   | `debug` | The command's call starts                                                                |                                                                                                                                            |
+| `command.completed` | `info`  | The workflow or agent finished, and the command wrote its output                         | `output`, the id of the output written, if any; `exitCode`; `duration`                                                                     |
+| `command.rejected`  | `info`  | The line can't be read, such as one without a required argument, and the help answers it | `command`, if the line names one                                                                                                           |
+| `command.failed`    | `error` | The call or an output failed, or something the script didn't cause                       | `exitCode`; `reason`: `mapping`, with `error`; `parameters`, with `problems`; `workflow` or `agent`, with `duration`; `output`; `internal` |
 
 The other blocks of the Standard Distribution emit no events of their own.
 

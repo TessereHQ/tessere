@@ -984,6 +984,22 @@ describe('ServiceLocator.create', () => {
     }
   });
 
+  it('gives a shared service the default of an environment variable that is not set', async () => {
+    const folder = await distribution("['@Subscriber']", [
+      '  Shaped:',
+      "    class: 'test-component#Holder'",
+      "    args: [{ set: '%env(TESSERE_X, \"fallback\")%', unset: '%env(TESSERE_Y, \"warn\")%', empty: '%env(TESSERE_Z, \"z\")%', none: '%env(TESSERE_Y)%' }]",
+    ]);
+    try {
+      const locator = await ServiceLocator.create(join(folder, 'services.yaml'), { TESSERE_X: 'x', TESSERE_Z: '' });
+      const { context: given } = locator.getService('Shaped') as { context: Record<string, unknown> };
+      // A variable that is set but empty is a value, as in a script (DSL-052).
+      expect(given).toEqual({ set: 'x', unset: 'warn', empty: '' });
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
   it.each([
     ["'{{ request.path }}'", "'request' is not available here"],
     ["'(nope){{ log.message }}'", "There is no expression engine 'nope'"],

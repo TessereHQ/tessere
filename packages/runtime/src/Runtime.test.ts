@@ -1612,6 +1612,170 @@ describe('debug mode (DBG-008, FW-019)', () => {
   });
 });
 
+describe('Runtime.invoke', () => {
+  // The tests' own distribution of apps.
+  const apps: Distribution = {
+    name: '@tessere/test-apps',
+    version: '0.0.0',
+    services: fileURLToPath(new URL('../test/app.yaml', import.meta.url)),
+  };
+
+  const GREETER = `App
+  name = "Greeter"
+  command = "greet"
+  version = "1.0.0"
+
+  Config
+    greeting = %env(GREETING, "Hello")%
+
+  Options
+    Option(shout)
+      description = "Shout it"
+      type = "switch"
+
+  Command(hello)
+    description = "Says hello"
+
+    Arguments
+      Argument(name)
+        description = "Who to greet"
+
+    Workflow(@greet)
+      params
+        name = {{ command.arguments.name }}
+        shout = {{ command.options.shout }}
+
+    Outputs
+      Output(text)
+        stdout = {{ workflow.message }}
+
+  Workflow(greet)
+    Params
+      name: string
+      shout: boolean
+
+    Result
+      message: string
+
+    Steps
+      DataStep(message)
+        resolver = {{
+            const message = \`\${config.greeting}, \${params.name}!\`
+            return { message: params.shout ? message.toUpperCase() : message }
+          }}`;
+
+  // A stream that keeps what is written to it.
+  function recorder(): { write: (text: string) => void; text: () => string } {
+    const chunks: string[] = [];
+    return {
+      write: (text: string) => {
+        chunks.push(text);
+      },
+      text: () => chunks.join(''),
+    };
+  }
+
+  async function invoke(
+    script: string,
+    args: readonly string[],
+    options: Parameters<Runtime['invoke']>[2] = {},
+  ): Promise<{ exitCode: number | null; codes: string[]; stdout: string; stderr: string }> {
+    const runtime = await Runtime.create(apps, { env });
+    running.push(runtime);
+    const stdout = recorder();
+    const stderr = recorder();
+    const { exitCode, diagnostics } = await runtime.invoke(script, { args, stdout, stderr }, options);
+    return { exitCode, codes: diagnostics.map(({ code }) => code), stdout: stdout.text(), stderr: stderr.text() };
+  }
+
+  it('runs an app once, for a command line, on the streams it is given, and gives its exit code (CORE-052)', async () => {
+    const file = await writeScript(GREETER);
+    expect(await invoke(file, ['hello', '--name', 'Ann', '--shout'])).toEqual({
+      exitCode: 0,
+      codes: [],
+      stdout: 'HELLO, ANN!\n',
+      stderr: '',
+    });
+    const wrong = await invoke(file, ['hello']);
+    expect(wrong.exitCode).toBe(1);
+    expect(wrong.stderr).toContain('Missing or invalid arguments for command: hello');
+  });
+
+  it('gives the diagnostics once the script is validated, and runs no app whose script has errors', async () => {
+    const given: string[][] = [];
+    const file = await writeScript(GREETER.replace('  version = "1.0.0"\n', ''));
+    const result = await invoke(file, ['hello', '--name', 'Ann'], {
+      validated: (diagnostics) => {
+        given.push(diagnostics.map(({ code }) => code));
+      },
+    });
+    expect(result.exitCode).toBeNull();
+    expect(result.codes).toContain('DSL_MISSING_REQUIRED');
+    expect(given).toEqual([result.codes]);
+    expect(result.stdout).toBe('');
+  });
+
+  it('tells the kind of the root type, and refuses to start an app, or invoke a service', async () => {
+    const app = await Runtime.create(apps, { env });
+    running.push(app);
+    expect(app.rootType).toEqual({ type: 'App', kind: 'app' });
+    await expect(app.start(await writeScript(GREETER))).rejects.toThrow(
+      "The root type 'App' is an app, which runs once for each command line: invoke runs it, not start",
+    );
+
+    const service = await Runtime.create(distribution, { env });
+    running.push(service);
+    expect(service.rootType).toEqual({ type: 'Service', kind: 'service' });
+    const stream = recorder();
+    await expect(
+      service.invoke(await writeScript(HELLO), { args: [], stdout: stream, stderr: stream }),
+    ).rejects.toThrow(
+      "The root type 'Service' is a service, which runs until it is stopped: start runs it, not invoke",
+    );
+  });
+
+  it('runs one app at a time', async () => {
+    const runtime = await Runtime.create(apps, { env });
+    running.push(runtime);
+    const file = await writeScript(GREETER);
+    const stream = recorder();
+    const first = runtime.invoke(file, { args: ['hello', '--name', 'Ann'], stdout: stream, stderr: stream });
+    // The second call refuses before the first has validated its script.
+    await new Promise((resolve) => setImmediate(resolve));
+    await expect(runtime.invoke(file, { args: [], stdout: stream, stderr: stream })).rejects.toThrow(
+      'The runtime is already running a service',
+    );
+    expect((await first).exitCode).toBe(0);
+  });
+
+  it('runs an app in debug mode, with its command in a frame of its own (DBG-008, APP-016)', async () => {
+    const runtime = await Runtime.create(apps, { env });
+    running.push(runtime);
+    const file = await writeScript(GREETER);
+    const stream = recorder();
+    const { exitCode } = await runtime.invoke(
+      file,
+      { args: ['hello', '--name', 'Ann'], stdout: stream, stderr: stream },
+      { debug: { host: '127.0.0.1', port: 0, wait: false } },
+    );
+    expect(exitCode).toBe(0);
+    const recording = runtime.debugger;
+    if (!(recording instanceof RecordingDebugger)) {
+      throw new Error('The distribution has no recording debugger');
+    }
+    expect(recording.frames.map(({ name, threadName }) => [name, threadName])).toEqual(
+      expect.arrayContaining([['Command(hello)', 'greet hello']]),
+    );
+    expect(recording.points.filter(({ component }) => component.type === 'App').map(({ name }) => name)).toEqual([
+      'event',
+      'call',
+      'reply',
+    ]);
+    // The session started with the app's places, among them its command.
+    expect(recording.services[0]?.places.some(({ kind, id }) => kind === 'command' && id === 'hello')).toBe(true);
+  });
+});
+
 describe('Runtime.close', () => {
   it('stops the service that started', async () => {
     const [port, runtime] = await onFreePort(async (port) => {

@@ -43,6 +43,17 @@ describe('readDistribution', () => {
   });
 
   it.each([
+    ['one bin', '@acme/tessere', { 'acme-cli': 'dist/bin.js' }, 'acme-cli'],
+    ['a bin given as a path, named after the package without its scope', '@acme/acme-cli', 'dist/bin.js', 'acme-cli'],
+    ['a bin named tessere', '@acme/tessere', { tessere: 'dist/bin.js' }, undefined],
+    ['several bins', '@acme/tessere', { acme: 'dist/a.js', 'acme-cli': 'dist/b.js' }, undefined],
+    ['no bin', '@acme/tessere', undefined, undefined],
+  ])("names the distribution's command after its package's bin, for %s (DIST-014)", async (_, name, bin, command) => {
+    const dir = await packageDir(JSON.stringify({ name, version: '1.2.3', bin }));
+    expect(readDistribution(dir).command).toBe(command);
+  });
+
+  it.each([
     ['gives no name', 'root: Service\n'],
     ['gives a name that is not text', 'name: 42\n'],
     ['gives an empty name', "name: '  '\n"],

@@ -9,12 +9,14 @@ import type {
   IListener,
   ILogger,
   ILogSink,
+  Invocation,
   IService,
   ITelemetryProvider,
   IWorkflow,
   LogInput,
   ServiceModelNode,
 } from '@tessere/core';
+import { isApp, isService } from '@tessere/core';
 import { Dsl, EXPORT_FORMAT } from '@tessere/dsl';
 import type { DistributionExport, DslResult, SourceReader } from '@tessere/dsl';
 import { readPackage } from '@tessere/manifest';
@@ -25,7 +27,7 @@ import type { IBuildSession } from './Builder';
 import { debugPlaces } from './DebugPlaces';
 import type { Distribution } from './Distribution';
 import type { Environment } from './IServiceLocator';
-import { listenerContext, Processor } from './Processor';
+import { closeConnectors, listenerContext, Processor } from './Processor';
 import { loadWiring, ServiceLocator } from './ServiceLocator';
 import { TestFileFinder } from './TestFiles';
 
@@ -174,6 +176,38 @@ export type StartResult = {
   diagnostics: DslResult['diagnostics'];
 };
 
+export type InvokeOptions = ScriptOptions & {
+  /**
+   * Runs the app in debug mode (DBG-008), as `tessere debug` does, with the
+   * distribution's `debugger`: the debug session starts once the app is
+   * built, before the command line is read. Undefined to run it as `tessere
+   * run` does.
+   */
+  debug?: DebugStartOptions;
+  /**
+   * Given the diagnostics once the script is validated, before the app
+   * runs, so that its warnings come before what the app writes.
+   */
+  validated?: (diagnostics: DslResult['diagnostics']) => void;
+};
+
+export type InvokeResult = {
+  /** The exit code the app gave. Null if the script has errors. */
+  exitCode: number | null;
+  /** The diagnostics from parsing and validating the script. */
+  diagnostics: DslResult['diagnostics'];
+};
+
+/**
+ * The type of a distribution's scripts' root block, as its service definition
+ * names it (CORE-023), with its kind: `service` for a root that runs until
+ * it is stopped, `app` for one that runs once for each command line.
+ */
+export type RootType = {
+  readonly type: string;
+  readonly kind: string;
+};
+
 // A test that a debugger kept from running, by ending the run.
 function notRun(test: PlannedTest): TestResult {
   return {
@@ -265,18 +299,6 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function isService(value: unknown): value is IService {
-  if (typeof value !== 'object' || value === null) {
-    return false;
-  }
-  const service = value as Partial<IService>;
-  return (
-    typeof service.getListeners === 'function' &&
-    typeof service.getWorkflow === 'function' &&
-    typeof service.getConfig === 'function'
-  );
-}
-
 /**
  * The runtime engine (section 4.8), which the `tessere` command of every
  * distribution runs. It ties the other packages together:
@@ -287,11 +309,12 @@ function isService(value: unknown): value is IService {
  *    distribution's manifests, which gives a service model. `bundle` also
  *    bundles it into one file.
  * 3. `start` has the `Builder` turn the service model into
- *    instances, and its `Processor` start the service's listeners.
+ *    instances, and its `Processor` start the service's listeners. For an app,
+ *    `invoke` builds it, and runs it once for a command line.
  * 4. `close` stops them again, and flushes the shared services.
  *
- * A runtime runs one service at a time, since the service uses the runtime's
- * shared services, such as the logger.
+ * A runtime runs one service, or one run of an app, at a time, since it uses
+ * the runtime's shared services, such as the logger.
  */
 export class Runtime {
   // Runs the service that started, until `close`.
@@ -304,6 +327,8 @@ export class Runtime {
   private testBuild: IBuildSession | undefined;
   // Whether a debugger ended a run of tests, whose tests don't run from then.
   private testsEnded = false;
+  // Whether an app runs, until its run ends.
+  private invoking = false;
 
   private constructor(
     /** The distribution the runtime runs scripts on. */
@@ -416,7 +441,7 @@ export class Runtime {
    *   already runs a service.
    */
   async start(script: string, options: StartOptions = {}): Promise<StartResult> {
-    if (this.processor !== undefined) {
+    if (this.processor !== undefined || this.invoking) {
       throw new Error('The runtime is already running a service');
     }
     const worker = options.worker ?? { number: 1, count: 1 };
@@ -470,36 +495,23 @@ export class Runtime {
       throw error;
     }
     if (!isService(service)) {
-      throw new Error(`The root type '${this.serviceLocator.wiring.rootType}' does not implement IService`);
+      await session.close();
+      await this.serviceLocator.close();
+      const { rootType } = this.serviceLocator.wiring;
+      throw new Error(
+        isApp(service)
+          ? `The root type '${rootType}' is an app, which runs once for each command line: invoke runs it, not start`
+          : `The root type '${rootType}' does not implement IService`,
+      );
     }
 
     // In debug mode, the debug session starts before the listeners, and waits
     // for a debugger to set its breakpoints if asked to, so that no event goes
     // past one (DBG-012).
     if (debugSession !== undefined && options.debug !== undefined) {
-      const { stop, ...debugOptions } = options.debug;
-      // Kept from now, so that closing the runtime while the session waits
-      // for a debugger stops it, which ends the wait.
-      this.debugSession = debugSession;
       try {
-        await debugSession.start(
-          {
-            places: debugPlaces(model),
-            engines: this.serviceLocator.wiring.engines,
-            config: session.config,
-            secrets: session.secrets,
-            options: debugOptions,
-            versions: {
-              service: { name: textOf(model, 'name'), version: textOf(model, 'version') },
-              distribution: { name, version },
-              runtime: RUNTIME_VERSION,
-            },
-            stop: stop ?? (() => this.close()),
-          },
-          log,
-        );
+        await this.startDebugging(debugSession, model, session, options.debug, log);
       } catch (error) {
-        this.debugSession = undefined;
         await session.close();
         await this.serviceLocator.close();
         throw error;
@@ -533,6 +545,70 @@ export class Runtime {
     this.processor = processor;
 
     return { diagnostics, service };
+  }
+
+  /**
+   * Validates the script of an app and, if it has no errors, builds it and
+   * runs it once, for one command line (CORE-052, CLI-002): the app reads the
+   * line, runs the command it names, and writes to the invocation's streams.
+   * Once the run has ended, the app's connectors are closed (CONN-005). `close`
+   * then flushes the shared services, such as the log.
+   *
+   * @throws BuildError if a component cannot be built, or Error if the root
+   *   is not an app, or the runtime already runs a service or an app.
+   */
+  async invoke(script: string, invocation: Invocation, options: InvokeOptions = {}): Promise<InvokeResult> {
+    if (this.processor !== undefined || this.invoking) {
+      throw new Error('The runtime is already running a service');
+    }
+    // A distribution that can't debug refuses before anything runs.
+    const debugSession = options.debug === undefined ? undefined : this.serviceLocator.debug();
+    const log = this.log;
+    const { name, version } = this.distribution;
+    this.invoking = true;
+    try {
+      log.info('The app is starting', { distribution: name, version, script });
+      const { diagnostics, model } = await this.validate(script, options);
+      options.validated?.(diagnostics);
+      if (model === null) {
+        return { diagnostics, exitCode: null };
+      }
+      // Telemetry starts before the build, so that what components do while
+      // they are built is traced too (FW-017).
+      await this.startTelemetry(model, { worker: { number: 1, count: 1 } });
+      const builder = new Builder(this.serviceLocator, this.env, this.read, rootOf(script, options));
+      const session = await builder.session(model);
+      let app: unknown;
+      try {
+        app = await session.instance(model);
+      } catch (error) {
+        await session.close();
+        throw error;
+      }
+      if (!isApp(app)) {
+        await session.close();
+        const { rootType } = this.serviceLocator.wiring;
+        throw new Error(
+          isService(app)
+            ? `The root type '${rootType}' is a service, which runs until it is stopped: start runs it, not invoke`
+            : `The root type '${rootType}' does not implement IApp`,
+        );
+      }
+      try {
+        // In debug mode, the session starts before the line is read, and
+        // waits for a debugger to set its breakpoints if asked to (DBG-012).
+        if (debugSession !== undefined && options.debug !== undefined) {
+          await this.startDebugging(debugSession, model, session, options.debug, log);
+        }
+        const exitCode = await app.run(listenerContext(app, this.serviceLocator.context), invocation);
+        return { diagnostics, exitCode };
+      } finally {
+        await this.stopDebugging();
+        await closeConnectors(app, log);
+      }
+    } finally {
+      this.invoking = false;
+    }
   }
 
   /**
@@ -728,7 +804,44 @@ export class Runtime {
     await this.serviceLocator.close();
   }
 
-  // Stops the debug session of a service in debug mode, once.
+  // Starts the debug session of a service or an app that runs in debug mode
+  // (DBG-008), for its model, with the config and secrets of its build.
+  private async startDebugging(
+    debugSession: IDebuggerProvider,
+    model: ServiceModelNode,
+    session: IBuildSession,
+    debug: DebugStartOptions,
+    log: ILogger,
+  ): Promise<void> {
+    const { stop, ...debugOptions } = debug;
+    const { name, version } = this.distribution;
+    // Kept from now, so that closing the runtime while the session waits for
+    // a debugger stops it, which ends the wait.
+    this.debugSession = debugSession;
+    try {
+      await debugSession.start(
+        {
+          places: debugPlaces(model),
+          engines: this.serviceLocator.wiring.engines,
+          config: session.config,
+          secrets: session.secrets,
+          options: debugOptions,
+          versions: {
+            service: { name: textOf(model, 'name'), version: textOf(model, 'version') },
+            distribution: { name, version },
+            runtime: RUNTIME_VERSION,
+          },
+          stop: stop ?? (() => this.close()),
+        },
+        log,
+      );
+    } catch (error) {
+      this.debugSession = undefined;
+      throw error;
+    }
+  }
+
+  // Stops the debug session of a service or an app in debug mode, once.
   private async stopDebugging(): Promise<void> {
     const session = this.debugSession;
     this.debugSession = undefined;
@@ -815,6 +928,17 @@ export class Runtime {
    */
   listeners(model: ServiceModelNode): ListenerWorkers[] {
     return listenerNodes(model).map((node) => ({ id: node.id, type: node.type, workers: this.workersOf(node) }));
+  }
+
+  /**
+   * The type of the root block of the distribution's scripts, and its kind,
+   * as its manifest declares it, such as `Service` of kind `service`, or `App`
+   * of kind `app` (CORE-023). Read without building anything, so that a
+   * command can tell how to run a script before it does.
+   */
+  get rootType(): RootType {
+    const type = this.serviceLocator.wiring.rootType;
+    return { type, kind: this.serviceLocator.getType(type).kind };
   }
 
   /** The system log, which the distribution's `Logger` shared service writes. */

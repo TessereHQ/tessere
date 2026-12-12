@@ -26,6 +26,7 @@ Keeping results and everything else on separate streams lets the output of a com
 - **CONS-011** (MUST) `writeLog` and `writeError` MUST write to stderr. Only `writeError` MUST use the native console's error level, which is reserved for errors.
 - **CONS-012** (MUST) `dump` MUST write an object to stdout at full depth, and with color unless color is turned off (CONS-022).
 - **CONS-013** (MUST) `write`, `writeLog` and `writeError` MUST accept any number of values, and MUST pass values that are not strings through unchanged.
+- **CONS-014** (MUST) A console MAY be given streams of its own, `stdout` and `stderr`, each anything with `write(text)`, such as those an app is run with (CORE-052). It MUST then write to them in place of the process's: each call as one line of text, values that are not strings formatted as the native console formats them, and `dump`'s object as `util.inspect` shows it. Whether a stream can show color MUST be read from its `isTTY`, and a stream without one MUST get plain text, so that a stream that is no terminal, such as a test's, gets no color codes (CONS-021).
 
 ## 3. Color tags
 

@@ -1,0 +1,423 @@
+# Manifest of @tessere/app: the types it provides to scripts (CORE-016).
+types:
+  App:
+    kind: app
+    export: App
+    description: A command-line app, the root of a script, which runs once for each command line.
+    id: none
+    # One JSON Schema for the whole block, as Service's. The definitions are
+    # inline collections (DSL-126): a script writes them directly in App, and
+    # each goes to the collection that accepts its kind.
+    schema:
+      type: object
+      properties:
+        name:
+          type: string
+          description: >-
+            The app's name for people, such as `Tea shop support`: the title of its help and of `--version`. Telemetry
+            names the app with it, unless `OTEL_SERVICE_NAME` does.
+        command:
+          type: string
+          pattern: '^[a-z][a-z0-9-]*$'
+          description: >-
+            The name users type to run the app, such as `teashop`, in lower case, digits and `-`: its help's usage
+            lines show it, and the default output of a failed command starts with it.
+        description: { type: string, description: 'A note on what it is for, for those who read the script.' }
+        version:
+          type: string
+          description: The app's version, as in `version = "1.4.0"`, which its help and `--version` show.
+        authors:
+          type: array
+          description: The people who wrote the app.
+          items:
+            type: object
+            properties:
+              name: { type: string, description: "The author's name." }
+              email:
+                type: string
+                format: email
+                description: The author's email address, checked when the app is built rather than by `tessere validate`.
+            required: [name]
+        license: { type: string, description: 'The license the app is under, such as `MIT`.' }
+        # A component child, provided by @tessere/config.
+        Config:
+          description: >-
+            The app's configuration, which expressions read as `config`. It is the only block that reads environment
+            variables and secrets. Without it, `config` is empty.
+          x-tessere: { component: { kind: config } }
+        # A component child, provided by @tessere/logger (LOG-028).
+        Logger:
+          description: >-
+            The app log's settings: its level, its layout and its sinks. Without it, the app log goes with the system
+            log.
+          x-tessere: { component: { kind: logger } }
+        Options:
+          type: array
+          description: >-
+            The options every command takes, after the built-in `--quiet`, `--nocolor`, `--version` and `--help`, such
+            as `Option(json)`. Commands read them in `command.options`.
+          items: { x-tessere: { component: { type: Option }, id: required } }
+        # The ids that replace the app's own outputs are APP-012's.
+        Outputs:
+          type: array
+          description: >-
+            Outputs that commands reuse, as `Output(@json)`. One whose id is `failed` replaces the default output of a
+            command that failed, for every command without one of its own.
+          items: { x-tessere: { component: { type: Output }, id: required } }
+          x-tessere: { scope: [command, session, workflow, agent, error] }
+        Models:
+          type: array
+          description: The LLMs that agents and prompt steps use, such as an `AnthropicModel`.
+          items: { x-tessere: { component: { kind: model } } }
+          x-tessere: { inline: true }
+        Connectors:
+          type: array
+          description: The connectors, which call other systems on a workflow's behalf, such as an `HttpConnector`.
+          items: { x-tessere: { component: { kind: connector } } }
+          x-tessere: { inline: true }
+        Workflows:
+          type: array
+          description: The workflows, which commands, steps and agents run.
+          items: { x-tessere: { component: { kind: workflow } } }
+          x-tessere: { inline: true }
+        Agents:
+          type: array
+          description: 'The agents: workflows whose steps a model chooses at run time.'
+          items: { x-tessere: { component: { kind: agent } } }
+          x-tessere: { inline: true }
+        # The named schemas of DSL-120.
+        Schemas:
+          type: array
+          description: >-
+            Named schemas, written `Schema(name)`, which schemas anywhere in the app use as a type, as in `to: @name`.
+          items: { x-tessere: { schema: true, id: required } }
+          x-tessere: { inline: true }
+        Commands:
+          type: array
+          minItems: 1
+          description: >-
+            The commands, written `Command(name)`, each of which runs a workflow or an agent. The help lists them in the
+            order they are written.
+          items: { x-tessere: { component: { kind: command } } }
+          x-tessere: { inline: true }
+      required: [name, command, version, Commands]
+      additionalProperties: false
+    # Each run that names a command ends in exactly one of command.completed,
+    # command.rejected and command.failed. None of their fields is public
+    # (CORE-039), since no client follows a run, and none holds an argument or
+    # an option, whose values may be personal or secret.
+    events:
+      session.unmapped:
+        level: warn
+        message: The session mapping failed for a command
+        description: >-
+          The command's session mapping threw, did not give an object, or gave id, which only the runtime sets. The
+          command runs in a session with what the mapping gave correctly, or only its id. Emitted before anything else.
+        data:
+          type: object
+          properties:
+            command: { type: string }
+            error: { type: string }
+      command.started:
+        level: debug
+        message: A command started
+        description: The command line was read, and the command's call starts, before its parameters are mapped.
+        data:
+          type: object
+          properties:
+            command: { type: string }
+            workflow: { type: string, description: 'The workflow it runs, if it runs one' }
+            agent: { type: string, description: 'The agent it runs, if it runs one' }
+      command.completed:
+        level: info
+        message: A command completed
+        description: The command's workflow or agent completed, and its output was written.
+        data:
+          type: object
+          properties:
+            command: { type: string }
+            workflow: { type: string }
+            agent: { type: string }
+            output: { type: string, description: 'The id of the output written, if one was' }
+            exitCode: { type: integer }
+            duration: { type: number, description: Milliseconds }
+      command.rejected:
+        level: info
+        message: A command line was refused
+        description: >-
+          The command line named a command the app doesn't have, or gave its arguments or options wrong. The app's
+          help, or the command's, was written to stderr, and the exit code is 1.
+        data:
+          type: object
+          properties:
+            command: { type: string, description: 'The command the line named, if the app has it' }
+      command.failed:
+        level: error
+        message: A command failed
+        description: >-
+          The command's parameters could not be mapped (mapping), a mistake in the script; the workflow or agent
+          rejected them (parameters), which came from the command line; the workflow or agent failed, and reports the
+          error itself, in workflow.failed or agent.failed; or the output's expressions failed (output). With the
+          reason internal, something failed that the script did not cause, whose error is in the system log.
+        data:
+          type: object
+          properties:
+            command: { type: string }
+            workflow: { type: string }
+            agent: { type: string }
+            exitCode: { type: integer }
+            reason: { enum: [mapping, parameters, workflow, agent, output, internal] }
+            error: { type: string, description: 'For the reasons mapping and output, the error' }
+            problems: { type: array, description: 'For the reason parameters, what the workflow or agent found wrong' }
+            duration: { type: number, description: 'Milliseconds, for the reasons workflow and agent' }
+    construct:
+      # The attributes as one object, as the class takes them, then the
+      # config, the system log and the handles.
+      args: [{ name, command, description, version, authors, license }, Config, '@Logger', $events, $telemetry, $debug]
+      calls:
+        - method: setLogger
+          args: [Logger]
+        - method: setModels
+          args: [Models]
+        - method: setConnectors
+          args: [Connectors]
+        - method: setWorkflows
+          args: [Workflows]
+        - method: setAgents
+          args: [Agents]
+        - method: setOptions
+          args: [Options]
+        - method: setOutputs
+          args: [Outputs]
+        # Last, so that the app checks the commands' directives against its
+        # options.
+        - method: setCommands
+          args: [Commands]
+    types:
+      # Inside an App, "Command" means this type.
+      Command:
+        kind: command
+        export: Command
+        description: >-
+          A command of the app, such as `quote` in `teashop quote --country NL`: its arguments and options, and the
+          workflow or agent it runs.
+        id: required
+        schema:
+          type: object
+          properties:
+            description:
+              type: string
+              description: What the command does, which the app's help shows beside its name.
+            Arguments:
+              type: array
+              description: >-
+                What the command line must give, written `Argument(name)`. The command's expressions read them in
+                `command.arguments`.
+              items: { x-tessere: { component: { type: Argument }, id: required } }
+            Options:
+              type: array
+              description: >-
+                What the command line may give, written `Option(name)`. The command's expressions read them in
+                `command.options`, with the app's options.
+              items: { x-tessere: { component: { type: Option }, id: required } }
+            # The session mapping (EXC-004).
+            Session:
+              type: object
+              description: >-
+                Values of your own for the session the command runs in, such as `country = {{
+                command.arguments.country }}`. Every record of the run holds them in its `session`, beside the `id`,
+                which can't be one of them; one that is undefined is left out.
+              x-tessere: { expression: runtime, scope: [command] }
+            Workflow:
+              description: The workflow the command runs. A command has exactly one of `Workflow` and `Agent`.
+              x-tessere: { component: { type: Workflow }, scope: [command, session] }
+            Agent:
+              description: The agent the command runs. A command has exactly one of `Workflow` and `Agent`.
+              x-tessere: { component: { type: Agent }, scope: [command, session] }
+            # The result of the call they read has the shape of the Result of
+            # what it calls (DSL-094). Not firstMatch: an Output(failed) may be
+            # written after an output that always holds, and is still used.
+            Outputs:
+              type: array
+              description: >-
+                What the command writes, tried in order once its call completes: the first whose `condition` holds is
+                written. Each is written here, or is one of the app's, as `Output(@json)`. One whose id is `failed` is
+                written when the command fails, in place of the app's.
+              items: { x-tessere: { component: { type: Output } } }
+              x-tessere:
+                scope: [command, session, workflow, agent, error]
+                schemas:
+                  workflow: { child: Workflow, of: Result }
+                  agent: { child: Agent, of: Result }
+          required: [description]
+          additionalProperties: false
+          x-tessere: { exactlyOne: [Workflow, Agent] }
+        construct:
+          args:
+            [
+              $id,
+              {
+                description,
+                arguments: Arguments,
+                options: Options,
+                session: Session,
+                workflow: Workflow,
+                agent: Agent,
+                outputs: Outputs,
+                source: $source,
+              },
+            ]
+        types:
+          # Its result is kept as workflow.
+          Workflow:
+            kind: call
+            export: WorkflowCall
+            description: The call of a workflow, with the parameters to pass it. It is not the workflow itself.
+            id: { reference: workflow }
+            schema:
+              type: object
+              properties:
+                params:
+                  description: >-
+                    The parameters to pass the workflow, from `command`, `session` and `config`, such as
+                    `country = {{ command.arguments.country }}` below it. Their names are checked against the
+                    workflow's `Params` when the script is validated. The command line gives text, so convert what the
+                    workflow takes otherwise, as `{{ Number(command.options.weight) }}`.
+                  x-tessere:
+                    expression: runtime
+                    keysOf: { reference: $id, schema: Params }
+              additionalProperties: false
+            construct:
+              args: [$id, params, $source]
+          # Its result is kept as agent.
+          Agent:
+            kind: call
+            export: AgentCall
+            description: The call of an agent, with the parameters to pass it. It is not the agent itself.
+            id: { reference: agent }
+            schema:
+              type: object
+              properties:
+                params:
+                  description: >-
+                    The parameters to pass the agent, from `command`, `session` and `config`, such as
+                    `question = {{ command.arguments.question }}` below it. Their names are checked against the agent's
+                    `Params` when the script is validated.
+                  x-tessere:
+                    expression: runtime
+                    keysOf: { reference: $id, schema: Params }
+              additionalProperties: false
+            construct:
+              args: [$id, params, $source]
+
+      Argument:
+        kind: parameter
+        export: Argument
+        description: >-
+          What a command line must give a command, such as `--country NL`. A line without it gets the command's help.
+        id: required
+        schema:
+          type: object
+          properties:
+            description: { type: string, description: 'What it is, which the help shows beside its directives.' }
+            type:
+              enum: [value, switch, enum]
+              default: value
+              description: >-
+                `value`: the text that follows it, as `--weight 2.5`. `switch`: true when it is given, as `--json`.
+                `enum`: one of its `values`, as `--country NL`.
+            directives:
+              type: array
+              minItems: 1
+              items: { type: string, pattern: '^--?[A-Za-z0-9][A-Za-z0-9-]*$' }
+              description: >-
+                How it is written, such as `["-w", "--weight"]`: a letter after `-`, or a word after `--`. Without it,
+                `--` and its name, as `--country`.
+            values:
+              type: array
+              minItems: 1
+              items: { type: string }
+              description: Required for an `enum`, and only there, the texts it takes, which the help lists.
+            example:
+              type: string
+              description: >-
+                How it is written, for the example in the command's help, such as `--country NL`. Without it, its first
+                directive and its name, as `--country <country>`.
+          required: [description]
+          additionalProperties: false
+        construct:
+          args: [$id, { description, type, directives, values, example, source: $source }]
+
+      Option:
+        kind: parameter
+        export: Option
+        description: >-
+          What a command line may give, such as `--weight 2.5`, with its value when it doesn't. An app's options are
+          every command's.
+        id: required
+        schema:
+          type: object
+          properties:
+            description: { type: string, description: 'What it is, which the help shows beside its directives.' }
+            type:
+              enum: [value, switch, enum]
+              default: value
+              description: >-
+                `value`: the text that follows it, as `--weight 2.5`. `switch`: true when it is given, as `--json`.
+                `enum`: one of its `values`, as `--format json`.
+            directives:
+              type: array
+              minItems: 1
+              items: { type: string, pattern: '^--?[A-Za-z0-9][A-Za-z0-9-]*$' }
+              description: >-
+                How it is written, such as `["-w", "--weight"]`: a letter after `-`, or a word after `--`. Without it,
+                `--` and its name, as `--weight`.
+            values:
+              type: array
+              minItems: 1
+              items: { type: string }
+              description: Required for an `enum`, and only there, the texts it takes, which the help lists.
+            example:
+              type: string
+              description: >-
+                How it is written, for the help, such as `--weight 2.5`. Without it, its first directive and its name, as
+                `--weight <weight>`.
+            default:
+              type: [string, boolean]
+              description: >-
+                Its value when the line doesn't give it, which a `value`'s or an `enum`'s is text, and a switch's
+                `false`. Without it, a `value`'s and an `enum`'s are undefined.
+          required: [description]
+          additionalProperties: false
+        construct:
+          args: [$id, { description, type, directives, values, example, default, source: $source }]
+
+      Output:
+        kind: responder
+        export: Output
+        description: What a command writes when its `condition` holds, and the exit code it gives.
+        id: optional
+        schema:
+          type: object
+          properties:
+            condition:
+              description: When the output is written, such as `{{ command.options.json }}`. Without one, always.
+              x-tessere: { expression: runtime }
+            stdout:
+              description: >-
+                What to write to standard output: text as it is, with a line break after it unless it ends with one,
+                and anything else as JSON. Text may use the console's color tags, such as `<success>…</success>`.
+                Nothing with `--quiet`.
+              x-tessere: { expression: runtime }
+            stderr:
+              description: >-
+                What to write to standard error, as `stdout` is written, also with `--quiet`.
+              x-tessere: { expression: runtime }
+            exitCode:
+              type: integer
+              minimum: 0
+              maximum: 125
+              description: The exit code of the run. Without one, 0, or 1 for an output `failed`.
+          additionalProperties: false
+        construct:
+          args: [{ id: $id, condition, stdout, stderr, exitCode, source: $source }]

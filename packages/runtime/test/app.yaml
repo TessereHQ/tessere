@@ -1,0 +1,37 @@
+# The distribution of the runtime's tests of apps (CORE-052): the tests' own
+# (NFR-018), whose scripts describe command-line apps, with only the
+# components they use, and Core's RecordingDebugger as its debug session, so
+# that a test can see the points an app reports in debug mode.
+
+root: App
+testRoot: TestSuite
+
+components:
+  - '@tessere/app'
+  - '@tessere/config'
+  - '@tessere/workflow'
+  - '@tessere/logger'
+  - '@tessere/sink-console'
+  - '@tessere/test'
+
+services:
+  SystemConsole:
+    class: '@tessere/sink-console#ConsoleSink'
+    args: ['Writes the system log to stderr.', true, 'stderr', '%env(LOG_FORMAT)%']
+  Logger:
+    class: '@tessere/logger#Logger'
+    args: ['%env(LOG_LEVEL, "warn")%', $context, ['@SystemConsole']]
+  JavaScriptExpressions:
+    class: '@tessere/expression-javascript#ExpressionEngine'
+  Debugger:
+    class: '@tessere/core#RecordingDebugger'
+
+expressions:
+  default: js
+  engines:
+    js: '@JavaScriptExpressions'
+
+events:
+  subscribers: ['@Logger']
+
+debugger: '@Debugger'

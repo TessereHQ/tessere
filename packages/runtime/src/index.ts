@@ -5,7 +5,7 @@ export type { Distribution } from './Distribution';
 export { declarationsOf, EventEmitter } from './Events';
 export type { EventDeclaration } from './Events';
 export type { Environment, Implementation, InstanceValues, IServiceLocator, ServiceWiring } from './IServiceLocator';
-export { listenerContext, Processor } from './Processor';
+export { closeConnectors, listenerContext, Processor } from './Processor';
 export type { IWorkflowSource } from './Processor';
 export { debugPlaces } from './DebugPlaces';
 export { Runtime, TEST_FILES } from './Runtime';
@@ -13,7 +13,10 @@ export type {
   BundleOptions,
   BundleResult,
   DebugStartOptions,
+  InvokeOptions,
+  InvokeResult,
   ListenerWorkers,
+  RootType,
   RuntimeOptions,
   ScriptOptions,
   StartOptions,

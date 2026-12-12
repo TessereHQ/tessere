@@ -24,6 +24,7 @@
     "packages/framework",
     "packages/distro",
     "packages/tessere",
+    "packages/tessere-cli",
     "packages/qa",
     "packages/vscode"
   ],

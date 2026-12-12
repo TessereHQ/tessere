@@ -4,8 +4,8 @@
 # extension's .vsix; and the Standard Distribution's Docker image, which needs
 # a Docker daemon. On main, once they pass, it opens or updates the Version
 # Packages pull request, releases what that pull request versioned when it is
-# merged, and publishes the image to GitHub's container registry
-# (CONTRIBUTING.md, "Releasing").
+# merged, and publishes the images of the Standard Distribution and the CLI
+# Distribution to GitHub's container registry (CONTRIBUTING.md, "Releasing").
 name: CI
 
 on:
@@ -144,6 +144,7 @@ jobs:
       id-token: write
     outputs:
       distribution: ${{ steps.release.outputs.distribution }}
+      cli-distribution: ${{ steps.release.outputs.cli-distribution }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -163,14 +164,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
-  # Publishes the Standard Distribution's image from each push to main whose
-  # checks pass, to GitHub's container registry, for amd64 and arm64 (RT-005),
-  # as ghcr.io/<owner>/tessere:main and :sha-<commit>, to pin. When the push
-  # releases the Standard Distribution, its image is installed from the
-  # registry, as npm installs the release, from its shrinkwrap, and also tagged
-  # with its version, its line, and :latest, the image docker/tessere runs; from
-  # 1.0, with its major too. The name is the one npm run image gives it. A
-  # failed release publishes no image, until it is run again.
+  # Publishes the images of the Standard Distribution and the CLI Distribution
+  # from each push to main whose checks pass, to GitHub's container registry,
+  # for amd64 and arm64 (RT-005), as ghcr.io/<owner>/tessere:main and
+  # ghcr.io/<owner>/tessere-cli:main, and :sha-<commit>, to pin. When the push
+  # releases a distribution, its image is installed from the registry, as npm
+  # installs the release, from its shrinkwrap, and also tagged with its
+  # version, its line, and :latest, the image docker/tessere runs for the
+  # Standard Distribution; from 1.0, with its major too. The names are the ones
+  # npm run image gives them. A failed release publishes no image, until it is
+  # run again.
   publish-image:
     if: >-
       !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
@@ -202,19 +205,27 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Each distribution's image, as the one npm run image builds of its
+      # package, installed from the registry for a release.
       - env:
-          VERSION: ${{ needs.release.outputs.distribution }}
+          STANDARD: ${{ needs.release.outputs.distribution }}
+          CLI: ${{ needs.release.outputs.cli-distribution }}
         run: |
-          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/tessere"
-          tags=(--tag "$image:main" --tag "$image:sha-${GITHUB_SHA::7}")
-          install=()
-          if [ -n "$VERSION" ]; then
-            tags+=(--tag "$image:$VERSION" --tag "$image:${VERSION%.*}" --tag "$image:latest")
-            if [ "${VERSION%%.*}" -ge 1 ]; then
-              tags+=(--tag "$image:${VERSION%%.*}")
+          publish() {
+            local folder="$1" package="$2" version="$3"
+            local image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$folder"
+            local tags=(--tag "$image:main" --tag "$image:sha-${GITHUB_SHA::7}")
+            local install=()
+            if [ -n "$version" ]; then
+              tags+=(--tag "$image:$version" --tag "$image:${version%.*}" --tag "$image:latest")
+              if [ "${version%%.*}" -ge 1 ]; then
+                tags+=(--tag "$image:${version%%.*}")
+              fi
+              install=(--build-arg "DISTRIBUTION=$package@$version")
             fi
-            install=(--build-arg "DISTRIBUTION=@tessere/tessere@$VERSION")
-          fi
-          npm run image -- --platform linux/amd64,linux/arm64 --push \
-            "${tags[@]}" "${install[@]}" \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA"
+            npm run image "$package" -- --platform linux/amd64,linux/arm64 --push \
+              "${tags[@]}" "${install[@]}" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA"
+          }
+          publish tessere @tessere/tessere "$STANDARD"
+          publish tessere-cli @tessere/tessere-cli "$CLI"

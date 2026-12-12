@@ -49,6 +49,7 @@ components:
   - '@tessere/listener-graphql'
   - '@tessere/connector-soap'
   - '@tessere/listener-soap'
+  - '@tessere/app'
 
 services:
   # Where the system log goes (LOG-013), and the app log until a script gives

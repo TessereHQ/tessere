@@ -1,0 +1,701 @@
+import { describe, expect, it } from '@jest/globals';
+import type {
+  ExecutionStarter,
+  ExecutionValues,
+  IEventEmitter,
+  ILogger,
+  IResolver,
+  IWorkflow,
+  ListenerContext,
+  LogInput,
+  WorkflowRequest,
+  WorkflowResolver,
+} from '@tessere/core';
+import { RecordingDebugger, RecordingTelemetry, WorkflowParamsError } from '@tessere/core';
+import { App } from './App';
+import type { AppAttributes } from './App';
+import { AgentCall, Command, WorkflowCall } from './Command';
+import type { CommandOptions } from './Command';
+import { Output } from './Output';
+import { Argument, Option } from './Parameter';
+
+// The streams the app writes to are the test's own, which aren't terminals,
+// so what is written has no color.
+
+// A system log that keeps what it is given.
+class Logs implements ILogger {
+  readonly entries: { level: string; message: string; details: unknown }[] = [];
+  private log(level: string, message: string, details?: unknown): void {
+    this.entries.push({ level, message, details });
+  }
+  trace = (message: string, details?: LogInput) => {
+    this.log('trace', message, details);
+  };
+  debug = (message: string, details?: LogInput) => {
+    this.log('debug', message, details);
+  };
+  info = (message: string, details?: LogInput) => {
+    this.log('info', message, details);
+  };
+  warn = (message: string, details?: LogInput) => {
+    this.log('warn', message, details);
+  };
+  error = (message: string, details?: LogInput) => {
+    this.log('error', message, details);
+  };
+  fatal = (message: string, details?: LogInput) => {
+    this.log('fatal', message, details);
+  };
+}
+
+class Events implements IEventEmitter {
+  readonly emitted: { name: string; data: Record<string, unknown> }[] = [];
+  emit(name: string, data?: LogInput): void {
+    this.emitted.push({ name, data: data as Record<string, unknown> });
+  }
+
+  names(): string[] {
+    return this.emitted.map(({ name }) => name);
+  }
+
+  data(name: string): Record<string, unknown>[] {
+    return this.emitted.filter((event) => event.name === name).map(({ data }) => data);
+  }
+}
+
+// One execution the app started: its values, and those it set.
+type Run = { values: ExecutionValues; set: Record<string, unknown> };
+
+// Executions as the runtime starts them: with the command, and the session
+// the mapping gives, whose values include those set since. `fail` makes
+// setting a value throw, as a fault would.
+function contextOf(resolve: WorkflowResolver, fail = false): ListenerContext & { runs: Run[] } {
+  const runs: Run[] = [];
+  const execute: ExecutionStarter = async (input, fn) => {
+    const id = `s${runs.length + 1}`;
+    const base: ExecutionValues = { config: { region: 'eu' }, ...input.values, session: { id } };
+    let session: Record<string, unknown> = { id };
+    let sessionError: string | undefined;
+    try {
+      session = { id, ...((await input.session?.resolve(base)) as object | undefined) };
+    } catch (error) {
+      sessionError = (error as Error).message;
+    }
+    const run: Run = { values: { ...base, session }, set: {} };
+    runs.push(run);
+    return fn({
+      session: { id },
+      ...(sessionError === undefined ? {} : { sessionError }),
+      values: () => ({ ...run.values, ...run.set }),
+      set: (name, value) => {
+        if (fail) {
+          throw new Error('The store is gone');
+        }
+        run.set[name] = value;
+      },
+    });
+  };
+  return { config: { region: 'eu' }, execute, workflowResolver: resolve, runs };
+}
+
+// A workflow resolver that keeps each call, and answers with `answer`.
+function resolverOf(
+  answer: (id: string, params: WorkflowRequest) => Promise<unknown> = () => Promise.resolve({ cost: 9.85 }),
+) {
+  const calls: [string, WorkflowRequest][] = [];
+  const resolve: WorkflowResolver = (id, params) => {
+    calls.push([id, params]);
+    return answer(id, params);
+  };
+  return { calls, resolve };
+}
+
+// An expression, as a function of the execution's values.
+function expr(fn: (context: Record<string, unknown>) => unknown): IResolver {
+  return { resolve: (context) => Promise.resolve(fn(context as Record<string, unknown>)) };
+}
+
+// A stream that keeps what is written to it.
+function recorder(): { write: (text: string) => void; text: () => string } {
+  const chunks: string[] = [];
+  return {
+    write: (text: string) => {
+      chunks.push(text);
+    },
+    text: () => chunks.join(''),
+  };
+}
+
+type Value = Record<string, Record<string, unknown>>;
+
+const quoteOptions = (outputs: readonly Output[] = []): CommandOptions => ({
+  description: 'What shipping a parcel costs',
+  arguments: [new Argument('country', { description: 'Where the parcel goes', type: 'enum', values: ['NL', 'DE'] })],
+  options: [new Option('weight', { description: 'Kilograms', directives: ['-w', '--weight'], default: '1' })],
+  workflow: new WorkflowCall(
+    'quote-shipping',
+    expr((context) => {
+      const { arguments: args, options } = context.command as Value;
+      return { country: args?.country, weight: Number(options?.weight) };
+    }),
+  ),
+  outputs,
+});
+
+const attributes: AppAttributes = { name: 'Tea shop support', command: 'teashop', version: '1.0.0' };
+
+type Built = {
+  app: App;
+  logs: Logs;
+  events: Events;
+  debug: RecordingDebugger;
+  telemetry: RecordingTelemetry;
+};
+
+function appOf(
+  commands: readonly Command[],
+  { options = [], outputs = [] }: { options?: readonly Option[]; outputs?: readonly Output[] } = {},
+): Built {
+  const logs = new Logs();
+  const events = new Events();
+  const debug = new RecordingDebugger();
+  const telemetry = new RecordingTelemetry();
+  const app = new App(
+    attributes,
+    { getValues: () => ({ region: 'eu' }) },
+    logs,
+    events,
+    telemetry.handle('App'),
+    debug.handle('App'),
+  );
+  app.setOptions(options);
+  app.setOutputs(outputs);
+  app.setCommands(commands);
+  return { app, logs, events, debug, telemetry };
+}
+
+// Runs a command line, and gives the exit code and what was written.
+async function run(
+  app: App,
+  args: readonly string[],
+  context: ListenerContext = contextOf(resolverOf().resolve),
+): Promise<{ code: number; stdout: string; stderr: string }> {
+  const stdout = recorder();
+  const stderr = recorder();
+  const code = await app.run(context, { args, stdout, stderr });
+  return { code, stdout: stdout.text(), stderr: stderr.text() };
+}
+
+const json = new Option('json', {
+  description: 'Print the result as JSON',
+  type: 'switch',
+  directives: ['-j', '--json'],
+});
+
+describe('App', () => {
+  it('is the root of a script, with its name, config and definitions (CORE-038)', () => {
+    const { app } = appOf([new Command('quote', quoteOptions())]);
+    const workflow = { getId: () => 'quote-shipping' } as IWorkflow;
+    const agent = { getId: () => 'assistant' } as IWorkflow;
+    app.setWorkflows([workflow]);
+    app.setAgents([agent]);
+    expect(app.getName()).toBe('Tea shop support');
+    expect(app.getCommand()).toBe('teashop');
+    expect(app.getVersion()).toBe('1.0.0');
+    expect(app.getConfig()).toEqual({ region: 'eu' });
+    expect(app.getWorkflow('quote-shipping')).toBe(workflow);
+    expect(app.getWorkflow('assistant')).toBe(agent);
+    expect(() => app.getWorkflow('nope')).toThrow("The app has no workflow or agent 'nope'");
+    const bare = new App(attributes, undefined, new Logs(), new Events());
+    expect(bare.getConfig()).toEqual({});
+    expect(bare.getConnectors()).toEqual([]);
+    expect(bare.getAuthors()).toEqual([]);
+  });
+
+  it('makes the CLI definition its lines are read with, with the built-in options first (APP-002)', () => {
+    const { app } = appOf([new Command('quote', quoteOptions())], { options: [json] });
+    const { program } = app;
+    expect(program).toMatchObject({ title: 'Tea shop support', version: '1.0.0', name: 'teashop' });
+    expect(program.options.map(({ name, directives }) => [name, directives])).toEqual([
+      ['quiet', ['-q', '--quiet']],
+      ['nocolor', ['-c', '--nocolor']],
+      ['version', ['-v', '--version']],
+      ['help', ['-h', '--help']],
+      ['json', ['-j', '--json']],
+    ]);
+    expect(program.commands).toEqual([
+      {
+        name: 'quote',
+        description: 'What shipping a parcel costs',
+        arguments: [
+          {
+            name: 'country',
+            description: 'Where the parcel goes',
+            type: 'enum',
+            directives: ['--country'],
+            example: '--country <country>',
+            values: ['NL', 'DE'],
+          },
+        ],
+        options: [
+          {
+            name: 'weight',
+            description: 'Kilograms',
+            type: 'value',
+            directives: ['-w', '--weight'],
+            example: '-w <weight>',
+            default: '1',
+          },
+        ],
+      },
+    ]);
+    expect(json.definition).toMatchObject({ example: '-j', default: false });
+  });
+
+  it('runs the command a line names, with what the line gives as command, and writes its output (APP-003)', async () => {
+    const text = new Output({
+      stdout: expr(
+        (context) =>
+          `Shipping ${String((context.command as Value).options?.weight)} kg: €${Number((context.workflow as Record<string, unknown>).cost)}`,
+      ),
+    });
+    const { app, events } = appOf([new Command('quote', quoteOptions([text]))], { options: [json] });
+    const resolver = resolverOf();
+    const context = contextOf(resolver.resolve);
+    const result = await run(app, ['quote', '--country', 'NL', '-w', '2.5'], context);
+    expect(result).toEqual({ code: 0, stdout: 'Shipping 2.5 kg: €9.85\n', stderr: '' });
+    expect(resolver.calls).toEqual([['quote-shipping', { country: 'NL', weight: 2.5 }]]);
+    // The app's options, with their defaults, beside the command's; not the built-in ones.
+    expect(context.runs[0]?.values.command).toEqual({
+      name: 'quote',
+      arguments: { country: 'NL' },
+      options: { json: false, weight: '2.5' },
+    });
+    expect(context.runs[0]?.set.workflow).toEqual({ cost: 9.85 });
+    expect(events.names()).toEqual(['command.started', 'command.completed']);
+    expect(events.data('command.completed')[0]).toMatchObject({
+      command: 'quote',
+      workflow: 'quote-shipping',
+      exitCode: 0,
+    });
+    expect(events.data('command.completed')[0]).not.toHaveProperty('output');
+  });
+
+  it('writes the first output whose condition holds: text as it is, anything else as JSON (APP-010, APP-011)', async () => {
+    const outputs = [
+      new Output({
+        id: 'json',
+        condition: expr((context) => (context.command as Value).options?.json),
+        stdout: expr((context) => context.workflow),
+      }),
+      new Output({ id: 'text', stdout: expr(() => 'Done\n'), stderr: expr(() => 'A note'), exitCode: 4 }),
+    ];
+    const { app, events } = appOf([new Command('quote', quoteOptions(outputs))], { options: [json] });
+    expect(await run(app, ['quote', '--country', 'NL', '--json'])).toEqual({
+      code: 0,
+      stdout: '{\n  "cost": 9.85\n}\n',
+      stderr: '',
+    });
+    expect(await run(app, ['quote', '--country', 'NL'])).toEqual({ code: 4, stdout: 'Done\n', stderr: 'A note\n' });
+    expect(events.data('command.completed').map(({ output, exitCode }) => [output, exitCode])).toEqual([
+      ['json', 0],
+      ['text', 4],
+    ]);
+  });
+
+  it('writes nothing for null, nothing to stdout with --quiet, and nothing when no output holds', async () => {
+    const outputs = [
+      new Output({
+        condition: expr((context) => (context.command as Value).arguments?.country === 'NL'),
+        stdout: expr(() => null),
+        stderr: expr(() => '<error>Careful</error>'),
+      }),
+      new Output({ condition: expr(() => false), stdout: expr(() => 'never') }),
+    ];
+    const { app } = appOf([new Command('quote', quoteOptions(outputs))]);
+    expect(await run(app, ['quote', '--country', 'NL', '--quiet'])).toEqual({
+      code: 0,
+      stdout: '',
+      stderr: 'Careful\n',
+    });
+    expect(await run(app, ['quote', '--country', 'DE'])).toEqual({ code: 0, stdout: '', stderr: '' });
+  });
+
+  it("answers --help, --version and a line it can't read with the CLI, and runs nothing (APP-013)", async () => {
+    const { app, events } = appOf([new Command('quote', quoteOptions())], { options: [json] });
+    const resolver = resolverOf();
+    const context = contextOf(resolver.resolve);
+    const help = await run(app, [], context);
+    expect(help.code).toBe(0);
+    expect(help.stdout).toContain('Tea shop support version 1.0.0');
+    expect(help.stdout).toContain('Usage:\n  teashop <command> [arguments] [options]');
+    expect(help.stdout).toContain('Show the name and version of the app');
+    expect(await run(app, ['-v'], context)).toEqual({ code: 0, stdout: 'Tea shop support 1.0.0\n', stderr: '' });
+    const unknown = await run(app, ['qoute'], context);
+    expect(unknown.code).toBe(1);
+    expect(unknown.stderr).toContain("Unknown command: 'qoute'");
+    const wrong = await run(app, ['quote', '--country', 'UK'], context);
+    expect(wrong.code).toBe(1);
+    expect(wrong.stdout).toBe('');
+    expect(wrong.stderr).toContain('Missing or invalid arguments for command: quote');
+    expect(wrong.stderr).toContain('Possible values: NL, DE');
+    expect(resolver.calls).toEqual([]);
+    expect(context.runs).toEqual([]);
+    expect(events.emitted).toEqual([
+      { name: 'command.rejected', data: {} },
+      { name: 'command.rejected', data: { command: 'quote' } },
+    ]);
+  });
+
+  it('keeps the session its mapping gives, and says when the mapping fails (EXC-004)', async () => {
+    const mapped = new Command('quote', {
+      ...quoteOptions(),
+      session: expr((context) => ({ country: (context.command as Value).arguments?.country })),
+    });
+    const failing = new Command('ask', {
+      description: 'Asks',
+      session: expr(() => {
+        throw new Error('No country');
+      }),
+      agent: new AgentCall('assistant', undefined),
+    });
+    const { app, events } = appOf([mapped, failing]);
+    const context = contextOf(resolverOf().resolve);
+    await run(app, ['quote', '--country', 'DE'], context);
+    expect(context.runs[0]?.values.session).toEqual({ id: 's1', country: 'DE' });
+    await run(app, ['ask'], context);
+    expect(events.names().slice(2)).toEqual(['session.unmapped', 'command.started', 'command.completed']);
+    expect(events.data('session.unmapped')).toEqual([{ command: 'ask', error: 'No country' }]);
+    // An agent's result is kept as agent.
+    expect(context.runs[1]?.set).toEqual({ agent: { cost: 9.85 } });
+  });
+
+  describe('a command that fails', () => {
+    it('writes the default output when its parameters cannot be mapped, the error going to the log (APP-012)', async () => {
+      const command = new Command('quote', {
+        ...quoteOptions(),
+        workflow: new WorkflowCall(
+          'quote-shipping',
+          expr(() => {
+            throw new Error('weight is not defined');
+          }),
+        ),
+      });
+      const { app, events } = appOf([command]);
+      expect(await run(app, ['quote', '--country', 'NL'])).toEqual({
+        code: 1,
+        stdout: '',
+        stderr: 'teashop quote: The command failed\n',
+      });
+      expect(events.data('command.failed')).toEqual([
+        {
+          command: 'quote',
+          workflow: 'quote-shipping',
+          reason: 'mapping',
+          error: 'weight is not defined',
+          exitCode: 1,
+        },
+      ]);
+    });
+
+    it('lists the problems of parameters that the workflow rejects, which came from the line', async () => {
+      const problems = [{ path: 'weight', message: 'weight must be at most 30' }];
+      const resolver = resolverOf(() => Promise.reject(new WorkflowParamsError('quote-shipping', problems)));
+      const { app, events } = appOf([new Command('quote', quoteOptions())]);
+      const result = await run(app, ['quote', '--country', 'NL', '-w', '40'], contextOf(resolver.resolve));
+      expect(result.code).toBe(1);
+      expect(result.stderr).toBe(
+        "teashop quote: The parameters of workflow 'quote-shipping' are not valid: weight must be at most 30\n",
+      );
+      expect(events.data('command.failed')).toEqual([
+        { command: 'quote', workflow: 'quote-shipping', reason: 'parameters', problems, exitCode: 1 },
+      ]);
+    });
+
+    it("gives the workflow's error, and the agent's, whose own events report it", async () => {
+      const resolver = resolverOf(() => Promise.reject(new Error('The carrier is down')));
+      const ask = new Command('ask', { description: 'Asks', agent: new AgentCall('assistant', undefined) });
+      const { app, events } = appOf([new Command('quote', quoteOptions()), ask]);
+      const context = contextOf(resolver.resolve);
+      expect(await run(app, ['quote', '--country', 'NL'], context)).toEqual({
+        code: 1,
+        stdout: '',
+        stderr: 'teashop quote: The carrier is down\n',
+      });
+      expect((await run(app, ['ask'], context)).stderr).toBe('teashop ask: The carrier is down\n');
+      expect(events.data('command.failed').map(({ reason }) => reason)).toEqual(['workflow', 'agent']);
+      expect(events.data('command.failed')[0]).toHaveProperty('duration');
+    });
+
+    it("writes the command's Output(failed), or else the app's, which read error", async () => {
+      const resolver = resolverOf(() => Promise.reject(Object.assign(new Error('Too heavy'), { code: 'HEAVY' })));
+      const own = new Output({
+        id: 'failed',
+        stderr: expr((context) => `Sorry: ${(context.error as { message: string }).message}`),
+        exitCode: 3,
+      });
+      const shared = new Output({
+        id: 'failed',
+        condition: expr((context) => (context.error as { code?: unknown }).code === 'HEAVY'),
+        stdout: expr((context) => context.error),
+      });
+      const ask = new Command('ask', { description: 'Asks', agent: new AgentCall('assistant', undefined) });
+      const { app } = appOf([new Command('quote', quoteOptions([own])), ask], { outputs: [shared] });
+      const context = contextOf(resolver.resolve);
+      expect(await run(app, ['quote', '--country', 'NL'], context)).toEqual({
+        code: 3,
+        stdout: '',
+        stderr: 'Sorry: Too heavy\n',
+      });
+      expect(await run(app, ['ask'], context)).toEqual({
+        code: 1,
+        stdout: '{\n  "message": "Too heavy",\n  "code": "HEAVY"\n}\n',
+        stderr: '',
+      });
+    });
+
+    it('writes the default output when the one that replaces it fails, and says so in the system log', async () => {
+      const resolver = resolverOf(() => Promise.reject(new Error('Down')));
+      const broken = new Output({
+        id: 'failed',
+        stderr: expr(() => {
+          throw new Error('error.mesage is not defined');
+        }),
+      });
+      const { app, logs } = appOf([new Command('quote', quoteOptions())], { outputs: [broken] });
+      expect(await run(app, ['quote', '--country', 'NL'], contextOf(resolver.resolve))).toEqual({
+        code: 1,
+        stdout: '',
+        stderr: 'teashop quote: Down\n',
+      });
+      expect(logs.entries).toEqual([
+        {
+          level: 'warn',
+          message: 'The output of a command that failed could not be written',
+          details: { command: 'quote', error: 'error.mesage is not defined' },
+        },
+      ]);
+    });
+
+    it("fails with the reason output when an output's expressions fail, or what it gives can't be written", async () => {
+      const throwing = new Output({
+        stdout: expr(() => {
+          throw new Error('workflow.price is not defined');
+        }),
+      });
+      const circular: Record<string, unknown> = {};
+      circular.self = circular;
+      const cyclic = new Output({ stdout: expr(() => circular) });
+      const { app, events } = appOf([
+        new Command('quote', quoteOptions([throwing])),
+        new Command('cycle', { ...quoteOptions([cyclic]), description: 'Cycles' }),
+      ]);
+      expect(await run(app, ['quote', '--country', 'NL'])).toEqual({
+        code: 1,
+        stdout: '',
+        stderr: 'teashop quote: The command failed\n',
+      });
+      expect((await run(app, ['cycle', '--country', 'NL'])).code).toBe(1);
+      expect(events.data('command.failed').map(({ reason, error }) => [reason, error])).toEqual([
+        ['output', 'workflow.price is not defined'],
+        ['output', expect.stringContaining('circular')],
+      ]);
+    });
+
+    it("writes the default output, and the error to the system log, for what the script didn't cause", async () => {
+      const { app, events, logs } = appOf([new Command('quote', quoteOptions())]);
+      const context = contextOf(resolverOf().resolve, true);
+      expect(await run(app, ['quote', '--country', 'NL'], context)).toEqual({
+        code: 1,
+        stdout: '',
+        stderr: 'teashop quote: The command failed\n',
+      });
+      expect(events.data('command.failed')).toEqual([{ command: 'quote', reason: 'internal', exitCode: 1 }]);
+      expect(logs.entries.map(({ level, message }) => [level, message])).toContainEqual([
+        'error',
+        'A command failed unexpectedly',
+      ]);
+    });
+  });
+
+  describe('refuses when it is built', () => {
+    const command = (name: string, options: Partial<CommandOptions> = {}) =>
+      new Command(name, { ...quoteOptions(), ...options });
+
+    it.each([
+      [
+        'two commands of the same name',
+        () => appOf([command('quote'), command('Quote')]),
+        /two commands named 'Quote'/,
+      ],
+      [
+        'an option of the app named as a built-in one',
+        () => appOf([command('quote')], { options: [new Option('quiet', { type: 'switch', directives: ['--shh'] })] }),
+        /Two of the arguments and options of the app are named 'quiet'/,
+      ],
+      [
+        "an option of the app with a built-in one's directive",
+        () => appOf([command('quote')], { options: [new Option('quick', { type: 'switch', directives: ['-q'] })] }),
+        /The option 'quiet' and the option 'quick' of the app both have the directive '-q'/,
+      ],
+      [
+        "a command's option that meets one of the app's",
+        () =>
+          appOf([command('quote', { options: [new Option('jumbo', { directives: ['-j'] })] })], { options: [json] }),
+        /The option 'json' and the option 'jumbo' of the command 'quote' both have the directive '-j'/,
+      ],
+      [
+        "a command's option named as the app's",
+        () =>
+          appOf([command('quote', { options: [new Option('json', { directives: ['--as-json'] })] })], {
+            options: [json],
+          }),
+        /are named 'json'/,
+      ],
+      [
+        'an argument and an option of the same name',
+        () => appOf([command('quote', { options: [new Option('country', { directives: ['--land'] })] })]),
+        /Two of the arguments and options of the command 'quote' are named 'country'/,
+      ],
+      [
+        'a directive given twice',
+        () => appOf([command('quote', { options: [new Option('weight', { directives: ['-w', '-w'] })] })]),
+        /The option 'weight' of the command 'quote' gives the directive '-w' twice/,
+      ],
+    ])('%s', (_, build, message) => {
+      expect(build).toThrow(message);
+    });
+
+    it.each<[string, () => unknown, string]>([
+      [
+        'an enum without values',
+        () => new Argument('country', { type: 'enum' }),
+        "The argument 'country' is an enum, and needs values",
+      ],
+      [
+        'values on another type',
+        () => new Option('weight', { values: ['1'] }),
+        "The option 'weight' is a value, which takes no values: only an enum does",
+      ],
+      [
+        "a switch's default that isn't a boolean",
+        () => new Option('json', { type: 'switch', default: 'yes' }),
+        "The option 'json' is a switch, whose default is true or false",
+      ],
+      [
+        "a value's default that isn't text",
+        () => new Option('weight', { default: true }),
+        "The option 'weight' is a value, whose default is text",
+      ],
+      [
+        "an enum's default that isn't one of its values",
+        () => new Option('country', { type: 'enum', values: ['NL'], default: 'DE' }),
+        "The default of the option 'country' is not one of its values",
+      ],
+      ['an exit code out of range', () => new Output({ exitCode: 126 }), 'an integer from 0 to 125, not 126'],
+      [
+        'a command without a call',
+        () => new Command('quote', { description: 'Quotes' }),
+        "The command 'quote' runs exactly one workflow or agent",
+      ],
+      [
+        'a command with two calls',
+        () =>
+          new Command('quote', {
+            workflow: new WorkflowCall('a', undefined),
+            agent: new AgentCall('b', undefined),
+          }),
+        "The command 'quote' runs exactly one workflow or agent",
+      ],
+    ])('%s', (_, build, message) => {
+      expect(build).toThrow(message);
+    });
+  });
+
+  describe('debugging (APP-016)', () => {
+    const source = (line: number) => ({ file: 'teashop.tess', line, column: 3, importChain: [] });
+
+    it('runs a command in a frame of its own, with points at the command, its call and its output', async () => {
+      const command = new Command('quote', {
+        ...quoteOptions([new Output({ id: 'text', stdout: expr(() => 'Done'), source: source(20) })]),
+        workflow: new WorkflowCall(
+          'quote-shipping',
+          expr(() => ({ country: 'NL' })),
+          source(12),
+        ),
+        source: source(10),
+      });
+      const { app, debug } = appOf([command]);
+      await run(app, ['quote', '--country', 'NL']);
+      expect(debug.frames.map(({ name, threadName, source: at }) => [name, threadName, at?.line])).toEqual([
+        ['Command(quote)', 'teashop quote', 10],
+      ]);
+      expect(debug.points.map(({ name, source: at }) => [name, at?.line])).toEqual([
+        ['event', 10],
+        ['call', 12],
+        ['reply', 20],
+      ]);
+      expect(debug.points[0]?.values).toEqual({
+        command: { name: 'quote', arguments: { country: 'NL' }, options: { weight: '1' } },
+      });
+      expect(debug.points[1]?.values).toMatchObject({ params: { country: 'NL' } });
+      expect(debug.points[2]?.values).toEqual({
+        workflow: { cost: 9.85 },
+        stdout: 'Done',
+        stderr: undefined,
+        exitCode: 0,
+      });
+    });
+
+    it('reports a failure at the call, and the default output at the command', async () => {
+      const command = new Command('quote', {
+        ...quoteOptions(),
+        workflow: new WorkflowCall(
+          'quote-shipping',
+          expr(() => {
+            throw new Error('Nope');
+          }),
+          source(12),
+        ),
+        source: source(10),
+      });
+      const { app, debug } = appOf([command]);
+      await run(app, ['quote', '--country', 'NL']);
+      expect(debug.points.map(({ name, source: at }) => [name, at?.line])).toEqual([
+        ['event', 10],
+        ['failure', 12],
+        ['reply', 10],
+      ]);
+      expect(debug.points[2]?.values).toMatchObject({ stderr: 'teashop quote: The command failed', exitCode: 1 });
+    });
+
+    it('reports nothing outside debug mode, and for a line that runs no command', async () => {
+      const { app, debug } = appOf([new Command('quote', quoteOptions())]);
+      await run(app, ['--help']);
+      expect(debug.frames).toEqual([]);
+    });
+  });
+
+  it('traces each command in a trace of its own, and records how long it took', async () => {
+    const { app, telemetry } = appOf([new Command('quote', quoteOptions())]);
+    await run(app, ['quote', '--country', 'NL']);
+    expect(telemetry.spans.map(({ name, parentSpanId, attributes: given }) => [name, parentSpanId, given])).toEqual([
+      [
+        'command quote',
+        undefined,
+        expect.objectContaining({
+          'tessere.command.id': 'quote',
+          'tessere.session.id': 's1',
+          'tessere.outcome': 'completed',
+          'tessere.exit_code': 0,
+        }),
+      ],
+    ]);
+    expect(telemetry.measurements.map(({ instrument, attributes: given }) => [instrument, given])).toEqual([
+      [
+        'tessere.command.duration',
+        expect.objectContaining({ 'tessere.command.id': 'quote', 'tessere.outcome': 'completed' }),
+      ],
+    ]);
+  });
+});

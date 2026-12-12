@@ -16,10 +16,11 @@
  *
  * 1. It asks the registry which of their versions are published already, cleans and builds the rest,
  *    and publishes them, those a package depends on first, with npm's lifecycle scripts off, as
- *    `npm run pack` packs them. It publishes the Standard Distribution, `@tessere/tessere`, last, with
- *    an `npm-shrinkwrap.json` of the versions it installs, every package it gets through its
- *    dependencies included, which it writes from the registry once they are published there, and
- *    deletes afterwards. A failure stops it; running it again goes on where it stopped.
+ *    `npm run pack` packs them. It publishes each distribution, the Standard Distribution,
+ *    `@tessere/tessere`, and the CLI Distribution, `@tessere/tessere-cli`, after the packages it
+ *    depends on, with an `npm-shrinkwrap.json` of the versions it installs, every package it gets
+ *    through its dependencies included, which it writes from the registry once they are published
+ *    there, and deletes afterwards. A failure stops it; running it again goes on where it stopped.
  * 2. Once every version is published, it tags them on the commit it runs on, and pushes the tags.
  * 3. It creates one GitHub release, "Tessere <version>", on the Standard Distribution's tag, with the
  *    new section of the changelog of each package tagged on the commit, or, when the Standard
@@ -31,8 +32,9 @@
  * marks its first release there. Its tag will be `vscode@<version>`, which `TAGGED_EXTENSION`
  * turns on.
  *
- * In GitHub Actions, it gives the step's output `distribution`, the Standard Distribution's version
- * when it is tagged on the commit, from which CI tags its image.
+ * In GitHub Actions, it gives the step's outputs `distribution` and `cli-distribution`, the versions
+ * of the Standard Distribution and the CLI Distribution that are tagged on the commit, from which
+ * CI tags their images.
  *
  * `--dry-run` says what it would publish, tag and release, and packs what it would publish with
  * `npm publish --dry-run`, changing nothing. `--publish-only` publishes, and leaves the tags and the
@@ -65,6 +67,12 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { build, changesets, clean, packages, root } from './workspace.mjs';
 
 const DISTRIBUTION = '@tessere/tessere';
+// The distributions, each published with its shrinkwrap, whose images CI builds from the version
+// that is tagged, the output named here gives (DIST-013).
+const DISTRIBUTIONS = new Map([
+  [DISTRIBUTION, 'distribution'],
+  ['@tessere/tessere-cli', 'cli-distribution'],
+]);
 const EXTENSION = 'tessere';
 // Whether the extension is released, and tagged, with the packages: once CI publishes it to the
 // Marketplace (the release proposal, section 9).
@@ -426,7 +434,7 @@ async function resolveFromRegistry(metadata, stale, why) {
   }
 }
 
-// The Standard Distribution's shrinkwrap: the lockfile of a project that is the distribution, as the
+// A distribution's shrinkwrap: the lockfile of a project that is the distribution, as the
 // registry resolves it once it gives the versions just published.
 async function writeShrinkwrap(pkg) {
   // What it installs: the package.json without what installs nothing for its users.
@@ -451,7 +459,7 @@ if (toPublish.length > 0) {
   build(toPublish);
   for (const pkg of toPublish) {
     const shrinkwrap = join(root, pkg.path, SHRINKWRAP);
-    if (pkg.name === DISTRIBUTION) {
+    if (DISTRIBUTIONS.has(pkg.name)) {
       if (dryRun && toPublish.length > 1) {
         say(`${pkg.name} would get its ${SHRINKWRAP} once the packages above are published.`);
       } else {
@@ -479,15 +487,15 @@ if (toPublish.length > 0) {
   }
 }
 
-// Once npm serves the Standard Distribution that is about to be tagged, with what it installs: CI
-// builds its image from the registry right after, and npm serves a new version only some minutes
-// after it is published.
-const toServe = toTag.find(({ name }) => name === DISTRIBUTION);
-if (toServe && !dryRun) {
+// Once npm serves the distributions that are about to be tagged, with what they install: CI builds
+// their images from the registry right after, and npm serves a new version only some minutes after
+// it is published.
+const toServe = toTag.filter(({ name }) => DISTRIBUTIONS.has(name));
+if (toServe.length > 0 && !dryRun) {
   await resolveFromRegistry(
-    { private: true, dependencies: { [toServe.name]: toServe.version } },
+    { private: true, dependencies: Object.fromEntries(toServe.map(({ name, version }) => [name, version])) },
     () => [],
-    "its image can't be built",
+    "their images can't be built",
   );
 }
 
@@ -585,13 +593,11 @@ function createRelease(tag, title, body, latest) {
 
 const distribution = here.find(({ name }) => name === DISTRIBUTION);
 if (distribution) {
-  // The Standard Distribution, then the extension, then the rest by name.
-  const rank = (pkg) => (pkg.name === DISTRIBUTION ? 0 : pkg.name === EXTENSION ? 1 : 2);
+  // The distributions, the Standard Distribution first, then the extension, then the rest by name.
+  const ranks = [...DISTRIBUTIONS.keys(), EXTENSION];
+  const rank = (pkg) => (ranks.includes(pkg.name) ? ranks.indexOf(pkg.name) : ranks.length);
   const list = here.toSorted((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
   createRelease(distribution.tag, `Tessere ${distribution.version}`, notes(list), true);
-  if (!dryRun) {
-    output({ distribution: distribution.version });
-  }
 } else {
   for (const pkg of here) {
     createRelease(pkg.tag, `${pkg.name} ${pkg.version}`, notes([pkg]), false);
@@ -599,4 +605,12 @@ if (distribution) {
 }
 if (here.length === 0) {
   say('Nothing is tagged on this commit, so there is no GitHub release to create.');
+}
+// The version of each distribution tagged on this commit, whose image CI builds.
+if (!dryRun) {
+  output(
+    Object.fromEntries(
+      here.filter(({ name }) => DISTRIBUTIONS.has(name)).map(({ name, version }) => [DISTRIBUTIONS.get(name), version]),
+    ),
+  );
 }

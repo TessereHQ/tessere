@@ -28,6 +28,7 @@
   },
   "dependencies": {
     "@tessere/agent": "^0",
+    "@tessere/app": "^0",
     "@tessere/config": "^0",
     "@tessere/connector-amqp": "^0",
     "@tessere/connector-filesystem": "^0",

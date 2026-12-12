@@ -1,8 +1,8 @@
 import { jest } from '@jest/globals';
 import Console from '@tessere/console';
 
-import { Interpreter, ParameterType } from '.';
-import type { Command, ICommand, Parameters, Program } from '.';
+import { Interpreter, ParameterType, runProgram, standardOptions } from '.';
+import type { Command, CommandLine, ICommand, Parameters, Program } from '.';
 
 function requireCommand(interpreter: Interpreter): Command {
   const command = interpreter.getCommand();
@@ -863,5 +863,175 @@ describe('cli', () => {
       expect(captured.some((line) => line.includes('CustomApp'))).toBe(true);
       expect(captured.some((line) => line.includes('2.0.0'))).toBe(true);
     });
+  });
+});
+
+describe('runProgram', () => {
+  // A stream that keeps what is written to it.
+  function recorder(): { write: (text: string) => void; text: () => string } {
+    const chunks: string[] = [];
+    return {
+      write: (text: string) => {
+        chunks.push(text);
+      },
+      text: () => chunks.join(''),
+    };
+  }
+
+  const program: Program = {
+    title: 'Tea shop support',
+    version: '1.0.0',
+    name: 'teashop',
+    options: [
+      ...standardOptions('the app'),
+      {
+        name: 'json',
+        description: 'Print the result as JSON',
+        type: ParameterType.SWITCH,
+        directives: ['-j', '--json'],
+        example: '--json',
+        default: false,
+      },
+    ],
+    commands: [
+      {
+        name: 'quote',
+        description: 'What shipping a parcel costs',
+        arguments: [
+          {
+            name: 'country',
+            description: 'Where the parcel goes',
+            type: ParameterType.ENUM,
+            values: ['NL', 'DE'],
+            directives: ['--country'],
+            example: '--country NL',
+          },
+        ],
+        options: [
+          {
+            name: 'weight',
+            description: 'Kilograms',
+            type: ParameterType.VALUE,
+            directives: ['-w', '--weight'],
+            example: '--weight 2.5',
+            default: '1',
+          },
+        ],
+      },
+    ],
+  };
+
+  // Answers a line, and gives the exit code, what was written, and the lines the command ran.
+  async function answer(
+    args: readonly string[],
+    run: (line: CommandLine) => Promise<number> = () => Promise.resolve(0),
+  ): Promise<{ code: number; stdout: string; stderr: string; rejected: (string | null)[]; ran: CommandLine[] }> {
+    const stdout = recorder();
+    const stderr = recorder();
+    const rejected: (string | null)[] = [];
+    const ran: CommandLine[] = [];
+    const code = await runProgram(
+      program,
+      args,
+      (line) => {
+        ran.push(line);
+        return run(line);
+      },
+      {
+        console: (globals) =>
+          new Console(globals?.quiet === true, globals?.nocolor !== true, undefined, { stdout, stderr }),
+        rejected: (command) => {
+          rejected.push(command?.name ?? null);
+        },
+      },
+    );
+    return { code, stdout: stdout.text(), stderr: stderr.text(), rejected, ran };
+  }
+
+  it('gives the standard options, as the tessere command has them', () => {
+    expect(standardOptions('the app').map(({ name, directives }) => [name, directives])).toEqual([
+      ['quiet', ['-q', '--quiet']],
+      ['nocolor', ['-c', '--nocolor']],
+      ['version', ['-v', '--version']],
+      ['help', ['-h', '--help']],
+    ]);
+    expect(standardOptions('the app')[2]?.description).toBe('Show the name and version of the app');
+  });
+
+  it('runs the command a line names, with its parameters and the global options', async () => {
+    const { code, ran, stdout, stderr } = await answer(['quote', '--country', 'NL', '--json'], () =>
+      Promise.resolve(7),
+    );
+    expect(code).toBe(7);
+    expect(ran).toHaveLength(1);
+    expect(ran[0]?.command.name).toBe('quote');
+    expect(ran[0]?.parameters).toEqual({ country: 'NL', weight: '1' });
+    expect(ran[0]?.globals).toEqual({ quiet: false, nocolor: false, version: false, help: false, json: true });
+    expect(stdout).toBe('');
+    expect(stderr).toBe('');
+  });
+
+  it('writes the title and version with --version, and runs nothing', async () => {
+    const { code, stdout, ran } = await answer(['quote', '--version']);
+    expect(code).toBe(0);
+    expect(stdout).toBe('Tea shop support 1.0.0\n');
+    expect(ran).toEqual([]);
+  });
+
+  it('writes the help to stdout for a line without arguments, or with --help', async () => {
+    for (const args of [[], ['--help'], ['quote', '-h']]) {
+      const { code, stdout, stderr, ran, rejected } = await answer(args);
+      expect(code).toBe(0);
+      expect(stdout).toContain('Usage:\n  teashop <command> [arguments] [options]');
+      expect(stdout).toContain('  -j, --json');
+      expect(stderr).toBe('');
+      expect(ran).toEqual([]);
+      expect(rejected).toEqual([]);
+    }
+  });
+
+  it('writes the help to stderr after a command it does not have, and gives 1', async () => {
+    const { code, stdout, stderr, rejected } = await answer(['qoute']);
+    expect(code).toBe(1);
+    expect(stdout).toBe('');
+    expect(stderr).toContain("Unknown command: 'qoute'");
+    expect(stderr).toContain('Available commands:');
+    expect(rejected).toEqual([null]);
+  });
+
+  it("writes the command's help to stderr after arguments it can't read, and gives 1", async () => {
+    const { code, stdout, stderr, rejected, ran } = await answer(['quote', '--country', 'UK']);
+    expect(code).toBe(1);
+    expect(stdout).toBe('');
+    expect(stderr).toContain('Missing or invalid arguments for command: quote');
+    expect(stderr).toContain('Example:\n  quote --country NL');
+    expect(stderr).toContain('Possible values: NL, DE');
+    expect(rejected).toEqual(['quote']);
+    expect(ran).toEqual([]);
+  });
+
+  it('writes nothing but errors in quiet mode', async () => {
+    const { code, stdout, stderr } = await answer(['qoute', '--quiet']);
+    expect(code).toBe(1);
+    expect(stdout).toBe('');
+    expect(stderr).toBe("Unknown command: 'qoute'\n\n");
+  });
+
+  it('writes the error of a command that throws, and gives 1', async () => {
+    const { code, stderr } = await answer(['quote', '--country', 'DE'], () =>
+      Promise.reject(new Error('The quote failed')),
+    );
+    expect(code).toBe(1);
+    expect(stderr).toBe('The quote failed\n');
+  });
+
+  it("answers on the process's console by default", async () => {
+    const info = jest.spyOn(console, 'info').mockImplementation(() => undefined);
+    try {
+      expect(await runProgram(program, ['--version'], () => Promise.resolve(0))).toBe(0);
+      expect(info).toHaveBeenCalledWith('Tea shop support 1.0.0');
+    } finally {
+      info.mockRestore();
+    }
   });
 });

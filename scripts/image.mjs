@@ -8,9 +8,11 @@
  *   npm run image
  *   npm run image -- --tag tessere-runtime:dev
  *   npm run image tessere -- --platform linux/amd64,linux/arm64 --push
+ *   npm run image tessere-cli
  *
  * The package is the Standard Distribution, `@tessere/tessere`, unless another is named by its
- * folder, npm name or path, and must have a `Dockerfile` in its folder. The script packs the
+ * folder, npm name or path, such as the CLI Distribution, `tessere-cli`, and must have a
+ * `Dockerfile` in its folder. The script packs the
  * package and the workspace packages it depends on, at any depth, as `npm run pack` does, into the
  * `packages/` directory of a build context under `.tmp/`, then runs `docker build` with that
  * context, the package's Dockerfile, the Node version of `.nvmrc`, and the tags `<image>:<version>`

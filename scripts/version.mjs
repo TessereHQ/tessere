@@ -5,11 +5,12 @@
  * Usage:
  *   npm run version:packages
  *
- * 1. It adds a changeset for the Standard Distribution, `@tessere/tessere`, when a package it ships
- *    is released, at the highest level among those packages, listing them with their new versions.
- *    A package it ships is one it depends on, directly or through other packages of the repository.
- *    It also adds one for the VS Code extension, `tessere`, whenever the Standard Distribution is
- *    released, since the extension bundles its export, at the distribution's level.
+ * 1. It adds a changeset for each distribution, the Standard Distribution, `@tessere/tessere`, and
+ *    the CLI Distribution, `@tessere/tessere-cli`, when a package it ships is released, at the
+ *    highest level among those packages, listing them with their new versions. A package it ships
+ *    is one it depends on, directly or through other packages of the repository. It also adds one
+ *    for the VS Code extension, `tessere`, whenever the Standard Distribution is released, since the
+ *    extension bundles its export, at the distribution's level.
  * 2. It runs `changeset version`, which gives each package that a changeset names its next version,
  *    writes its changelog, and deletes the changesets. The ranges between packages don't change
  *    (`bumpVersionsWithWorkspaceProtocolOnly` in `.changeset/config.json`): a package raises its
@@ -28,6 +29,11 @@ import { changesets, packages, root, run, runNpm } from './workspace.mjs';
 
 const FOLDER = join(root, '.changeset');
 const DISTRIBUTION = '@tessere/tessere';
+// Each distribution, with the file of the changeset this adds for it.
+const DISTRIBUTIONS = [
+  [DISTRIBUTION, 'standard-distribution.md'],
+  ['@tessere/tessere-cli', 'cli-distribution.md'],
+];
 const EXTENSION = 'tessere';
 const LEVELS = ['none', 'patch', 'minor', 'major'];
 
@@ -120,14 +126,24 @@ try {
 }
 const releases = plan.releases.filter(({ type }) => type !== 'none');
 
-const contents = releases.filter(({ name }) => shippedBy(DISTRIBUTION).has(name));
-const own = releases.find(({ name }) => name === DISTRIBUTION);
-const level = highest([...contents, ...(own ? [own] : [])].map(({ type }) => type));
-if (level !== 'none') {
-  const version = next(own?.oldVersion ?? byName.get(DISTRIBUTION).metadata.version, level);
-  if (contents.length > 0) {
-    writeChangeset('standard-distribution.md', DISTRIBUTION, level, `Released with:\n${list(contents)}`);
+// The level and next version of a distribution, from the packages it ships that are released, for
+// which it gets a changeset of its own.
+function release(name, file) {
+  const contents = releases.filter((each) => shippedBy(name).has(each.name));
+  const own = releases.find((each) => each.name === name);
+  const level = highest([...contents, ...(own ? [own] : [])].map(({ type }) => type));
+  if (level !== 'none' && contents.length > 0) {
+    writeChangeset(file, name, level, `Released with:\n${list(contents)}`);
   }
+  return {
+    level,
+    version: level === 'none' ? undefined : next(own?.oldVersion ?? byName.get(name).metadata.version, level),
+  };
+}
+
+const distributions = new Map(DISTRIBUTIONS.map(([name, file]) => [name, release(name, file)]));
+const { level, version } = distributions.get(DISTRIBUTION);
+if (level !== 'none') {
   const bundled = releases.filter(({ name }) => shippedBy(EXTENSION).has(name));
   writeChangeset(
     'vscode-extension.md',

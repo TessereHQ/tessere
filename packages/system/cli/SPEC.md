@@ -2,17 +2,24 @@
 
 This document specifies the CLI in detail. It is part of the Tessere specification: read [section 2.6 of the top-level SPEC.md](../../../SPEC.md#26-the-cli-and-console) first, which explains the CLI's role in the System, and [section 5.3](../../../SPEC.md#53-the-tessere-command) for the `tessere` command built with it. Conventions for requirement IDs, keywords and status are in [About this document](../../../SPEC.md#about-this-document).
 
-> This document is a skeleton. The CLI will be specified here as it is designed.
-
-The CLI is a general-purpose component (CLI-010). It knows how to parse a command line and run commands, but not which commands exist or what they do: those come from a **CLI definition** that its user provides. In Tessere, `@tessere/distro` holds the CLI definition for the `tessere` command, which every distribution runs (RT-014).
+The CLI is a general-purpose component (CLI-010). It knows how to parse a command line and run commands, but not which commands exist or what they do: those come from a **CLI definition** that its user provides. In Tessere, `@tessere/distro` holds the CLI definition for the `tessere` command, which every distribution runs (RT-014), and `@tessere/app` builds one from each app's script, whose commands it runs (APP-002).
 
 ## 1. CLI definition
 
-To be specified: how a definition declares its commands, their arguments and options, and the TypeScript code that runs each command; and how the CLI is started with a definition.
+A definition, a `Program`, is data: its `title` and `version`, which the help's banner and `--version` show; its `name`, the command users type, which the usage lines show; its global `options`, which every command takes; and its `commands`. A command has a `name`, the word that selects it, a `description`, its required `arguments` and its `options`. An argument or an option has a `name`, the key of its value, a `description`, a `type`, its `directives`, such as `-n` and `--name`, an `example`, which the help of a command shows after its name, and, for an enum, its `values`; an option has a `default`, its value when the line doesn't give it. The types are:
+
+- **`value`**: the directive takes the next item of the line as its text, which must be there, must not start with `-`, and must not be empty.
+- **`switch`**: the directive alone, which gives `true`.
+- **`enum`**: the directive takes the next item, which must be one of `values`.
+
+The code that runs each command is the user's: the definition only describes the line.
 
 ## 2. Parsing and running commands
 
-To be specified: command-line parsing, help and usage output, how errors in the command line are reported, and exit codes.
+The first item of a line names the command, whatever its case. Each parameter is found by the first of its directives that the line holds, anywhere after the command; a directive given twice is a mistake. The line's items that no parameter takes are ignored. The global options are read from the line without the command's name, and the command's arguments and options from the same, so a global option may come anywhere.
+
+- **CLI-012** (MUST) The CLI MUST run a definition for a line, as `runProgram(program, args, run, options)`, and resolve with the exit code: with `--version`, it MUST write the title and the version, and give 0; with no line, the general help, and 0; with `--help`, the general help, and 0; with a command it doesn't have, `Unknown command`, the general help, as a mistake (section 3), and 1; with a line whose global options, or whose command's arguments or options, can't be read, such as a missing argument, a value that is missing or not one of an enum's values, or a directive given twice, the command's help, as a mistake, and 1. Otherwise, it MUST run the command with the line's values, `run`, whose exit code it gives, and MUST write an error that `run` throws, and give 1. The console it writes through MUST be made from the line's global options, by the user if it gives `options.console`, so that `--quiet` and `--nocolor` apply, and the CLI MUST tell the user's `options.rejected` of each line it refuses, with the command, if it found one, before it writes the help.
+- **CLI-013** (MUST) The CLI MUST give the global options that a program built on it has before its own, as `standardOptions(subject)`, so that every program built on it, the `tessere` command and each app alike, takes them: `-q` and `--quiet`, which writes only errors; `-c` and `--nocolor`, which writes without color; `-v` and `--version`, which shows the name and the version of the subject; and `-h` and `--help`, which shows the help.
 
 ## 3. Output
 
@@ -26,4 +33,4 @@ The CLI depends on no Tessere package other than [`@tessere/console`](../console
 
 ## Status
 
-`src/` contains the `Interpreter`, which parses a command line against a program definition and displays help. Running a definition's commands, exit codes and the rest of [sections 1 and 2](#1-cli-definition) are to be specified.
+`src/` contains the `Interpreter`, which parses a command line against a program definition and displays help, `runProgram`, which runs a definition for a line (CLI-012), and `standardOptions` (CLI-013). The `tessere` command of `@tessere/distro` and the apps of `@tessere/app` run through them. Not yet specified: positional arguments, `--name=value`, bundled short options, repeated options and refusing an option the definition doesn't have, which [the proposal for apps](../../../docs/proposals/app.md#12-how-it-works) suggests with Node.js's `util.parseArgs`.

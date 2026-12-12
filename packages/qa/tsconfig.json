@@ -10,6 +10,9 @@
       "path": "../components/agent"
     },
     {
+      "path": "../components/app"
+    },
+    {
       "path": "../components/config"
     },
     {
