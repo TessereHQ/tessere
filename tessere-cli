@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+#
+# The tessere-cli command of the CLI Distribution, run from the build in this
+# checkout (`npm run build`), with the arguments it is given:
+#
+#   ./tessere-cli run --script examples/hello-app/index.tess -- hello --name Ada
+
+set -euo pipefail
+
+# The CLI Distribution's package, beside this script.
+distribution="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/packages/tessere-cli"
+
+# exec, so that Node takes this script's process, and a signal sent to it,
+# such as a supervisor's SIGTERM, reaches the service, which then stops as it
+# should. Without it, bash would ignore SIGINT while Node runs, and SIGTERM
+# would end bash but leave Node running.
+exec node "${distribution}/dist/bin.js" "$@"

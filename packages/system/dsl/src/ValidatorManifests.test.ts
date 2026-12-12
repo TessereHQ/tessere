@@ -232,6 +232,22 @@ describe('types', () => {
     expect(diagnostics('Comp')).toEqual(['DSL_UNKNOWN_TYPE: The root block must be Service, not Comp']);
   });
 
+  it("reports only that for a root block of another type, since what it holds can't be checked", () => {
+    // A script for another root: an unknown entry, a reference to nothing,
+    // and an id given twice, each of which a Service would report.
+    const source = `App
+  name = "t"
+  colour = "red"
+  Items
+    Item(a)
+      ref = @missing
+    Item(a)`;
+    expect(diagnostics(source)).toEqual(['DSL_UNKNOWN_TYPE: The root block must be Service, not App']);
+    expect(diagnostics(source.replace('App', 'Service'))).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^DSL_DUPLICATE_ID/)]),
+    );
+  });
+
   it('rejects an unknown type and lists what is accepted', () => {
     expect(check('Items\n  Nope(a)')).toEqual(["DSL_UNKNOWN_TYPE: Unknown type 'Nope'. Accepted here: Item, Maybe"]);
   });

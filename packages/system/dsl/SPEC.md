@@ -239,7 +239,7 @@ Each block's type is found by name in nested **scopes**. A manifest type can dec
 
 - **DSL-070** (MUST) A block's type name MUST be looked up first among the nested types of its parent's type, then among those of each enclosing block's type in turn, and finally among the distribution's top-level types. The first match MUST be used.
 - **DSL-071** (MUST) If the type found is not accepted by the `x-tessere.component` of the property the block fills (CORE-018), it MUST be an error, even if a type further out would be accepted. An unknown type name MUST be an error that lists the type names accepted at that point.
-- **DSL-072** (MUST) The root block of a script MUST resolve to the distribution's root type (CORE-023), normally `Service`.
+- **DSL-072** (MUST) The root block of a script MUST resolve to the distribution's root type (CORE-023), normally `Service`. A root block of another type MUST be the only problem reported of what it holds, which can't be checked without its type, so that a script for another distribution, such as a service given to a distribution of apps, gets one error rather than every one that follows from it.
 - **DSL-073** (MUST) The service model MUST record each block's type by its qualified name: the names of the enclosing types it was declared in, and its own, joined by `/`, such as `HttpListener/Route`.
 
 In the example in [section 2](#2-example), `Route` resolves to `HttpListener/Route`, and `Workflow` inside its handler to `HttpListener/Handler/Workflow`, the call of a workflow. `HttpConnector` is not a nested type of `Service`, so it resolves to the top-level `HttpConnector`, as the `Workflow` written in `Service` resolves to the top-level `Workflow`.
