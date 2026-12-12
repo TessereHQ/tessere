@@ -3360,7 +3360,7 @@ A tool that reports a failure is an answer: a `ConnectorStep` stores it with `is
 
 ## Testing scripts
 
-A test runs part of your script, with the systems it calls replaced by mocks you describe, and checks what comes out: one step of a workflow, a whole workflow, an agent, or a listener's handling of one event. Tests are written in the script language, in files named after what they test, such as `quote-shipping.test.tess` beside `quote-shipping.tess`:
+A test runs part of your script, with the systems it calls replaced by mocks you describe, and checks what comes out: one step of a workflow, a whole workflow, an agent, a listener's handling of one event, or an app's command, given a command line. Tests are written in the script language, in files named after what they test, such as `quote-shipping.test.tess` beside `quote-shipping.tess`:
 
 ```text
 TestSuite
@@ -3377,7 +3377,7 @@ TestSuite
 
 `tessere test --path .` runs every test file under the current directory, each checked as part of the script that holds the file it tests. No test reaches a real system, so a test gives the same result on every run and every machine, needs no credentials, and can run in CI beside `tessere validate`.
 
-[Testing Tessere scripts](testing.md) is the guide to writing and running tests: testing workflows, steps, agents and listeners; mocks of connectors, models, workflows and agents; expectations, fixtures and suites; and the test files of a project of many files.
+[Testing Tessere scripts](testing.md) is the guide to writing and running tests: testing workflows, steps, agents, listeners and commands; mocks of connectors, models, workflows and agents; expectations, fixtures and suites; and the test files of a project of many files.
 
 ## Command-line apps
 
@@ -3430,7 +3430,7 @@ App
 - **Arguments and options.** An `Argument` must be given by every line that runs its command; an `Option` may be, and has its `default` when it isn't. Each is a `value`, the text after its directive, a `switch`, `true` when it is given, or an `enum`, one of its `values`. Expressions read them as `command.arguments` and `command.options`, as text, so convert them in `params`, as `Number(command.options.weight)`. The app's own `Options` are taken by every command, and every app has `--quiet`, `--nocolor`, `--version` and `--help`.
 - **Outputs.** A command writes the first of its `Outputs` whose `condition` holds: text to `stdout` or `stderr`, as it is, with color tags such as `<error>` shown on a terminal and left out elsewhere, or anything else as JSON, and an `exitCode`. Without an output that holds, it writes nothing, and exits with 0. Outputs that several commands share go in the app's `Outputs`, and a command refers to one as `Output(@id)`.
 - **When a command fails,** it writes its `Output(failed)`, or the app's, which read why as `error.message`, or else `hello-app hello: <why>` to stderr, and exits with 1. A line the app can't read, such as one without a required argument, gets the command's help, and runs nothing.
-- **Testing and debugging.** `tessere-cli test` runs the tests of an app's workflows and agents, as for a service, and `tessere-cli debug --script <file> -- <line>` runs the app once in debug mode, for VS Code, with breakpoints on its commands, calls and outputs. The log goes to stderr, from `warn` up; `LOG_LEVEL=info` shows a record for each command.
+- **Testing and debugging.** `tessere-cli test` runs the tests of an app's workflows and agents, as for a service, and of its commands: `Command(@hello)`, with `args = ["--name", "Ada"]`, runs the command with that line, and the test checks its `reply`, its `exitCode` and what it wrote to `stdout` and `stderr`, without color ([Testing a command](testing.md#testing-a-command)). `tessere-cli debug --script <file> -- <line>` runs the app once in debug mode, for VS Code, with breakpoints on its commands, calls and outputs. The log goes to stderr, from `warn` up; `LOG_LEVEL=info` shows a record for each command.
 
 The [Reference](reference.md#app) lists everything an app and its commands take.
 

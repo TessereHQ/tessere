@@ -256,4 +256,93 @@ describe('an app', () => {
     expect(help.code).toBe(0);
     expect(help.stdout).toContain('  -j, --json                     Print the result as JSON');
   });
+
+  it("runs the app's tests: its commands, given a command line, with its connector mocked (APP-017)", async () => {
+    const script = await teashop();
+    const tests = join(script, '../teashop.test.tess');
+    await writeFile(
+      tests,
+      `TestSuite
+  env
+    SHOP_URL = "http://shop.test"
+
+  Test(quotes-in-text)
+    Mocks
+      Connector(@shop)
+        Call
+          request
+            path = "/quotes/NL"
+          response
+            status = 200
+            data
+              perKg = 3.94
+    Command(@quote)
+      args = ["--country", "NL", "--weight", "2"]
+    Expect
+      reply
+        exitCode = 0
+        stdout = "Shipping 2 kg to NL: €7.88\\n"
+        stderr = ""
+
+  Test(quotes-as-json)
+    Mocks
+      Connector(@shop)
+        Call
+          response
+            status = 200
+            data
+              perKg = 3.94
+    Command(@quote)
+      args = ["--country", "NL", "--json"]
+    Expect
+      Check
+        value = {{ JSON.parse(reply.stdout) }}
+        like
+          country = "NL"
+          found = true
+
+  Test(no-quote)
+    Mocks
+      Connector(@shop)
+        Call
+          response
+            status = 404
+    Command(@quote)
+      args = ["--country", "FR"]
+    Expect
+      reply
+        exitCode = 3
+        stderr = "No quote for FR\\n"
+
+  // The color tags of the app's Output(failed) are left out.
+  Test(shop-down)
+    Mocks
+      Connector(@shop)
+        Call
+          response
+            status = 500
+    Command(@quote)
+      args = ["--country", "NL"]
+    Expect
+      reply
+        exitCode = 4
+        stdout = ""
+      Check
+        value = {{ reply.stderr }}
+        startsWith = "teashop failed: "
+`,
+    );
+    const runtime = await Runtime.create(apps, { env: { LOG_LEVEL: 'fatal' } });
+    try {
+      const result = await runtime.test(tests, { script });
+      expect(result.diagnostics).toEqual([]);
+      expect(
+        Object.fromEntries(
+          (result.files[0]?.tests ?? []).map((test) => [test.id, test.failures.map(({ message }) => message)]),
+        ),
+      ).toEqual({ 'quotes-in-text': [], 'quotes-as-json': [], 'no-quote': [], 'shop-down': [] });
+    } finally {
+      await runtime.close();
+    }
+  });
 });

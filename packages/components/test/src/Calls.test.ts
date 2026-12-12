@@ -11,7 +11,7 @@ import type {
   WorkflowResult,
 } from '@tessere/core';
 import type { StepRun, WorkflowRun } from '@tessere/workflow';
-import { AgentCall, ListenerCall, WorkflowCall } from './Calls';
+import { AgentCall, CommandCall, ListenerCall, WorkflowCall } from './Calls';
 
 // A listener context whose executions only count, and run what they are given.
 function contextOf(config: Config = {}): { context: ListenerContext; executions: ExecutionInput[] } {
@@ -230,6 +230,42 @@ describe('ListenerCall', () => {
     expect(await new ListenerCall('web', refusing, {}).run(context)).toEqual({
       outcome: 'failed',
       error: { message: 'No such schedule' },
+    });
+  });
+});
+
+describe('CommandCall', () => {
+  it('gives a command its line, and its reply: the exit code and what it wrote', async () => {
+    const { context } = contextOf();
+    const events: unknown[] = [];
+    const command = {
+      inject: (_: ListenerContext, event: unknown) => {
+        events.push(event);
+        return Promise.resolve({ exitCode: 0, stdout: 'Hello\n', stderr: '' });
+      },
+    };
+    const call = new CommandCall('hello', command, ['--name', 'Ada']);
+    expect(call.getId()).toBe('hello');
+    expect(call.debugValues()).toEqual({ args: ['--name', 'Ada'] });
+    expect(await call.run(context)).toEqual({
+      outcome: 'completed',
+      reply: { exitCode: 0, stdout: 'Hello\n', stderr: '' },
+    });
+    // Without args, the line is the command's name alone.
+    await new CommandCall('hello', command).run(context);
+    expect(events).toEqual([{ args: ['--name', 'Ada'] }, { args: [] }]);
+  });
+
+  it("fails for a command that can't take a line, or refuses it", async () => {
+    const { context } = contextOf();
+    expect(await new CommandCall('hello', {}, []).run(context)).toEqual({
+      outcome: 'failed',
+      error: { message: "The command @hello can't be given a command line" },
+    });
+    const outside = { inject: () => Promise.reject(new Error("The command 'hello' can't run outside its app")) };
+    expect(await new CommandCall('hello', outside).run(context)).toEqual({
+      outcome: 'failed',
+      error: { message: "The command 'hello' can't run outside its app" },
     });
   });
 });

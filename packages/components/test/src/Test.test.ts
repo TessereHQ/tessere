@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@jest/globals';
 import type { Execution, IDebugger, IWorkflow, ListenerContext, LogRecord, SourceLocation } from '@tessere/core';
 import { RecordingDebugger, SENSITIVE_MASK } from '@tessere/core';
-import { AgentCall, ListenerCall, WorkflowCall } from './Calls';
+import { AgentCall, CommandCall, ListenerCall, WorkflowCall } from './Calls';
 import { Check, Expect } from './Expect';
 import type { IMock } from './Mocks';
 import { LogRecorder, Test, TestLog, TestSuite } from './Test';
@@ -48,10 +48,26 @@ describe('Test', () => {
 
   it('needs exactly one call', () => {
     expect(() => new Test('t', undefined, undefined, undefined, undefined)).toThrow(
-      "The test 't' must call one workflow, agent or listener",
+      "The test 't' must call one workflow, agent, listener or command",
     );
     const call = new AgentCall('a', workflowOf(1), {});
     expect(() => new Test('t', undefined, undefined, call, undefined).getId()).not.toThrow();
+    const command = new CommandCall('quote', {}, []);
+    expect(
+      () => new Test('t', undefined, undefined, call, undefined, undefined, undefined, undefined, command),
+    ).toThrow("The test 't' must call one workflow, agent, listener or command");
+  });
+
+  it("runs a command, its call after the others' parameters, and checks its reply", async () => {
+    const command = {
+      inject: () => Promise.resolve({ exitCode: 2, stdout: '', stderr: 'No such country\n' }),
+    };
+    const call = new CommandCall('quote', command, ['--country', 'XX']);
+    const expected = new Expect(undefined, undefined, undefined, undefined, { exitCode: 1 });
+    const test = new Test('t', undefined, undefined, undefined, undefined, expected, undefined, undefined, call);
+    expect(await test.run({ listener: context, mocks: [] })).toEqual([
+      { message: 'reply.exitCode: expected 1, got 2', source: undefined },
+    ]);
   });
 });
 

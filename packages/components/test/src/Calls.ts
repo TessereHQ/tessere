@@ -257,3 +257,52 @@ export class ListenerCall implements ITestCall {
     }
   }
 }
+
+/**
+ * Runs one command of an app with a command line, as the app runs a line
+ * that names it, without a terminal, and reads its reply: the exit code, and
+ * what the run wrote to stdout and stderr (APP-017). The script type
+ * `TestSuite/Test/Command`. The command must be able to take a line
+ * (`IInjectable`), as an app's are.
+ */
+export class CommandCall implements ITestCall {
+  /**
+   * @param target The command, built inside its app, which the test builds
+   *   around it.
+   * @param args The command line after the command's name, as a shell splits
+   *   it. Empty for the command's name alone.
+   */
+  constructor(
+    private readonly id: string,
+    private readonly target: unknown,
+    private readonly args: readonly string[] = [],
+    private readonly source?: SourceLocation,
+  ) {}
+
+  getId(): string {
+    return this.id;
+  }
+
+  getSource(): SourceLocation | undefined {
+    return this.source;
+  }
+
+  debugValues(): Readonly<Record<string, unknown>> {
+    return { args: this.args };
+  }
+
+  shown(outcome: CallOutcome): CallOutcome {
+    return outcome;
+  }
+
+  async run(context: ListenerContext): Promise<CallOutcome> {
+    if (!isInjectable(this.target)) {
+      return { outcome: 'failed', error: { message: `The command @${this.id} can't be given a command line` } };
+    }
+    try {
+      return { outcome: 'completed', reply: await this.target.inject(context, { args: this.args }) };
+    } catch (error) {
+      return { outcome: 'failed', error: errorValue(error) };
+    }
+  }
+}

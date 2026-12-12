@@ -873,6 +873,11 @@ export class Runtime {
         });
         this.testBuild = session;
         instance = await session.instance(test.node);
+        // A command runs inside its app, which joins it when it is built
+        // (APP-017).
+        if (test.root !== undefined) {
+          await session.instance(test.root);
+        }
         for (const node of test.mocks) {
           mocks.push(await session.instance(node));
         }

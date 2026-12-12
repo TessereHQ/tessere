@@ -162,7 +162,7 @@ types:
       Test:
         kind: test
         export: Test
-        description: Calls a workflow, a step, an agent or a listener, and checks what it gives.
+        description: Calls a workflow, a step, an agent, a listener or a command, and checks what it gives.
         id: required
         schema:
           type: object
@@ -196,25 +196,31 @@ types:
             Workflow:
               description: >-
                 Runs a workflow of the script as a handler calls it, or one of its steps, as the test's call. A test has
-                exactly one call: `Workflow`, `Agent` or `Listener`.
+                exactly one call: `Workflow`, `Agent`, `Listener` or `Command`.
               x-tessere: { component: { type: Workflow } }
             Agent:
               description: >-
-                Runs an agent of the script, as the test's call. A test has exactly one call: `Workflow`, `Agent` or
-                `Listener`.
+                Runs an agent of the script, as the test's call. A test has exactly one call: `Workflow`, `Agent`,
+                `Listener` or `Command`.
               x-tessere: { component: { type: Agent } }
             Listener:
               description: >-
                 Sends a listener of the script one event, as the test's call. A test has exactly one call: `Workflow`,
-                `Agent` or `Listener`.
+                `Agent`, `Listener` or `Command`.
               x-tessere: { component: { type: Listener } }
+            Command:
+              description: >-
+                Runs a command of the app with a command line, as the test's call. A test has exactly one call:
+                `Workflow`, `Agent`, `Listener` or `Command`.
+              x-tessere: { component: { type: Command } }
             Expect:
               description: What the call must give. Without it, the call must complete.
               x-tessere: { component: { type: Expect } }
           additionalProperties: false
-          x-tessere: { exactlyOne: [Workflow, Agent, Listener] }
+          x-tessere: { exactlyOne: [Workflow, Agent, Listener, Command] }
         construct:
-          args: [$id, description, Workflow, Agent, Listener, Expect, $source, $debug]
+          # Command last, so that the class's other parameters keep their places.
+          args: [$id, description, Workflow, Agent, Listener, Expect, $source, $debug, Command]
 
         types:
           Workflow:
@@ -297,6 +303,28 @@ types:
             construct:
               args: [$id, $target, event, $source]
 
+          # A command runs inside its app, which the test builds around it,
+          # without the definitions it reaches through its call (APP-017).
+          Command:
+            kind: call
+            export: CommandCall
+            description: Runs a command of the app with a command line, and reads its exit code and what it wrote.
+            id: { reference: command }
+            schema:
+              type: object
+              properties:
+                args:
+                  type: array
+                  description: >-
+                    The command line after the command's name, as a shell splits it, such as `["--country", "NL"]`:
+                    the command's arguments and options, and the app's. Without it, the line is the command's name
+                    alone. The app reads it as it reads one from a terminal, without color.
+                  items: { type: string }
+                  x-tessere: { expression: instantiation }
+              additionalProperties: false
+            construct:
+              args: [$id, $target, args, $source]
+
           Expect:
             kind: test
             export: Expect
@@ -327,8 +355,9 @@ types:
                   x-tessere: { expression: instantiation }
                 reply:
                   description: >-
-                    An example of the listener's reply, such as an HTTP response's `statusCode` and `body`: an object
-                    checks only the keys it gives.
+                    An example of the listener's reply, such as an HTTP response's `statusCode` and `body`, or of the
+                    command's, its `exitCode`, and what it wrote to `stdout` and `stderr`: an object checks only the
+                    keys it gives.
                   x-tessere: { expression: instantiation }
                 error:
                   description: >-

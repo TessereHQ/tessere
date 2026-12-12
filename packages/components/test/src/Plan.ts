@@ -19,6 +19,14 @@ export type PlannedTest = {
   /** The test's node, which is built beside the service. */
   readonly node: ServiceModelNode;
   /**
+   * For a test whose call is a command, the app that runs it, built beside
+   * the test, since a command runs as its app runs a line that names it
+   * (APP-017): the script's root, without its connectors, models, workflows
+   * and agents, which the test builds only when its call reaches them.
+   * Undefined for any other test.
+   */
+  readonly root?: ServiceModelNode | undefined;
+  /**
    * The environment the script's placeholders read: the file's `env`, with
    * the values of each suite around the test, and then of the test, in place
    * of those with the same names.
@@ -64,6 +72,29 @@ export type Plan = {
   /** Every test of the file, at any depth, in the order they are written. */
   readonly tests: readonly PlannedTest[];
 };
+
+// The kinds of the definitions a test builds only when its call reaches
+// them, so that one it doesn't use can't fail it.
+const REACHED = new Set(['connector', 'model', 'workflow', 'agent']);
+
+// A root without the definitions a test builds only when its call reaches
+// them.
+function withoutReached(root: ServiceModelNode): ServiceModelNode {
+  const children: Record<string, ServiceModelNode | ServiceModelNode[]> = {};
+  for (const [name, child] of Object.entries(root.children)) {
+    if (!Array.isArray(child)) {
+      if (!REACHED.has(child.kind)) {
+        children[name] = child;
+      }
+      continue;
+    }
+    const kept = child.filter((each) => !REACHED.has(each.kind));
+    if (kept.length > 0) {
+      children[name] = kept;
+    }
+  }
+  return { ...root, children };
+}
 
 function childrenOf(node: ServiceModelNode | undefined, name: string): ServiceModelNode[] {
   const child = node?.children[name];
@@ -292,6 +323,7 @@ export function planTests(model: ServiceModelNode, suiteType: string): Plan {
     children: Object.fromEntries(Object.entries(model.children).filter(([name]) => name !== suiteType)),
   };
   const definitions = Object.values(service.children).flat();
+  const app = withoutReached(service);
   const modelType = `${suiteType}/Mocks/Model`;
   const counts = idCounts(suite, suiteType);
   const twice = (id: string | undefined) => id !== undefined && (counts.get(id) ?? 0) > 1;
@@ -340,6 +372,7 @@ export function planTests(model: ServiceModelNode, suiteType: string): Plan {
       source: test.source,
       suites: inherited.suites,
       node: test,
+      root: childrenOf(test, 'Command').length > 0 ? app : undefined,
       env: { ...inherited.env, ...stringsOf(test.attributes.env) },
       process: { ...inherited.process, ...entriesOf(test.attributes.process) },
       fixtures: fixtures.fixtures ?? {},

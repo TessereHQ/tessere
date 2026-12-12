@@ -1,4 +1,13 @@
-import type { ExpressionContext, IResolver, SourceLocation, WorkflowRequest } from '@tessere/core';
+import type {
+  ExpressionContext,
+  IApp,
+  IInjectable,
+  IResolver,
+  ListenerContext,
+  SourceLocation,
+  TextStream,
+  WorkflowRequest,
+} from '@tessere/core';
 import type { Command as CliCommand } from '@tessere/cli';
 import type { Output } from './Output';
 import { FAILED } from './Output';
@@ -66,12 +75,39 @@ export type CommandOptions = {
 };
 
 /**
+ * What a test gives a command (APP-017): the command line after the
+ * command's name, as a shell splits it. Without `args`, the line is the
+ * command's name alone.
+ */
+export type CommandEvent = { readonly args?: readonly string[] };
+
+/** What a command gives back for an event (APP-017): how its run ended, and what it wrote. */
+export type CommandReply = {
+  readonly exitCode: number;
+  readonly stdout: string;
+  readonly stderr: string;
+};
+
+// A stream that keeps what is written to it, which is not a terminal, so
+// that the console writes no color.
+class Kept implements TextStream {
+  text = '';
+
+  write(text: string): boolean {
+    this.text += text;
+    return true;
+  }
+}
+
+/**
  * A command of an app (APP-004): the script type `App/Command`, such as
  * `quote` in `teashop quote --country NL`. It holds its arguments and
  * options, the workflow or agent it runs, and its outputs; the app reads the
- * line and runs it.
+ * line and runs it. A test gives it a line with `inject` (APP-017).
  */
-export class Command {
+export class Command implements IInjectable {
+  // The app that holds it, which reads its lines and runs them.
+  private app: IApp | undefined;
   private readonly description: string;
   private readonly arguments: readonly Argument[];
   private readonly options: readonly Option[];
@@ -145,6 +181,37 @@ export class Command {
     return this.source;
   }
 
+  /** Joins the command to the app that holds it, which runs its lines. The app calls it. */
+  attach(app: IApp): void {
+    this.app = app;
+  }
+
+  /**
+   * Runs a line that names the command, as its app runs one from a terminal
+   * (APP-017, CORE-048): the event's `args`, after the command's name, with
+   * the app's options and outputs, in an execution of its own. What the run
+   * writes is kept rather than written, without color.
+   *
+   * @param event A `CommandEvent`.
+   * @returns A `CommandReply`: the exit code, and the text the run wrote to
+   *   stdout and to stderr.
+   * @throws Error if the event doesn't give its `args` as a list of text, or
+   *   if the command is not part of an app.
+   */
+  async inject(context: ListenerContext, event: unknown): Promise<CommandReply> {
+    const args = argsOf(event);
+    if (args === undefined) {
+      throw new Error(`The command '${this.name}' takes its args as a list of text`);
+    }
+    if (this.app === undefined) {
+      throw new Error(`The command '${this.name}' can't run outside its app`);
+    }
+    const stdout = new Kept();
+    const stderr = new Kept();
+    const exitCode = await this.app.run(context, { args: [this.name, ...args], stdout, stderr });
+    return { exitCode, stdout: stdout.text, stderr: stderr.text };
+  }
+
   /** The command of the CLI definition (APP-004). */
   get definition(): CliCommand {
     return {
@@ -154,6 +221,19 @@ export class Command {
       options: this.options.map((option) => option.definition),
     };
   }
+}
+
+// The args of a command's event: undefined unless the event is an object
+// whose args, if it gives any, are a list of text.
+function argsOf(event: unknown): readonly string[] | undefined {
+  if (event === undefined) {
+    return [];
+  }
+  if (typeof event !== 'object' || event === null || Array.isArray(event)) {
+    return undefined;
+  }
+  const { args = [] } = event as { args?: unknown };
+  return Array.isArray(args) && args.every((arg) => typeof arg === 'string') ? args : undefined;
 }
 
 /**
