@@ -38,11 +38,11 @@ system/*  <──  components/*  <──  runtime  <──  distro  <──  dis
 The rules that keep the layers apart:
 
 - A system package depends only on other system packages (SYS-001), and `core` on none. An ESLint rule refuses any other `@tessere` import in `packages/system`.
-- Components may depend on system packages and on other components, never on the runtime, `distro` or a distribution.
+- Components may depend on system packages, never on the runtime, `distro` or a distribution, and on other components only [for the reasons the specification gives](../SPEC.md#each-component-stands-on-its-own) (COMP-001 to COMP-003).
 - The runtime depends on system packages and components: the manifest reader and the schema language, which it reads manifests and values with, and the DSL and the test component, which its runtime engine is built from. It doesn't decide which components a service uses: the distribution's service definition does.
 - `@tessere/distro` depends on the runtime, and on the CLI and its console, which its `tessere` command is built from.
 - A distribution depends on `@tessere/distro` and on the components it wires, and on nothing else, so that a component it leaves out isn't installed with it.
-- Code shared between components belongs in `core`, in another system package or in another component, not in the runtime.
+- Components keep their own code, also where it looks alike (COMP-001). What they may share belongs in `core`, in another system package, or in the library of their protocol or product (COMP-002), not in the runtime.
 
 `tsc -b` project references reject a dependency cycle between packages, and the madge check in `npm run lint` rejects one within a package.
 
