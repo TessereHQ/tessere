@@ -1,6 +1,6 @@
 {
   "name": "@tessere/dsl",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "The Tessere DSL: parses and validates scripts into service models.",
   "keywords": [
     "tessere",

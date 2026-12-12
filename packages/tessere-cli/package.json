@@ -1,6 +1,6 @@
 {
   "name": "@tessere/tessere-cli",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Tessere for command-line apps: the tessere-cli command, with the components of the Standard Distribution and App as the root of its scripts.",
   "keywords": [
     "tessere",
