@@ -1,5 +1,6 @@
 import { Console as NodeConsole } from 'node:console';
-import chalk, { chalkStderr, type ChalkInstance } from 'chalk';
+import { formatWithOptions, inspect } from 'node:util';
+import chalk, { Chalk, chalkStderr, type ChalkInstance } from 'chalk';
 
 type ColorFn = (text: string) => string;
 type ColorMap = Record<string, ColorFn>;
@@ -30,6 +31,34 @@ const stderr: Stream = {
   defaultColors: colorsFrom(chalkStderr),
 };
 
+/**
+ * A stream of text that a console can be given to write to, in place of the
+ * process's own (CONS-014): `process.stdout` is one, and so is an object
+ * that keeps what is written, as a test's does.
+ */
+export type ConsoleStream = {
+  /** Writes text as it is, line breaks included. */
+  write(text: string): unknown;
+  /** Whether the stream is a terminal, which can show color. */
+  readonly isTTY?: boolean | undefined;
+};
+
+/** The streams a console writes to: results to `stdout`, the rest to `stderr`. */
+export type ConsoleStreams = {
+  readonly stdout: ConsoleStream;
+  readonly stderr: ConsoleStream;
+};
+
+// A stream a console was given, with the colors it can show: those that the
+// process's own stream of the same name can, if it is a terminal, and none
+// otherwise.
+type OwnStream = Stream & { target: ConsoleStream };
+
+function ownStream(target: ConsoleStream, colors: ChalkInstance): OwnStream {
+  const own = new Chalk({ level: target.isTTY === true ? colors.level : 0 });
+  return { target, chalk: own, defaultColors: colorsFrom(own) };
+}
+
 // The global console's info() writes to stdout, so logs need their own. Color
 // comes from tags alone: left to itself, it would color numbers and objects on
 // a terminal, even when color is turned off.
@@ -45,6 +74,9 @@ const stderrConsole = new NodeConsole({
  * output of a command can be piped without them.
  */
 export default class Console {
+  // The streams the console was given, if any, in place of the process's.
+  private readonly own: { stdout: OwnStream; stderr: OwnStream } | undefined;
+
   /**
    * Creates a new Console instance.
    * @param isQuiet - When true, suppresses all output except errors. Defaults
@@ -52,12 +84,20 @@ export default class Console {
    * @param isColor - When false, color tags are removed. Defaults to true.
    * @param colorMap - The color of each tag, on both streams. Defaults to the
    * standard tags.
+   * @param streams - The streams to write to. Defaults to the process's
+   * stdout and stderr.
    */
   constructor(
     protected isQuiet = false,
     protected isColor = true,
     protected colorMap?: ColorMap,
-  ) {}
+    streams?: ConsoleStreams,
+  ) {
+    this.own =
+      streams === undefined
+        ? undefined
+        : { stdout: ownStream(streams.stdout, chalk), stderr: ownStream(streams.stderr, chalkStderr) };
+  }
 
   /**
    * Writes a result to stdout.
@@ -69,6 +109,10 @@ export default class Console {
       return;
     }
 
+    if (this.own !== undefined) {
+      this.writeTo(this.own.stdout, args);
+      return;
+    }
     console.info(...this.render(args, stdout));
   }
 
@@ -82,6 +126,10 @@ export default class Console {
       return;
     }
 
+    if (this.own !== undefined) {
+      this.writeTo(this.own.stderr, args);
+      return;
+    }
     stderrConsole.info(...this.render(args, stderr));
   }
 
@@ -90,6 +138,10 @@ export default class Console {
    * @param args - Values to write to the console.
    */
   public writeError(...args: unknown[]): void {
+    if (this.own !== undefined) {
+      this.writeTo(this.own.stderr, args);
+      return;
+    }
     console.error(...this.render(args, stderr));
   }
 
@@ -104,7 +156,19 @@ export default class Console {
       return;
     }
 
+    if (this.own !== undefined) {
+      const colors = this.isColor && this.own.stdout.chalk.level > 0;
+      this.own.stdout.target.write(`${inspect(o, { depth: null, colors })}\n`);
+      return;
+    }
     console.dir(o, { depth: null, colors: this.isColor });
+  }
+
+  // Writes a line to a stream the console was given, as the native console
+  // would: the values, tags rendered, separated by spaces, and a line break.
+  // Color comes from tags alone, as on stderr.
+  private writeTo(stream: OwnStream, args: unknown[]): void {
+    stream.target.write(`${formatWithOptions({ colors: false }, ...this.render(args, stream))}\n`);
   }
 
   private render(args: unknown[], stream: Stream): unknown[] {

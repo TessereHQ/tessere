@@ -192,6 +192,7 @@ export function isDebuggerProvider(value: unknown): value is IDebuggerProvider {
  */
 export const BREAKPOINT_KINDS: readonly string[] = Object.freeze([
   'route',
+  'command',
   'call',
   'responder',
   'workflow',

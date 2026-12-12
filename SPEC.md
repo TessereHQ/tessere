@@ -35,7 +35,7 @@ This document holds Tessere's product requirements and technical specification. 
 
 Most enterprise software is delivered through a series of handoffs. Business Analysts (BAs), Enterprise Architects (EAs) and Subject Matter Experts (SMEs) describe what is needed in the form of designs, documents and conversations, and software engineers translate that into code. Each handoff loses information. The result is friction, delays, defects and systems that drift from the intent of the people who have the best understanding of the business.
 
-Tessere is a runtime for microservices that puts BAs, EAs and SMEs in the driver's seat. They describe service functionality in the **Tessere DSL**: what kind of events a service listens for, which workflow each events triggers, which systems to connect to and how data moves between them.
+Tessere is a runtime for microservices that puts BAs, EAs and SMEs in the driver's seat. They describe service functionality in the **Tessere DSL**: what kind of events a service listens for, which workflow each events triggers, which systems to connect to and how data moves between them. A script can also describe a command-line app, whose commands run the same workflows and agents with what a command line gives them, and write their results to the terminal.
 
 Software engineers remain essential, but their role changes. Instead of translating designs into application code, they build and maintain the **components** the DSL is composed from (connectors to databases, queues and APIs, listeners for incoming traffic) and assemble those components into **distributions**. They also support the domain experts, as they would on any team.
 
@@ -58,7 +58,7 @@ One person may hold several of these roles. A small team may have a single engin
 
 #### Goals
 
-- **G1.** Let BAs, EAs and SMEs define, change, test and debug integration-centric microservices without writing general-purpose code.
+- **G1.** Let BAs, EAs and SMEs define, change, test and debug integration-centric microservices, and command-line apps that do the same work, without writing general-purpose code.
 - **G2.** Make the DSL readable enough that a script can be reviewed by the domain experts who own the behavior, and precise enough that it executes without interpretation.
 - **G3.** Offer a component model where engineers extend what the DSL can do by implementing interfaces from `@tessere/core`.
 - **G4.** Package each service as a standard Docker image that runs anywhere containers run.
@@ -73,7 +73,7 @@ One person may hold several of these roles. A small team may have a single engin
 - **NG2. A general-purpose programming language.** The DSL describes workflows and data mappings. Logic that does not fit belongs in a component.
 - **NG3. A visual designer in the first releases.** A graphical editor may come later; the DSL is the source of truth either way.
 - **NG4. Replacing durable execution platforms.** Tessere's built-in durable backend targets common needs; it has the ability to integrate with platforms such as Temporal rather than competing with them.
-- **NG5. Front-end applications.** Tessere builds back-end services.
+- **NG5. Front-end applications.** Tessere builds back-end services, and command-line apps that do back-end work: each command runs a workflow or an agent once, and writes its result, without an interface of its own beyond the command line.
 
 ### 1.4 Architecture at a glance
 
@@ -99,11 +99,11 @@ The system packages depend only on each other (SYS-001), and `core` on no other 
 
 There are three ways to use Tessere:
 
-| Way                                      | For                                | What it needs                                                                                                                                                                       |
-| ---------------------------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The Standard Distribution's Docker image | DSL authors, Platform / Operations | Docker only. Run `tessere` commands with `docker run`, or build a service image `FROM` it ([5.2](#52-docker-image)). A custom distribution's image works the same way.              |
-| `@tessere/tessere` installed with npm    | DSL authors with Node.js installed | `npm install -g @tessere/tessere`, then `tessere run --script <script>` ([5.1](#51-the-standard-distribution)). A custom distribution's package works the same way.                 |
-| `@tessere/framework` as a library        | Software engineers                 | `@tessere/framework` and the components they need as dependencies of their own project, with everything wired up in TypeScript instead of the DSL, on the runtime (FW-009, FW-013). |
+| Way                                      | For                                | What it needs                                                                                                                                                                                                                  |
+| ---------------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| The Standard Distribution's Docker image | DSL authors, Platform / Operations | Docker only. Run `tessere` commands with `docker run`, or build a service image `FROM` it ([5.2](#52-docker-image)). A custom distribution's image works the same way.                                                         |
+| `@tessere/tessere` installed with npm    | DSL authors with Node.js installed | `npm install -g @tessere/tessere`, then `tessere run --script <script>` ([5.1](#51-the-standard-distribution)). A custom distribution's package works the same way, and so does the CLI Distribution's, for command-line apps. |
+| `@tessere/framework` as a library        | Software engineers                 | `@tessere/framework` and the components they need as dependencies of their own project, with everything wired up in TypeScript instead of the DSL, on the runtime (FW-009, FW-013).                                            |
 
 The repository is a TypeScript monorepo of separately published npm packages under the `@tessere` scope (see [CONTRIBUTING.md](CONTRIBUTING.md)). The list below is a starting point, not final. Each component that provides types to scripts has a `manifest.yaml`:
 
@@ -116,6 +116,7 @@ The repository is a TypeScript monorepo of separately published npm packages und
 | `@tessere/cli`                     | `packages/system/cli`                         | System            |
 | `@tessere/console`                 | `packages/system/console`                     | System            |
 | `@tessere/service`                 | `packages/components/service`                 | Components        |
+| `@tessere/app`                     | `packages/components/app`                     | Components        |
 | `@tessere/logger`                  | `packages/components/logger`                  | Components        |
 | `@tessere/sink-console`            | `packages/components/sink-console`            | Components        |
 | `@tessere/sink-otel`               | `packages/components/sink-otel`               | Components        |
@@ -165,6 +166,7 @@ The repository is a TypeScript monorepo of separately published npm packages und
 | `@tessere/framework`               | `packages/framework`                          | Runtime           |
 | `@tessere/distro`                  | `packages/distro`                             | Distributions     |
 | `@tessere/tessere`                 | `packages/tessere`                            | Distributions     |
+| `@tessere/tessere-cli`             | `packages/tessere-cli`                        | Distributions     |
 | `@tessere/qa` (private)            | `packages/qa`                                 | Tests (NFR-019)   |
 | `tessere.tessere` (a `.vsix`)      | `packages/vscode`                             | VS Code extension |
 
@@ -315,7 +317,7 @@ How a listener organises these steps is its own: the runtime knows nothing of ro
 
 This keeps listeners and workflows decoupled:
 
-- The same workflow can be started by different listeners, such as HTTP, Kafka or a schedule, each with its own mappings.
+- The same workflow can be started by different listeners, such as HTTP, Kafka or a schedule, each with its own mappings, and by a command of a command-line app, which maps a command line to its parameters and writes its result to the terminal, as a listener does an event (CORE-052).
 - A workflow can be tested, debugged and reviewed by supplying parameters and checking its result, without simulating a protocol.
 - Changing an API's shape changes only the route's mappings, not the workflow.
 
@@ -359,7 +361,7 @@ None of them is a type that scripts use, so a distribution doesn't list them in 
 
 ### 2.6 The CLI and console
 
-- **`@tessere/cli`** is a general-purpose CLI. It parses command lines and runs commands, but does not define any: it is given a **CLI definition** that lists the commands and provides the code for each. It knows nothing about Tessere and can be used outside it. `@tessere/distro` holds the CLI definition for the `tessere` command, which every distribution provides ([5.3](#53-the-tessere-command)). Its details are in [packages/system/cli/SPEC.md](packages/system/cli/SPEC.md).
+- **`@tessere/cli`** is a general-purpose CLI. It parses command lines and runs commands, but does not define any: it is given a **CLI definition** that lists the commands and provides the code for each. It knows nothing about Tessere and can be used outside it. `@tessere/distro` holds the CLI definition for the `tessere` command, which every distribution provides ([5.3](#53-the-tessere-command)), and `@tessere/app` makes one of each app's script, so that an app's command line works as the `tessere` command's (APP-002). Its details are in [packages/system/cli/SPEC.md](packages/system/cli/SPEC.md).
 - **`@tessere/console`** writes the output of commands to the terminal: text with color tags, and a quiet mode. It is general-purpose too. Its details are in [packages/system/console/SPEC.md](packages/system/console/SPEC.md).
 
 The `tessere` command of `@tessere/distro` is built on them, so every distribution has them ([section 5](#5-distributions)). Neither implements a Core interface.
@@ -630,7 +632,9 @@ The end user provides only a DSL script, and a distribution runs it. The logic t
 3. Instantiates, through the service locator, each component the service model refers to, by its name in the service wiring and with the parameters the script gives it (FW-003). For example, a script that configures an `HttpListener` on host `localhost` and port `1234` makes the runtime engine instantiate the `HttpListener` entry of the service wiring with that host and port.
 4. Starts the listeners.
 
-The steps are split between the layers ([OQ-17](#oq-17-the-runtime-engine), resolved). The runtime loads the distribution into the service locator (`ServiceLocator`), which instantiates and validates each component from its manifest alone, builds the instances a service model describes through it (`Builder`), and runs the root instance, an `IService` (`Processor`, CORE-038). The DSL produces the service model. `@tessere/service` provides `Service`, which only holds the components. `Runtime` calls these in order, and every distribution's commands call it, so a custom distribution gets the same behavior.
+The steps are split between the layers ([OQ-17](#oq-17-the-runtime-engine), resolved). The runtime loads the distribution into the service locator (`ServiceLocator`), which instantiates and validates each component from its manifest alone, builds the instances a service model describes through it (`Builder`), and runs the root instance, an `IService` (`Processor`, CORE-038), or an `IApp`, which it runs once for a command line. The DSL produces the service model. `@tessere/service` provides `Service`, which only holds the components. `Runtime` calls these in order, and every distribution's commands call it, so a custom distribution gets the same behavior.
+
+A script whose root is an app (CORE-052) runs once for each command line, through `Runtime.invoke(script, invocation)` in place of `start`: it validates and builds the script as `start` does, starts debugging if asked to, gives the app the `ListenerContext` that a listener gets, runs the line, and closes the app's connectors once it is done (CONN-005), resolving with the exit code, or with the diagnostics of a script that doesn't validate. `start` refuses a script whose root is an app, and `invoke` one whose root is a service, each saying which runs it.
 
 - **RT-015** (MUST) The runtime engine MUST validate the whole service model against the service wiring before it starts anything: every component the script refers to MUST exist in the service wiring, its parameters MUST match the component's configuration schema, and references between definitions MUST resolve. A script that fails validation MUST NOT start.
 
@@ -643,6 +647,8 @@ The runtime also holds the runtime engine, `Runtime` ([4.8](#48-the-runtime-engi
 ## 5. Distributions
 
 Users install and run a distribution: the runtime, wired with a chosen set of components, with the `tessere` command of `@tessere/distro`. The Standard Distribution, `@tessere/tessere`, is the one the Tessere project publishes, with the standard components, and the one most users install and run. It contains no behavior of its own; everything it does comes from `@tessere/distro`, the runtime and the components it wires together, and it is built exactly as a custom distribution is, so it is also the example of how to build one.
+
+The CLI Distribution, `@tessere/tessere-cli`, is the one it publishes for command-line apps (DIST-013), built the same way.
 
 Organizations that need other components, or fewer, build their own distribution in the same way ([5.4](#54-building-a-distribution)).
 
@@ -661,6 +667,15 @@ The package holds the Standard Distribution's service definition, depends on `@t
 - **RT-011** (MUST) Installing `@tessere/tessere` MUST provide the `tessere` command ([5.3](#53-the-tessere-command)), whether it is installed globally or as a dependency of a project.
 - **RT-012** (SHOULD) `@tessere/tessere` SHOULD contain only wiring: its service definition, its dependencies and a bin that runs the `tessere` command of `@tessere/distro` (RT-014). It SHOULD use only the public exports of the packages it depends on, as a distribution outside this repository would, so that a custom distribution gets the same behavior by wiring the same packages, and the Standard Distribution shows how to build one.
 - **NFR-007** (MUST) The packages MUST run on the Node.js version in `.nvmrc` (Node 24 or later).
+
+The CLI Distribution is built in the same way, for scripts that describe command-line apps (CORE-052), whose root is `App` of `@tessere/app`. Its command, `tessere-cli`, runs an app once for each command line, and can be installed beside the Standard Distribution's `tessere` (DIST-014):
+
+```sh
+npm install -g @tessere/tessere-cli
+tessere-cli run --script ./app/index.tess -- quote --country NL
+```
+
+- **DIST-013** (MUST) The Tessere project MUST publish a distribution of command-line apps, the CLI Distribution, as the npm package `@tessere/tessere-cli` and as the image `ghcr.io/tesserehq/tessere-cli`, as it does the Standard Distribution (RT-010, RT-001): its root MUST be `App` (APP-001), its components those of the Standard Distribution that an app uses, without listeners, and its system log MUST go to stderr, so that stdout holds only what the app writes (CLI-008). [packages/tessere-cli/SPEC.md](packages/tessere-cli/SPEC.md) specifies it.
 
 ### 5.2 Docker image
 
@@ -691,16 +706,16 @@ The Tessere project also publishes the Standard Distribution as a Docker image, 
 
 ### 5.3 The `tessere` command
 
-The `tessere` command is provided by every distribution, through its npm package or its image: the Standard Distribution's, and a custom distribution's. `@tessere/distro` holds its CLI definition: the commands below and the code that runs each one, built on the runtime engine and the DSL. The general-purpose CLI (CLI-010) parses the command line and runs them. A distribution's bin runs the command with the distribution: its name, its version and its service definition. Because the command runs inside a distribution, it knows that distribution's components. Every distribution's command is named `tessere`, so that scripts, documentation and Dockerfiles work on any of them; two distributions can't both be installed globally on one machine, but each can be installed in a project of its own, or used through its image.
+The `tessere` command is provided by every distribution, through its npm package or its image: the Standard Distribution's, and a custom distribution's. `@tessere/distro` holds its CLI definition: the commands below and the code that runs each one, built on the runtime engine and the DSL. The general-purpose CLI (CLI-010) parses the command line and runs them. A distribution's bin runs the command with the distribution: its name, its version and its service definition. Because the command runs inside a distribution, it knows that distribution's components. A distribution's command is named after its package's bin (DIST-014): `tessere` for the Standard Distribution, and for a custom distribution that keeps the name, so that scripts, documentation and Dockerfiles work on any of them, and `tessere-cli` for the CLI Distribution, so that it can be installed beside the Standard Distribution. Two distributions whose commands have the same name can't both be installed globally on one machine, but each can be installed in a project of its own, or used through its image. This section calls the command `tessere` whatever its name.
 
 - **RT-014** (MUST) `@tessere/distro` MUST hold the CLI definition for the `tessere` command: the commands in this section and their code. It MUST start the CLI with that definition, for the distribution it is given, and every distribution's `tessere` command MUST be that definition.
 
 - **CLI-001** (MUST) `tessere validate <script>` MUST run full validation (DSL-012) and exit non-zero on errors, so that it can run in CI. It, `tessere run` and `tessere bundle` MUST take the script's project root (DSL-123), which defaults to the script's directory.
-- **CLI-002** (MUST) `tessere run <script>` MUST start the service locally.
+- **CLI-002** (MUST) `tessere run <script>` MUST start the service locally. For a script that describes an app (CORE-052), it MUST run the app once, with the command line that follows `--`, on the process's stdout and stderr, and exit with the app's exit code; `--watch` and `--workers` MUST be refused for an app, which runs once, in one process, and a command line MUST be refused for a service, and for the other commands.
 - **CLI-003** (MUST) `tessere components` MUST list the components a script can use in the distribution, with their descriptions and configuration schemas.
 - **CLI-004** (SHOULD) `tessere test <path>` SHOULD run tests written for scripts: the test files of a directory, or one test file, each checked against the script that holds the file it tests (DSL-086), with connectors replaceable by mocks or recorded responses. The [test SPEC](packages/components/test/SPEC.md) specifies it with mocks (TEST-014); recorded responses are [OQ-51](#oq-51-recording-mocks). With `--debug`, it runs them in debug mode, for a debugger (TEST-014, DBG-008).
 - **NFR-008** (MUST) Scripts MUST be testable without the real external systems, by replacing connectors with mocks (CLI-004), as the [test SPEC](packages/components/test/SPEC.md) specifies: a test replaces every connector and model of the script, mocked or not, and the workflows and agents it mocks (TEST-005).
-- **CLI-005** (SHOULD) `tessere debug <script>` SHOULD start the service in debug mode (DBG-008), in one process (DBG-015), with the distribution's debug session (DBG-012), and SHOULD refuse to start in a distribution without one. It SHOULD take the project root, as `tessere run` does; `--debug-host` and `--debug-port`, where the session listens, `127.0.0.1` and 4711 by default; and `--no-wait`. Without `--no-wait`, it SHOULD wait for a debugger to set its breakpoints before it starts the listeners, so that no event goes past one. It SHOULD stop on `SIGINT` or `SIGTERM`, and when the debugger ends the service.
+- **CLI-005** (SHOULD) `tessere debug <script>` SHOULD start the service in debug mode (DBG-008), in one process (DBG-015), with the distribution's debug session (DBG-012), and SHOULD refuse to start in a distribution without one. It SHOULD take the project root, as `tessere run` does; `--debug-host` and `--debug-port`, where the session listens, `127.0.0.1` and 4711 by default; and `--no-wait`. Without `--no-wait`, it SHOULD wait for a debugger to set its breakpoints before it starts the listeners, so that no event goes past one. It SHOULD stop on `SIGINT` or `SIGTERM`, and when the debugger ends the service. For an app, it SHOULD run the app once in debug mode, with the command line that follows `--`, as `tessere run` does.
 - **CLI-006** (SHOULD) `tessere init` SHOULD create a new project with an example script and a Dockerfile based on the distribution's image.
 - **CLI-007** (SHOULD) `tessere format <script>` SHOULD apply the canonical formatting (DSL-016).
 - **CLI-008** (MUST) CLI output MUST keep stdout for command results and write logs and progress to stderr.
@@ -717,9 +732,12 @@ A distribution is a pre-packaged runtime: the runtime wired with a chosen set of
 - **DIST-003** (MUST) The Standard Distribution (`@tessere/tessere`) MUST contain at least the standard workflow component with its built-in durable backend, `listener-http` and `connector-http`.
 - **DIST-004** (MUST) A distribution MUST carry a name and version, those of its npm package, that it reports at start-up, in the system log, in its export (DIST-005) and through `tessere --version`, and that scripts declare compatibility with (DSL-007). Its package's name identifies it, even when its service definition gives it another name to show (DIST-011).
 - **DIST-011** (MUST) A distribution's service definition MAY give it a name for people to read, its `name`, such as `Tessere Standard Distribution`. The `tessere` command MUST show that name in place of the package's: in its help, with `--version` and in `tessere components`. The system log, telemetry and the export MUST still name the package (DIST-004). A `name` that isn't text MUST be an error when the definition is loaded.
+- **DIST-014** (MUST) A distribution's command MUST be named after its package's bin, in its help and its usage lines: the bin's name when the package has one bin named other than `tessere`, such as the CLI Distribution's `tessere-cli`, or the package's name without its scope when its bin is given as a path alone, and `tessere` otherwise.
 - **DIST-007** (MUST) A distribution MUST include its service definition (FW-011), provided by the distribution maintainer. DSL authors MUST NOT need to see or change it.
 
 A distribution's maintainer sets it up, and chooses its components, with `tessere-distro`, from `@tessere/distro`, which the distribution depends on for its `tessere` command too: `init` writes the bare minimum, and `update` brings the service definition in step with the components installed as its dependencies, while the rest of the definition stays the maintainer's (DIST-008 to DIST-010, [packages/distro/SPEC.md](packages/distro/SPEC.md)).
+
+A distribution of command-line apps names `App` as its root (CORE-023), and depends on `@tessere/app` in place of `@tessere/service`; `tessere-distro update` sets its root to `App` when it depends on the one and not the other.
 
 - **DIST-005** (SHOULD) A distribution SHOULD be able to export its service wiring (FW-004) as a file, so editor tooling (DBG-010) can validate scripts without running the distribution. The export is for tools; DSL authors do not read it.
 - **NFR-010** (SHOULD) Within a major version, a script that validates against a distribution version SHOULD validate and behave the same on later minor versions of that distribution.
@@ -736,7 +754,7 @@ A draft of running a service on several workers, which are processes on one mach
 
 ### 5.6 Status
 
-`@tessere/tessere` provides the `tessere` command with `validate`, `run`, `debug`, `bundle`, `test` and `components` (CLI-001, CLI-002, CLI-005, CLI-011, CLI-004, CLI-003), using the Standard Distribution's service definition in [packages/tessere/services.yaml](packages/tessere/services.yaml). It holds only its wiring: its bin runs the `tessere` command of `@tessere/distro`, which names the distribution and its version with `--version`, as Tessere Standard Distribution, the name its service definition gives it, and in the system log when a service starts, as `@tessere/tessere` (DIST-004, DIST-011, RT-012, RT-014). A custom distribution is built the same way (DIST-001, DIST-006), as [docs/distro.md](docs/distro.md) describes. [examples/hello](examples/hello/index.tess) runs end to end, and so does [examples/hello-agent](examples/hello-agent/index.tess), whose agent calls a workflow as its tool, and [examples/hello-mcp](examples/hello-mcp/index.tess), which offers workflows as MCP tools, and [examples/hello-mcp-client](examples/hello-mcp-client/index.tess), whose workflow and agent use them through the MCP connector of [the draft proposal](docs/proposals/mcp-connector.md), and [examples/hello-schedule](examples/hello-schedule/index.tess), whose workflows run on a timetable through the schedule listener of [another draft proposal](docs/proposals/schedule-listener.md); the Standard Distribution includes the agent component, the Anthropic and OpenAI model types and the MCP listener (AGT-043). `tessere test` runs a script's test files, `*.test.tess`, with mocks in place of its connectors, models, workflows and agents, through `@tessere/test`, as the [test SPEC](packages/components/test/SPEC.md) specifies; [examples/extended](examples/extended/index.test.tess) has a test file at every level. The Standard Distribution's image is built from the npm package with `npm run image`, checked in CI with `npm run test:image` (RT-001 to RT-004, RT-013), and published from each change to `main` as `ghcr.io/tesserehq/tessere:main` and `:sha-<commit>`, for `linux/amd64` and `linux/arm64` (RT-005). CI releases the npm packages, through a Version Packages pull request, and tags the image of each release of the Standard Distribution with its version, its line and `:latest` (CONTRIBUTING.md, "Releasing"); no release is published yet. [packages/tessere/docker/tessere](packages/tessere/docker/tessere) runs it as the `tessere` command (RT-017). The Standard Distribution wires the OpenTelemetry engine, which `TESSERE_TELEMETRY` turns on, and offers `OpenTelemetrySink` to scripts, as [the draft proposal for OpenTelemetry](docs/proposals/opentelemetry.md) describes; its Docker script passes on `TESSERE_TELEMETRY` and every `OTEL_*` variable, with the rest of the environment. It wires the debug session of `@tessere/debugger-dap`, which `tessere debug` and `tessere test --debug` start (CLI-005, TEST-014, DBG-012), and its Docker script publishes the session's port to the host's loopback when the container has a network of its own. `tessere-distro` sets a distribution up and keeps its service definition in step with its dependencies (DIST-008 to DIST-010), which the `distributions` step of `npm run lint` checks for the Standard Distribution; with it and the Standard Distribution as the example, DIST-002 is met in part. The other commands do not exist yet; see [packages/tessere/SPEC.md](packages/tessere/SPEC.md#status) and [packages/distro/SPEC.md](packages/distro/SPEC.md#status).
+`@tessere/tessere` provides the `tessere` command with `validate`, `run`, `debug`, `bundle`, `test` and `components` (CLI-001, CLI-002, CLI-005, CLI-011, CLI-004, CLI-003), using the Standard Distribution's service definition in [packages/tessere/services.yaml](packages/tessere/services.yaml). It holds only its wiring: its bin runs the `tessere` command of `@tessere/distro`, which names the distribution and its version with `--version`, as Tessere Standard Distribution, the name its service definition gives it, and in the system log when a service starts, as `@tessere/tessere` (DIST-004, DIST-011, RT-012, RT-014). A custom distribution is built the same way (DIST-001, DIST-006), as [docs/distro.md](docs/distro.md) describes. [examples/hello](examples/hello/index.tess) runs end to end, and so does [examples/hello-agent](examples/hello-agent/index.tess), whose agent calls a workflow as its tool, and [examples/hello-mcp](examples/hello-mcp/index.tess), which offers workflows as MCP tools, and [examples/hello-mcp-client](examples/hello-mcp-client/index.tess), whose workflow and agent use them through the MCP connector of [the draft proposal](docs/proposals/mcp-connector.md), and [examples/hello-schedule](examples/hello-schedule/index.tess), whose workflows run on a timetable through the schedule listener of [another draft proposal](docs/proposals/schedule-listener.md); the Standard Distribution includes the agent component, the Anthropic and OpenAI model types and the MCP listener (AGT-043). `tessere test` runs a script's test files, `*.test.tess`, with mocks in place of its connectors, models, workflows and agents, through `@tessere/test`, as the [test SPEC](packages/components/test/SPEC.md) specifies; [examples/extended](examples/extended/index.test.tess) has a test file at every level. The Standard Distribution's image is built from the npm package with `npm run image`, checked in CI with `npm run test:image` (RT-001 to RT-004, RT-013), and published from each change to `main` as `ghcr.io/tesserehq/tessere:main` and `:sha-<commit>`, for `linux/amd64` and `linux/arm64` (RT-005). CI releases the npm packages, through a Version Packages pull request, and tags the image of each release of the Standard Distribution with its version, its line and `:latest` (CONTRIBUTING.md, "Releasing"); no release is published yet. [packages/tessere/docker/tessere](packages/tessere/docker/tessere) runs it as the `tessere` command (RT-017). The Standard Distribution wires the OpenTelemetry engine, which `TESSERE_TELEMETRY` turns on, and offers `OpenTelemetrySink` to scripts, as [the draft proposal for OpenTelemetry](docs/proposals/opentelemetry.md) describes; its Docker script passes on `TESSERE_TELEMETRY` and every `OTEL_*` variable, with the rest of the environment. It wires the debug session of `@tessere/debugger-dap`, which `tessere debug` and `tessere test --debug` start (CLI-005, TEST-014, DBG-012), and its Docker script publishes the session's port to the host's loopback when the container has a network of its own. `tessere-distro` sets a distribution up and keeps its service definition in step with its dependencies (DIST-008 to DIST-010), which the `distributions` step of `npm run lint` checks for the Standard Distribution; with it and the Standard Distribution as the example, DIST-002 is met in part. The CLI Distribution, `@tessere/tessere-cli`, provides the `tessere-cli` command, whose `run` and `debug` run an app once, with the command line after `--` (CLI-002, CLI-005, DIST-013, DIST-014); [examples/hello-app](examples/hello-app/index.tess) runs on it, and its image is published as the Standard Distribution's is. The other commands do not exist yet; see [packages/tessere/SPEC.md](packages/tessere/SPEC.md#status), [packages/tessere-cli/SPEC.md](packages/tessere-cli/SPEC.md#status) and [packages/distro/SPEC.md](packages/distro/SPEC.md#status).
 
 ## 6. VS Code extension
 
@@ -1274,6 +1292,62 @@ A durable workflow persists its state after each step (DUR-002), and a collectio
 ### OQ-78. The index in a stream's events
 
 A client following a run gets the events it names, with `workflow` and `step` (RSP-004), and the events of what a collection step's runs do repeat for each item. Should their default form give the item's `index` too? To be decided with [OQ-35](#oq-35-the-volume-of-a-stream).
+
+### OQ-79. Several roots
+
+A distribution names one root (CORE-023): the Standard Distribution `Service`, and the CLI Distribution `App` (DIST-013), so a team that builds both services and apps installs both. Should a distribution be able to name more than one, so that a script's first block says which it is? The DSL already tells a main file by the type of its first block (DSL-072). It would change CORE-023, DSL-072, the export's `root`, `tessere-distro update` and the VS Code extension. From [the apps proposal](docs/proposals/app.md#16-open-questions), section 16.
+
+### OQ-80. What the CLI could read
+
+An app reads its command line as `@tessere/cli` does (APP-002, CLI-012), which is what the `tessere` command needs. Each of these would change the CLI, and the `tessere` command with it: refusing a directive the command doesn't know, which it ignores today, so that a mistyped `--wieght` gives the default weight; saying which argument or option is wrong, rather than only that one is; a command's help when it is asked for, as `teashop quote --help`, which shows the general help today; an exit code of its own for a line that can't be read, such as 2, as many tools give, in place of 1; positional arguments, values written `--weight=2.5`, and options given more than once, as a list; typed values, such as numbers, checked before the workflow sees them, where today they are text; and commands within commands, as `teashop customer show`. From [the apps proposal](docs/proposals/app.md#16-open-questions), section 16.
+
+### OQ-81. Checking directives when a script is validated
+
+`tessere validate` doesn't run components' code (CORE-017), so it doesn't see two parameters whose names or directives meet: the app refuses them when it is built (APP-006), when it first runs. Could a manifest keyword for values that are unique across blocks let the DSL check them? From [the apps proposal](docs/proposals/app.md#16-open-questions), section 16.
+
+### OQ-82. Settings only some commands need
+
+Every run evaluates the whole `Config` and builds every component (CORE-052), so a secret that only one command needs must be set for every command. Could a placeholder that isn't set fail only the commands whose expressions reach it? The DSL knows what each expression reads, and a build of only what a command reaches, which the proposal's third phase plans, would know what a command reaches. From [the apps proposal](docs/proposals/app.md#16-open-questions), section 16.
+
+### OQ-83. Asking while an app runs
+
+Prompts, confirmations and passwords would make an app interactive, which NG5 and a workflow's parameters, fixed when it starts (WF-002), both rule out today. A confirmation can be a `--yes` switch and an output's condition. Should an app be able to ask? From [the apps proposal](docs/proposals/app.md#16-open-questions), section 16.
+
+### OQ-84. Formats of output
+
+An output writes text as it is and anything else as JSON (APP-011). Should apps get tables and YAML, and a convention such as an `--output` option that every command of an app has without declaring it? From [the apps proposal](docs/proposals/app.md#16-open-questions), section 16.
+
+### OQ-85. Shell completion
+
+Should an app, and the `tessere` command, write completion for bash, zsh and fish from their CLI definitions (CLI-012)? From [the apps proposal](docs/proposals/app.md#16-open-questions), section 16.
+
+### OQ-86. Files of settings
+
+An app's users may want a file of settings of their own, such as `~/.config/teashop/config.yaml`. A `Config` reads only the environment and files relative to the project root (DSL-123). Should an app read such a file, and where would it be looked for? From [the apps proposal](docs/proposals/app.md#16-open-questions), section 16.
+
+### OQ-87. A quiet app log by default
+
+A command that fails reports itself twice on a terminal: in its output, for the user (APP-012), and in the app log, as `command.failed` and the failure of its workflow or agent, for whoever collects the log (APP-015). The CLI Distribution's log goes to stderr from `warn` up (DIST-013). Should an app's app log be off until its `Logger`, or a variable, turns it on? From [the apps proposal](docs/proposals/app.md#16-open-questions), section 16.
+
+### OQ-88. Exit codes from errors
+
+A command that fails exits with its `Output(failed)`'s code, or 1 (APP-012, APP-014). Could an error's `code` (CORE-004) choose the exit code, without an output, or a condition, for each? From [the apps proposal](docs/proposals/app.md#16-open-questions), section 16.
+
+### OQ-89. A precompiled script
+
+A packaged app is valid when it is packaged, but every run parses and validates it again (CORE-052). Could a package carry its service model, for a distribution of the same version? From [the apps proposal](docs/proposals/app.md#16-open-questions), section 16.
+
+### OQ-90. Scripts as executables
+
+A script whose first line is `#!/usr/bin/env -S tessere-cli run --script` would run as `./teashop.tess quote --country NL`, if the DSL skipped such a line, and `run` took the arguments after the script as the app's (CLI-002). Should it? From [the apps proposal](docs/proposals/app.md#16-open-questions), section 16.
+
+### OQ-91. One file to install
+
+Node.js's single executable applications could give an app as one file, to run without Node.js installed, if they can hold the distribution's packages and their native modules. Should an app be shipped that way? From [the apps proposal](docs/proposals/app.md#16-open-questions), section 16.
+
+### OQ-92. A command that serves
+
+A command such as `teashop serve`, which starts listeners and runs until it is stopped, would make an app a service too. Until then, an app and a service share their workflows by importing the same files (DSL-081). Should a command be able to serve? From [the apps proposal](docs/proposals/app.md#16-open-questions), section 16.
 
 ## Appendix A. Glossary
 

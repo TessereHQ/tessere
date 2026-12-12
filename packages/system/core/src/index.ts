@@ -10,6 +10,7 @@ export * from './Listener';
 export * from './Workflow';
 export * from './Schema';
 export * from './Service';
+export * from './App';
 export * from './Resolver';
 export * from './Expression';
 export * from './Util';

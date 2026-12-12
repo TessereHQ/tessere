@@ -1,0 +1,106 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "include": ["src"],
+  "references": [
+    {
+      "path": "../components/agent"
+    },
+    {
+      "path": "../components/app"
+    },
+    {
+      "path": "../components/config"
+    },
+    {
+      "path": "../components/connector-amqp"
+    },
+    {
+      "path": "../components/connector-filesystem"
+    },
+    {
+      "path": "../components/connector-graphql"
+    },
+    {
+      "path": "../components/connector-grpc"
+    },
+    {
+      "path": "../components/connector-http"
+    },
+    {
+      "path": "../components/connector-kafka"
+    },
+    {
+      "path": "../components/connector-mcp"
+    },
+    {
+      "path": "../components/connector-mongodb"
+    },
+    {
+      "path": "../components/connector-mysql"
+    },
+    {
+      "path": "../components/connector-openapi"
+    },
+    {
+      "path": "../components/connector-postgres"
+    },
+    {
+      "path": "../components/connector-redis"
+    },
+    {
+      "path": "../components/connector-soap"
+    },
+    {
+      "path": "../components/connector-neo4j"
+    },
+    {
+      "path": "../components/debugger-dap"
+    },
+    {
+      "path": "../components/expression-coffeescript"
+    },
+    {
+      "path": "../components/expression-javascript"
+    },
+    {
+      "path": "../components/expression-mustache"
+    },
+    {
+      "path": "../components/logger"
+    },
+    {
+      "path": "../components/model-anthropic"
+    },
+    {
+      "path": "../components/model-bedrock"
+    },
+    {
+      "path": "../components/model-openai"
+    },
+    {
+      "path": "../components/sink-console"
+    },
+    {
+      "path": "../components/sink-otel"
+    },
+    {
+      "path": "../components/telemetry-otel"
+    },
+    {
+      "path": "../components/test"
+    },
+    {
+      "path": "../components/workflow"
+    },
+    {
+      "path": "../distro"
+    },
+    {
+      "path": "../runtime"
+    }
+  ]
+}

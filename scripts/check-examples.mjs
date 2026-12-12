@@ -13,8 +13,9 @@
  * built packages' declarations, and any error fails the check. A directory whose name starts with
  * a dot, such as `.vscode` or `.claude`, is an editor's or another tool's, not an example, and is
  * left out. The docs' script is `docs/index.tess`. A script runs on the
- * distribution whose `services.yaml` is in its example's directory, if there is one, and on the
- * Standard Distribution, `packages/tessere/services.yaml`, otherwise. Any diagnostic, a warning
+ * distribution whose `services.yaml` is in its example's directory, if there is one; on the CLI
+ * Distribution, `packages/tessere-cli/services.yaml`, if its root block is `App`, a command-line
+ * app; and on the Standard Distribution, `packages/tessere/services.yaml`, otherwise. Any diagnostic, a warning
  * included, fails the check. An example with test files, `*.test.tess`, has them run too, as
  * `tessere test --path <example>` runs them, each against the script that holds the file it tests,
  * and any test that fails, or file that can't run, fails the check.
@@ -23,20 +24,35 @@
  * (NFR-018): they are documentation, which changes for its readers, so a test that relied on one
  * would change what it tests whenever the documentation did.
  */
-import { existsSync, globSync, readdirSync } from 'node:fs';
+import { existsSync, globSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { Tokenizer, TokenType } from '@tessere/dsl';
 import { Runtime, TEST_FILES } from '@tessere/runtime';
 import { distribution as standard } from '@tessere/tessere';
+import { distribution as cli } from '@tessere/tessere-cli';
 import { passed, reportLines } from '@tessere/test';
 import { root, spawn } from './workspace.mjs';
 
 // Keeps the system log out of the output.
 const env = { LOG_LEVEL: 'fatal' };
 
-// Each script, with the distribution it runs on: the Standard Distribution,
-// or one with the service definition of the example's own and the
-// Standard Distribution's packages. And the directory of each example in
-// TypeScript.
+// The name of a script's first block, its root block, read as the DSL tells
+// a main file (DSL-072): the tokenizer skips spaces and comments, but not the
+// ends of lines.
+function rootBlockOf(script) {
+  const tokenizer = new Tokenizer(readFileSync(script, 'utf8'));
+  let token = tokenizer.peek();
+  while (token.type === TokenType.NEW_LINE) {
+    tokenizer.advance(token);
+    token = tokenizer.peek();
+  }
+  return token.type === TokenType.IDENTIFIER ? token.value : undefined;
+}
+
+// Each script, with the distribution it runs on: one with the service
+// definition of the example's own and the Standard Distribution's packages,
+// the CLI Distribution for an app, or the Standard Distribution. And the
+// directory of each example in TypeScript.
 function examples() {
   const scripts = [{ dir: join(root, 'docs'), script: join(root, 'docs/index.tess'), distribution: standard }];
   const typescript = [];
@@ -62,7 +78,11 @@ function examples() {
     scripts.push({
       dir,
       script,
-      distribution: existsSync(own) ? { ...standard, name: relative(root, dir), services: own } : standard,
+      distribution: existsSync(own)
+        ? { ...standard, name: relative(root, dir), services: own }
+        : rootBlockOf(script) === 'App'
+          ? cli
+          : standard,
     });
   }
   return { scripts, typescript };
@@ -79,7 +99,12 @@ let tested = 0;
 const { scripts, typescript } = examples();
 for (const { dir, script, distribution } of scripts) {
   const runtime = await Runtime.create(distribution, { env });
-  const on = distribution === standard ? 'the Standard Distribution' : relative(root, distribution.services);
+  const on =
+    distribution === standard
+      ? 'the Standard Distribution'
+      : distribution === cli
+        ? 'the CLI Distribution'
+        : relative(root, distribution.services);
   try {
     const { diagnostics } = await runtime.validate(script);
     if (diagnostics.length > 0) {

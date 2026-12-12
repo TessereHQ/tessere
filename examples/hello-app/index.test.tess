@@ -1,0 +1,32 @@
+// The tests of the app's workflow, which run as a service's do:
+//   tessere-cli test --path examples/hello-app
+TestSuite
+  description = "Greetings"
+
+  Test(greets-by-name)
+    Workflow(@greet)
+      params
+        name = "Ada"
+        shout = false
+    Expect
+      result
+        greeting = "Hello, Ada!"
+        refused = false
+
+  Test(shouts)
+    Workflow(@greet)
+      params
+        name = "Ada"
+        shout = true
+    Expect
+      result
+        greeting = "HELLO, ADA!"
+
+  Test(refuses-a-name-without-letters)
+    Workflow(@greet)
+      params
+        name = "R2-D2"
+        shout = false
+    Expect
+      result
+        refused = true

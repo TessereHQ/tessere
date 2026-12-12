@@ -1,0 +1,35 @@
+# The distribution of the end-to-end tests of apps (NFR-019): the tests' own,
+# beside services.yaml, whose scripts describe command-line apps (CORE-052).
+# It wires the components of this package that apps use, and sends the log to
+# stderr, since an app's stdout is its output (CLI-008). It lives in the
+# package, because the packages it lists are resolved from where it is.
+
+root: App
+testRoot: TestSuite
+
+components:
+  - '@tessere/app'
+  - '@tessere/config'
+  - '@tessere/workflow'
+  - '@tessere/connector-http'
+  - '@tessere/logger'
+  - '@tessere/sink-console'
+  - '@tessere/test'
+
+services:
+  SystemConsole:
+    class: '@tessere/sink-console#ConsoleSink'
+    args: ['Writes the system log to stderr.', true, 'stderr', '%env(LOG_FORMAT)%']
+  Logger:
+    class: '@tessere/logger#Logger'
+    args: ['%env(LOG_LEVEL, "warn")%', $context, ['@SystemConsole']]
+  JavaScriptExpressions:
+    class: '@tessere/expression-javascript#ExpressionEngine'
+
+expressions:
+  default: js
+  engines:
+    js: '@JavaScriptExpressions'
+
+events:
+  subscribers: ['@Logger']

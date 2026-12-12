@@ -61,7 +61,7 @@ describe('breakpoints', () => {
 
   it("say where they go, by Core's kinds", () => {
     expect(NO_PLACE).toBe(
-      'A breakpoint goes on a definition of kind route, call, responder, workflow, agent, step, test or mock, and this line has none',
+      'A breakpoint goes on a definition of kind route, command, call, responder, workflow, agent, step, test or mock, and this line has none',
     );
   });
 });

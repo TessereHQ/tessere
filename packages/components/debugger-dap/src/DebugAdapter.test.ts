@@ -536,7 +536,7 @@ describe('breakpoints', () => {
         verified: false,
         line: 5,
         message:
-          'A breakpoint goes on a definition of kind route, call, responder, workflow, agent, step, test or mock, and this line has none',
+          'A breakpoint goes on a definition of kind route, command, call, responder, workflow, agent, step, test or mock, and this line has none',
       },
       expect.objectContaining({
         id: 3,

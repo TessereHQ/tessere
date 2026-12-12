@@ -457,6 +457,133 @@ class Debugger {
   }
 }
 
+describe('tessere run and debug of an app (CLI-002, CLI-005)', () => {
+  // The tests' own distribution of apps, whose bin is tessere-test.
+  const apps: Distribution = {
+    name: '@tessere/test-apps',
+    version: '0.0.0',
+    command: 'tessere-test',
+    services: fileURLToPath(new URL('../test/app.yaml', import.meta.url)),
+  };
+
+  const GREETER = `App
+  name = "Greeter"
+  command = "greet"
+  version = "1.0.0"
+
+  Command(hello)
+    description = "Says hello"
+
+    Arguments
+      Argument(name)
+        description = "Who to greet"
+
+    Workflow(@greet)
+      params
+        name = {{ command.arguments.name }}
+
+    Outputs
+      Output(stranger)
+        condition = {{ command.arguments.name === "Mallory" }}
+        stderr = "I don't know you"
+        exitCode = 3
+      Output(text)
+        stdout = {{ workflow.message }}
+
+  Workflow(greet)
+    Params
+      name: string
+    Result
+      message: string
+    Steps
+      DataStep(message)
+        resolver = {{ ({ message: \`Hello, \${params.name}!\` }) }}
+`;
+
+  // What the app writes to stdout, which it writes to the process's own.
+  let stdout: string[];
+
+  beforeEach(() => {
+    stdout = [];
+    jest.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
+      stdout.push(text([chunk]));
+      return true;
+    });
+  });
+
+  async function greeter(): Promise<string> {
+    return join(await writeProject({ 'greet.tess': GREETER }), 'greet.tess');
+  }
+
+  it('runs an app once with the command line after --, and exits with its exit code', async () => {
+    const script = await greeter();
+    expect(await main(apps, ['run', '--script', script, '--', 'hello', '--name', 'Ann'])).toBe(0);
+    expect(stdout).toEqual(['Hello, Ann!\n']);
+    expect(await main(apps, ['run', '--script', script, '--', 'hello', '--name', 'Mallory'])).toBe(3);
+    expect(output.logs).toContain("I don't know you\n");
+    // After --, -v is the app's, not the command's.
+    stdout = [];
+    expect(await main(apps, ['run', '--script', script, '--', '-v'])).toBe(0);
+    expect(stdout).toEqual(['Greeter 1.0.0\n']);
+    // Without a line, the app shows its help.
+    stdout = [];
+    expect(await main(apps, ['run', '--script', script])).toBe(0);
+    expect(stdout.join('')).toContain('Usage:\n  greet <command> [arguments] [options]');
+  });
+
+  it("exits with 1 for a line the app can't read, and for a script with errors", async () => {
+    const script = await greeter();
+    expect(await main(apps, ['run', '--script', script, '--', 'hello'])).toBe(1);
+    expect(output.logs.join('')).toContain('Missing or invalid arguments for command: hello');
+    const broken = join(
+      await writeProject({ 'broken.tess': GREETER.replace('  version = "1.0.0"\n', '') }),
+      'broken.tess',
+    );
+    expect(await main(apps, ['run', '--script', broken, '--', 'hello', '--name', 'Ann'])).toBe(1);
+    expect(output.errors.join('\n')).toContain('version');
+    expect(stdout).toEqual([]);
+  });
+
+  it('refuses --workers and --watch for an app, which runs once', async () => {
+    const script = await greeter();
+    expect(await main(apps, ['run', '--script', script, '--workers', '2', '--', 'hello', '--name', 'Ann'])).toBe(1);
+    expect(await main(apps, ['run', '--script', script, '--watch'])).toBe(1);
+    expect(output.errors).toEqual([
+      '--workers is for services: the script describes an app, which runs once, in this process',
+      '--watch is for services: the script describes an app, which runs once, in this process',
+    ]);
+    expect(stdout).toEqual([]);
+  });
+
+  it('refuses a command line after -- for a service, and for the commands that run no app', async () => {
+    const service = join(await writeProject({ 'hello.tess': HELLO }), 'hello.tess');
+    expect(await main(distribution, ['run', '--script', service, '--', 'hello'])).toBe(1);
+    expect(await main(distribution, ['debug', '--script', service, '--', 'hello'])).toBe(1);
+    expect(await main(apps, ['validate', '--script', service, '--', 'hello'])).toBe(1);
+    expect(output.errors).toEqual([
+      'The script describes a service, which takes no command line: leave out what follows -- after run',
+      'The script describes a service, which takes no command line: leave out what follows -- after debug',
+      "Only run and debug take a command line after --, for an app: validate doesn't",
+    ]);
+  });
+
+  it("names the command after the distribution's bin in its help (DIST-014)", async () => {
+    expect(await main(apps, ['--help'])).toBe(0);
+    expect(output.results.join('\n')).toContain('Usage:\n  tessere-test <command> [arguments] [options]');
+    expect(output.results.join('\n')).toContain(
+      'Starts the service a script describes, or runs the app it describes once, with the command line after --',
+    );
+  });
+
+  it('debugs an app: runs it once in debug mode, with the line after --', async () => {
+    const script = await greeter();
+    expect(
+      await main(apps, ['debug', '--script', script, '--debug-port', '0', '--no-wait', '--', 'hello', '--name', 'Ann']),
+    ).toBe(0);
+    expect(stdout).toEqual(['Hello, Ann!\n']);
+  });
+});
+
 describe('tessere debug (CLI-005)', () => {
   function greet(port: number): Promise<Response> {
     return fetch(`http://127.0.0.1:${String(port)}/hello`, {

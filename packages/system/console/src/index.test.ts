@@ -389,3 +389,103 @@ describe('output streams', () => {
     expect(error).toHaveBeenCalledWith('c');
   });
 });
+
+describe('streams of its own', () => {
+  // A stream that keeps what is written to it.
+  function recorder(isTTY?: boolean): { write: (text: string) => void; isTTY?: boolean; text: () => string } {
+    const chunks: string[] = [];
+    return {
+      write: (text: string) => {
+        chunks.push(text);
+      },
+      ...(isTTY === undefined ? {} : { isTTY }),
+      text: () => chunks.join(''),
+    };
+  }
+
+  let mockInfo: jest.Spied<typeof console.info>;
+  let mockError: jest.Spied<typeof console.error>;
+
+  beforeEach(() => {
+    mockInfo = jest.spyOn(console, 'info').mockImplementation(() => undefined);
+    mockError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    mockInfo.mockRestore();
+    mockError.mockRestore();
+  });
+
+  it('writes results to its stdout, and the rest to its stderr, not to the process', () => {
+    const stdout = recorder();
+    const stderr = recorder();
+    const output = new Console(false, true, undefined, { stdout, stderr });
+    output.write('result', 42);
+    output.writeLog('<highlight>log</highlight>');
+    output.writeError('<error>failed</error>');
+    expect(stdout.text()).toBe('result 42\n');
+    expect(stderr.text()).toBe('log\nfailed\n');
+    expect(mockInfo).not.toHaveBeenCalled();
+    expect(mockError).not.toHaveBeenCalled();
+  });
+
+  it('writes objects as the native console does, without color', () => {
+    const stdout = recorder(true);
+    const output = new Console(false, true, undefined, { stdout, stderr: recorder() });
+    output.write({ a: 1 }, [2]);
+    output.dump({ deep: { deeper: { deepest: { value: 1 } } } });
+    expect(stdout.text()).toBe('{ a: 1 } [ 2 ]\n{\n  deep: { deeper: { deepest: { value: 1 } } }\n}\n');
+  });
+
+  it('writes only errors in quiet mode', () => {
+    const stdout = recorder();
+    const stderr = recorder();
+    const output = new Console(true, true, undefined, { stdout, stderr });
+    output.write('result');
+    output.writeLog('log');
+    output.dump({ a: 1 });
+    output.writeError('failed');
+    expect(stdout.text()).toBe('');
+    expect(stderr.text()).toBe('failed\n');
+  });
+
+  describe('color', () => {
+    const levels = { stdout: chalk.level, stderr: chalkStderr.level };
+
+    beforeEach(() => {
+      chalk.level = 1;
+      chalkStderr.level = 1;
+    });
+
+    afterEach(() => {
+      chalk.level = levels.stdout;
+      chalkStderr.level = levels.stderr;
+    });
+
+    it('colors tags on a stream that is a terminal, and removes them on one that is not', () => {
+      const stdout = recorder(true);
+      const stderr = recorder(false);
+      const output = new Console(false, true, undefined, { stdout, stderr });
+      output.write('<command>run</command>');
+      output.writeError('<error>failed</error>');
+      expect(stdout.text()).toBe(`${chalk.green('run')}\n`);
+      expect(stdout.text()).not.toBe('run\n');
+      expect(stderr.text()).toBe('failed\n');
+    });
+
+    it('removes tags on a terminal when color is turned off', () => {
+      const stdout = recorder(true);
+      const output = new Console(false, false, undefined, { stdout, stderr: recorder(true) });
+      output.write('<command>run</command>');
+      expect(stdout.text()).toBe('run\n');
+    });
+
+    it('shows no color on a terminal when the process shows none', () => {
+      chalk.level = 0;
+      const stdout = recorder(true);
+      const output = new Console(false, true, undefined, { stdout, stderr: recorder(true) });
+      output.write('<command>run</command>');
+      expect(stdout.text()).toBe('run\n');
+    });
+  });
+});

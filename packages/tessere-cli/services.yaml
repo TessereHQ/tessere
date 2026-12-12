@@ -1,0 +1,131 @@
+# The service definition of the CLI Distribution (DIST-003, DIST-007): the
+# component packages whose manifests define the types a script can use, and
+# the shared services injected into their components (CORE-022 to CORE-024).
+# Its scripts describe command-line apps, so it has the components of the
+# Standard Distribution without its listeners, and App in place of Service.
+
+# The name the tessere-cli command shows for the distribution: in its help,
+# with --version and in tessere-cli components (DIST-011).
+name: Tessere CLI Distribution
+
+# The type of a script's root block: an app, which runs once for each command
+# line.
+root: App
+
+# The type of a test file's root block, which tessere-cli test checks as part
+# of the script it tests.
+testRoot: TestSuite
+
+components:
+  - '@tessere/app'
+  - '@tessere/config'
+  - '@tessere/workflow'
+  - '@tessere/connector-http'
+  - '@tessere/connector-mcp'
+  - '@tessere/connector-filesystem'
+  - '@tessere/connector-postgres'
+  - '@tessere/connector-mysql'
+  - '@tessere/connector-mongodb'
+  - '@tessere/agent'
+  - '@tessere/model-anthropic'
+  - '@tessere/model-bedrock'
+  - '@tessere/model-openai'
+  - '@tessere/logger'
+  - '@tessere/sink-console'
+  - '@tessere/test'
+  - '@tessere/connector-openapi'
+  - '@tessere/sink-otel'
+  - '@tessere/connector-kafka'
+  - '@tessere/connector-amqp'
+  - '@tessere/connector-grpc'
+  - '@tessere/connector-redis'
+  - '@tessere/connector-neo4j'
+  - '@tessere/connector-graphql'
+  - '@tessere/connector-soap'
+
+services:
+  # Where the system log goes (LOG-013), and the app log until a script gives
+  # it sinks of its own: stderr, since an app's stdout is its output
+  # (CLI-008), in the format LOG_FORMAT names. Unset, it is auto: lines for
+  # reading on a terminal, and JSON lines in a file or a pipe.
+  SystemConsole:
+    class: '@tessere/sink-console#ConsoleSink'
+    args: ['Writes the system log to stderr.', true, 'stderr', '%env(LOG_FORMAT)%']
+
+  # The logger (LOG-013): the system log's level, from warn unless LOG_LEVEL
+  # says otherwise, so that a command that goes well writes only its output;
+  # the app's executions, from the runtime (EXC-002), which tie each record to
+  # its session, workflow and step (LOG-006); and the system log's sinks.
+  Logger:
+    class: '@tessere/logger#Logger'
+    args: ['%env(LOG_LEVEL, "warn")%', $context, ['@SystemConsole']]
+
+  # The expression engines scripts can use. The JavaScript engine's
+  # expressions find this distribution's own helpers on util (CORE-051), from
+  # src/util.ts, which its package.json exports as @tessere/tessere-cli/util:
+  # uuid gives a different value on every run, which a workflow's steps can't
+  # use.
+  JavaScriptExpressions:
+    class: '@tessere/expression-javascript#ExpressionEngine'
+    util:
+      lodash: '@tessere/tessere-cli/util#lodash'
+      jsonpath: '@tessere/tessere-cli/util#jsonpath'
+      date: '@tessere/tessere-cli/util#date'
+      base64: '@tessere/tessere-cli/util#base64'
+      uuid:
+        from: '@tessere/tessere-cli/util#uuid'
+        varies: true
+        description: A random UUID, different on every run.
+  MustacheExpressions:
+    class: '@tessere/expression-mustache#ExpressionEngine'
+  # CoffeeScript runs on the JavaScript engine, with its helpers.
+  CoffeeScriptExpressions:
+    class: '@tessere/expression-coffeescript#ExpressionEngine'
+    args: ['@JavaScriptExpressions']
+
+  # What a script's Config reads as process (RT-018): pid, arch, platform,
+  # cpus, memory, hostname, worker and workers.
+  Process:
+    class: '@tessere/config#ProcessValues'
+
+  # Records the spans and metrics of the components, and exports them with
+  # OpenTelemetry, configured by its OTEL_* variables, while
+  # TESSERE_TELEMETRY is true. Off by default (OBS-005).
+  Telemetry:
+    class: '@tessere/telemetry-otel#OpenTelemetry'
+    args: ['%env(TESSERE_TELEMETRY)%']
+
+  # The debug session, while an app runs with tessere-cli debug (DBG-008):
+  # pauses its execution at a debugger's breakpoints, and speaks the Debug
+  # Adapter Protocol (DBG-012). It keeps each execution's frame in $context.
+  Debugger:
+    class: '@tessere/debugger-dap#DebugAdapter'
+    args: [$context]
+
+# The indicator that selects each engine, as in (mus){{ ... }}, and the engine
+# used by an expression that names none.
+expressions:
+  default: js
+  engines:
+    js: '@JavaScriptExpressions'
+    mus: '@MustacheExpressions'
+    # Pour some coffee.
+    pour: '@CoffeeScriptExpressions'
+
+# The shared services that receive the events components emit (CORE-041). The
+# logger writes them to the app log, which goes with the system log until a
+# script configures its own (LOG-026, LOG-027).
+events:
+  subscribers: ['@Logger']
+
+# The shared service that gives what a script's Config reads as process
+# (CORE-045).
+process: '@Process'
+
+# The shared service the components record their telemetry through
+# (CORE-047).
+telemetry: '@Telemetry'
+
+# The shared service that debugs the scripts of an app in debug mode
+# (CORE-050).
+debugger: '@Debugger'

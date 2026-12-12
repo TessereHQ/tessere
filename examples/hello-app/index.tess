@@ -1,0 +1,81 @@
+/*
+The smallest command-line app: one command, which runs a workflow with what
+the command line gives it, and writes its result.
+
+Run it with the tessere-cli command of the CLI Distribution, with the app's
+command line after --:
+  tessere-cli run --script examples/hello-app/index.tess -- hello --name Ada
+
+Without a command line, the app shows its help, and so does --help after --.
+Try --shout and --json, a name that isn't made of letters, and hello without
+--name, which shows the command's help. echo $? shows the exit code.
+*/
+App
+  name = "Hello, app"
+  // The name users type, which the help's usage lines show.
+  command = "hello-app"
+  description = "Greets whoever you name."
+  version = "1.0.0"
+
+  // Options every command takes, beside the built-in --quiet, --nocolor,
+  // --version and --help.
+  Options
+    Option(json)
+      description = "Print the result as JSON"
+      type = "switch"
+      directives = ["-j", "--json"]
+
+  Command(hello)
+    description = "Greets someone"
+
+    // What the command line must give.
+    Arguments
+      Argument(name)
+        description = "Who to greet"
+        directives = ["-n", "--name"]
+        example = "--name Ada"
+
+    // What it may give.
+    Options
+      Option(shout)
+        description = "Greets in capitals"
+        type = "switch"
+        directives = ["-s", "--shout"]
+
+    // The command line gives text, and true or false for a switch.
+    Workflow(@greet)
+      params
+        name = {{ command.arguments.name }}
+        shout = {{ command.options.shout }}
+
+    // The first output whose condition holds is written: text as it is, and
+    // anything else as JSON.
+    Outputs
+      Output(refused)
+        condition = {{ workflow.refused }}
+        stderr = {{ `<error>${command.arguments.name}?</error> I only greet names made of letters.` }}
+        exitCode = 2
+      Output(json)
+        condition = {{ command.options.json }}
+        stdout = {{ workflow }}
+      Output(text)
+        stdout = {{ workflow.greeting }}
+
+  Workflow(greet)
+    Params
+      name: string
+      shout: boolean
+
+    Result
+      greeting: string
+      refused: boolean
+
+    Steps
+      DataStep(greeting)
+        resolver = {{
+            const greeting = `Hello, ${params.name}!`
+            return {
+              greeting: params.shout ? greeting.toUpperCase() : greeting,
+              refused: !/^\p{L}+$/u.test(params.name)
+            }
+          }}

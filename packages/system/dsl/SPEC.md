@@ -284,18 +284,21 @@ This section defines how expressions are delimited, where they may appear and ho
 
   Each expression runs in the context of where it is written. In the components of the Standard Distribution, that is:
 
-  | Where the expression is                             | Evaluated                       | In scope                                                    |
-  | --------------------------------------------------- | ------------------------------- | ----------------------------------------------------------- |
-  | The service's `Config`                              | Once, at start, top to bottom   | `config`, with the keys above, `process`                    |
-  | Other instantiation values, such as connectors'     | Once, when the component starts | `config`                                                    |
-  | A listener's `Session`                              | For each request, first         | `config`, `request`                                         |
-  | A listener's handlers, calls and responders         | For each request                | `config`, `request`, `session`, `workflow`, `agent`, `vars` |
-  | An agent's `prompt`, `messages` and tools' `params` | For each run                    | `config`, `params`                                          |
-  | A workflow's `Steps` and `Result`                   | For each step, and at the end   | `config`, `params`, `state`                                 |
-  | The step of a `CollectionStep`, at any depth        | For each item                   | `config`, `params`, `state`, `item`, `index`                |
-  | The `Logger`'s `layout`                             | For each record                 | `config`, `log`, `session`, `workflow`, `vars`              |
+  | Where the expression is                             | Evaluated                       | In scope                                                     |
+  | --------------------------------------------------- | ------------------------------- | ------------------------------------------------------------ |
+  | The service's or the app's `Config`                 | Once, at start, top to bottom   | `config`, with the keys above, `process`                     |
+  | Other instantiation values, such as connectors'     | Once, when the component starts | `config`                                                     |
+  | A listener's `Session`                              | For each request, first         | `config`, `request`                                          |
+  | A listener's handlers, calls and responders         | For each request                | `config`, `request`, `session`, `workflow`, `agent`, `vars`  |
+  | A command's `Session`                               | For each command line, first    | `config`, `command`                                          |
+  | A command's call                                    | For each command line           | `config`, `command`, `session`                               |
+  | An app's and a command's outputs                    | For each command line, at last  | `config`, `command`, `session`, `workflow`, `agent`, `error` |
+  | An agent's `prompt`, `messages` and tools' `params` | For each run                    | `config`, `params`                                           |
+  | A workflow's `Steps` and `Result`                   | For each step, and at the end   | `config`, `params`, `state`                                  |
+  | The step of a `CollectionStep`, at any depth        | For each item                   | `config`, `params`, `state`, `item`, `index`                 |
+  | The `Logger`'s `layout`                             | For each record                 | `config`, `log`, `session`, `workflow`, `vars`               |
 
-  `workflow` is the result of the workflow a handler called, `agent` of the agent, and `vars` what handlers stored.
+  `workflow` is the result of the workflow a handler called, `agent` of the agent, and `vars` what handlers stored. In an app, `command` is the command line that runs a command, `name`, `arguments` and `options` (APP-008), `workflow` or `agent` the result of its call, and `error` why the command failed, which only `Output(failed)` finds set (APP-012).
 
   `state` is the computed state of the workflow so far: it holds one entry for each step that has run, under the step's id. After a step `first_step`, the steps that follow read its output as `state.first_step`.
 

@@ -458,3 +458,138 @@ export class Interpreter {
     return this.args;
   }
 }
+
+/**
+ * The global options of every program that the runner answers the line of,
+ * as the `tessere` command has them (CLI-013): `-q` and `--quiet`, `-c` and
+ * `--nocolor`, `-v` and `--version`, and `-h` and `--help`, in that order.
+ * A program gives them first, before options of its own.
+ *
+ * @param subject What `--version` shows the name and version of, such as
+ *   `the distribution`.
+ */
+export function standardOptions(subject: string): Option[] {
+  return [
+    {
+      name: 'quiet',
+      description: 'Only show errors',
+      type: ParameterType.SWITCH,
+      directives: ['-q', '--quiet'],
+      example: '--quiet',
+      default: false,
+    },
+    {
+      name: 'nocolor',
+      description: 'Do not use colors',
+      type: ParameterType.SWITCH,
+      directives: ['-c', '--nocolor'],
+      example: '--nocolor',
+      default: false,
+    },
+    {
+      name: 'version',
+      description: `Show the name and version of ${subject}`,
+      type: ParameterType.SWITCH,
+      directives: ['-v', '--version'],
+      example: '--version',
+      default: false,
+    },
+    {
+      name: 'help',
+      description: 'Show this help',
+      type: ParameterType.SWITCH,
+      directives: ['-h', '--help'],
+      example: '--help',
+      default: false,
+    },
+  ];
+}
+
+/** A command line that names a command, with what it gives, read. */
+export type CommandLine = {
+  /** The command the line names. */
+  readonly command: Command;
+  /** Its arguments and its options, by name. */
+  readonly parameters: Parameters;
+  /** The program's global options, by name. */
+  readonly globals: Parameters;
+  /** The console the line is answered on, quiet and colored as the global options say. */
+  readonly console: Console;
+};
+
+export type RunOptions = {
+  /**
+   * Makes the console that the line is answered on, from the global options,
+   * or null when the line gives them wrong. Defaults to the process's
+   * console, quiet with `--quiet`, and without color with `--nocolor`.
+   */
+  console?: (globals: Parameters | null) => Console;
+  /**
+   * Told of a line that can't be read, before its help is written: the
+   * command it names, or null for a command the program doesn't have.
+   */
+  rejected?: (command: Command | null) => void;
+};
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Answers a command line of a program, as the `tessere` command answers its
+ * own, and resolves with the exit code (CLI-012):
+ *
+ * - `--version` writes the program's title and version, and gives 0;
+ * - a line without arguments, or with `--help`, writes the program's help to
+ *   stdout, and gives 0;
+ * - a command the program doesn't have writes the program's help to stderr,
+ *   after the error, and gives 1;
+ * - arguments or options that can't be read write the command's help to
+ *   stderr, after the error, and give 1;
+ * - otherwise, it runs the command with `run`, and gives its exit code. An
+ *   error it throws is written to stderr, and gives 1.
+ *
+ * The global options are those whose names are `quiet`, `nocolor`, `version`
+ * and `help`, as `standardOptions` gives them.
+ */
+export async function runProgram(
+  program: Program,
+  args: readonly string[],
+  run: (line: CommandLine) => Promise<number>,
+  options: RunOptions = {},
+): Promise<number> {
+  const interpreter = new Interpreter(program, [...args]);
+  const globals = interpreter.getGlobalOptions();
+  const output = options.console?.(globals) ?? new Console(globals?.quiet === true, globals?.nocolor !== true);
+  interpreter.setConsole(output);
+
+  if (globals?.version === true) {
+    output.write(`${program.title} ${program.version}`);
+    return 0;
+  }
+  if (!interpreter.init()) {
+    return 0;
+  }
+  const command = interpreter.getCommand();
+  if (globals?.help === true) {
+    interpreter.displayHelp();
+    return 0;
+  }
+  if (command === null) {
+    options.rejected?.(null);
+    interpreter.displayHelp(args[0]);
+    return 1;
+  }
+  const parameters = interpreter.getParameters(command);
+  if (globals === null || parameters === null) {
+    options.rejected?.(command);
+    interpreter.displayCommandHelp(command);
+    return 1;
+  }
+  try {
+    return await run({ command, parameters, globals, console: output });
+  } catch (error) {
+    output.writeError(messageOf(error));
+    return 1;
+  }
+}

@@ -367,14 +367,17 @@ function updateComponents(document: Document, found: readonly TesserePackage[], 
   }
 }
 
-// `root` and `testRoot`, from the types the components provide.
+// `root` and `testRoot`, from the types the components provide: `Service`
+// when a component provides it, or else `App`, for a distribution of
+// command-line apps (DIST-009).
 function updateRoots(document: Document, found: readonly TesserePackage[], changes: string[]): void {
   const types = new Set(found.flatMap(({ manifest }) => Object.keys(manifest.types)));
   const root = document.get('root');
   if (root === undefined) {
-    if (types.has('Service')) {
-      document.set('root', 'Service');
-      changes.push('+ root Service');
+    const given = ['Service', 'App'].find((type) => types.has(type));
+    if (given !== undefined) {
+      document.set('root', given);
+      changes.push(`+ root ${given}`);
     }
   } else if (!types.has(textOf(root))) {
     throw new Error(`The root type, ${textOf(root)}, isn't provided by any package the distribution depends on`);

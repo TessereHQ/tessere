@@ -1,0 +1,40 @@
+# The distribution of the tests of the tessere command with apps (CLI-002,
+# CLI-005): the tests' own, whose scripts describe command-line apps, with
+# only the components they use. It lives in the package, beside
+# services.yaml, because the packages it lists are resolved from where it is.
+
+root: App
+testRoot: TestSuite
+
+components:
+  - '@tessere/app'
+  - '@tessere/config'
+  - '@tessere/workflow'
+  - '@tessere/logger'
+  - '@tessere/sink-console'
+  - '@tessere/test'
+
+services:
+  # An app's stdout is its output, so the log goes to stderr.
+  SystemConsole:
+    class: '@tessere/sink-console#ConsoleSink'
+    args: ['Writes the system log to stderr.', true, 'stderr', '%env(LOG_FORMAT)%']
+  Logger:
+    class: '@tessere/logger#Logger'
+    args: ['%env(LOG_LEVEL, "warn")%', $context, ['@SystemConsole']]
+  JavaScriptExpressions:
+    class: '@tessere/expression-javascript#ExpressionEngine'
+  # The debug session of tessere debug (DBG-012).
+  Debugger:
+    class: '@tessere/debugger-dap#DebugAdapter'
+    args: [$context]
+
+expressions:
+  default: js
+  engines:
+    js: '@JavaScriptExpressions'
+
+events:
+  subscribers: ['@Logger']
+
+debugger: '@Debugger'

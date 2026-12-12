@@ -66,7 +66,7 @@ describe('debugName', () => {
 describe('BREAKPOINT_KINDS', () => {
   it('holds the kinds with points that breakpoints pause at', () => {
     expect([...BREAKPOINT_KINDS].sort()).toEqual(
-      ['agent', 'call', 'mock', 'responder', 'route', 'step', 'test', 'workflow'].sort(),
+      ['agent', 'call', 'command', 'mock', 'responder', 'route', 'step', 'test', 'workflow'].sort(),
     );
   });
 

@@ -22,6 +22,9 @@
       "path": "../system/manifest"
     },
     {
+      "path": "../components/app"
+    },
+    {
       "path": "../components/config"
     },
     {

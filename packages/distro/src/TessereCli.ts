@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { relative, resolve } from 'node:path';
 import { parseEnv } from 'node:util';
-import { Interpreter, ParameterType } from '@tessere/cli';
+import { ParameterType, runProgram, standardOptions } from '@tessere/cli';
 import type { Argument, ICommand, Option, Parameters, Program } from '@tessere/cli';
 import Console from '@tessere/console';
 import { LanguageService } from '@tessere/dsl';
@@ -156,45 +156,13 @@ const json: Option = {
 const titleOf = ({ name, title }: Distribution): string => title ?? name;
 
 // The command line of a distribution's `tessere` command, whose banner names
-// the distribution and its version (DIST-004, DIST-011).
+// the distribution and its version (DIST-004, DIST-011), and whose usage
+// lines name its command, its package's bin (DIST-014).
 const programOf = (distribution: Distribution): Program => ({
   title: titleOf(distribution),
   version: distribution.version,
-  name: 'tessere',
-  options: [
-    {
-      name: 'quiet',
-      description: 'Only show errors',
-      type: ParameterType.SWITCH,
-      directives: ['-q', '--quiet'],
-      example: '--quiet',
-      default: false,
-    },
-    {
-      name: 'nocolor',
-      description: 'Do not use colors',
-      type: ParameterType.SWITCH,
-      directives: ['-c', '--nocolor'],
-      example: '--nocolor',
-      default: false,
-    },
-    {
-      name: 'version',
-      description: 'Show the name and version of the distribution',
-      type: ParameterType.SWITCH,
-      directives: ['-v', '--version'],
-      example: '--version',
-      default: false,
-    },
-    {
-      name: 'help',
-      description: 'Show this help',
-      type: ParameterType.SWITCH,
-      directives: ['-h', '--help'],
-      example: '--help',
-      default: false,
-    },
-  ],
+  name: distribution.command ?? 'tessere',
+  options: standardOptions('the distribution'),
   commands: [
     {
       name: 'validate',
@@ -204,14 +172,15 @@ const programOf = (distribution: Distribution): Program => ({
     },
     {
       name: 'run',
-      description: 'Starts the service a script describes',
+      description:
+        'Starts the service a script describes, or runs the app it describes once, with the command line after --',
       arguments: [script],
       options: [root, workers, watch],
     },
     {
       name: 'debug',
       description:
-        'Starts the service a script describes in debug mode, in one process, and waits for a debugger, such as VS Code, to attach',
+        'Runs a script as run does, in debug mode, in one process, and waits for a debugger, such as VS Code, to attach',
       arguments: [script],
       options: [root, debugHost, debugPort, noWait],
     },
@@ -290,6 +259,27 @@ function report(output: Console, diagnostics: readonly Diagnostic[]): void {
 // The project root given with --root, if any.
 function rootOption(parameters: Parameters): { root?: string } {
   return typeof parameters.root === 'string' ? { root: parameters.root } : {};
+}
+
+// Whether the scripts of a distribution describe apps, whose root type is of
+// the kind `app`, rather than services (CLI-002).
+function runsApps(runtime: Runtime): boolean {
+  return runtime.rootType.kind === 'app';
+}
+
+// The error for a command line after -- given to a script that describes a
+// service, which takes none.
+function noLine(command: string): string {
+  return `The script describes a service, which takes no command line: leave out what follows -- after ${command}`;
+}
+
+// The invocation of an app with a command line, on the process's streams.
+function invocationOf(line: readonly string[] | undefined): {
+  args: readonly string[];
+  stdout: NodeJS.WriteStream;
+  stderr: NodeJS.WriteStream;
+} {
+  return { args: line ?? [], stdout: process.stdout, stderr: process.stderr };
 }
 
 // `tessere validate` (CLI-001): exits non-zero if the script has errors.
@@ -395,13 +385,20 @@ function primaryChannel(): IPrimaryChannel {
 // `tessere run` (CLI-002): runs the service until SIGINT or SIGTERM, on as
 // many workers as --workers or TESSERE_WORKERS say, one by default. With
 // one, the service runs in this process. With more, this process is their
-// primary, and the workers it starts run this command again, as workers.
+// primary, and the workers it starts run this command again, as workers. An
+// app runs once, in this process, with the command line after --, and the
+// command exits with the app's exit code.
 class RunCommand implements IRuntimeCommand {
+  /**
+   * @param line The command line after `--`, for an app. Undefined without
+   *   `--`.
+   */
   constructor(
     private readonly output: Console,
     private readonly distribution: Distribution,
     private readonly args: readonly string[],
     private readonly envFile: EnvFile,
+    private readonly line: readonly string[] | undefined,
   ) {}
 
   async run(parameters: Parameters): Promise<number> {
@@ -411,7 +408,19 @@ class RunCommand implements IRuntimeCommand {
     if (worker !== undefined) {
       return runWorker(await Runtime.create(this.distribution), script, options, worker, primaryChannel());
     }
+    // The kind of the root type tells an app from a service before anything
+    // is built.
+    const runtime = await Runtime.create(this.distribution);
+    if (runsApps(runtime)) {
+      return this.app(runtime, script, options, parameters);
+    }
+    if (this.line !== undefined) {
+      await runtime.close();
+      this.output.writeError(noLine('run'));
+      return 1;
+    }
     if (parameters.watch === true) {
+      await runtime.close();
       if (
         typeof parameters.workers === 'string' &&
         resolveWorkers(parameters.workers, availableParallelism(), '--workers') !== 1
@@ -432,11 +441,16 @@ class RunCommand implements IRuntimeCommand {
         options.root === undefined ? options : { ...options, root: resolve(options.root) },
       );
     }
-    const count =
-      typeof parameters.workers === 'string'
-        ? resolveWorkers(parameters.workers, availableParallelism(), '--workers')
-        : resolveWorkers(process.env[WORKERS_VARIABLE], availableParallelism(), WORKERS_VARIABLE);
-    const runtime = await Runtime.create(this.distribution);
+    let count: number;
+    try {
+      count =
+        typeof parameters.workers === 'string'
+          ? resolveWorkers(parameters.workers, availableParallelism(), '--workers')
+          : resolveWorkers(process.env[WORKERS_VARIABLE], availableParallelism(), WORKERS_VARIABLE);
+    } catch (error) {
+      await runtime.close();
+      throw error;
+    }
     if (count === 1) {
       return this.alone(runtime, script, options, true);
     }
@@ -461,6 +475,31 @@ class RunCommand implements IRuntimeCommand {
     // that crashed, go where the workers' telemetry goes (RT-019).
     await runtime.startTelemetry(model, { primary: true });
     return this.primary(runtime, script, options, count);
+  }
+
+  // Runs an app once, in this process, with the command line after --, and
+  // gives its exit code, or 1 for a script with errors. An app runs once, so
+  // --workers and --watch are refused, and TESSERE_WORKERS is ignored. The
+  // command installs no signal handler: SIGINT and SIGTERM end the process,
+  // as they end any command (APP-014).
+  private async app(runtime: Runtime, script: string, options: ScriptOptions, parameters: Parameters): Promise<number> {
+    try {
+      if (parameters.watch === true || typeof parameters.workers === 'string') {
+        this.output.writeError(
+          `${parameters.watch === true ? '--watch' : '--workers'} is for services: the script describes an app, which runs once, in this process`,
+        );
+        return 1;
+      }
+      const { exitCode } = await runtime.invoke(script, invocationOf(this.line), {
+        ...options,
+        validated: (diagnostics) => {
+          report(this.output, diagnostics);
+        },
+      });
+      return exitCode ?? 1;
+    } finally {
+      await runtime.close();
+    }
   }
 
   // Runs the service in this process, as its only worker, until a signal
@@ -643,19 +682,32 @@ function warnIfOpen(runtime: Runtime, { host, port, token }: ReturnType<typeof d
 // once a debugger has set its breakpoints, so that no event goes past one.
 // It runs until SIGINT or SIGTERM, or until the debugger stops the service.
 class DebugCommand implements IRuntimeCommand {
+  /**
+   * @param line The command line after `--`, for an app. Undefined without
+   *   `--`.
+   */
   constructor(
     private readonly output: Console,
     private readonly distribution: Distribution,
+    private readonly line: readonly string[] | undefined,
   ) {}
 
   async run(parameters: Parameters): Promise<number> {
     const listening = debugListening(parameters);
+    const runtime = await Runtime.create(this.distribution);
+    if (runsApps(runtime)) {
+      return this.app(runtime, parameters, listening);
+    }
+    if (this.line !== undefined) {
+      await runtime.close();
+      this.output.writeError(noLine('debug'));
+      return 1;
+    }
     const { host, port, token } = listening;
     const workers = process.env[WORKERS_VARIABLE];
     if (workers !== undefined && workers !== '' && workers !== '1') {
       this.output.writeLog(`tessere debug runs the service in one process, whatever ${WORKERS_VARIABLE} says`);
     }
-    const runtime = await Runtime.create(this.distribution);
     warnIfOpen(runtime, listening);
     // What ends the service, a signal or the debugger, can come while the
     // session still waits for a debugger, which can be a long while.
@@ -698,6 +750,32 @@ class DebugCommand implements IRuntimeCommand {
       return 0;
     } finally {
       signals.cancel();
+      await runtime.close();
+    }
+  }
+
+  // Runs an app once in debug mode, with the command line after --, once a
+  // debugger has set its breakpoints, unless --no-wait, and gives its exit
+  // code. A run can't be cancelled yet (WF-007), so a debugger that ends the
+  // session lets the run go on to its end; SIGINT and SIGTERM end the
+  // process, as they end any command.
+  private async app(
+    runtime: Runtime,
+    parameters: Parameters,
+    listening: ReturnType<typeof debugListening>,
+  ): Promise<number> {
+    try {
+      warnIfOpen(runtime, listening);
+      const { host, port, token } = listening;
+      const { exitCode } = await runtime.invoke(String(parameters.script), invocationOf(this.line), {
+        ...rootOption(parameters),
+        debug: { host, port, wait: parameters.noWait !== true, token, stop: () => Promise.resolve() },
+        validated: (diagnostics) => {
+          report(this.output, diagnostics);
+        },
+      });
+      return exitCode ?? 1;
+    } finally {
       await runtime.close();
     }
   }
@@ -851,59 +929,37 @@ class EnvFile {
  * that follow the command's name, those of the process if none are given,
  * and resolves with its exit code. Results go to stdout, and logs and errors
  * to stderr (CLI-008). A distribution's bin sets the exit code of its process
- * to what this resolves with.
+ * to what this resolves with. What follows the first `--` is the command line
+ * of an app that `run` or `debug` runs (CLI-002, CLI-005), which the command
+ * doesn't read.
  */
 export async function main(
   distribution: Distribution,
   args: readonly string[] = process.argv.slice(2),
 ): Promise<number> {
-  const interpreter = new Interpreter(programOf(distribution), [...args]);
-  const options = interpreter.getGlobalOptions();
-  const output = new Console(options?.quiet === true, options?.nocolor !== true);
-  interpreter.setConsole(output);
+  const dash = args.indexOf('--');
+  const own = dash === -1 ? args : args.slice(0, dash);
+  const line = dash === -1 ? undefined : args.slice(dash + 1);
+  return runProgram(programOf(distribution), own, async ({ command, parameters, console: output }) => {
+    if (line !== undefined && command.name !== 'run' && command.name !== 'debug') {
+      output.writeError(`Only run and debug take a command line after --, for an app: ${command.name} doesn't`);
+      return 1;
+    }
+    // A project's .env configures what runs its scripts. The export describes
+    // the distribution alone, whatever folder it is made in.
+    const envFile = new EnvFile('.env');
+    if (command.name !== 'components') {
+      envFile.load();
+    }
 
-  if (options?.version === true) {
-    output.write(`${titleOf(distribution)} ${distribution.version}`);
-    return 0;
-  }
-  if (!interpreter.init()) {
-    return 0;
-  }
-
-  const command = interpreter.getCommand();
-  if (options?.help === true) {
-    interpreter.displayHelp();
-    return 0;
-  }
-  if (command === null) {
-    interpreter.displayHelp(args[0]);
-    return 1;
-  }
-  const parameters = interpreter.getParameters(command);
-  if (options === null || parameters === null) {
-    interpreter.displayCommandHelp(command);
-    return 1;
-  }
-
-  // A project's .env configures what runs its scripts. The export describes
-  // the distribution alone, whatever folder it is made in.
-  const envFile = new EnvFile('.env');
-  if (command.name !== 'components') {
-    envFile.load();
-  }
-
-  const commands: Record<string, IRuntimeCommand | undefined> = {
-    validate: new ValidateCommand(output, distribution),
-    run: new RunCommand(output, distribution, args, envFile),
-    debug: new DebugCommand(output, distribution),
-    bundle: new BundleCommand(output, distribution),
-    test: new TestCommand(output, distribution),
-    components: new ComponentsCommand(output, distribution),
-  };
-  try {
+    const commands: Record<string, IRuntimeCommand | undefined> = {
+      validate: new ValidateCommand(output, distribution),
+      run: new RunCommand(output, distribution, args, envFile, line),
+      debug: new DebugCommand(output, distribution, line),
+      bundle: new BundleCommand(output, distribution),
+      test: new TestCommand(output, distribution),
+      components: new ComponentsCommand(output, distribution),
+    };
     return (await commands[command.name]?.run(parameters)) ?? 1;
-  } catch (error) {
-    output.writeError(messageOf(error));
-    return 1;
-  }
+  });
 }

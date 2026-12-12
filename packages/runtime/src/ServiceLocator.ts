@@ -141,8 +141,9 @@ type ResolvedType = {
   package: ComponentPackage;
 };
 
-// `%env(NAME)%` in a shared service's arguments.
-const ENV = /^%env\(([A-Za-z_][A-Za-z0-9_-]*)\)%$/;
+// `%env(NAME)%` in a shared service's arguments, or `%env(NAME, "default")%`,
+// whose default is text in double quotes, given when the variable is not set.
+const ENV = /^%env\(([A-Za-z_][A-Za-z0-9_-]*)(?:\s*,\s*"([^"]*)")?\)%$/;
 
 // An expression that is a whole value in a shared service's arguments, with
 // the indicator of its engine if it names one: `{{ ... }}` or `(mus){{ ... }}`.
@@ -366,7 +367,7 @@ function processValuesOf(
 // Creates the shared services a definition declares (CORE-024), each once and
 // after the services its arguments name. In the arguments, at any depth of
 // lists and objects, `@Name` is another shared service, `%env(NAME)%` an
-// environment variable, `$context` the service's executions (EXC-002), a
+// environment variable, or its default with `%env(NAME, "default")%`, `$context` the service's executions (EXC-002), a
 // whole value `{{ ... }}` an expression, compiled with the distribution's
 // engine for it and the service's scope, and anything else is passed as it
 // is. An environment variable that is not set is passed as undefined, so
@@ -421,7 +422,8 @@ async function createServices(
     }
     const variable = ENV.exec(arg);
     if (variable !== null) {
-      return env[variable[1] ?? ''];
+      const [, name = '', fallback] = variable;
+      return env[name] ?? fallback;
     }
     const marked = EXPRESSION.exec(arg);
     if (marked !== null) {

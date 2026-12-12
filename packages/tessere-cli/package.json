@@ -1,0 +1,93 @@
+{
+  "name": "@tessere/tessere-cli",
+  "version": "0.1.0",
+  "description": "Tessere for command-line apps: the tessere-cli command, with the components of the Standard Distribution and App as the root of its scripts.",
+  "keywords": [
+    "tessere",
+    "cli",
+    "command-line",
+    "distribution"
+  ],
+  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/tessere-cli#readme",
+  "bugs": {
+    "url": "https://github.com/TessereHQ/tessere/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TessereHQ/tessere.git",
+    "directory": "packages/tessere-cli"
+  },
+  "license": "Apache-2.0",
+  "author": "Tessere Project",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./services.yaml": "./services.yaml",
+    "./util": {
+      "types": "./dist/util.d.ts",
+      "default": "./dist/util.js"
+    }
+  },
+  "files": [
+    "dist",
+    "services.yaml",
+    "npm-shrinkwrap.json",
+    "NOTICE",
+    "!dist/**/*.map",
+    "!dist/**/*.test.*"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@tessere/agent": "^0",
+    "@tessere/app": "^0",
+    "@tessere/config": "^0",
+    "@tessere/connector-amqp": "^0",
+    "@tessere/connector-filesystem": "^0",
+    "@tessere/connector-graphql": "^0",
+    "@tessere/connector-grpc": "^0",
+    "@tessere/connector-http": "^0",
+    "@tessere/connector-kafka": "^0",
+    "@tessere/connector-mcp": "^0",
+    "@tessere/connector-mongodb": "^0",
+    "@tessere/connector-mysql": "^0",
+    "@tessere/connector-neo4j": "^0",
+    "@tessere/connector-openapi": "^0",
+    "@tessere/connector-postgres": "^0",
+    "@tessere/connector-redis": "^0",
+    "@tessere/connector-soap": "^0",
+    "@tessere/debugger-dap": "^0",
+    "@tessere/distro": "^0",
+    "@tessere/expression-coffeescript": "^0",
+    "@tessere/expression-javascript": "^0",
+    "@tessere/expression-mustache": "^0",
+    "@tessere/logger": "^0",
+    "@tessere/model-anthropic": "^0",
+    "@tessere/model-bedrock": "^0",
+    "@tessere/model-openai": "^0",
+    "@tessere/sink-console": "^0",
+    "@tessere/sink-otel": "^0",
+    "@tessere/telemetry-otel": "^0",
+    "@tessere/test": "^0",
+    "@tessere/workflow": "^0",
+    "dayjs": "^1.11.23",
+    "jsonpath-plus": "^11.3.0",
+    "lodash": "^4.18.1"
+  },
+  "devDependencies": {
+    "@tessere/runtime": "^0",
+    "@types/lodash": "^4.17.28"
+  },
+  "bin": {
+    "tessere-cli": "dist/bin.js"
+  }
+}

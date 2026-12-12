@@ -3,6 +3,7 @@ import type {
   ExecutionStarter,
   ILogger,
   IListener,
+  IRoot,
   IService,
   IWorkflow,
   ListenerContext,
@@ -44,6 +45,27 @@ export function listenerContext(service: IWorkflowSource, context: ExecutionCont
     return context.session() === undefined ? context.execute({}, run) : run();
   };
   return { workflowResolver, config, execute };
+}
+
+/**
+ * Releases what the connectors of a root hold (CONN-005), once nothing runs
+ * that could use them, all at once: those of a service once it has stopped,
+ * and those of an app once its run has ended. A connector that fails to close
+ * is named in the system log, and the others are closed all the same.
+ */
+export async function closeConnectors(root: IRoot, logger: ILogger): Promise<void> {
+  const closing = root
+    .getConnectors()
+    .flatMap((connector) => (connector.close === undefined ? [] : [{ connector, closed: connector.close() }]));
+  const results = await Promise.allSettled(closing.map(({ closed }) => closed));
+  results.forEach((result, index) => {
+    if (result.status === 'rejected') {
+      logger.error('A connector failed to close', {
+        connector: closing[index]?.connector.getId(),
+        error: String(result.reason),
+      });
+    }
+  });
 }
 
 /**
@@ -122,24 +144,6 @@ export class Processor {
       });
     }
 
-    await this.closeConnectors();
-  }
-
-  // Releases what the connectors hold (CONN-005), once nothing runs that
-  // could use them, all at once. A connector that fails to close is named,
-  // and the others are closed all the same.
-  private async closeConnectors(): Promise<void> {
-    const closing = this.service
-      .getConnectors()
-      .flatMap((connector) => (connector.close === undefined ? [] : [{ connector, closed: connector.close() }]));
-    const results = await Promise.allSettled(closing.map(({ closed }) => closed));
-    results.forEach((result, index) => {
-      if (result.status === 'rejected') {
-        this.logger.error('A connector failed to close', {
-          connector: closing[index]?.connector.getId(),
-          error: String(result.reason),
-        });
-      }
-    });
+    await closeConnectors(this.service, this.logger);
   }
 }
