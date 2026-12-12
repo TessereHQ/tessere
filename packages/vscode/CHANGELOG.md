@@ -1,5 +1,12 @@
 # tessere
 
+## 0.6.0
+
+### Minor Changes
+
+- Released with the Standard Distribution 0.6.0, whose export it bundles, and with:
+  - `@tessere/core` 0.5.0
+
 ## 0.5.0
 
 ### Minor Changes

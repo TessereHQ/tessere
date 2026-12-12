@@ -1,5 +1,11 @@
 # @tessere/runtime
 
+## 0.5.0
+
+### Minor Changes
+
+- [#343](https://github.com/TessereHQ/tessere/pull/343) [`119ec12`](https://github.com/TessereHQ/tessere/commit/119ec12894b3a990585951b9a47f9052dfecd2bc) Thanks [@northern](https://github.com/northern)! - `Runtime.invoke` runs a script whose root is a command-line app once, for one command line, and gives its exit code, and `Runtime.rootType` says whether a distribution's scripts are services or apps. A distribution's `command` is named after its package's bin, and a service definition's `%env(NAME, "default")%` gives a default for a variable that isn't set.
+
 ## 0.4.0
 
 ### Minor Changes

@@ -1,6 +1,6 @@
 {
   "name": "@tessere/console",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "General-purpose console output, used by Tessere for the tessere command.",
   "keywords": [
     "tessere",
