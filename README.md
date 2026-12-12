@@ -85,7 +85,7 @@ npm run build
 ./tessere --version
 ```
 
-The [`tessere`](tessere) script in the repository's root runs the command from the build, so the examples run as `./tessere run --script examples/hello-workflow/index.tess`.
+The [`tessere`](tessere) script in the repository's root runs the command from the build, so the examples run as `./tessere run --script examples/hello-workflow/index.tess`. The [`tessere-cli`](tessere-cli) script beside it does the same for the CLI Distribution, whose scripts are command-line apps: `./tessere-cli run --script examples/hello-app/index.tess -- hello --name Ada`.
 
 ## Example
 

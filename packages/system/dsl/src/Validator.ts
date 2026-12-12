@@ -315,22 +315,24 @@ class Validation {
   }
 
   run(): Diagnostic[] {
-    this.collectDefinitions();
-    this.findConfig();
+    // Without its type, nothing the root holds can be checked: each problem
+    // found in it would follow from this one, so it is the only one (DSL-072).
     if (this.rootTypeFound === undefined) {
       this.report(
         'DSL_UNKNOWN_TYPE',
         `The root block must be ${this.rootType}, not ${this.root.name}`,
         this.root.location,
       );
-    } else {
-      this.checkId(this.root, this.rootTypeFound);
+      return this.diagnostics;
     }
+    this.collectDefinitions();
+    this.findConfig();
+    this.checkId(this.root, this.rootTypeFound);
     this.visitBlock(
       this.root,
       this.rootSchema,
       { ...this.rootPlace, configKeys: this.configKeys },
-      this.rootTypeFound === undefined ? undefined : eventAttributesOf(this.rootTypeFound),
+      eventAttributesOf(this.rootTypeFound),
     );
     this.checkCycles();
     return this.diagnostics;
