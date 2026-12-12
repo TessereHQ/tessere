@@ -1,5 +1,16 @@
 # @tessere/tessere
 
+## 0.6.0
+
+### Minor Changes
+
+- Released with:
+  - `@tessere/cli` 0.3.0
+  - `@tessere/console` 0.3.0
+  - `@tessere/core` 0.5.0
+  - `@tessere/distro` 0.6.0
+  - `@tessere/runtime` 0.5.0
+
 ## 0.5.0
 
 ### Minor Changes

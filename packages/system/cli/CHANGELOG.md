@@ -1,5 +1,11 @@
 # @tessere/cli
 
+## 0.3.0
+
+### Minor Changes
+
+- [#343](https://github.com/TessereHQ/tessere/pull/343) [`119ec12`](https://github.com/TessereHQ/tessere/commit/119ec12894b3a990585951b9a47f9052dfecd2bc) Thanks [@northern](https://github.com/northern)! - `runProgram` runs a CLI definition for a command line, answering `--help`, `--version` and a line it can't read itself, and gives the exit code; `standardOptions` gives the `--quiet`, `--nocolor`, `--version` and `--help` that every program built on the CLI has.
+
 ## 0.2.1
 
 ### Patch Changes

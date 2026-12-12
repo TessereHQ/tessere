@@ -1,5 +1,11 @@
 # @tessere/console
 
+## 0.3.0
+
+### Minor Changes
+
+- [#343](https://github.com/TessereHQ/tessere/pull/343) [`119ec12`](https://github.com/TessereHQ/tessere/commit/119ec12894b3a990585951b9a47f9052dfecd2bc) Thanks [@northern](https://github.com/northern)! - A console can write to streams of its own in place of the process's, such as a test's, with color only on a stream that is a terminal.
+
 ## 0.2.1
 
 ### Patch Changes

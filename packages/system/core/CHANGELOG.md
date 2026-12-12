@@ -1,5 +1,11 @@
 # @tessere/core
 
+## 0.5.0
+
+### Minor Changes
+
+- [#343](https://github.com/TessereHQ/tessere/pull/343) [`119ec12`](https://github.com/TessereHQ/tessere/commit/119ec12894b3a990585951b9a47f9052dfecd2bc) Thanks [@northern](https://github.com/northern)! - The root of a script can be a command-line app, `IApp`, which runs once for each command line, beside a service, `IService`: both extend `IRoot`, and `isApp` and `isService` tell them apart. Breakpoints go on commands, of kind `command`.
+
 ## 0.4.0
 
 ### Minor Changes
