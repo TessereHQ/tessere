@@ -450,9 +450,9 @@ A connector performs operations against another system on a workflow's behalf. A
 - **CONN-004** (MUST) Connector configuration MUST support references to environment variables and secrets instead of literal values for credentials ([Appendix C](#appendix-c-security)).
 - **CONN-005** (MUST) A connector MUST release its resources (connections, pools) when the service shuts down. When a service fails to start, the runtime MUST close the connectors it had already built before it reports the failure, so that what they hold, such as a pool that connected to check its statements, doesn't keep the process from ending.
 - **CONN-006** (SHOULD) A connector SHOULD report whether it is healthy, for use in readiness checks (RT-006).
-- **CONN-007** (MUST) The Standard Distribution MUST include an HTTP connector (`connector-http`) and a PostgreSQL connector (`connector-postgres`). It SHOULD later include further connectors from the list in [1.4](#14-architecture-at-a-glance).
+- **CONN-007** (MUST) The Standard Distribution MUST include an HTTP connector (`connector-http`), an OpenAPI connector (`connector-openapi`) and a PostgreSQL connector (`connector-postgres`). It SHOULD later include further connectors from the list in [1.4](#14-architecture-at-a-glance).
 
-A draft of the OpenAPI connector, `OpenApiConnector`, which calls the operations of an OpenAPI document, each named in a step by its operationId or by its method and path, and checks every request against the document before it is sent, is in [the proposal](docs/proposals/openapi-connector.md) and the [connector-openapi SPEC](packages/components/connector-openapi/SPEC.md). It shares the reading of documents with the OpenAPI listener, in `@tessere/openapi`.
+The OpenAPI connector, `OpenApiConnector`, which calls the operations of an OpenAPI document, each named in a step by its operationId or by its method and path, and checks every request against the document before it is sent, is specified in the [connector-openapi SPEC](packages/components/connector-openapi/SPEC.md). Its design is in [its proposal](docs/proposals/openapi-connector.md). It shares the reading of documents with the OpenAPI listener, in `@tessere/openapi`.
 
 A draft of the filesystem connector, `FilesystemConnector`, which reads and writes files inside a root directory that no path can leave, is in [the proposal](docs/proposals/filesystem.md) and the [connector-filesystem SPEC](packages/components/connector-filesystem/SPEC.md).
 
@@ -849,14 +849,14 @@ The structural syntax has a first draft in [packages/system/dsl/SPEC.md](package
 
 Proposed phases. Each phase is complete when its listed requirements' MUSTs are met. The order is open to discussion.
 
-| Phase                            | Scope                                                                                                                                                                                                                                                                   | Requirements                                                                                                                                                                                                                                                                          |
-| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **P0. Foundations**              | Core contracts and the service model; in-memory workflow engine; HTTP listener and connector; service locator and service definition; first DSL and runtime engine; `@tessere/tessere` with `tessere validate` and `run`                                                | VER, CORE (except CORE-011, CORE-014, CORE-049 and CORE-050), WF (except WF-040), CONN (except the PostgreSQL connector of CONN-007), LSN, RSP, DSL (after OQ-1), FW-001 to FW-006, FW-009 to FW-011, CLI-001 to CLI-003, CLI-008, CLI-010, RT-010 to RT-012, RT-014, RT-015, NFR-007 |
-| **P1. Images and distributions** | Standard Distribution image, distribution template                                                                                                                                                                                                                      | RT (except RT-010 to RT-012, RT-014 and RT-015), DIST, OBS-002, LOG (except LOG-018, LOG-041 and LOG-042)                                                                                                                                                                             |
-| **P2. Authoring and debugging**  | Debugging, in two phases: workflows over HTTP, with the debug session, `tessere debug` and the extension's launch and attach; then every component, `tessere test --debug`, the app log in the debug console and the extension's commands. Diagnostics; testing scripts | CORE-011, CORE-014, CORE-049, CORE-050, WF-040, DBG, EXT, CLI-004 to CLI-007, CLI-009, TEST, FW-018, FW-019, DSL-015, DSL-016                                                                                                                                                         |
-| **P3. Durable workflows**        | Durability in the standard `Workflow`                                                                                                                                                                                                                                   | DUR-001 to DUR-010, DUR-012, LOG-042                                                                                                                                                                                                                                                  |
-| **P4. Ecosystem**                | SQL and Kafka components, schedule listener, `TemporalWorkflow`, OpenTelemetry                                                                                                                                                                                          | CONN-007 (the PostgreSQL connector, and the SHOULD part), CPG, LSN-006, DUR-011, OBS-003 to OBS-006, LOG-018, LOG-041                                                                                                                                                                 |
-| **P5. Agents**                   | Models, prompt steps, agents with workflows and agents as tools, the MCP listener, streaming runs to clients                                                                                                                                                            | AGT, MDL, LMCP, RSP-004                                                                                                                                                                                                                                                               |
+| Phase                            | Scope                                                                                                                                                                                                                                                                   | Requirements                                                                                                                                                                                                                                                                                       |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **P0. Foundations**              | Core contracts and the service model; in-memory workflow engine; HTTP listener and connector; service locator and service definition; first DSL and runtime engine; `@tessere/tessere` with `tessere validate` and `run`                                                | VER, CORE (except CORE-011, CORE-014, CORE-049 and CORE-050), WF (except WF-040), CONN (except the OpenAPI and PostgreSQL connectors of CONN-007), LSN, RSP, DSL (after OQ-1), FW-001 to FW-006, FW-009 to FW-011, CLI-001 to CLI-003, CLI-008, CLI-010, RT-010 to RT-012, RT-014, RT-015, NFR-007 |
+| **P1. Images and distributions** | Standard Distribution image, distribution template                                                                                                                                                                                                                      | RT (except RT-010 to RT-012, RT-014 and RT-015), DIST, OBS-002, LOG (except LOG-018, LOG-041 and LOG-042)                                                                                                                                                                                          |
+| **P2. Authoring and debugging**  | Debugging, in two phases: workflows over HTTP, with the debug session, `tessere debug` and the extension's launch and attach; then every component, `tessere test --debug`, the app log in the debug console and the extension's commands. Diagnostics; testing scripts | CORE-011, CORE-014, CORE-049, CORE-050, WF-040, DBG, EXT, CLI-004 to CLI-007, CLI-009, TEST, FW-018, FW-019, DSL-015, DSL-016                                                                                                                                                                      |
+| **P3. Durable workflows**        | Durability in the standard `Workflow`                                                                                                                                                                                                                                   | DUR-001 to DUR-010, DUR-012, LOG-042                                                                                                                                                                                                                                                               |
+| **P4. Ecosystem**                | SQL and Kafka components, the OpenAPI connector, schedule listener, `TemporalWorkflow`, OpenTelemetry                                                                                                                                                                   | CONN-007 (the OpenAPI and PostgreSQL connectors, and the SHOULD part), COAPI, CPG, LSN-006, DUR-011, OBS-003 to OBS-006, LOG-018, LOG-041                                                                                                                                                          |
+| **P5. Agents**                   | Models, prompt steps, agents with workflows and agents as tools, the MCP listener, streaming runs to clients                                                                                                                                                            | AGT, MDL, LMCP, RSP-004                                                                                                                                                                                                                                                                            |
 
 ## 9. Open questions
 
@@ -969,7 +969,7 @@ A workflow is protocol-agnostic (WF-009), but a listener often has to respond di
 
 Related: whether outcomes are also how sub-workflows report to their callers (WF-005), and how durable workflows that reply early (RSP-003) report their final outcome.
 
-_Partly resolved for HTTP:_ an HTTP handler's responders have conditions on the result, read as `workflow`, so a result with an outcome field, such as `status`, already selects a response (LHTTP-012). A connector gives a step the response to a call whatever outcome it reports (CONN-009), so such a field can come from a call's outcome, such as an HTTP status of 404 or a gRPC status of `NOT_FOUND`. A workflow that fails, or rejects its parameters, still gets the listener's default response, which a script can replace (LHTTP-015), but not one per kind of failure.
+_Partly resolved for HTTP:_ an HTTP handler's responders have conditions on the result, read as `workflow`, so a result with an outcome field, such as `status`, already selects a response (LHTTP-012). A connector gives a step the response to a call whatever outcome it reports (CONN-009), so such a field can come from a call's outcome, such as an HTTP status of 404 or a gRPC status of `NOT_FOUND`. A workflow that fails, or rejects its parameters, still gets the listener's default response, which a script can replace (LHTTP-015), but not one per kind of failure. So a request that an OpenAPI connector refuses (COAPI-009) is a 500 to the client, also when the mistake is the client's.
 
 ### OQ-13. Shared abstractions and base classes in Core
 
@@ -1145,7 +1145,7 @@ Until this is decided, a value that must match live data is checked in a step, w
 
 ### OQ-37. Queries as tools for agents
 
-A database connector could be a tool provider (`IToolProvider`), as the MCP connector is, so that an agent could run its queries: `Connector(@shop-db) { include = ["order-by-id"] }`. A query would need a description and a schema of its parameters for the model ([OQ-38](#oq-38-the-parameters-of-a-query)), and a query that writes would need approval ([OQ-28](#oq-28-approving-actions)).
+A database connector could be a tool provider (`IToolProvider`), as the MCP connector is, so that an agent could run its queries: `Connector(@shop-db) { include = ["order-by-id"] }`. A query would need a description and a schema of its parameters for the model ([OQ-38](#oq-38-the-parameters-of-a-query)), and a query that writes would need approval ([OQ-28](#oq-28-approving-actions)). The OpenAPI connector could be one too: the operations of its document have names, descriptions and schemas of their input already.
 
 ### OQ-38. The parameters of a query
 
@@ -1153,7 +1153,7 @@ Should a `Query` declare its parameters, `Params { id = integer }`, so that `tes
 
 ### OQ-39. Checking a step's request when the service starts
 
-A connector gets a request only when a step runs, so the SQL a step gives is checked when the step first runs, while a `Query`'s is checked when the service starts (CPG-005). Should Core add an optional `IConnector.prepare`, which gives a connector the part of each step's request known when the service starts, such as its `sql`, so that it is checked as a `Query` is? The HTTP connector could check its paths in the same way.
+A connector gets a request only when a step runs, so the SQL a step gives is checked when the step first runs, while a `Query`'s is checked when the service starts (CPG-005). Should Core add an optional `IConnector.prepare`, which gives a connector the part of each step's request known when the service starts, such as its `sql`, so that it is checked as a `Query` is? The HTTP connector could check its paths in the same way, and the OpenAPI connector the operation a step names, which it looks up when the step runs (COAPI-003), so that a misspelt `operationId` stops the start.
 
 ### OQ-40. Declared responses
 
@@ -1366,6 +1366,42 @@ Node.js's single executable applications could give an app as one file, to run w
 ### OQ-92. A command that serves
 
 A command such as `teashop serve`, which starts listeners and runs until it is stopped, would make an app a service too. Until then, an app and a service share their workflows by importing the same files (DSL-081). Should a command be able to serve? From [the apps proposal](docs/proposals/app.md#16-open-questions), section 16.
+
+### OQ-93. Checking the requests a mock answers
+
+In `tessere test`, a mock stands in for a connector (TEST-009). So a test's requests to an OpenAPI connector aren't checked against its document (COAPI-009), and a mock's response is checked only against what the connector type declares, not against the operation's. Should a mock ask the connector it replaces to check a request, and the response it is given? From [the OpenAPI connector's proposal](docs/proposals/openapi-connector.md#12-open-questions), section 12.
+
+### OQ-94. Checking responses against a document
+
+The OpenAPI connector gives a step the response as it came (COAPI-002). The other system may stray from its own document, and a step that fails after its call succeeded invites a retry that repeats the call. Should the connector be able to check responses, as the OpenAPI listener's `checkResponses` does, off by default or only as a warning? From [the OpenAPI connector's proposal](docs/proposals/openapi-connector.md#12-open-questions), section 12.
+
+### OQ-95. Applying a document's security schemes
+
+The OpenAPI connector doesn't apply the document's `security`: credentials are headers of the connector, or API keys that a step gives (COAPI-007). Should it add them itself, from settings named after the document's schemes, and refuse a call without them? From [the OpenAPI connector's proposal](docs/proposals/openapi-connector.md#12-open-questions), section 12.
+
+### OQ-96. A document's servers
+
+Every call of an OpenAPI connector goes to its `baseUrl`, and the document's `servers` are not read (COAPI-002). Should `baseUrl` be optional for a document with one absolute server, and should an operation's own servers mean anything? From [the OpenAPI connector's proposal](docs/proposals/openapi-connector.md#12-open-questions), section 12.
+
+### OQ-97. An OpenAPI document from a URL
+
+An OpenAPI connector's document is a file of the project (COAPI-001), so that it is reviewed, versioned and bundled with the script. Should it also come from a URL? It would need a timeout, credentials, a cache, and a rule for a document that changed. From [the OpenAPI connector's proposal](docs/proposals/openapi-connector.md#12-open-questions), section 12.
+
+### OQ-98. OpenAPI documents in several files
+
+A document must be one file, for the OpenAPI connector (COAPI-001) and for the OpenAPI listener: one in several files is bundled first, with another tool. Should `@tessere/openapi` follow a `$ref` to another file of the project? From [the OpenAPI connector's proposal](docs/proposals/openapi-connector.md#12-open-questions), section 12.
+
+### OQ-99. Multipart and file bodies
+
+The OpenAPI connector sends JSON, text and forms (COAPI-008). `multipart/form-data` and files need the HTTP connector to send them first, and forms with nested values need a rule for how they are written. Which should it send, and how does a script give a file? From [the OpenAPI connector's proposal](docs/proposals/openapi-connector.md#12-open-questions), section 12.
+
+### OQ-100. Reserved characters and spaces in a query
+
+The OpenAPI connector doesn't read a query parameter's `allowReserved`, which asks for characters such as `/` and `:` to be sent as they are, and it sends a `spaceDelimited` list with `+` for its spaces, where OpenAPI writes `%20`. Should it send both as the document says, for a server that reads only that? From [the OpenAPI connector's proposal](docs/proposals/openapi-connector.md#12-open-questions), section 12.
+
+### OQ-101. Large OpenAPI documents
+
+An OpenAPI document is read and validated as a whole when the service starts (COAPI-001), though a service may call few of its operations. Only the schemas of those it calls are compiled (COAPI-004). Should a large document cost less, such as by checking only what is called? From [the OpenAPI connector's proposal](docs/proposals/openapi-connector.md#12-open-questions), section 12.
 
 ## Appendix A. Glossary
 

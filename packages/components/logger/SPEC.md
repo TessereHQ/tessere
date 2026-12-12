@@ -263,7 +263,7 @@ The reasons a request fails: `mapping`, a handler's `params` could not be evalua
 | `call.retried`   | info  | A call failed and is tried again (CONN-003) | `method`, `url`, `attempt`, `error`       |
 | `call.failed`    | warn  | A call failed for good, or timed out        | `method`, `url`, `error`, `duration`      |
 
-**`OpenApiConnector`** (`@tessere/connector-openapi`), a draft of [its proposal](../../../docs/proposals/openapi-connector.md). The `HttpConnector`'s events, which it emits through the HTTP connector it calls with, with the `operationId` of an operation that has one. The `url` is the base URL and the path as the document writes it, such as `/stock/{item}`: without the values of its parameters, which can be personal data, and without the query string.
+**`OpenApiConnector`** (`@tessere/connector-openapi`, COAPI-011). The `HttpConnector`'s events, which it emits through the HTTP connector it calls with, with the `operationId` of an operation that has one. The `url` is the base URL and the path as the document writes it, such as `/stock/{item}`: without the values of its parameters, which can be personal data, and without the query string.
 
 | Event              | Level | When                                                                   | Data                                                                                                 |
 | ------------------ | ----- | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |

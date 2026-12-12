@@ -2336,7 +2336,7 @@ The connector has only the settings above. There is none for TLS certificates, p
 
 ### OpenApiConnector
 
-Calls the operations an OpenAPI document describes, for the [ConnectorSteps](#connectorstep) that refer to it, and checks each request against the document before it is sent. It takes an id. A draft, described in [the proposal](proposals/openapi-connector.md). [Manifest](../packages/components/connector-openapi/manifest.yaml)
+Calls the operations an OpenAPI document describes, for the [ConnectorSteps](#connectorstep) that refer to it, and checks each request against the document before it is sent. It takes an id. [Manifest](../packages/components/connector-openapi/manifest.yaml)
 
 | Attribute     | Value  | Expression |
 | ------------- | ------ | ---------- |
@@ -2371,7 +2371,7 @@ The connector uses an operation's method, path, `parameters` and `requestBody`, 
 - **`servers` are not read.** Every call goes to `baseUrl`.
 - **`responses` are not read**: a response isn't checked against the document.
 
-Operations are not checked when the service starts. An operation whose schema can't be compiled, such as a `pattern` that isn't a regular expression, fails only the steps that call it, with `OPENAPI_UNSUPPORTED_OPERATION`.
+Operations are not checked when the service starts. An operation whose schema can't be compiled, such as a `pattern` that isn't a regular expression in an OpenAPI 3.1 document, fails only the steps that call it, with `OPENAPI_UNSUPPORTED_OPERATION`. In an OpenAPI 3.0 document, such a `pattern` makes the document invalid, which stops the start.
 
 > **Not available yet.** Applying `security`, a document from a URL or in several files, `multipart/form-data` and binary bodies, checking responses, and checking a step's operation before it runs.
 
