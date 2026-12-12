@@ -1,5 +1,12 @@
 # tessere
 
+## 0.7.0
+
+### Minor Changes
+
+- Released with the Standard Distribution 0.7.0, whose export it bundles, and with:
+  - `@tessere/dsl` 0.3.3
+
 ## 0.6.0
 
 ### Minor Changes

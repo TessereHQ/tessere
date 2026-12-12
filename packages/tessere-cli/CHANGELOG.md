@@ -1,5 +1,15 @@
 # @tessere/tessere-cli
 
+## 0.3.0
+
+### Minor Changes
+
+- Released with:
+  - `@tessere/app` 0.3.0
+  - `@tessere/dsl` 0.3.3
+  - `@tessere/runtime` 0.6.0
+  - `@tessere/test` 0.4.0
+
 ## 0.2.0
 
 ### Minor Changes

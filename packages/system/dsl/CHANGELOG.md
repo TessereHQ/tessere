@@ -1,5 +1,11 @@
 # @tessere/dsl
 
+## 0.3.3
+
+### Patch Changes
+
+- [#348](https://github.com/TessereHQ/tessere/pull/348) [`80e6dcd`](https://github.com/TessereHQ/tessere/commit/80e6dcd48ad26d96ff052d70704ced2ac5d07302) Thanks [@northern](https://github.com/northern)! - A script whose root block isn't the distribution's root type, such as a `Service` given to `tessere-cli`, now reports only that, and not every error that follows from it.
+
 ## 0.3.2
 
 ### Patch Changes
