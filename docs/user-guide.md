@@ -1479,8 +1479,6 @@ Many APIs publish an OpenAPI document: a description of their operations, with t
 
 An `OpenApiConnector` is an HTTP connector that reads that document. A step names an operation, and gives its parameters and its body as values. The connector writes them into the request the way the document says, and checks the request against the document before it sends anything.
 
-> A draft, described in [the proposal](proposals/openapi-connector.md).
-
 Keep a copy of the API's document in your project, and declare the connector with it:
 
 ```text

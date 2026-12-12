@@ -1,10 +1,12 @@
 # Proposal: the OpenAPI connector
 
-Status: draft, 2026-11-27. Phases 1 to 5 are implemented; the specification's requirements wait for the proposal to be accepted (section 13).
+Status: accepted and implemented, 2026-12-12. The specification now holds its requirements: COAPI-001 to COAPI-011 in the [connector-openapi SPEC](../../packages/components/connector-openapi/SPEC.md), and CONN-007, amended, in [section 3.3 of SPEC.md](../../SPEC.md#33-connectors). What `@tessere/openapi` gives the connector is in the [openapi SPEC](../../packages/components/openapi/SPEC.md). Where the implementation differs from this text, the specification is authoritative.
+
+Of the open questions of section 12, nine are now [OQ-93](../../SPEC.md#oq-93-checking-the-requests-a-mock-answers) to [OQ-101](../../SPEC.md#oq-101-large-openapi-documents). Three were open questions of the specification already, which now name this connector: checking an operation's name before its step runs is [OQ-39](../../SPEC.md#oq-39-checking-a-steps-request-when-the-service-starts), the outcomes for a refused request [OQ-12](../../SPEC.md#oq-12-workflow-outcomes-and-errors), and operations as tools for agents [OQ-37](../../SPEC.md#oq-37-queries-as-tools-for-agents). How the HTTP connector reads responses, and what it gives a connector built on it, are for its own specification to settle ([issue #350](https://github.com/TessereHQ/tessere/issues/350)). One is decided: the listener's `operation` and the connector's `operationId` keep their names, since each component's names are its own.
 
 This proposal adds a client for APIs that publish an OpenAPI document. A new component, `@tessere/connector-openapi`, calls the operations of such a document for workflows, through a `ConnectorStep`: a step names an operation and gives its parameters and its body, and the connector checks the request against the document before it sends anything. It is the counterpart of `@tessere/listener-openapi`, which serves the operations of a document and checks the requests it receives.
 
-It is written for the people who review changes to the [specification](../../SPEC.md): engineering, and the BA/EA product side. Nothing here is a requirement yet. Section 13 says what would change in the specification if the proposal is accepted.
+It is written for the people who review changes to the [specification](../../SPEC.md): engineering, and the BA/EA product side. Section 13 says what accepting it changed in the specification.
 
 ## Contents
 
@@ -250,7 +252,7 @@ Its unit tests run against an HTTP server of their own, which records what arriv
 
 ## 13. Accepting the proposal
 
-If the proposal is accepted:
+What accepting the proposal meant for the specification, as it was proposed:
 
 - A new section of requirements, `COAPI-`, is added to the [connector-openapi SPEC](../../packages/components/connector-openapi/SPEC.md): the document and what is refused in it, how a request names its operation, how parameters are written, the check and its order, the media type of a body, the errors and their codes, starting, and the events. They get their ids then, since ids are never reused.
 - The [openapi SPEC](../../packages/components/openapi/SPEC.md) says what the package gives the listener and the connector, and the listener's requirements (`LOAPI-`) refer to it for the document and the check of a request.
