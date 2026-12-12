@@ -13,14 +13,15 @@
  *
  * `run` executes a dependency's Node entry point and exits if it fails, `spawn` does the same but
  * returns its exit status, `runNpm` reuses the npm binary that invoked the root script, `build` runs
- * `tsc -b`, reports which packages it rebuilds, removes stale test output, and adds `.js` extensions
- * to relative imports in `dist/`, and `clean` removes `dist/` and incremental build state.
+ * `tsc -b`, reports which packages it rebuilds, removes stale test output, adds `.js` extensions
+ * to relative imports in `dist/`, and makes each package's bins executable, and `clean` removes
+ * `dist/` and incremental build state.
  * `changesets` lists the pending changesets of `.changeset/`.
  * Child tools always run from the repository root so root configuration and ignore files apply.
  */
 import { spawnSync } from 'node:child_process';
 import { Console } from 'node:console';
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import ts from 'typescript';
 
@@ -30,11 +31,13 @@ export const root = resolve(import.meta.dirname, '..');
 // `npm run pack -- --json`). The global console's info() is an alias of log() and writes to stdout.
 const progress = new Console({ stdout: process.stderr });
 
-// Every package, in the order of the `references` in the root tsconfig.json, and whether it is
-// private, as packages/qa is: built and tested like the others, but never packed or published.
+// Every package, in the order of the `references` in the root tsconfig.json, whether it is
+// private, as packages/qa is: built and tested like the others, but never packed or published, and
+// the files of its bins, as paths from the package.
 export const packages = JSON.parse(readFileSync(join(root, 'tsconfig.json'), 'utf8')).references.map(({ path }) => {
   const metadata = JSON.parse(readFileSync(join(root, path, 'package.json'), 'utf8'));
-  return { path, name: metadata.name, private: metadata.private === true };
+  const bins = typeof metadata.bin === 'string' ? [metadata.bin] : Object.values(metadata.bin ?? {});
+  return { path, name: metadata.name, private: metadata.private === true, bins };
 });
 
 // The packages that are packed and published to npm.
@@ -177,12 +180,21 @@ export function build(selected, tscArgs = []) {
 
 // Remove test artifacts left by older builds. Sources write relative imports without an extension
 // (`moduleResolution: bundler`), so also point each import in `dist/` at the emitted `x.js` or
-// `x/index.js` for Node and consumers using `nodenext`. Both operations are safe to repeat.
+// `x/index.js` for Node and consumers using `nodenext`. And make each package's bins executable, as
+// npm does when it installs a package: the workspace's links in `node_modules/.bin`, which npm
+// makes when it installs the workspace, point at files that each build writes anew without that
+// bit, and `npx tessere-cli` in the repository runs them. These operations are safe to repeat.
 function prepareOutput() {
-  for (const { path } of packages) {
+  for (const { path, bins } of packages) {
     const dist = join(root, path, 'dist');
     if (!existsSync(dist)) {
       continue;
+    }
+    for (const bin of bins) {
+      const file = join(root, path, bin);
+      if (existsSync(file)) {
+        chmodSync(file, statSync(file).mode | 0o111);
+      }
     }
     for (const entry of readdirSync(dist, { recursive: true })) {
       const file = join(dist, entry);

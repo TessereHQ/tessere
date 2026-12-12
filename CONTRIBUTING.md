@@ -221,6 +221,7 @@ The pre-commit hook runs the last three verification commands (`lint`, `test:cov
 - **Test files** are excluded from package builds. [tsconfig.tests.json](tsconfig.tests.json) checks tests without emitting output during `npm test`. [tsconfig.lint.json](tsconfig.lint.json) extends it with the packages' sources, so that ESLint lints them all in one program rather than one per package, which took twice the memory.
 - **Build order** comes from `references`. The root [tsconfig.json](tsconfig.json) lists every package, and each package lists the packages it imports from.
 - **Packages are ES modules** (`"type": "module"`). Relative imports omit the extension: `import { x } from './x'`. After `tsc -b`, the build adds `.js` (or `/index.js`) to relative imports in `dist/`, so the output runs in Node and type-checks for consumers using `nodenext`.
+- **Bins are executable** after each build, as npm makes them when it installs a package, so that the workspace's links in `node_modules/.bin`, such as `tessere-cli`, run in the repository: `npx tessere-cli` runs the workspace's build.
 - **Type-only imports need the `type` keyword**, because `verbatimModuleSyntax` is on: `import type { Component } from '@tessere/core'`.
 - **Jest test functions are globals**, but ES module tests that use `jest.fn()` or other `jest` APIs must import `jest` from `@jest/globals`. The `jest` object is not injected globally in ES modules.
 
