@@ -249,6 +249,67 @@ describe('planTests', () => {
   });
 });
 
+describe("planTests of an app's commands (APP-017)", () => {
+  const config = node('Config', 'config', undefined, { region: 'eu' });
+  const json = node('App/Option', 'parameter', 'json');
+  const failed = node('App/Output', 'output', 'failed');
+  const quote = node('App/Command', 'command', 'quote');
+  const help = node('App/Command', 'command', 'help');
+  const ofCommand = node(
+    'TestSuite/Test',
+    'test',
+    'quotes',
+    {},
+    { Command: referring('TestSuite/Test/Command', 'call', quote) },
+  );
+  const ofWorkflow = node(
+    'TestSuite/Test',
+    'test',
+    'costs',
+    {},
+    { Workflow: referring('TestSuite/Test/Workflow', 'call', workflow) },
+  );
+  const suite = node('TestSuite', 'suite', undefined, {}, { Tests: [ofCommand, ofWorkflow] });
+  const app = node(
+    'App',
+    'app',
+    undefined,
+    { name: 'Tea shop support', command: 'teashop', version: '1.0.0' },
+    {
+      Config: config,
+      Logger: logger,
+      Options: [json],
+      Outputs: [failed],
+      Connectors: [api],
+      Models: [claude],
+      Workflows: [workflow],
+      Agents: [agent],
+      Commands: [quote, help],
+      TestSuite: suite,
+    },
+  );
+  const [command, other] = planTests(app, 'TestSuite').tests;
+
+  it('gives a test of a command the app, without the definitions it builds only when its call reaches them', () => {
+    expect(command?.root?.type).toBe('App');
+    expect(command?.root?.attributes).toEqual({ name: 'Tea shop support', command: 'teashop', version: '1.0.0' });
+    // The same nodes, so that the command the test calls is the one its app holds.
+    expect(command?.root?.children).toEqual({
+      Config: config,
+      Logger: logger,
+      Options: [json],
+      Outputs: [failed],
+      Commands: [quote, help],
+    });
+    expect((command?.root?.children.Commands as ServiceModelNode[])[0]).toBe(quote);
+  });
+
+  it('gives any other test no root', () => {
+    expect(other?.id).toBe('costs');
+    expect(other?.root).toBeUndefined();
+  });
+});
+
 describe('planTests with suites nested in the file', () => {
   const call = (id: string, attributes: Record<string, ServiceModelValue> = {}) =>
     node('TestSuite/Mocks/Connector/Call', 'mock', id, attributes);

@@ -311,7 +311,8 @@ export class App implements IApp {
 
   /**
    * Sets the commands, after the options, which it checks them against
-   * (APP-006).
+   * (APP-006), and joins each to the app, which runs the lines a test gives
+   * it (APP-017).
    *
    * @throws Error if two commands have the same name, if an option of the
    *   app is named as a built-in one, or if two of a command's arguments and
@@ -335,6 +336,9 @@ export class App implements IApp {
         [...BUILT_IN, ...this.options, ...command.getArguments(), ...command.getOptions()],
         `the command '${command.getName()}'`,
       );
+    }
+    for (const command of all) {
+      command.attach(this);
     }
     this.commands = all;
   }

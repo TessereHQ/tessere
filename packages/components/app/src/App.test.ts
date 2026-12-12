@@ -11,7 +11,7 @@ import type {
   WorkflowRequest,
   WorkflowResolver,
 } from '@tessere/core';
-import { RecordingDebugger, RecordingTelemetry, WorkflowParamsError } from '@tessere/core';
+import { isInjectable, RecordingDebugger, RecordingTelemetry, WorkflowParamsError } from '@tessere/core';
 import { App } from './App';
 import type { AppAttributes } from './App';
 import { AgentCall, Command, WorkflowCall } from './Command';
@@ -697,5 +697,80 @@ describe('App', () => {
         expect.objectContaining({ 'tessere.command.id': 'quote', 'tessere.outcome': 'completed' }),
       ],
     ]);
+  });
+});
+
+describe('Command.inject (APP-017, CORE-048)', () => {
+  // A command that writes in color, with the app's option and its failed
+  // output.
+  const injected = () => {
+    const command = new Command(
+      'quote',
+      quoteOptions([
+        new Output({
+          condition: expr((context) => (context.command as Value).options?.json),
+          stdout: expr((context) => context.workflow),
+        }),
+        new Output({
+          stdout: expr(
+            (context) => `<highlight>€${Number((context.workflow as Record<string, unknown>).cost)}</highlight>`,
+          ),
+        }),
+      ]),
+    );
+    const failed = new Output({
+      id: 'failed',
+      stderr: expr((context) => `Sorry: ${(context.error as { message: string }).message}`),
+      exitCode: 4,
+    });
+    return { command, ...appOf([command], { options: [json], outputs: [failed] }) };
+  };
+
+  it('runs a line that names it as its app runs one, and gives the exit code and what it wrote, without color', async () => {
+    const { command, events } = injected();
+    expect(isInjectable(command)).toBe(true);
+    const { calls, resolve } = resolverOf();
+    const context = contextOf(resolve);
+    await expect(command.inject(context, { args: ['--country', 'NL', '--weight', '2'] })).resolves.toEqual({
+      exitCode: 0,
+      stdout: '€9.85\n',
+      stderr: '',
+    });
+    expect(calls).toEqual([['quote-shipping', { country: 'NL', weight: 2 }]]);
+    expect(events.names()).toEqual(['command.started', 'command.completed']);
+    // The app's options, after the command's name.
+    const reply = await command.inject(context, { args: ['--country', 'DE', '--json'] });
+    expect(reply.exitCode).toBe(0);
+    expect(JSON.parse(reply.stdout)).toEqual({ cost: 9.85 });
+  });
+
+  it("writes the app's failed output, and the help for a line the app can't read", async () => {
+    const { command } = injected();
+    const context = contextOf(resolverOf(() => Promise.reject(new Error('The rates are down'))).resolve);
+    await expect(command.inject(context, { args: ['--country', 'NL'] })).resolves.toEqual({
+      exitCode: 4,
+      stdout: '',
+      stderr: 'Sorry: The rates are down\n',
+    });
+    // Without args, the line is the command's name alone, which lacks the country.
+    const reply = await command.inject(context, {});
+    expect(reply.exitCode).toBe(1);
+    expect(reply.stdout).toBe('');
+    expect(reply.stderr).toContain('teashop');
+    await expect(command.inject(context, undefined)).resolves.toEqual(reply);
+  });
+
+  it('refuses an event without its args as a list of text, and a command outside an app', async () => {
+    const { command } = injected();
+    const context = contextOf(resolverOf().resolve);
+    for (const event of [{ args: 'NL' }, { args: ['NL', 2] }, ['NL'], 'NL', null]) {
+      await expect(command.inject(context, event)).rejects.toThrow(
+        "The command 'quote' takes its args as a list of text",
+      );
+    }
+    const alone = new Command('quote', quoteOptions());
+    await expect(alone.inject(context, { args: ['--country', 'NL'] })).rejects.toThrow(
+      "The command 'quote' can't run outside its app",
+    );
   });
 });

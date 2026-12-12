@@ -267,6 +267,24 @@ types:
                 source: $source,
               },
             ]
+        # What a test gives a command, and what it gives back (CORE-048,
+        # APP-017): the line after its name, and how the run ended.
+        inject:
+          event:
+            type: object
+            properties:
+              # The command line after the command's name, as a shell splits it.
+              args: { type: array, items: { type: string } }
+            additionalProperties: false
+          reply:
+            type: object
+            properties:
+              exitCode: { type: integer }
+              # What the run wrote, without color.
+              stdout: { type: string }
+              stderr: { type: string }
+            required: [exitCode, stdout, stderr]
+            additionalProperties: false
         types:
           # Its result is kept as workflow.
           Workflow:

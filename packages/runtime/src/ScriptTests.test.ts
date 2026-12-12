@@ -998,3 +998,135 @@ describe('Runtime.test of a path', () => {
     expect(result.diagnostics.map(({ code }) => code)).toEqual(['DSL_IMPORT']);
   });
 });
+
+describe('Runtime.test of an app (APP-017, TEST-006)', () => {
+  // The tests' own distribution of apps, whose root is App.
+  const apps: Distribution = {
+    name: '@tessere/test-apps',
+    version: '0.0.0',
+    services: fileURLToPath(new URL('../test/app.yaml', import.meta.url)),
+  };
+
+  // An app with an option and a failed output of its own, whose command
+  // quotes a parcel, and a workflow no command runs, which can't be built.
+  const APP = `App
+  name = "Shop tool"
+  command = "shop"
+  version = "1.0.0"
+
+  Options
+    Option(json)
+      description = "Print JSON"
+      type = "switch"
+      directives = ["--json"]
+
+  Outputs
+    Output(failed)
+      stderr = {{ \`failed: \${error.message}\` }}
+      exitCode = 4
+
+  Command(quote)
+    description = "Prices a parcel"
+    Arguments
+      Argument(weight)
+        description = "Its weight in kilos"
+        directives = ["--weight"]
+    Workflow(@price)
+      params
+        weight = {{ Number(command.arguments.weight) }}
+    Outputs
+      Output(as-json)
+        condition = {{ command.options.json }}
+        stdout = {{ workflow }}
+      Output(text)
+        stdout = {{ \`<highlight>\${workflow.total}</highlight> euros\` }}
+
+  Workflow(price)
+    Params
+      weight: number
+    Result
+      total: number
+    Steps
+      DataStep(total)
+        resolver = {{ ({ total: params.weight * 4.5 }) }}
+
+  // Its log level is evaluated when it is built, and can't be.
+  Workflow(broken)
+    logLevel = {{ JSON.parse("not json") }}
+    Result
+      done: boolean
+    Steps
+      DataStep(nothing)
+        resolver = {{ ({ done: true }) }}
+`;
+
+  const APP_TESTS = `TestSuite
+  Test(prices)
+    Command(@quote)
+      args = ["--weight", "2"]
+    Expect
+      reply
+        exitCode = 0
+        stdout = "9 euros\\n"
+        stderr = ""
+
+  Test(with-the-apps-option)
+    Command(@quote)
+      args = ["--weight", "2", "--json"]
+    Expect
+      Check
+        value = {{ JSON.parse(reply.stdout) }}
+        equals
+          total = 9
+
+  Test(with-the-apps-failed-output)
+    Mocks
+      Workflow(@price)
+        Call
+          error
+            message = "The rates are down"
+    Command(@quote)
+      args = ["--weight", "2"]
+    Expect
+      reply
+        exitCode = 4
+        stdout = ""
+        stderr = "failed: The rates are down\\n"
+
+  Test(a-line-it-cant-read)
+    Command(@quote)
+    Expect
+      reply
+        exitCode = 1
+        stdout = ""
+
+  Test(reaches-the-broken-workflow)
+    Workflow(@broken)
+`;
+
+  it("runs a command with a line, inside its app, without building what it doesn't reach", async () => {
+    const dir = await writeProject({ 'index.tess': APP, 'index.test.tess': APP_TESTS });
+    const created = await Runtime.create(apps, { env: { LOG_LEVEL: 'fatal' } });
+    runtimes.push(created);
+    const result = await created.test(join(dir, 'index.test.tess'));
+    expect(result.diagnostics).toEqual([]);
+    expect(failuresOf(result.files)).toEqual({
+      prices: [],
+      'with-the-apps-option': [],
+      'with-the-apps-failed-output': [],
+      'a-line-it-cant-read': [],
+      // Only the test that reaches it builds it.
+      'reaches-the-broken-workflow': [expect.stringContaining("can't be built for the test") as unknown as string],
+    });
+    // The app's events are the test's log.
+    const [prices] = result.files[0]?.tests ?? [];
+    expect(prices?.log.map((record) => (record.event as { name: string }).name)).toEqual([
+      'command.started',
+      'workflow.started',
+      'step.started',
+      'step.completed',
+      'workflow.completed',
+      'command.completed',
+    ]);
+  });
+});

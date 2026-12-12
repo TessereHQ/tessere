@@ -2,7 +2,7 @@
 
 This guide is for people who write Tessere scripts and want to know that they work before they run them. It shows how to write tests for a script, run them, and read what they report. It assumes you know how scripts are written, from the [User Guide](user-guide.md). The [Reference](reference.md#testsuite) lists every block of a test file in detail.
 
-Its examples are the tests of [examples/tea-shop](../examples/tea-shop), a small shop whose script is split into files, and, for agents, those of [examples/extended](../examples/extended/index.test.tess).
+Its examples are the tests of [examples/tea-shop](../examples/tea-shop), a small shop whose script is split into files; for agents, those of [examples/extended](../examples/extended/index.test.tess); and for a command-line app, those of [examples/hello-app](../examples/hello-app/index.test.tess).
 
 > Tessere is in early development. This guide describes what works today, and marks what is planned as **Not available yet**.
 
@@ -19,6 +19,7 @@ Its examples are the tests of [examples/tea-shop](../examples/tea-shop), a small
 - [Fixtures](#fixtures)
 - [Testing an agent](#testing-an-agent)
 - [Testing a listener](#testing-a-listener)
+- [Testing a command](#testing-a-command)
 - [Environment and determinism](#environment-and-determinism)
 - [Troubleshooting](#troubleshooting)
 - [What doesn't work yet](#what-doesnt-work-yet)
@@ -26,7 +27,7 @@ Its examples are the tests of [examples/tea-shop](../examples/tea-shop), a small
 
 ## What a test is
 
-A test runs part of your script and checks what comes out. It can run one step of a workflow, a whole workflow, an agent, or a listener's handling of one event. The systems the script calls are replaced by mocks that the test describes:
+A test runs part of your script and checks what comes out. It can run one step of a workflow, a whole workflow, an agent, a listener's handling of one event, or an app's command, given a command line. The systems the script calls are replaced by mocks that the test describes:
 
 - **No test reaches a real system.** Every connector and model that no mock replaces refuses every call, so a test can't send a request or spend tokens by mistake.
 - **No listener starts.** A test sends a listener its event directly, so no port is opened and no timer or file watcher runs.
@@ -38,7 +39,7 @@ A test file is made of these parts, which the sections below describe one by one
 
 - **`TestSuite`**, the root block of a test file, which holds its tests.
 - **`Test(id)`**, one test: a call, and what it must give.
-- **The call**: `Workflow(@id)`, `Agent(@id)` or `Listener(@id)`, which says what the test runs, with what.
+- **The call**: `Workflow(@id)`, `Agent(@id)`, `Listener(@id)` or `Command(@id)`, which says what the test runs, with what.
 - **`Expect`**, what the call must give.
 - **`Mocks`**, what stands in for the script's connectors, models, workflows and agents.
 - **`env`**, the environment variables and secrets the script reads, and **`fixtures`**, values by name that the test file reads.
@@ -1109,6 +1110,57 @@ Test(the-catalogue-sells-no-kettle)
 ```
 
 A message is a value by the local names of its elements, so a `decimal`, such as a price, is a text, and an element that may repeat is a list, even of one, as a client would read them. A mock of a `SoapConnector` calls nothing: its `request` is compared with the step's `options`, its `operation`, `body`, `headers` and `httpHeaders`, and its `response` is what the step stores, `status`, `body`, `fault`, `headers` and `httpHeaders`, checked against what the connector declares. A fault the server answers with is a `response` too, since it doesn't fail the step: `status = 500`, with its `fault`, such as `name = "CustomerNotFound"`, `code`, `reason` and `detail`. To show a call that gets no answer, which fails the step, give it an `error` with the code, such as `code = "SOAP_UNAVAILABLE"`.
+
+## Testing a command
+
+A script whose root is an [`App`](user-guide.md#command-line-apps) is tested as a service is: its workflows and agents with `Workflow(@id)` and `Agent(@id)`, and its commands with `Command(@id)`, which runs a command with a command line, and the test checks its `reply`. Run an app's tests with the command of a distribution of apps, such as `tessere-cli test --path examples/hello-app`. The tests of [examples/hello-app](../examples/hello-app/index.test.tess) run its `hello` command:
+
+```text
+  Test(says-hello)
+    Command(@hello)
+      args = ["--name", "Ada"]
+    Expect
+      reply
+        exitCode = 0
+        stdout = "Hello, Ada!\n"
+        stderr = ""
+```
+
+`args` is the command line after the command's name, as a shell splits it into words, so `hello-app hello --name Ada` is `["--name", "Ada"]`. The app's options come after it too, as a user may write them: `["--name", "Ada", "--json"]`. Without `args`, the line is the command's name alone.
+
+The command runs as the app runs a line that names it: the app reads the line, with its options, runs the command's workflow or agent, and writes the first output whose condition holds, or its `Output(failed)` if the run fails. Nothing reaches the terminal. The `reply` is what the run gave:
+
+- **`exitCode`**, the exit code: the output's, 1 for a command that failed without one of its own, and 1 for a line the app can't read, such as one without a required argument.
+- **`stdout`** and **`stderr`**, the text the run wrote to each, with the line break after each write. Color tags, such as `<error>`, are left out, as they are when the output goes to a file, and their text is kept.
+
+A command that exits with a code other than 0 still completes: its `outcome` is `completed`, and the test checks its `exitCode`. Output that is JSON is checked best by reading it:
+
+```text
+  Test(prints-json)
+    Command(@hello)
+      args = ["--name", "Ada", "--shout", "--json"]
+    Expect
+      Check
+        value = {{ JSON.parse(reply.stdout) }}
+        equals
+          greeting = "HELLO, ADA!"
+          refused = false
+```
+
+and help, which is long, with `contains`:
+
+```text
+  Test(needs-a-name)
+    Command(@hello)
+    Expect
+      reply
+        exitCode = 1
+      Check
+        value = {{ reply.stderr }}
+        contains = "--name"
+```
+
+The app is built around the command without its workflows, agents, connectors and models: those the command reaches are built when it reaches them, with the test's mocks in place, as for a listener. So a test of one command isn't failed by a workflow it doesn't run, and `Mocks` replace a connector the command's workflow calls, or the workflow itself, as in any test.
 
 ## Environment and determinism
 

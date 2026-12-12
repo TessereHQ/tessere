@@ -1,7 +1,47 @@
-// The tests of the app's workflow, which run as a service's do:
+// The tests of the app: of its command, given a command line as a user writes
+// it after the command's name, and of the workflow it runs. Run them with:
 //   tessere-cli test --path examples/hello-app
 TestSuite
   description = "Greetings"
+
+  // A command's reply is its exit code and what it wrote, without color.
+  Test(says-hello)
+    Command(@hello)
+      args = ["--name", "Ada"]
+    Expect
+      reply
+        exitCode = 0
+        stdout = "Hello, Ada!\n"
+        stderr = ""
+
+  Test(prints-json)
+    Command(@hello)
+      args = ["--name", "Ada", "--shout", "--json"]
+    Expect
+      Check
+        value = {{ JSON.parse(reply.stdout) }}
+        equals
+          greeting = "HELLO, ADA!"
+          refused = false
+
+  Test(refuses-a-name-without-letters)
+    Command(@hello)
+      args = ["--name", "R2-D2"]
+    Expect
+      reply
+        exitCode = 2
+        stdout = ""
+        stderr = "R2-D2? I only greet names made of letters.\n"
+
+  // A line the app can't read gives 1, and the help on stderr.
+  Test(needs-a-name)
+    Command(@hello)
+    Expect
+      reply
+        exitCode = 1
+      Check
+        value = {{ reply.stderr }}
+        contains = "--name"
 
   Test(greets-by-name)
     Workflow(@greet)
@@ -22,7 +62,7 @@ TestSuite
       result
         greeting = "HELLO, ADA!"
 
-  Test(refuses-a-name-without-letters)
+  Test(flags-a-name-without-letters)
     Workflow(@greet)
       params
         name = "R2-D2"

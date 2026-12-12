@@ -1,4 +1,4 @@
-export { AgentCall, ListenerCall, WorkflowCall } from './Calls';
+export { AgentCall, CommandCall, ListenerCall, WorkflowCall } from './Calls';
 export type { ITestCall } from './Calls';
 export { Check, Expect } from './Expect';
 export type { CallOutcome, CallOutcomeKind } from './Expect';

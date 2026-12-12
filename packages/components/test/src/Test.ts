@@ -1,6 +1,6 @@
 import { debugName, NOOP_DEBUGGER } from '@tessere/core';
 import type { IDebugger, ILogSink, ListenerContext, LogEntry, LogRecord, SourceLocation } from '@tessere/core';
-import type { AgentCall, ITestCall, ListenerCall, WorkflowCall } from './Calls';
+import type { AgentCall, CommandCall, ITestCall, ListenerCall, WorkflowCall } from './Calls';
 import { Expect } from './Expect';
 import type { IMock } from './Mocks';
 import type { TestFailure } from './Report';
@@ -16,8 +16,8 @@ export type TestContext = {
 };
 
 /**
- * One test: a call, of a workflow, one of its steps, an agent or a listener,
- * and what it must give. The script type `TestSuite/Test`.
+ * One test: a call, of a workflow, one of its steps, an agent, a listener or
+ * a command, and what it must give. The script type `TestSuite/Test`.
  */
 export class Test {
   private readonly call: ITestCall;
@@ -28,6 +28,8 @@ export class Test {
    *   it finds wrong names the test's own place.
    * @param debug Reports its points, and those of its call and its
    *   expectations, in debug mode (`tessere test --debug`).
+   * @param command The call of a command, after the others' parameters, so
+   *   that those keep their places.
    * @throws Error if it gives no call, or several.
    */
   constructor(
@@ -39,12 +41,13 @@ export class Test {
     expect?: Expect,
     private readonly source?: SourceLocation,
     private readonly debug: IDebugger = NOOP_DEBUGGER,
+    command?: CommandCall,
   ) {
     this.expect = expect ?? Expect.completes(source);
-    const calls = [workflow, agent, listener].filter((call) => call !== undefined);
+    const calls = [workflow, agent, listener, command].filter((call) => call !== undefined);
     const [call] = calls;
     if (call === undefined || calls.length > 1) {
-      throw new Error(`The test '${id}' must call one workflow, agent or listener`);
+      throw new Error(`The test '${id}' must call one workflow, agent, listener or command`);
     }
     this.call = call;
   }
