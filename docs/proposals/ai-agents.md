@@ -8,6 +8,7 @@ Status: accepted and implemented, 2026-11-18. The specification now holds its re
 - **Sections 12 and 15 hold what the review asks for**: what the design does not protect against, and the decisions still to take, each with a recommendation.
 - **Sections 14 and 16 say what was delivered**, and what accepting the proposal changed in the specification.
 - **Streaming and the tools of connectors came later**, in proposals of their own ([streaming](streaming.md), [the MCP connector](mcp-connector.md)). This text names them where they touch the design, and leaves their detail there.
+- **Section 18 is a proposal of its own, added on 2026-12-13 and not implemented**: a model type for OpenRouter. The status above is not its status, and the specification holds none of it.
 
 This proposal describes how Tessere runs AI agents: services in which a large language model (LLM), reached through a provider's SDK, decides what to do. It was written, before the code, for the people who review changes to the [specification](../../SPEC.md): engineering, and the BA/EA product side. It is kept as the design and the reasons for it, which the specification refers to. Section 16 says what accepting it changed in the specification.
 
@@ -30,6 +31,7 @@ This proposal describes how Tessere runs AI agents: services in which a large la
 15. [Open questions](#15-open-questions)
 16. [Accepting the proposal](#16-accepting-the-proposal)
 17. [Review, 2026-11-27](#17-review-2026-11-27)
+18. [OpenRouter, proposed 2026-12-13](#18-openrouter-proposed-2026-12-13)
 
 ## 1. Summary
 
@@ -594,7 +596,7 @@ McpListener(order-tools)
 
 ## 10. Adding a provider
 
-Supporting another provider does not change the DSL. The DSL knows no block types (DSL-020): each comes from the manifest of a component package. A Mistral provider, for example, would be a package `@tessere/model-mistral` with a type `MistralModel` of kind `model`, whose manifest declares the settings Mistral needs. Listing the package in a distribution's `services.yaml` (CORE-022) makes `MistralModel(...)` with its `Config` available, checked and completed like any other type. Agents, prompt steps and the DSL stay as they are (MDL-001, AGT-042). `BedrockModel` was added this way, after the first two.
+Supporting another provider does not change the DSL. The DSL knows no block types (DSL-020): each comes from the manifest of a component package. A Mistral provider, for example, would be a package `@tessere/model-mistral` with a type `MistralModel` of kind `model`, whose manifest declares the settings Mistral needs. Listing the package in a distribution's `services.yaml` (CORE-022) makes `MistralModel(...)` with its `Config` available, checked and completed like any other type. Agents, prompt steps and the DSL stay as they are (MDL-001, AGT-042). `BedrockModel` was added this way, after the first two. Section 18 proposes the next, `OpenRouterModel`.
 
 The type name says which provider a model is, as `ConsoleSink` and `SplunkSink` say which sink a `Logger`'s sink is. A model type's manifest, in short:
 
@@ -699,7 +701,7 @@ Phases 1 to 4 were delivered together, on 2026-11-18. They are phase P5 of the [
 | 3. Agents                  | `Agent` with its tools, limits and `tokenBudget`; `AgentStep`; the handler's `Agent` call and the `agent` value                                                                                                                                                                                                                                                          |
 | 4. MCP listener            | `@tessere/listener-mcp`                                                                                                                                                                                                                                                                                                                                                  |
 | Since                      | Streaming a run to a client (RSP-004, [the proposal](streaming.md)); MCP servers as tools, through the MCP connector ([the draft proposal](mcp-connector.md)); prompts in files, as `%file("...")%`; a model type for Amazon Bedrock; `tessere test` with models replaced by mocks ([the test SPEC](../../packages/components/test/SPEC.md), [the proposal](testing.md)) |
-| Later                      | Replying early (RSP-003); conversation memory; approvals and durable agents (DUR-002, DUR-007); debug points (CORE-011); OpenTelemetry spans (OBS-003); the providers' own tools, such as web search; model types for Google Vertex AI, Microsoft Foundry and Azure OpenAI; and what section 15 leaves to decide                                                         |
+| Later                      | Replying early (RSP-003); conversation memory; approvals and durable agents (DUR-002, DUR-007); debug points (CORE-011); OpenTelemetry spans (OBS-003); the providers' own tools, such as web search; model types for Google Vertex AI, Microsoft Foundry and Azure OpenAI; a model type for OpenRouter, which section 18 proposes; and what section 15 leaves to decide |
 
 Orchestration by scripts grows with the workflow component's steps: conditions and bundles are there, branching and running steps for each item are still to come (WF-010, WF-011).
 
@@ -727,8 +729,8 @@ The review (section 17) adds these. None is in the specification yet. Each has a
 - **The size of a conversation.** A tool's result has no limit, the conversation only grows, and a conversation that outgrows the model's context window is reported as `MODEL_TRUNCATED`, a reply cut off at its maximum number of tokens. Recommendation: a limit on a tool's result, beyond which the model is told that it was cut; and an error code of its own for the context window. Summarizing earlier turns is at odds with the rule that a conversation is only added to (section 7), so it is a decision of its own.
 - **What a run cost, and limits across runs.** Tokens are reported for each call, at `debug`. Recommendation: the totals of a run, with the agents it called, on `agent.completed` and `agent.failed`, as public fields; and metrics for each model and agent, which OBS-004 does not name yet. Limits for a caller, or over time, belong to listeners, which know the caller.
 - **Whether a budget counts or costs.** A `tokenBudget` counts tokens, and a token read from a provider's cache counts as any other, though it costs a fraction. Recommendation: leave it a count, which is the same for every provider, and say so where it is documented, as is done now. A budget in money needs prices, which Tessere does not have.
-- **A provider that fails, or declines.** A call is retried `retryCount` times, and then the run fails; a refusal ends the run. Recommendation: a model type that tries other models in order, which needs no change to the DSL or to agents, since a reply that another model made is already sent from its neutral parts (MDL-002). Anthropic's server-side fallbacks for refusals belong to OQ-31.
-- **Input other than text.** A user's message in the model contract is text, so an agent or a prompt step cannot be given an image or a document, such as an invoice the filesystem listener received. Recommendation: decide the shape of a message's parts before more model types are written, since every one of them has to follow a change to the contract.
+- **A provider that fails, or declines.** A call is retried `retryCount` times, and then the run fails; a refusal ends the run. Recommendation: a model type that tries other models in order, which needs no change to the DSL or to agents, since a reply that another model made is already sent from its neutral parts (MDL-002). Anthropic's server-side fallbacks for refusals belong to OQ-31. OpenRouter can try other models itself, from a list in the request, but only models it serves, with the one key, so it doesn't replace such a type (section 18).
+- **Input other than text.** A user's message in the model contract is text, so an agent or a prompt step cannot be given an image or a document, such as an invoice the filesystem listener received. Recommendation: decide the shape of a message's parts before more model types are written, since every one of them has to follow a change to the contract. That goes for `OpenRouterModel` too (section 18).
 - **Evaluating with a real model.** The tests of a script replace its models, so they cannot show that a change to instructions, or another model, still gives good answers. Recommendation: a way to run chosen tests against the script's real models, apart from the tests that run on every change, with checks on the result rather than on the turns.
 
 ## 16. Accepting the proposal
@@ -790,3 +792,133 @@ These are not faults of the implementation: the first text did not decide them, 
 - **`maxTurns` bounds turns, not tool calls.** One turn can ask for any number of tools, which run at once, each of which may be an agent.
 - **The glossary lacks Prompt step,** which section 16 said it would get.
 - **The example of section 9 identifies a customer by a header,** on a listener that does not authorize its callers yet. The text now says what that is worth.
+
+## 18. OpenRouter, proposed 2026-12-13
+
+Not implemented. `OpenRouterModel` doesn't exist yet, so `tessere validate` can't check the script here as it stands. It was validated with `OpenAIModel` in its place, without the settings only OpenRouter has. What this section says of OpenRouter comes from its documentation, as it stood on 2026-12-13, and hasn't been tried against its API.
+
+[OpenRouter](https://openrouter.ai/docs/quickstart.md) is a gateway to the models of many providers, with one API, one key and one bill. A model's id names who made it, such as `openai/gpt-5.2`, and OpenRouter chooses which **provider**, a company that runs the model, answers each request. A service can then change to a model of another maker by changing `model`, and try models for which Tessere has no type.
+
+The proposal is a package, `@tessere/model-openrouter`, with a type `OpenRouterModel` of kind `model`, added as section 10 describes. Agents, prompt steps and the DSL don't change (MDL-001, AGT-042).
+
+```text
+Service
+  name = "Support assistant"
+
+  Config
+    port = %env(PORT, "8080")%
+    openrouter_api_key = %secret(OPENROUTER_API_KEY)%
+
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+
+    Routes
+      Route(ask)
+        method = "POST"
+        path = "/ask"
+
+        Handlers
+          Handler
+            Agent(@assistant)
+              params
+                question = {{ request.body?.question }}
+
+            Responders
+              Responder(answer)
+                body
+                  answer = {{ agent.answer }}
+
+  OpenRouterModel(gateway)
+    Config
+      apiKey = {{ config.openrouter_api_key }}
+      model = "openai/gpt-5.2"
+      // Only providers that keep nothing, and these two first.
+      zeroDataRetention = true
+      providerOrder = ["azure", "openai"]
+
+  Agent(assistant)
+    model = @gateway
+    instructions = "You answer customers' questions, in a few sentences."
+    prompt = {{ params.question }}
+
+    Params
+      question: string
+
+    Result
+      answer: string
+```
+
+### Why a type of its own
+
+OpenRouter accepts requests in OpenAI's form, so `OpenAIModel` with `baseUrl = "https://openrouter.ai/api/v1"` may nearly work. It was not tried. It falls short in three ways:
+
+- **It has nowhere to say where the conversation may go.** Which providers may answer, and what they may do with the data, are settings of each request, which `OpenAIModel` doesn't send.
+- **It would report the wrong provider.** Spans and metrics would name `openai`, and a reply would be kept as OpenAI's own form, to be replayed to a model at OpenAI itself.
+- **It is OpenAI's.** What it does when OpenAI's API changes would be decided for OpenAI, not for a gateway that follows it.
+
+The package stands on its own (COMP-001 to COMP-004): it doesn't depend on `@tessere/model-openai`, nor share a library with it, though some of their code will look alike.
+
+### The API and the SDK
+
+`OpenRouterModel` calls OpenRouter's [Responses API](https://openrouter.ai/docs/api_reference/responses/overview.md), streamed (MDL-007). The API keeps no conversation: it refuses `store: true` and `previous_response_id`, and takes the whole conversation on every turn, which is what Tessere sends anyway (section 7). [Reasoning items are sent back](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens.md) as they came, as MDL-002 asks. The table of section 7 applies as it does to OpenAI's Responses API.
+
+It calls it through `openai`, the SDK that [OpenRouter documents for this](https://www.openrouter.ai/docs/guides/community/openai-sdk.md), which is under Apache-2.0 (NFR-021) and which `@tessere/model-openai` already installs. OpenRouter has an SDK of its own, `@openrouter/sdk`. AGT-041 asks for a provider's official SDK, so accepting this section amends it to allow the SDK a provider documents for its API.
+
+### Settings
+
+The settings every provider has keep their names and defaults (MDL-006): `apiKey`, `model`, `maxTokens`, `timeout`, `retryCount`, `baseUrl` and `structuredOutput`. So does `effort`. These are OpenRouter's, sent in the request's [`provider` object](https://openrouter.ai/docs/guides/routing/provider-selection.md):
+
+| Setting             | Default | Meaning                                                                                         | Sent as           |
+| ------------------- | ------- | ----------------------------------------------------------------------------------------------- | ----------------- |
+| `dataCollection`    | `deny`  | Whether providers that may collect data, such as to train models, may answer: `allow` or `deny` | `data_collection` |
+| `zeroDataRetention` | `false` | Whether only endpoints with zero data retention may answer. Sent only when true                 | `zdr`             |
+| `providers`         |         | The only providers that may answer                                                              | `only`            |
+| `ignoreProviders`   |         | Providers that may not                                                                          | `ignore`          |
+| `providerOrder`     |         | Providers to try first, in this order                                                           | `order`           |
+| `providerFallbacks` | `true`  | Whether another provider of the same model is tried when one fails                              | `allow_fallbacks` |
+
+- **`dataCollection` is `deny` by default,** though OpenRouter's own default is `allow`. A script says so when its data may be collected, rather than sending it without knowing. The price is that a model with no provider that qualifies can't be called until the script allows it, and the Reference says so.
+- **`zeroDataRetention` only tightens.** [A request can ask for it, but can't turn off](https://openrouter.ai/docs/guides/features/zdr.md) what the account requires, so `false` sends nothing. The account's settings may still let in endpoints that keep data for safety checks.
+- **The lists take a list, or one text with commas between its items,** as an environment variable usually holds them, as `brokers` does for Kafka.
+- **The class applies the defaults too,** not only the manifest, whose defaults don't reach a service in TypeScript that constructs the type itself. Without that, such a service would lose `deny` without knowing.
+
+These settings are a provider's own features in `Config`, which OQ-31 asks about. They are offered on purpose, since where a conversation goes is a decision for whoever writes the script. They don't make an agent less neutral: only the model's block holds them. OQ-31 stays open for the rest, OpenRouter's plugins and server-side tools included.
+
+### What the type must do
+
+- **Ask for what a request needs.** By default OpenRouter may choose a provider that ignores a parameter it doesn't know. With tools, or the shape of an answer, the type sends `require_parameters: true`, as [OpenRouter advises](https://openrouter.ai/docs/guides/features/structured-outputs.md). How strictly a schema is followed still differs between providers, so Tessere's own checks stay the guarantee (MDL-004).
+- **Take nothing of OpenAI's from the environment.** The SDK reads `OPENAI_BASE_URL`, `OPENAI_ORG_ID` and `OPENAI_PROJECT_ID` where it isn't told otherwise, which would send OpenRouter's key to another address, or OpenAI's ids to OpenRouter. The type always gives it an address, and `null` for the other two. The SDK also reads `OPENAI_CUSTOM_HEADERS`, whose headers can replace even `Authorization`. The type must keep them out of its requests, with a test for each of the four.
+- **Fail when a reply fails part way.** [An error can come after the status 200](https://openrouter.ai/docs/api_reference/errors-and-debugging.md), as `response.failed`. The SDK gives that back as a response whose `status` is `failed`, not as an error, so the type must check it and fail the call, with `call.failed` and `MODEL_CALL_FAILED` (MDL-005).
+- **Name itself `openrouter`,** in `gen_ai.provider.name` and on the replies it keeps. A reply it made is then never sent in its own form to another type's model, nor the reverse (MDL-002).
+- **Not say who is calling.** OpenRouter takes headers that name an application, `HTTP-Referer` and `X-OpenRouter-Title`. The type sends neither, since nobody asked it to tell a third party about the service.
+
+### What leaves the service
+
+Section 12 says that a provider receives the whole conversation. Here two parties do: OpenRouter, and the provider it chooses, which may be another one on the next turn. [OpenRouter says](https://openrouter.ai/docs/guides/privacy/data-collection.md) that it doesn't keep prompts and answers unless the account opts in, and that it always keeps metadata, such as token counts. A service whose data may go only to named companies sets `providers`.
+
+### To check while implementing
+
+OpenRouter's documentation doesn't settle the first four of these, and the last is for OpenTelemetry's:
+
+- Whether `include: ['reasoning.encrypted_content']` is accepted, and whether it is needed for reasoning to come back in a form that can be sent again.
+- Which levels of `effort` the API takes. Its [Responses page](https://openrouter.ai/docs/api_reference/responses/reasoning.md) lists four, and its [page on reasoning](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens.md) seven, of which each model takes some.
+- Whether a conversation's reasoning is accepted when the next turn goes to another provider. If not, an agent with tools needs one provider for a whole run.
+- Whether `require_parameters`, with everything else the type sends, leaves out providers that would have answered well.
+- Whether OpenTelemetry's conventions for generative AI have a name of their own for OpenRouter in `gen_ai.provider.name`.
+
+### Testing
+
+As for every model type: unit tests, with the real SDK, against a stand-in for the API that the test starts (NFR-017). They cover the `provider` object with and without each setting, the default of `dataCollection` through the manifest and through the class, the environment's variables, a failure in mid-stream, and a conversation that another type's model began.
+
+### Left open
+
+- **Other models when one fails.** OpenRouter takes a list, [`models`](https://openrouter.ai/docs/guides/routing/model-fallbacks.md), and tries them in order. Recommendation: not in the first version. Section 15 recommends a model type that tries other models whatever their provider, which would do this and more. If that isn't built, `models` is a setting to add.
+- **Cost.** OpenRouter gives what a call cost, in credits, with its usage. `call.completed` is the same for every model type (MDL-005), so it has no place for it. Recommendation: leave it with section 15's question of what a run cost.
+
+### Accepting this section
+
+- AGT-041 allows the SDK that a provider documents for its API, beside its official one. AGT-043 names the OpenRouter model type among those of the Standard Distribution, which includes it.
+- The package gets its `SPEC.md`, with requirements under `MDL-`, whose ids are given then.
+- The lists of packages, model types and events gain it: `SPEC.md`, [the components SPEC](../../packages/components/SPEC.md#naming), [the agent SPEC](../../packages/components/agent/SPEC.md#3-models), [the logger SPEC](../../packages/components/logger/SPEC.md#64-events-of-the-standard-components), `CONTRIBUTING.md` and the root `README.md`.
+- The [Reference](../reference.md) and the [User Guide](../user-guide.md#llm-models) describe the type, its settings and where the data goes.
