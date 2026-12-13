@@ -24,7 +24,7 @@ import {
 } from '@tessere/core';
 import type { Schema } from '@tessere/core';
 import type {
-  CollectionStepOptions,
+  ForEachStepOptions,
   IStep,
   IStepRunner,
   ParamsRule,
@@ -36,8 +36,8 @@ import {
   AssertStep,
   AssertStepError,
   BundleStep,
-  CollectionStep,
-  CollectionStepError,
+  ForEachStep,
+  ForEachStepError,
   ConnectorStep,
   DataStep,
   DelayStep,
@@ -2868,11 +2868,11 @@ describe('SwitchStep', () => {
   });
 });
 
-describe('CollectionStep', () => {
+describe('ForEachStep', () => {
   const at = (line: number) => ({ file: 'index.tess', importChain: [], line, column: 3 });
-  // The id of a step written without one: its values are the collection's.
+  // The id of a step written without one: its values are the for-each's.
   const none = undefined as unknown as string;
-  // The step a collection runs for each item, which gives what `read` gives.
+  // The step a for-each runs for each item, which gives what `read` gives.
   const each = (
     read: (context: ExpressionContext) => unknown,
     options: { condition?: IResolver; result?: Schema; source?: ReturnType<typeof at> } = {},
@@ -2886,8 +2886,8 @@ describe('CollectionStep', () => {
         source: options.source,
       },
     );
-  const users = (list: unknown, step: IStep, options: CollectionStepOptions = {}) =>
-    new CollectionStep(
+  const users = (list: unknown, step: IStep, options: ForEachStepOptions = {}) =>
+    new ForEachStep(
       'users',
       resolver(() => list),
       [step],
@@ -2913,7 +2913,7 @@ describe('CollectionStep', () => {
       'ids',
       resolver(() => [7, 8, 9]),
     );
-    const step = new CollectionStep(
+    const step = new ForEachStep(
       'users',
       resolver(({ state }) => (state as { ids: unknown }).ids),
       [each(({ item, index, state }) => `${String(index)}:${String(item)}:${Object.keys(state as object).join()}`)],
@@ -3004,7 +3004,7 @@ describe('CollectionStep', () => {
     ran.mockClear();
     const events = new Events(store);
     const bad = workflow([step([{ id: 1 }, { id: 'two' }, 3])], { events }).run({}, {});
-    await expect(bad).rejects.toBeInstanceOf(CollectionStepError);
+    await expect(bad).rejects.toBeInstanceOf(ForEachStepError);
     await expect(bad).rejects.toMatchObject({
       code: 'WORKFLOW_INVALID_COLLECTION',
       stepId: 'users',
@@ -3119,7 +3119,7 @@ describe('CollectionStep', () => {
     expect(later).not.toHaveBeenCalled();
   });
 
-  it('runs each item in the scope of the collection with its index, which what the run runs carries, and a workflow it runs does not', async () => {
+  it('runs each item in the scope of the for-each with its index, which what the run runs carries, and a workflow it runs does not', async () => {
     const events = new Events(store);
     const bundle = new BundleStep(
       none,
@@ -3140,7 +3140,7 @@ describe('CollectionStep', () => {
       workflow(
         [
           users(['a', 'b'], bundle),
-          new CollectionStep(
+          new ForEachStep(
             'calls',
             resolver(() => ['c']),
             [
@@ -3174,7 +3174,7 @@ describe('CollectionStep', () => {
     ]);
   });
 
-  it("runs each item in a span of its own, beneath the collection's, with its index", async () => {
+  it("runs each item in a span of its own, beneath the for-each's, with its index", async () => {
     const telemetry = new RecordingTelemetry();
     const failure = new Error('no such user');
     const order = (step: IStep) =>
@@ -3188,12 +3188,12 @@ describe('CollectionStep', () => {
         each(({ item }) => item, { source: at(14) }),
       ),
     ).run({}, {});
-    const [collection] = telemetry.named('step users');
-    if (collection === undefined) {
-      throw new Error('The collection has no span');
+    const [forEach] = telemetry.named('step users');
+    if (forEach === undefined) {
+      throw new Error('The for-each step has no span');
     }
     expect(
-      telemetry.childrenOf(collection).map(({ name, attributes }) => [name, attributes['tessere.step.index']]),
+      telemetry.childrenOf(forEach).map(({ name, attributes }) => [name, attributes['tessere.step.index']]),
     ).toEqual([
       ['step users item', 0],
       ['step users item', 1],
@@ -3236,7 +3236,7 @@ describe('CollectionStep', () => {
     );
     const order = new Workflow('order', store, new Events(store), {
       steps: [
-        new CollectionStep(
+        new ForEachStep(
           'charges',
           resolver(() => [
             { card: '4111', amount: 5 },
@@ -3254,23 +3254,23 @@ describe('CollectionStep', () => {
       recording.frames.map(({ name, source, parent, concurrent }) => [name, source, parent?.name, concurrent]),
     ).toEqual([
       ['Workflow(order)', at(10), undefined, false],
-      ['CollectionStep(charges) › Item 0', at(16), 'Workflow(order)', false],
-      ['BundleStep', at(16), 'CollectionStep(charges) › Item 0', false],
-      ['CollectionStep(charges) › Item 1', at(16), 'Workflow(order)', false],
-      ['BundleStep', at(16), 'CollectionStep(charges) › Item 1', false],
+      ['ForEachStep(charges) › Item 0', at(16), 'Workflow(order)', false],
+      ['BundleStep', at(16), 'ForEachStep(charges) › Item 0', false],
+      ['ForEachStep(charges) › Item 1', at(16), 'Workflow(order)', false],
+      ['BundleStep', at(16), 'ForEachStep(charges) › Item 1', false],
     ]);
     expect(recording.trace()).toEqual([
       'start Workflow(order)',
       'step Workflow(order)',
-      'step CollectionStep(charges) › Item 0',
+      'step ForEachStep(charges) › Item 0',
       'step BundleStep',
-      'step CollectionStep(charges) › Item 1',
+      'step ForEachStep(charges) › Item 1',
       'step BundleStep',
       'end Workflow(order)',
     ]);
-    const [collection, first, charge] = recording.named('step');
-    expect(collection).toMatchObject({ source: at(12) });
-    expect(collection?.values).not.toHaveProperty('item');
+    const [forEach, first, charge] = recording.named('step');
+    expect(forEach).toMatchObject({ source: at(12) });
+    expect(forEach?.values).not.toHaveProperty('item');
     expect(first).toMatchObject({ source: at(16), values: { item: { card: SENSITIVE_MASK, amount: 5 }, index: 0 } });
     expect(charge).toMatchObject({ source: at(18), values: { item: { card: SENSITIVE_MASK, amount: 5 }, index: 0 } });
 
@@ -3286,10 +3286,10 @@ describe('CollectionStep', () => {
       ],
       debug: concurrent.handle('Workflow', 'order'),
     }).run({}, {});
-    const items = concurrent.frames.filter(({ name }) => name.startsWith('CollectionStep(users)'));
+    const items = concurrent.frames.filter(({ name }) => name.startsWith('ForEachStep(users)'));
     expect(items.map(({ name, concurrent }) => [name, concurrent])).toEqual([
-      ['CollectionStep(users) › Item 0', true],
-      ['CollectionStep(users) › Item 1', true],
+      ['ForEachStep(users) › Item 0', true],
+      ['ForEachStep(users) › Item 1', true],
     ]);
     expect(new Set(items.map(({ threadId }) => threadId)).size).toBe(2);
     expect(concurrent.named('step').map(({ values }) => values.item)).toEqual([undefined, 1, 2]);
@@ -3331,19 +3331,19 @@ describe('CollectionStep', () => {
     await expect(flow.runStep('after', {}, {}, {}, { index: 1 })).resolves.toMatchObject({
       kind: 'failed',
       error: {
-        message: "The step 'after' of workflow 'greet' is not inside a CollectionStep, so it reads no item or index",
+        message: "The step 'after' of workflow 'greet' is not inside a ForEachStep, so it reads no item or index",
       },
     });
   });
 
   it('takes exactly one step, and a whole number of at least 1 as its concurrency', () => {
     const list = resolver(() => []);
-    expect(() => new CollectionStep('users', list, [])).toThrow('A collection step runs exactly one step, not 0');
-    expect(() => new CollectionStep('users', list, [each(() => 1), each(() => 2)])).toThrow('exactly one step, not 2');
+    expect(() => new ForEachStep('users', list, [])).toThrow('A for-each step runs exactly one step, not 0');
+    expect(() => new ForEachStep('users', list, [each(() => 1), each(() => 2)])).toThrow('exactly one step, not 2');
     for (const concurrency of [0, 1.5, -1]) {
       expect(
         () =>
-          new CollectionStep(
+          new ForEachStep(
             'users',
             list,
             each(() => 1),
@@ -3352,15 +3352,15 @@ describe('CollectionStep', () => {
       ).toThrow(`The concurrency of step 'users' must be a whole number of at least 1, not ${String(concurrency)}`);
     }
     const step = each(() => 1, { result: { type: 'integer' } });
-    const collection = new CollectionStep('users', list, step, { concurrency: 4 });
-    expect(collection.getSteps()).toEqual([step]);
-    expect(collection.getStep()).toBe(step);
-    expect(collection.getConcurrency()).toBe(4);
-    expect(collection.getItem()).toBeUndefined();
-    expect(collection.storesValue()).toBe(true);
-    expect(collection.getCalledResult()).toEqual({ type: 'array', items: { type: 'integer' } });
+    const forEach = new ForEachStep('users', list, step, { concurrency: 4 });
+    expect(forEach.getSteps()).toEqual([step]);
+    expect(forEach.getStep()).toBe(step);
+    expect(forEach.getConcurrency()).toBe(4);
+    expect(forEach.getItem()).toBeUndefined();
+    expect(forEach.storesValue()).toBe(true);
+    expect(forEach.getCalledResult()).toEqual({ type: 'array', items: { type: 'integer' } });
     expect(
-      new CollectionStep(
+      new ForEachStep(
         'users',
         list,
         each(() => 1),

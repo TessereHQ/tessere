@@ -1,6 +1,6 @@
 # Tea shop example
 
-A small tea shop that shows how workflow steps fit together: `BundleStep`, run one after another and all at once, `CollectionStep`, which runs a step for each item of a list, `WorkflowStep`, `DelayStep`, `HaltStep` and `DataStep`, a `condition` that skips a step, and a step's `Result`, which checks what it stores. The [Reference](../../docs/reference.md#bundlestep) describes each step.
+A small tea shop that shows how workflow steps fit together: `BundleStep`, run one after another and all at once, `ForEachStep`, which runs a step for each item of a list, `WorkflowStep`, `DelayStep`, `HaltStep` and `DataStep`, a `condition` that skips a step, and a step's `Result`, which checks what it stores. The [Reference](../../docs/reference.md#bundlestep) describes each step.
 
 The service needs nothing else to run, because it brings its own other systems. Its script is split into files, laid out as a project:
 
@@ -138,10 +138,10 @@ curl -w ' %{time_total}s\n' -X POST localhost:8080/restock -H 'content-type: app
 #      {"sku":"cups","quantity":6,"orderId":"po-cups-6"}],"unknown":["mug"]} 0.41s
 ```
 
-The `restock` workflow orders stock from the supplier, which takes an order for one product at a time. Its `CollectionStep(orders)` runs one step for each item of `params.items`, and stores the list of what the runs gave as `state.orders`, in the order of the items, whichever run ended first:
+The `restock` workflow orders stock from the supplier, which takes an order for one product at a time. Its `ForEachStep(orders)` runs one step for each item of `params.items`, and stores the list of what the runs gave as `state.orders`, in the order of the items, whichever run ended first:
 
 - **`concurrency = 2`** lets two orders be in flight at once. The supplier takes 200 ms to answer, so the three orders take about 400 ms: the third starts as soon as one of the first two is answered. One at a time, the default, they take about 600 ms, and three at a time about 200 ms. A limit keeps a long list from sending the supplier every order at once.
-- **The step it runs** has no id, since its values are the collection's. Here it is a `BundleStep`, which runs two steps for each item, `order` and `ordered`, and whose `resolver` gives the item's value. Each run reads the item as `item`, and its position in the list, from 0, as `index`. Only the step inside the collection reads them.
+- **The step it runs** has no id, since its values are the for-each's. Here it is a `BundleStep`, which runs two steps for each item, `order` and `ordered`, and whose `resolver` gives the item's value. Each run reads the item as `item`, and its position in the list, from 0, as `index`. Only the step inside the for-each reads them.
 - **`Item: @restock-item`** is the schema of each item, which the workflow's `Params` shares. The list is checked against it before any order is placed, and `tessere validate` checks what the steps read of `item`.
 - **A skipped item gives `null`.** The bundle's `condition` skips an item the shop doesn't sell, such as `mug`, and `null` takes its place in `state.orders`. The positions in `state.orders` are those of `params.items`, so the result's `resolver` finds the skipped items by their position.
 
@@ -162,4 +162,4 @@ The records of each run have its position as `workflow.index`, beside the step t
 - Give `backoff`'s condition `{{ state.payment.data }}` in place of the comparison. The checkout then fails with `WORKFLOW_INVALID_CONDITION`: a condition must give `true` or `false`.
 - Set `LOG_LEVEL=debug` to see each step start and end, or be skipped, in the app log, with the steps inside the bundles named by their own ids.
 - Change `restock`'s `concurrency` to `1` or `3`, and time `/restock` again.
-- Write `item.skuu` in place of `item.sku` in `restock`. `tessere validate` reports `DSL_UNKNOWN_PROPERTY`, since `Item` says what an item holds. Give the `CollectionStep` itself a `condition` that reads `index`, and it reports `DSL_UNKNOWN_NAME`: only the step inside the collection reads `item` and `index`.
+- Write `item.skuu` in place of `item.sku` in `restock`. `tessere validate` reports `DSL_UNKNOWN_PROPERTY`, since `Item` says what an item holds. Give the `ForEachStep` itself a `condition` that reads `index`, and it reports `DSL_UNKNOWN_NAME`: only the step inside the for-each reads `item` and `index`.

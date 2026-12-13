@@ -16,16 +16,16 @@ export type StepContext = ExpressionContext & {
   /** The values of the steps that have run so far, by step id. */
   state: Readonly<Record<string, unknown>>;
   /**
-   * In a run of a collection step, at any depth, the item it is for. Not
+   * In a run of a for-each step, at any depth, the item it is for. Not
    * given outside one.
    */
   item?: unknown;
-  /** In a run of a collection step, the item's position in the list, from 0. */
+  /** In a run of a for-each step, the item's position in the list, from 0. */
   index?: number;
 };
 
 /**
- * The item that a run of a collection step is for (`IStepRunner.runItem`):
+ * The item that a run of a for-each step is for (`IStepRunner.runItem`):
  * its position, which the run's scope and span carry, and what its debug
  * points show of it.
  */
@@ -35,7 +35,7 @@ export type StepItem = {
   /** The item, as the run's context gives it. */
   item: unknown;
   /**
-   * The collection's `Item`, by which the points mask what it marks
+   * The for-each's `Item`, by which the points mask what it marks
    * `sensitive` (WF-024). Undefined to show the item as it is.
    */
   schema?: Schema | undefined;
@@ -142,7 +142,7 @@ export interface IStepRunner {
    */
   runPart(step: IStep, context: StepContext, owner: string): Promise<StepOutcome>;
   /**
-   * Runs a step for one item of the step that holds it, as a collection step
+   * Runs a step for one item of the step that holds it, as a for-each step
    * does, which gives `context` the item and its index: as `runPart` does,
    * and besides, in the scope of `owner` with the item's index (EXC-005), in
    * a span of its own beneath `owner`'s, with the item shown at the points

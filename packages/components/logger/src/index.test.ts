@@ -214,7 +214,7 @@ describe('Logger', () => {
         sessions.within({ stepId: 'a' }, () => {
           logger.info('in a step');
         });
-        // The run of a collection step for an item.
+        // The run of a for-each step for an item.
         sessions.within({ stepId: 'b', index: 0 }, () => {
           logger.info('in a run');
         });

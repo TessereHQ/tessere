@@ -5,10 +5,10 @@ import type { IStep, IStepRunner, StepContext, StepOutcome, StepResultSpec } fro
 import { AbstractStep } from '../AbstractStep';
 import type { StepOptions } from '../AbstractStep';
 
-export const TYPE = 'CollectionStep';
+export const TYPE = 'ForEachStep';
 
-/** A collection step's collection is not a list, or an item doesn't match its `Item`. */
-export class CollectionStepError extends DomainError {
+/** A for-each step's `collection` is not a list, or an item doesn't match its `Item`. */
+export class ForEachStepError extends DomainError {
   readonly code = 'WORKFLOW_INVALID_COLLECTION';
 
   constructor(
@@ -16,12 +16,12 @@ export class CollectionStepError extends DomainError {
     readonly problems: readonly Problem[],
   ) {
     super(`The collection of step '${stepId}' is not valid: ${problems.map(({ message }) => message).join('; ')}`);
-    this.name = 'CollectionStepError';
+    this.name = 'ForEachStepError';
   }
 }
 
-/** What a CollectionStep may take besides its id, its collection and its step. */
-export type CollectionStepOptions = StepOptions & {
+/** What a ForEachStep may take besides its id, its `collection` and its step. */
+export type ForEachStepOptions = StepOptions & {
   /** How many runs may be in flight at once, at least 1. Undefined for 1, one at a time. */
   concurrency?: number | undefined;
   /**
@@ -42,25 +42,25 @@ type Runs = (StepOutcome | undefined)[];
  * and stores the list of the values its runs gave, in the order of the list,
  * whichever ended first; `null` for a run whose step was skipped, or stored
  * nothing. A step that never stores a value, such as a log step, makes a
- * collection that never stores one either.
+ * for-each that never stores one either.
  *
- * Each run reads the state before the collection, never another run's
+ * Each run reads the state before the for-each, never another run's
  * values, and the item and its position as `item` and `index`. At most
  * `concurrency` runs are in flight at once: the first items start together,
  * and each time a run ends, the next item starts, in the order of the list.
  *
  * Every item is checked against `Item`, with its defaults applied, before any
- * runs. A run that fails fails the collection at once, and no item starts
+ * runs. A run that fails fails the for-each at once, and no item starts
  * after it; runs in flight go on until they end, and their values are
  * discarded. A run that halts ends the workflow, once the runs in flight have
  * ended, and no item starts after it; of several, the first in the order of
  * the list.
  *
- * Each run is in the scope of the collection with the item's index, and in a
+ * Each run is in the scope of the for-each with the item's index, and in a
  * span of its own; in debug mode, in a frame of its own, named after its
  * index, on a thread of its own when runs overlap (DBG-011).
  */
-export class CollectionStep extends AbstractStep {
+export class ForEachStep extends AbstractStep {
   private readonly step: IStep;
   private readonly concurrency: number;
   private readonly item: Schema | undefined;
@@ -78,13 +78,13 @@ export class CollectionStep extends AbstractStep {
     id: string,
     private readonly collection: IResolver,
     steps: IStep | readonly IStep[],
-    options: CollectionStepOptions = {},
+    options: ForEachStepOptions = {},
   ) {
     super(id, TYPE, options);
     const list = Array.isArray(steps) ? (steps as readonly IStep[]) : [steps as IStep];
     const [step] = list;
     if (step === undefined || list.length > 1) {
-      throw new Error(`A collection step runs exactly one step, not ${String(list.length)}`);
+      throw new Error(`A for-each step runs exactly one step, not ${String(list.length)}`);
     }
     const concurrency = options.concurrency ?? 1;
     if (!Number.isInteger(concurrency) || concurrency < 1) {
@@ -134,9 +134,9 @@ export class CollectionStep extends AbstractStep {
 
   /**
    * An item, checked against `Item`, with its defaults applied, as a run
-   * reads it: what a test that runs a step inside the collection gives it.
+   * reads it: what a test that runs a step inside the for-each gives it.
    *
-   * @throws CollectionStepError if it doesn't match.
+   * @throws ForEachStepError if it doesn't match.
    */
   checkItem(item: unknown): unknown {
     if (this.item === undefined) {
@@ -144,7 +144,7 @@ export class CollectionStep extends AbstractStep {
     }
     const checked = checkValue(this.item, item, { formats: this.formats, what: 'The item' });
     if (!checked.ok) {
-      throw new CollectionStepError(this.id, checked.problems);
+      throw new ForEachStepError(this.id, checked.problems);
     }
     return checked.value;
   }
@@ -173,7 +173,7 @@ export class CollectionStep extends AbstractStep {
     const schema: Schema = this.item === undefined ? { type: 'array' } : { type: 'array', items: this.item };
     const checked = checkValue(schema, value, { formats: this.formats, what: 'The collection' });
     if (!checked.ok) {
-      throw new CollectionStepError(this.id, checked.problems);
+      throw new ForEachStepError(this.id, checked.problems);
     }
     return checked.value as readonly unknown[];
   }

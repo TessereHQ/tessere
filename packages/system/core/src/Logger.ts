@@ -86,7 +86,7 @@ export type LogRecord = {
   session?: Session;
   /**
    * The workflow the record belongs to, the step that was running, and the
-   * position of the item a collection step's run was for, if it was in one.
+   * position of the item a for-each step's run was for, if it was in one.
    */
   workflow?: { id: string; stepId?: string; index?: number };
   /**
