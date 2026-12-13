@@ -190,8 +190,8 @@ describe('planTests', () => {
     ]);
     expect(step({ step: 'inner', item: { id: 1 }, index: 2 })).toEqual([]);
     expect(step({ item: null, index: 2 })).toEqual([
-      'item is what a step inside a CollectionStep reads, so it needs step: one of price, bundle, inner',
-      'index is what a step inside a CollectionStep reads, so it needs step: one of price, bundle, inner',
+      'item is what a step inside a ForEachStep reads, so it needs step: one of price, bundle, inner',
+      'index is what a step inside a ForEachStep reads, so it needs step: one of price, bundle, inner',
     ]);
   });
 

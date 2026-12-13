@@ -36,7 +36,7 @@ TestSuite
         unknown
           - "mug"
 
-  // One step inside the collection, on its own, given the item and the
+  // One step inside the for-each, on its own, given the item and the
   // position that a run would give it.
   Test(orders-one-item)
     Workflow(@restock)

@@ -295,7 +295,7 @@ This section defines how expressions are delimited, where they may appear and ho
   | An app's and a command's outputs                    | For each command line, at last  | `config`, `command`, `session`, `workflow`, `agent`, `error` |
   | An agent's `prompt`, `messages` and tools' `params` | For each run                    | `config`, `params`                                           |
   | A workflow's `Steps` and `Result`                   | For each step, and at the end   | `config`, `params`, `state`                                  |
-  | The step of a `CollectionStep`, at any depth        | For each item                   | `config`, `params`, `state`, `item`, `index`                 |
+  | The step of a `ForEachStep`, at any depth           | For each item                   | `config`, `params`, `state`, `item`, `index`                 |
   | The `Logger`'s `layout`                             | For each record                 | `config`, `log`, `session`, `workflow`, `vars`               |
 
   `workflow` is the result of the workflow a handler called, `agent` of the agent, and `vars` what handlers stored. In an app, `command` is the command line that runs a command, `name`, `arguments` and `options` (APP-008), `workflow` or `agent` the result of its call, and `error` why the command failed, which only `Output(failed)` finds set (APP-012).

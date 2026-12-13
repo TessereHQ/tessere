@@ -228,7 +228,7 @@ function stepProblems(call: ServiceModelNode): string[] {
       problems.push(
         name === 'state'
           ? `state is the state before a step, so it needs step: one of ${available}`
-          : `${name} is what a step inside a CollectionStep reads, so it needs step: one of ${available}`,
+          : `${name} is what a step inside a ForEachStep reads, so it needs step: one of ${available}`,
       );
     }
   } else if (!ids.includes(step)) {

@@ -53,7 +53,7 @@ export class DebugValues {
     return redact(this.resultSchema, result, { mask: SENSITIVE_MASK });
   }
 
-  /** An item of a collection step, by its `Item`; without one, as it is. */
+  /** An item of a for-each step, by its `Item`; without one, as it is. */
   item(schema: Schema | undefined, item: unknown): unknown {
     return redact(schema, item, { mask: SENSITIVE_MASK });
   }

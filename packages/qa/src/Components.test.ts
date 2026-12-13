@@ -1535,9 +1535,9 @@ describe('a switch step', () => {
   });
 });
 
-// A collection step that fetches users from a system of the test's own, at
+// A for-each step that fetches users from a system of the test's own, at
 // most two at once, with a bundle for each user that halts for user 0 and
-// fails for a user the system doesn't know, and a second collection that
+// fails for a user the system doesn't know, and a second for-each that
 // logs each name and so stores nothing.
 const USERS = `Service
   name = "Users"
@@ -1577,7 +1577,7 @@ const USERS = `Service
       resolver = {{ ({ names: state.users, seen: Object.keys(state) }) }}
 
     Steps
-      CollectionStep(users)
+      ForEachStep(users)
         collection = {{ params.ids }}
         concurrency = 2
         Item: integer
@@ -1605,14 +1605,14 @@ const USERS = `Service
 
           resolver = {{ state.user.data.name }}
 
-      CollectionStep(logged)
+      ForEachStep(logged)
         collection = {{ state.users }}
         LogStep
           level = "info"
           message = {{ \`Name \${index}: \${item}\` }}
 `;
 
-describe('a collection step', () => {
+describe('a for-each step', () => {
   it('validates, and reports item and index where they are not in scope, and an id on its step', async () => {
     const runtime = await Runtime.create(distribution, { env });
     try {
@@ -1628,7 +1628,7 @@ describe('a collection step', () => {
           ['DSL_INVALID_VALUE', "'concurrency' must be at least 1"],
           ['DSL_UNKNOWN_NAME', "The name 'index' is not available here. Available: config, params, state"],
           ['DSL_UNKNOWN_NAME', "The name 'item' is not available here. Available: config, params, state"],
-          ['DSL_ID_REQUIRED', "LogStep takes no id in CollectionStep: its value isn't stored under an id of its own"],
+          ['DSL_ID_REQUIRED', "LogStep takes no id in ForEachStep: its value isn't stored under an id of its own"],
           ['DSL_UNKNOWN_PROPERTY', "'item.ids' reads 'ids', which item doesn't have. Available: id"],
         ]),
       );
@@ -1687,7 +1687,7 @@ describe('a collection step', () => {
       });
       expect(answers).toEqual({
         // In the order of the list, though later users answered first; the
-        // logging collection stores nothing, and the bundles' steps are
+        // logging for-each stores nothing, and the bundles' steps are
         // their own.
         '1,2,3,4,5': [200, { names: ['User 1', 'User 2', 'User 3', 'User 4', 'User 5'], seen: ['users'] }],
         // User 0 halts the workflow once user 3 has been fetched, and user 4
@@ -1723,7 +1723,7 @@ describe('a collection step', () => {
         ['Name 3: User 4', 'logged', 3],
         ['Name 4: User 5', 'logged', 4],
       ]);
-      // The collection's failure says which item's run failed, and is the
+      // The for-each's failure says which item's run failed, and is the
       // assertion's.
       const failed = records.filter(({ event }) => event?.name === 'step.failed');
       expect(failed.map(({ workflow, event }) => [workflow?.stepId, workflow?.index, event?.data?.index])).toEqual([

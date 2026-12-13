@@ -1,5 +1,5 @@
 // Workflow steps in a small tea shop: BundleStep, run one after another and
-// all at once, CollectionStep, WorkflowStep, DelayStep, HaltStep and DataStep. README.md,
+// all at once, ForEachStep, WorkflowStep, DelayStep, HaltStep and DataStep. README.md,
 // in the directory above, walks through each scenario.
 //
 // The script is split into files, which this one imports, and reads its data

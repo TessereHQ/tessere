@@ -121,7 +121,7 @@ describe('WorkflowCall', () => {
     expect(await empty.run(context)).toMatchObject({ value: { state: {} } });
   });
 
-  it('gives a step inside a collection step the item and index it is given, and only those', async () => {
+  it('gives a step inside a for-each step the item and index it is given, and only those', async () => {
     const { context } = contextOf();
     const call = (item: { item?: unknown; index?: number | undefined }) =>
       new WorkflowCall(

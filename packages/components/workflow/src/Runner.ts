@@ -18,8 +18,8 @@ import type { IStep, IStepRunner, StepContext, StepItem, StepOutcome, StepsOutco
 import { DebugValues } from './Debug';
 import { State, StateDuplicateError } from './State';
 
-// The item of the collection step's run that the code running now is in, as
-// its points show it: masked by the collection's `Item`, so that the points
+// The item of the for-each step's run that the code running now is in, as
+// its points show it: masked by the for-each's `Item`, so that the points
 // of the steps the run runs, at any depth, show it as the run's own do. Set
 // only while the workflow is debugged.
 const SHOWN_ITEM = new ScopeKey<{ item: unknown; index: number }>('workflow.item');
@@ -142,7 +142,7 @@ export class StepFailure extends Error {
   /**
    * @param values The values of the steps that ran before it, in the list of
    *   steps that held it, outermost last. Undefined until that list knows.
-   * @param item The collection step whose run for an item it failed in, the
+   * @param item The for-each step whose run for an item it failed in, the
    *   innermost, and the item's index, which that step's `step.failed`
    *   gives. Undefined outside such a run.
    */
@@ -232,7 +232,7 @@ export class StepRunner implements IStepRunner {
           await this.debug.point({ name: 'failure', source: step.getSource?.(), values: this.shown(context), error });
         }
         const duration = since(start);
-        // A collection step's failure says which item's run failed.
+        // A for-each step's failure says which item's run failed.
         const item = thrown instanceof StepFailure && thrown.item?.step === id ? { index: thrown.item.index } : {};
         span.fail(error);
         span.run(() => {
@@ -329,7 +329,7 @@ export class StepRunner implements IStepRunner {
   }
 
   /**
-   * Runs `fn` with the item of a collection step's run as the points of the
+   * Runs `fn` with the item of a for-each step's run as the points of the
    * steps it runs show it, masked by `item.schema`. While the workflow is not
    * debugged, nothing is built for it.
    */
@@ -346,7 +346,7 @@ export class StepRunner implements IStepRunner {
 
   // What a step's points expose: the parameters, and the state as the step's
   // expressions read it, masked where the schemas say (WF-024), and in a run
-  // of a collection step, the item and its index.
+  // of a for-each step, the item and its index.
   private shown(context: StepContext): Record<string, unknown> {
     const shown = { params: this.values.params(context.params), state: this.values.state(context.state) };
     // Only as `showing` masked it: a workflow that a run runs reads no item.

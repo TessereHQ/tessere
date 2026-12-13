@@ -44,7 +44,7 @@ type StatefulWorkflow = IWorkflow & {
   runWithState(request: WorkflowRequest | undefined, config: Config): Promise<WorkflowRun>;
 };
 
-// A workflow that can run one of its steps, and give one inside a collection
+// A workflow that can run one of its steps, and give one inside a for-each
 // step the item of a run.
 type SteppedWorkflow = IWorkflow & {
   runStep(
@@ -57,7 +57,7 @@ type SteppedWorkflow = IWorkflow & {
 };
 
 /**
- * The item and its index that a step inside a collection step reads, which a
+ * The item and its index that a step inside a for-each step reads, which a
  * test gives with its step. Either is undefined when the test doesn't give it.
  */
 export type StepItem = { item?: unknown; index?: number | undefined };
@@ -100,7 +100,7 @@ async function runOf(workflow: IWorkflow, params: WorkflowRequest | undefined, c
 /**
  * Runs a workflow of the script with params, as a handler calls it, or, with
  * a step, one of its steps, given the state the steps before it would leave,
- * and for a step inside a collection step, the item of a run: the script type
+ * and for a step inside a for-each step, the item of a run: the script type
  * `TestSuite/Test/Workflow`. It runs in an execution of its own (EXC-003).
  */
 export class WorkflowCall implements ITestCall {
@@ -109,7 +109,7 @@ export class WorkflowCall implements ITestCall {
   /**
    * @param target The workflow, or the mock that replaces it.
    * @param state The values of the steps before `step`, by their ids.
-   * @param item The item and index that `step` reads, inside a collection
+   * @param item The item and index that `step` reads, inside a for-each
    *   step. Undefined, or either left out, for none.
    */
   constructor(

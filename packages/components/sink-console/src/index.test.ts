@@ -40,7 +40,7 @@ const step: LogRecord = {
   event: { name: 'step.completed', type: 'Workflow' },
   component: 'greet',
   session: { id: 's1' },
-  // In the run of a collection step for an item.
+  // In the run of a for-each step for an item.
   workflow: { id: 'greet', stepId: 'text', index: 2 },
 };
 

@@ -1,6 +1,6 @@
 // Scenario 4: the same step for each item of a list, a few at once.
 
-// An item to restock, which the parameters and the collection share.
+// An item to restock, which the parameters and the for-each share.
 Schema(restock-item)
   sku: string
   quantity: integer
@@ -34,7 +34,7 @@ Workflow(restock)
     // Runs its step once for each item, and stores the list of what the
     // runs gave as state.orders, in the order of the items, whichever run
     // ended first.
-    CollectionStep(orders)
+    ForEachStep(orders)
       collection = {{ params.items }}
       // At most two orders at once: the third starts as soon as one of the
       // first two is answered. Without it, one at a time.
@@ -43,7 +43,7 @@ Workflow(restock)
       // steps read of `item`.
       Item: @restock-item
 
-      // The step it runs has no id: its values are the collection's. A
+      // The step it runs has no id: its values are the for-each's. A
       // bundle runs several steps for each item, and its resolver gives the
       // item's value. Each run reads the item as `item`, and its position in
       // the list, from 0, as `index`.
