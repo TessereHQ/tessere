@@ -128,6 +128,11 @@ const DEFAULT_CONCURRENCY = 10;
 const DEFAULT_DRAIN_TIMEOUT = 10_000;
 // How often the offsets that are ready are committed.
 const COMMIT_INTERVAL = 1_000;
+// How long the last commit may take, once the runs have ended, before the
+// listener leaves its group: as long as the consumer gives Kafka to answer one
+// request. The offsets are sent at once. Only a partition that is new to the
+// group has the listener wait, to say so if Kafka didn't take its first one.
+const LAST_COMMIT_TIMEOUT = 5_000;
 // How many messages may wait for a partition before it is paused.
 const READ_AHEAD = 50;
 
@@ -168,8 +173,8 @@ function sleep(delay: number, signal: AbortSignal | undefined): Promise<boolean>
   });
 }
 
-// Resolves when the signal is aborted: when the partition is revoked, or the
-// listener stops.
+// Resolves when the signal is aborted, such as when the partition is revoked,
+// or the listener stops.
 function until(signal: AbortSignal | undefined): Promise<void> {
   if (signal === undefined || signal.aborted) {
     return Promise.resolve();
@@ -227,6 +232,8 @@ export class KafkaListener implements IListener, IInjectable {
   private committing: Promise<void> | undefined;
   private commitTimer: ReturnType<typeof setInterval> | undefined;
   private stopping = false;
+  // The one wait of `stop` for the runs in progress. Undefined until it stops.
+  private draining: Promise<void> | undefined;
 
   /**
    * @param logger The system log, for starting and stopping, rebalances, and
@@ -335,6 +342,7 @@ export class KafkaListener implements IListener, IInjectable {
       return;
     }
     this.stopping = false;
+    this.draining = undefined;
     // What it could not commit before it stopped the last time.
     this.ready.clear();
     try {
@@ -393,7 +401,8 @@ export class KafkaListener implements IListener, IInjectable {
   /**
    * Stops reading, drops the messages it read ahead, and lets the runs in
    * progress finish, for up to the drain timeout (LSN-002). It then commits
-   * what has finished, and leaves the group.
+   * what has finished, and leaves the group. The message of a run that ends
+   * after that is handled again.
    */
   async stop(): Promise<void> {
     if (this.started === undefined) {
@@ -405,8 +414,9 @@ export class KafkaListener implements IListener, IInjectable {
     for (const controller of this.owned.values()) {
       controller.abort();
     }
-    await this.drain(this.partitions?.settled());
-    await this.commit([...this.ready.keys()]);
+    this.draining = this.drain(this.partitions?.settled());
+    await this.draining;
+    await this.commitLast();
     await this.release();
     this.logger.info('The Kafka listener stopped', { listener: this.id, dropped });
   }
@@ -458,7 +468,9 @@ export class KafkaListener implements IListener, IInjectable {
   // The group takes partitions away, or has lost them: their messages that
   // haven't started are dropped, their waits end, and their runs in progress
   // get the drain timeout to finish, before what has finished is committed
-  // and the partitions go.
+  // and the partitions go. While the listener stops, they get what is left of
+  // the wait of `stop`, which names those still going: nothing, once it leaves
+  // its group.
   private async revoked(partitions: readonly TopicPartition[], lost: boolean): Promise<void> {
     const keys = partitions.map(keyOf);
     for (const key of keys) {
@@ -471,7 +483,8 @@ export class KafkaListener implements IListener, IInjectable {
       this.partitions?.drop(key);
     }
     const { partitions: queue } = this;
-    await this.drain(queue === undefined ? undefined : Promise.all(keys.map((key) => queue.settledFor(key))));
+    const running = queue === undefined ? undefined : Promise.all(keys.map((key) => queue.settledFor(key)));
+    await (this.draining === undefined ? this.drain(running) : Promise.race([running, this.draining]));
     for (const key of keys) {
       this.revoking.delete(key);
     }
@@ -898,6 +911,36 @@ export class KafkaListener implements IListener, IInjectable {
     }
     this.committing = this.sendCommit(consumer, offsets);
     await this.committing;
+  }
+
+  // Commits what is ready before the listener leaves its group, which takes
+  // nothing after that. A commit in progress goes first, and a run may end
+  // while the offsets of others are committed. Once the time is up, what is
+  // left is sent all the same, without waiting to know whether Kafka took it.
+  private async commitLast(): Promise<void> {
+    const { consumer } = this;
+    if (consumer === undefined) {
+      return;
+    }
+    const late = new AbortController();
+    const timer = setTimeout(() => {
+      late.abort();
+    }, LAST_COMMIT_TIMEOUT);
+    const tried = new Set<CommitOffset>();
+    for (;;) {
+      while (this.committing !== undefined && !late.signal.aborted) {
+        await Promise.race([this.committing, until(late.signal)]);
+      }
+      const offsets = [...this.ready.values()].filter((offset) => !tried.has(offset));
+      if (offsets.length === 0) {
+        break;
+      }
+      for (const offset of offsets) {
+        tried.add(offset);
+      }
+      this.committing = this.sendCommit(consumer, offsets);
+    }
+    clearTimeout(timer);
   }
 
   private async sendCommit(consumer: KafkaConsumer, offsets: readonly CommitOffset[]): Promise<void> {

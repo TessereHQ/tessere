@@ -2321,8 +2321,8 @@ A run reads the message as `message`: its `topic`, `partition`, `offset`, `key`,
 How messages are handled:
 
 - **In order, partition by partition.** The messages of a partition are handled one after another, and up to `Config.concurrency` at once, 10 by default, each of a different partition. A topic with more partitions spreads its messages over more runs, and more instances.
-- **At least once.** The listener commits a message's offset only once it has handled the message, so no message is lost, but one can be handled twice: after a crash, or when the group gave its partition to another member while it was still running. Make the workflow safe to run twice for the same message, by keying what it does on an id the message holds, such as the order's, or on `message.topic`, `message.partition` and `message.offset`.
-- **When partitions move** to another member, as when an instance starts or stops, the listener lets the runs of the partitions it gives up finish, for up to `Config.drainTimeout` milliseconds, 10000 by default, and commits them before they go.
+- **At least once.** The listener commits a message's offset only once it has handled the message, so no message is lost, but one can be handled twice: after a crash, or when the group gave its partition to another member, or the service stopped, while it was still running. Make the workflow safe to run twice for the same message, by keying what it does on an id the message holds, such as the order's, or on `message.topic`, `message.partition` and `message.offset`.
+- **When partitions move** to another member, as when an instance starts or stops, the listener lets the runs of the partitions it gives up finish, for up to `Config.drainTimeout` milliseconds, 10000 by default, and commits them before they go. It does the same when the service stops. The message of a run that takes longer is handled again, even if the run completes.
 
 ### When a message can't be handled
 

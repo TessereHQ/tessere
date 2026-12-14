@@ -97,7 +97,7 @@ A message **fails** when its workflow does. It is **rejected** when it isn't JSO
 
 - A retry starts again at the first step. If another system then answers that it did this already, the steps after it still have to run.
 - A service that is killed reads again what it was handling, and what it finished in the last second.
-- One that is told to stop gives the run in progress `drainTimeout`, 10 seconds, and reads the rest after its next start. So let whatever stops it, such as Docker, wait longer before it kills it. A run that needs more isn't stopped, and its message comes again. The same happens when another instance starts and takes the partition over, so that both may handle it at once.
+- One that is told to stop gives the run in progress `drainTimeout`, 10 seconds, and reads the rest after its next start. So let whatever stops it, such as Docker, wait longer before it kills it. A run that needs more isn't stopped, and its message comes again, even if the log says that it was handled. The same happens when another instance starts and takes the partition over, so that both may handle it at once.
 
 So let what a workflow changes depend on an id that the sender gave, as a unique column, or as the idempotency key that an API takes. Here, `ride` is the key of the table, and a second charge changes nothing. The `offset` is no such id: a sender that sends twice gives two.
 
