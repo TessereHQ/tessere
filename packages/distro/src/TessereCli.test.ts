@@ -10,6 +10,8 @@ import { stripVTControlCharacters } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { encode, MessageReader } from '@tessere/debugger-dap';
 import type { Response as DapResponse } from '@tessere/debugger-dap';
+import type { ManifestType } from '@tessere/manifest';
+import { Runtime } from '@tessere/runtime';
 import type { Distribution } from '@tessere/runtime';
 import { main } from './TessereCli';
 
@@ -22,6 +24,14 @@ const distribution: Distribution = {
   name: '@tessere/test-distribution',
   version: '0.0.0',
   services: fileURLToPath(new URL('../test/services.yaml', import.meta.url)),
+};
+
+// The tests' own distribution of apps, whose bin is tessere-test.
+const apps: Distribution = {
+  name: '@tessere/test-apps',
+  version: '0.0.0',
+  command: 'tessere-test',
+  services: fileURLToPath(new URL('../test/app.yaml', import.meta.url)),
 };
 
 // What the command writes: its results to stdout, its logs and its errors
@@ -458,14 +468,6 @@ class Debugger {
 }
 
 describe('tessere run and debug of an app (CLI-002, CLI-005)', () => {
-  // The tests' own distribution of apps, whose bin is tessere-test.
-  const apps: Distribution = {
-    name: '@tessere/test-apps',
-    version: '0.0.0',
-    command: 'tessere-test',
-    services: fileURLToPath(new URL('../test/app.yaml', import.meta.url)),
-  };
-
   const GREETER = `App
   name = "Greeter"
   command = "greet"
@@ -1190,10 +1192,82 @@ describe('tessere components (CLI-003)', () => {
     expect(output.results.at(-1)?.split('\n')[0]).toBe('Route · route · @tessere/listener-http');
   });
 
-  it('says when the distribution has no such type', async () => {
+  it('shows what a step gives a connector, and what it stores', async () => {
+    const exported = await Runtime.export(distribution);
+    const StoreConnector: ManifestType = {
+      kind: 'connector',
+      id: 'required',
+      schema: {},
+      request: {
+        type: 'object',
+        properties: { key: { type: 'string' }, value: { description: 'What to store.' } },
+        required: ['key'],
+        'x-tessere': { atMostOne: ['value', 'ttl'] },
+      },
+      response: { type: 'object', properties: { stored: { type: 'boolean' } }, required: ['stored'] },
+    };
+    jest.spyOn(Runtime, 'export').mockResolvedValue({
+      ...exported,
+      components: [{ package: '@acme/store', manifest: { types: { StoreConnector } } }],
+    });
+    expect(await main(distribution, ['components', '--type', 'StoreConnector'])).toBe(0);
+    expect(output.results).toEqual([
+      [
+        'StoreConnector · connector · @acme/store',
+        '',
+        'Parameters  Description',
+        '  id!         Its id, as in StoreConnector(id)',
+        '',
+        'Request: the options of a ConnectorStep',
+        '',
+        'object, with at most one of value and ttl',
+        '',
+        'Fields  Description',
+        '  key!    string',
+        '  value?  any value — What to store.',
+        '',
+        'Response: what the step stores',
+        '',
+        'Fields   Description',
+        '  stored!  boolean',
+      ].join('\n'),
+    ]);
+  });
+
+  it('shows what a test gives a listener, or a command of an app, and what it gives back', async () => {
+    expect(await main(distribution, ['components', '--type', 'HttpListener'])).toBe(0);
+    const [listener = ''] = output.results;
+    expect(listener).toMatch(
+      /^Event: what a test gives the listener\n\nFields +Description\n {2}method! +one of "GET"/m,
+    );
+    expect(listener).toMatch(
+      /^Reply: what the listener gives back\n\nFields +Description\n {2}statusCode\? +integer$/m,
+    );
+    expect(await main(apps, ['components', '--type', 'App.Command'])).toBe(0);
+    expect(output.results.at(-1)).toMatch(
+      /^Event: what a test gives the command\n\nFields +Description\n {2}args\? +a list/m,
+    );
+  });
+
+  it('shows a type nested in another by its path, and says which others have the name it is given', async () => {
+    expect(await main(distribution, ['components', '--type', 'HttpListener.Handler'])).toBe(0);
+    const [nested = ''] = output.results;
+    expect(nested.split('\n')[0]).toBe('Handler · handler · @tessere/listener-http');
+    expect(nested).not.toContain('Other types are named');
+    expect(await main(distribution, ['components', '--type', 'Handler'])).toBe(0);
+    const shown = output.results.at(-1)?.split('\n');
+    expect(shown?.[0]).toBe('Handler · handler · @tessere/service');
+    expect(shown?.at(-1)).toBe(
+      'Other types are named Handler too, and --type shows each by its path: HttpListener.Handler.',
+    );
+  });
+
+  it('says when the distribution has no such type, or no type at such a path', async () => {
     expect(await main(distribution, ['components', '--type', 'Nothing'])).toBe(1);
+    expect(await main(distribution, ['components', '--type', 'HttpListener.Nothing'])).toBe(1);
     expect(output.errors).toEqual([
       "@tessere/test-distribution has no type 'Nothing': tessere components lists those it has",
+      "@tessere/test-distribution has no type 'HttpListener.Nothing': tessere components lists those it has",
     ]);
   });
 
