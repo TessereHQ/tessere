@@ -56,8 +56,8 @@ export type ConsumedMessage = {
 
 /**
  * How a delivery is settled: `accept`ed; `reject`ed, for the broker to
- * dead-letter; `release`d, back to the queue without counting; or
- * `requeue`d, back to the queue, counting a failed delivery.
+ * dead-letter; `release`d, back to the queue, which doesn't make it a failed
+ * delivery; or `requeue`d, back to the queue, counting a failed delivery.
  */
 export type Settlement = 'accept' | 'reject' | 'release' | 'requeue';
 
@@ -65,9 +65,9 @@ export type Settlement = 'accept' | 'reject' | 'release' | 'requeue';
 export type AmqpDelivery = {
   readonly message: ConsumedMessage;
   /**
-   * Aborted once the delivery can't be settled: its connection was lost, or
-   * the broker settled it itself, as RabbitMQ does after its consumer
-   * timeout. The broker delivers it again.
+   * Aborted once the delivery can't be settled: its connection was lost, its
+   * consumer stopped, or the broker settled it itself, as RabbitMQ does
+   * after its consumer timeout. The broker delivers it again.
    */
   readonly signal: AbortSignal;
   /**
@@ -110,6 +110,18 @@ export class Settler {
   settle(accept: boolean, apply: () => void): void {
     this.queue.push({ accept, apply });
     this.schedule();
+  }
+
+  /** Whether settlements wait for their turn. */
+  get waiting(): boolean {
+    return this.scheduled;
+  }
+
+  /** Resolves after the next turn, once the client has written what it settled. */
+  turn(): Promise<void> {
+    return new Promise((resolve) => {
+      setImmediate(resolve);
+    });
   }
 
   private schedule(): void {
@@ -281,30 +293,51 @@ class ReceiverLink {
         this.credit();
       }
     });
+    receiver.on('receiver_drained', () => {
+      // The broker's answer to a drain, after which it has no credit, not
+      // even what a consumer that has resumed since then gave it.
+      this.credit();
+    });
     return attached;
   }
 
-  /** Every delivery in flight is gone with its connection. */
+  /** Every delivery in flight is gone, with its connection or its link. */
   lost(): void {
     for (const [delivery, inFlight] of this.inFlight) {
       this.forget(delivery, inFlight);
     }
   }
 
+  /** Detaches the link, which gives the broker back the deliveries in flight. */
   close(): void {
     clearTimeout(this.timer);
     this.timer = undefined;
     this.receiver?.close();
     this.receiver = undefined;
+    this.lost();
+  }
+
+  /**
+   * Takes back the credit the broker has left, without waiting for it: what
+   * it has sent already still comes. The broker may have credit that the
+   * client doesn't know of, so it is asked even when none seems left.
+   */
+  drain(): void {
+    if (this.receiver?.is_open() === true) {
+      this.receiver.drain_credit();
+    }
   }
 
   // The credit the broker should have: what the subscription allows, less
-  // the messages it holds.
+  // the messages it holds. A link that isn't attached gets it once it is.
   credit(): void {
     const receiver = this.receiver;
-    if (receiver === undefined || this.host.paused()) {
+    if (receiver?.is_open() !== true || this.host.paused()) {
       return;
     }
+    // Until it is told not to, the client goes on draining, also over a
+    // reconnect: each credit would be taken back at once.
+    receiver.drain = false;
     const outstanding = (receiver as unknown as { credit: number }).credit;
     const room = this.subscription.prefetch - this.inFlight.size - outstanding;
     if (room > 0) {
@@ -318,7 +351,9 @@ class ReceiverLink {
 
   private received(context: Rhea.EventContext): void {
     const delivery = context.delivery;
-    if (delivery === undefined) {
+    // What still comes after the link's close goes back with the link: an
+    // outcome would reach the broker too late to count.
+    if (delivery === undefined || this.receiver === undefined) {
       return;
     }
     const inFlight: InFlight = { controller: new AbortController(), settled: false };
@@ -460,9 +495,19 @@ export class AmqpConsumer {
     }
   }
 
-  /** Gives the broker no more credit: what it has given already still comes. */
+  /**
+   * Gives the broker no more credit, and takes back what it has left, so
+   * that it doesn't send a released message straight back. What it has sent
+   * already still comes.
+   */
   pause(): void {
+    if (this.paused) {
+      return;
+    }
     this.paused = true;
+    for (const link of this.links) {
+      link.drain();
+    }
   }
 
   /** Gives the broker credit again. */
@@ -474,13 +519,22 @@ export class AmqpConsumer {
   }
 
   /**
-   * Closes the links, which gives the broker back what wasn't settled, and
-   * the connection.
+   * Sends the outcomes that wait, and closes the links, which gives the
+   * broker back what wasn't settled, and the connection.
    */
   async stop(): Promise<void> {
     this.stopping = true;
     this.started = false;
-    this.paused = true;
+    // Before the outcomes: the client takes the credit back on the next tick,
+    // and they wait for a turn of the event loop.
+    this.pause();
+    // The broker doesn't count an outcome that comes after its link's close.
+    // This ends, since a turn waits for nothing from the broker, and what
+    // still comes, and is released, is at most the credit that it had. The
+    // links stay meanwhile, to drop their outcomes if the connection is lost.
+    while (this.host.settler.waiting) {
+      await this.host.settler.turn();
+    }
     for (const link of this.links.splice(0)) {
       link.close();
     }

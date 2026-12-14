@@ -95,34 +95,66 @@ type Make = {
   consumer: (this: unknown, config: Confluent.KafkaJS.ConsumerConstructorConfig) => Confluent.KafkaJS.Consumer;
 };
 
+// The requests for a group's offsets, by the group's id: how many of the first
+// fail, or never end, and the clients that asked.
+type Deafness = {
+  readonly times: number;
+  readonly how: 'fails' | 'never ends';
+  asked: number;
+  readonly clients: Set<Confluent.KafkaConsumer>;
+};
+const deafness = new Map<string, Deafness>();
+// Ends each of the requests that never end, once the tests have.
+const endless: (() => void)[] = [];
+type Committed = {
+  committed: (
+    this: Confluent.KafkaConsumer & { globalConfig: Confluent.ConsumerGlobalConfig },
+    partitions: Confluent.TopicPartition[],
+    timeout: number,
+    done: (error: unknown, offsets?: unknown) => void,
+  ) => unknown;
+};
+
 function injectFaults(): void {
-  const { KafkaJS } = loadClient();
+  const { KafkaConsumer: Client, KafkaJS } = loadClient();
   const prototype: Make = KafkaJS.Kafka.prototype;
   const { consumer: make } = prototype;
   prototype.consumer = function (config) {
-    const client = make.call(this, config);
+    const rebalance = config.rebalance_cb as (...args: unknown[]) => Promise<unknown>;
+    const client = make.call(this, {
+      ...config,
+      // A consumer whose callback never ends can't stop. So that this fails a
+      // test rather than hold up the run, the client goes on without it.
+      rebalance_cb: (...args: unknown[]) =>
+        Promise.race([rebalance(...args), new Promise((resolve) => setTimeout(resolve, 20_000).unref())]),
+    });
     faults.get(config.kafkaJS?.groupId ?? '')?.(client);
     return client;
   };
+  const asking = Client.prototype as unknown as Committed;
+  const { committed } = asking;
+  asking.committed = function (partitions, timeout, done) {
+    const state = deafness.get(this.globalConfig['group.id'] ?? '');
+    state?.clients.add(this);
+    if (state === undefined || (state.asked += 1) > state.times) {
+      return committed.call(this, partitions, timeout, done);
+    }
+    const fail = () => {
+      done(new Error('Local: Timed out'));
+    };
+    if (state.how === 'fails') {
+      fail();
+    } else {
+      endless.push(fail);
+    }
+    return this;
+  };
 }
 
-// Makes the first times a client asks for its group's offsets fail.
-function deaf(times: number): { asked: number; fault: (client: Confluent.KafkaJS.Consumer) => void } {
-  const state = {
-    asked: 0,
-    fault: (client: Confluent.KafkaJS.Consumer) => {
-      const admins = client.dependentAdmin.bind(client);
-      client.dependentAdmin = () => {
-        const admin = admins();
-        const fetchOffsets = admin.fetchOffsets.bind(admin);
-        admin.fetchOffsets = (options) => {
-          state.asked += 1;
-          return state.asked <= times ? Promise.reject(new Error('Local: Timed out')) : fetchOffsets(options);
-        };
-        return admin;
-      };
-    },
-  };
+// Makes the first times that a group's offsets are asked for fail, or never end.
+function deaf(groupId: string, times: number, how: Deafness['how'] = 'fails'): Deafness {
+  const state = { times, how, asked: 0, clients: new Set<Confluent.KafkaConsumer>() };
+  deafness.set(groupId, state);
   return state;
 }
 
@@ -207,6 +239,9 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(async () => {
+  for (const end of endless) {
+    end();
+  }
   await Promise.all(consumers.map((made) => made.stop()));
   await mock.close();
 }, 60_000);
@@ -351,20 +386,31 @@ describe('KafkaConsumer', () => {
     'asks again where it starts until Kafka says it for each partition, and stays in its group meanwhile',
     async () => {
       // It takes longer than the session timeout, 6 seconds.
-      const { fault } = deaf(7);
-      faults.set('asks', fault);
+      const { clients } = deaf('asks', 7);
       // Once Kafka answers, it leaves out the end of one partition at first.
       const { AdminClient } = loadClient();
       const create = AdminClient.create.bind(AdminClient);
       let left = 1;
+      const admins = { made: 0, closed: 0 };
       AdminClient.create = (config, events) => {
         const admin = create(config, events);
-        if (config['client.id'] === 'asks' && left > 0) {
-          left -= 1;
+        if (config['client.id'] === 'asks') {
+          admins.made += 1;
+          const disconnect = admin.disconnect.bind(admin);
+          admin.disconnect = () => {
+            admins.closed += 1;
+            disconnect();
+          };
           const listOffsets = admin.listOffsets.bind(admin) as (...args: unknown[]) => void;
           admin.listOffsets = (partitions: unknown, options: unknown, done: unknown) => {
+            const answer = done as (error: unknown, ends: unknown) => void;
+            if (left === 0) {
+              listOffsets(partitions, options, answer);
+              return;
+            }
+            left -= 1;
             listOffsets(partitions, options, (error: unknown, ends: { partition: number }[]) => {
-              (done as (error: unknown, ends: unknown) => void)(
+              answer(
                 error,
                 ends.map((end) =>
                   end.partition === 1 ? { ...end, offset: -1, error: { message: 'No leader', code: 5 } } : end,
@@ -400,6 +446,10 @@ describe('KafkaConsumer', () => {
       await until(() => told.messages.length >= 1);
       expect(values(told)).toEqual(['0 meanwhile']);
       expect(told.revoked).toEqual([]);
+      // It asked each time with the same clients, and has closed them.
+      expect(admins).toEqual({ made: 1, closed: 1 });
+      expect(clients.size).toBe(1);
+      await until(() => [...clients].every((client) => !client.isConnected()));
     },
     60_000,
   );
@@ -407,7 +457,7 @@ describe('KafkaConsumer', () => {
   it.concurrent(
     'reads on, and says so, when Kafka does not say in time where it starts',
     async () => {
-      faults.set('unanswered', deaf(Infinity).fault);
+      deaf('unanswered', Infinity);
       await mock.send('unanswered', [{ key: 'k', value: 'before', partition: 0 }]);
       const told = seen();
       const { logger: log, entries } = keeping();
@@ -432,8 +482,7 @@ describe('KafkaConsumer', () => {
   it.concurrent(
     'stops at once while it waits to ask again, and says that it does not know where it starts',
     async () => {
-      const state = deaf(Infinity);
-      faults.set('stopped', state.fault);
+      const state = deaf('stopped', Infinity);
       await mock.send('stopped', [{ key: 'k', value: 'before', partition: 0 }]);
       const { logger: log, entries } = keeping();
       const told = seen();
@@ -447,6 +496,55 @@ describe('KafkaConsumer', () => {
       expect(entries.map(({ level }) => level)).toEqual(['warn', 'error']);
     },
     60_000,
+  );
+
+  it.concurrent(
+    'finds out where it starts, and that its group has its offsets, while its client reads',
+    async () => {
+      faults.set('reading', (client) => {
+        const run = client.run.bind(client);
+        client.run = (config) => {
+          // Its client reads for at most a moment at a time, on another
+          // thread, which holds a lock meanwhile. Now it always reads.
+          const inner = client as unknown as { _getInternalClient(): Confluent.KafkaConsumer };
+          inner._getInternalClient().setDefaultConsumeTimeout(1_500);
+          return run(config);
+        };
+      });
+      await mock.send('reading', [{ key: 'k', value: 'before', partition: 0 }]);
+      const told = seen();
+      const member = consumer({ groupId: 'reading', startFrom: 'latest' });
+      await member.start(['reading'], handlers(told));
+      expect(startsOf(told)).toEqual([1, 0, 0, 0]);
+      await member.commit(placesOf(told));
+    },
+    60_000,
+  );
+
+  it.concurrent(
+    'reads on when a request for offsets never ends, and stops at once during one',
+    async () => {
+      deaf('never', Infinity, 'never ends');
+      await mock.send('never', [{ key: 'k', value: 'before', partition: 0 }]);
+      const first = seen();
+      const { logger: log, entries } = keeping();
+      const options = { groupId: 'never', startFrom: 'latest', logger: log } as const;
+      const member = consumer({ ...options, lookupTimeout: 100 });
+      await member.start(['never'], handlers(first));
+      expect(startsOf(first)).toEqual([undefined, undefined, undefined, undefined]);
+      expect(entries.map(({ level }) => level)).toEqual(['error']);
+      await member.stop();
+
+      const state = deaf('never', Infinity, 'never ends');
+      const second = consumer(options);
+      const started = second.start(['never'], handlers(seen()));
+      await until(() => state.asked === 1);
+      const before = Date.now();
+      await second.stop();
+      await started;
+      expect(Date.now() - before).toBeLessThan(5_000);
+    },
+    90_000,
   );
 
   it.concurrent(

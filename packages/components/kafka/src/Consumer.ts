@@ -4,6 +4,7 @@ import type { ILogger } from '@tessere/core';
 import { loadClient } from './Client';
 import { KafkaError, toKafkaError } from './Errors';
 import { readHeaders } from './Formats';
+import { OffsetsClient, REQUEST_TIMEOUT } from './Offsets';
 import type { ClientProperties, KafkaConnection } from './Settings';
 
 /** How a consumer is made. */
@@ -103,8 +104,6 @@ const DEFAULT_JOIN_TIMEOUT = 60_000;
 const DEFAULT_LOOKUP_TIMEOUT = 30_000;
 // The wait before Kafka is asked again.
 const LOOKUP_DELAY = 1_000;
-// The longest one request for offsets takes.
-const REQUEST_TIMEOUT = 5_000;
 // How long a commit may take to show, and how often it is looked for.
 const CONFIRM_TIMEOUT = 5_000;
 const CONFIRM_DELAY = 100;
@@ -206,7 +205,7 @@ export class KafkaConsumer {
           const starts =
             options.startFrom === 'earliest'
               ? new Map<string, number>()
-              : await this.findStarts(consumer, partitions, leaving.signal);
+              : await this.findStarts(partitions, leaving.signal);
           await handlers.assigned(
             partitions.map((partition) => {
               const start = starts.get(keyOf(partition));
@@ -312,7 +311,6 @@ export class KafkaConsumer {
         offsets.map(({ topic, partition, offset }) => ({ topic, partition, offset: String(offset) })),
       );
       await this.confirm(
-        consumer,
         offsets.filter((offset) => this.unplaced.has(keyOf(offset))),
         leaving.signal,
       );
@@ -359,34 +357,40 @@ export class KafkaConsumer {
   // committed before a message is handled. While Kafka doesn't answer, it is
   // asked again, and the client waits before it reads the partitions.
   private async findStarts(
-    consumer: Confluent.KafkaJS.Consumer,
     partitions: readonly TopicPartition[],
     leaving: AbortSignal,
   ): Promise<ReadonlyMap<string, number>> {
-    const { logger, logFields, groupId, lookupTimeout } = this.options;
-    const until = Date.now() + (lookupTimeout ?? DEFAULT_LOOKUP_TIMEOUT);
+    const { logger, logFields, groupId } = this.options;
+    const lookupTimeout = this.options.lookupTimeout ?? DEFAULT_LOOKUP_TIMEOUT;
+    const until = Date.now() + lookupTimeout;
+    // The client reads nothing, and can't leave its group, until this is done.
+    // So a request that never ends, whatever its timeout, is left behind.
+    const over = AbortSignal.any([leaving, AbortSignal.timeout(lookupTimeout + REQUEST_TIMEOUT)]);
+    const isOver = () => over.aborted;
     const starts = new Map<string, number>();
     const left = new Map(partitions.map((partition) => [keyOf(partition), partition]));
     let problem = 'Kafka had not answered yet';
-    for (let attempt = 1; left.size > 0 && !leaving.aborted; attempt += 1) {
-      try {
-        await this.lookUp(consumer, left, starts);
-      } catch (error) {
-        problem = this.notAnswered(error).message;
+    await this.askOffsets(over, async (offsets) => {
+      for (let attempt = 1; left.size > 0 && !isOver(); attempt += 1) {
+        try {
+          await this.lookUp(offsets, left, starts);
+        } catch (error) {
+          problem = this.notAnswered(error).message;
+        }
+        if (left.size === 0 || isOver() || Date.now() + LOOKUP_DELAY > until) {
+          break;
+        }
+        if (attempt === 1) {
+          logger.warn('The Kafka listener could not find out where it starts, and tries again', {
+            ...logFields,
+            group: groupId,
+            partitions: [...left.keys()],
+            error: problem,
+          });
+        }
+        await wait(LOOKUP_DELAY, undefined, { signal: over }).catch(() => undefined);
       }
-      if (left.size === 0 || Date.now() + LOOKUP_DELAY > until) {
-        break;
-      }
-      if (attempt === 1) {
-        logger.warn('The Kafka listener could not find out where it starts, and tries again', {
-          ...logFields,
-          group: groupId,
-          partitions: [...left.keys()],
-          error: problem,
-        });
-      }
-      await wait(LOOKUP_DELAY, undefined, { signal: leaving }).catch(() => undefined);
-    }
+    });
     for (const key of [...starts.keys(), ...left.keys()]) {
       this.unplaced.add(key);
     }
@@ -400,30 +404,31 @@ export class KafkaConsumer {
         error: problem,
       });
     }
-    return leaving.aborted ? new Map() : starts;
+    // A copy, which an answer that comes too late doesn't change.
+    return leaving.aborted ? new Map() : new Map(starts);
   }
 
   // Asks Kafka once where the member starts in the partitions that are left:
   // it takes those it has an answer for out of `left`, and puts the end of
   // those without an offset into `starts`.
   private async lookUp(
-    consumer: Confluent.KafkaJS.Consumer,
+    offsets: OffsetsClient,
     left: Map<string, TopicPartition>,
     starts: Map<string, number>,
   ): Promise<void> {
     let failure: unknown;
     const without: TopicPartition[] = [];
-    for (const { topic, partition, offset, error } of await this.offsetsOf(consumer, [...left.values()])) {
-      if (error !== null) {
+    for (const { topic, partition, offset, error } of await offsets.ofGroup([...left.values()])) {
+      if (error !== undefined) {
         failure = error;
-      } else if (offset >= 0) {
+      } else if (offset !== undefined) {
         left.delete(keyOf({ topic, partition }));
       } else {
         without.push({ topic, partition });
       }
     }
-    for (const { topic, partition, offset, error } of without.length === 0 ? [] : await this.endsOf(without)) {
-      if (error !== undefined) {
+    for (const { topic, partition, offset, error } of without.length === 0 ? [] : await offsets.ends(without)) {
+      if (offset === undefined) {
         failure = error;
       } else {
         starts.set(keyOf({ topic, partition }), offset);
@@ -439,85 +444,54 @@ export class KafkaConsumer {
     return toKafkaError(error, `${this.options.what} could not ask Kafka for offsets`);
   }
 
+  // Gives `ask` a client for offsets, which is closed once `ask` has ended. As
+  // soon as the signal is aborted, it gives undefined, and leaves `ask` to end
+  // by itself, since a request that is out can't be cut short.
+  private askOffsets<T>(signal: AbortSignal, ask: (offsets: OffsetsClient) => Promise<T>): Promise<T | undefined> {
+    return unlessAborted(signal, async () => {
+      const { connection, clientId, groupId } = this.options;
+      const offsets = new OffsetsClient(connection.properties, clientId, groupId);
+      try {
+        return await ask(offsets);
+      } finally {
+        offsets.close();
+      }
+    });
+  }
+
   // Waits until the group has an offset for these partitions. The client
   // doesn't say whether Kafka took a commit, so it is read back.
-  private async confirm(
-    consumer: Confluent.KafkaJS.Consumer,
-    partitions: readonly TopicPartition[],
-    leaving: AbortSignal,
-  ): Promise<void> {
+  private async confirm(partitions: readonly TopicPartition[], leaving: AbortSignal): Promise<void> {
+    if (partitions.length === 0) {
+      return;
+    }
     const until = Date.now() + CONFIRM_TIMEOUT;
     let left = partitions;
-    while (left.length > 0) {
-      const found = await unlessAborted(leaving, () => this.offsetsOf(consumer, left));
-      if (found === undefined) {
-        throw new KafkaError(
-          `${this.options.what} left its group before Kafka said that it has its offsets`,
-          'KAFKA_TIMEOUT',
-        );
-      }
-      for (const { topic, partition, offset } of found) {
-        if (offset >= 0) {
-          this.unplaced.delete(keyOf({ topic, partition }));
+    const confirmed = await this.askOffsets(leaving, async (offsets) => {
+      while (left.length > 0 && !leaving.aborted) {
+        for (const { topic, partition, offset } of await offsets.ofGroup(left)) {
+          if (offset !== undefined) {
+            this.unplaced.delete(keyOf({ topic, partition }));
+          }
+        }
+        left = left.filter((partition) => this.unplaced.has(keyOf(partition)));
+        if (left.length > 0) {
+          if (Date.now() > until) {
+            throw new KafkaError(
+              `${this.options.what} could not commit its offsets: its group still has none for ${left.map(keyOf).join(', ')}`,
+              'KAFKA_TIMEOUT',
+            );
+          }
+          await wait(CONFIRM_DELAY);
         }
       }
-      left = left.filter((partition) => this.unplaced.has(keyOf(partition)));
-      if (left.length > 0) {
-        if (Date.now() > until) {
-          throw new KafkaError(
-            `${this.options.what} could not commit its offsets: its group still has none for ${left.map(keyOf).join(', ')}`,
-            'KAFKA_TIMEOUT',
-          );
-        }
-        await wait(CONFIRM_DELAY);
-      }
-    }
-  }
-
-  // The offsets the group has for partitions, below 0 for none. Not the
-  // consumer's own `committed`, which gives an offset of 0 as none.
-  private async offsetsOf(
-    consumer: Confluent.KafkaJS.Consumer,
-    partitions: readonly TopicPartition[],
-  ): Promise<(CommitOffset & { readonly error: unknown })[]> {
-    const admin = consumer.dependentAdmin();
-    await admin.connect();
-    const topics = await admin.fetchOffsets({
-      groupId: this.options.groupId,
-      topics: partitions.map(({ topic, partition }) => ({ topic, partitions: [partition] })),
-      timeout: REQUEST_TIMEOUT,
-      requireStableOffsets: true,
+      return true;
     });
-    return topics.flatMap(({ topic, partitions: found }) =>
-      found.map(({ partition, offset, error }) => ({ topic, partition, offset: Number(offset), error })),
-    );
-  }
-
-  // The ends of partitions, as the consumer sees them: before the messages of
-  // a transaction that is still open. Asked with a client of its own, since
-  // the consumer's can only give those of all a topic's partitions at once.
-  private async endsOf(partitions: readonly TopicPartition[]): Promise<Confluent.ListOffsetsResult[]> {
-    const { AdminClient, IsolationLevel, OffsetSpec } = loadClient();
-    const admin = AdminClient.create({
-      ...this.options.connection.properties,
-      'client.id': this.options.clientId,
-    });
-    try {
-      return await new Promise((resolve, reject) => {
-        admin.listOffsets(
-          partitions.map(({ topic, partition }) => ({ topic, partition, offset: OffsetSpec.LATEST })),
-          { timeout: REQUEST_TIMEOUT, isolationLevel: IsolationLevel.READ_COMMITTED },
-          (error: unknown, ends) => {
-            if (error !== null && error !== undefined) {
-              reject(this.notAnswered(error));
-            } else {
-              resolve(ends);
-            }
-          },
-        );
-      });
-    } finally {
-      admin.disconnect();
+    if (confirmed === undefined) {
+      throw new KafkaError(
+        `${this.options.what} left its group before Kafka said that it has its offsets`,
+        'KAFKA_TIMEOUT',
+      );
     }
   }
 }
