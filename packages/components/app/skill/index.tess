@@ -1,0 +1,156 @@
+// Version numbers, for the scripts of a release: the one that follows another,
+// and which of several is the latest. It runs on the CLI Distribution:
+//
+//   tessere-cli run --script index.tess -- next --from 1.4.2 --bump minor
+App
+  name = "Version numbers"
+  // The word that the help shows for the app.
+  command = "versions"
+  version = "1.0.0"
+
+  Config
+    bump = %env(VERSIONS_BUMP, "patch")%
+    log_level = %env(LOG_LEVEL, "fatal")%
+
+  // Without it, the log of each failure is on stderr too, below the message.
+  Logger
+    level = {{ config.log_level }}
+
+  // Every command takes these.
+  Options
+    Option(json)
+      description = "Prints the result as JSON."
+      type = "switch"
+      directives = ["-j", "--json"]
+
+  // Those that commands refer to, and the one for any command that fails.
+  Outputs
+    Output(as-json)
+      condition = {{ command.options.json }}
+      stdout = {{ workflow }}
+    Output(failed)
+      stderr = "<error>versions {{ command.name }}:</error> {{ error.message }}"
+      exitCode = 3
+
+  Command(next)
+    description = "Prints the version that follows another."
+    // Each must be given.
+    Arguments
+      Argument(from)
+        description = "The current version, such as 1.4.2."
+        directives = ["-f", "--from"]
+    // Each may be.
+    Options
+      Option(bump)
+        description = "The part to raise."
+        type = "enum"
+        values = ["major", "minor", "patch"]
+      // Without directives, it is --times.
+      Option(times)
+        description = "How many times to raise it."
+        default = "1"
+    Workflow(@next-version)
+      params
+        from = {{ command.arguments.from }}
+        // undefined when the line doesn't give it.
+        bump = {{ command.options.bump ?? config.bump }}
+        // The line gives text.
+        times = {{ Number(command.options.times) }}
+    // The first whose condition holds is written.
+    Outputs
+      Output(not-a-version)
+        condition = {{ !workflow.valid }}
+        stderr = "{{ command.arguments.from }} isn't a version, such as 1.4.2"
+        exitCode = 2
+      Output(@as-json)
+      Output(text)
+        stdout = {{ workflow.version }}
+
+  Command(latest)
+    description = "Prints the latest of some versions, one a line."
+    Arguments
+      Argument(versions)
+        description = "The versions, with commas between them."
+    Options
+      Option(count)
+        description = "How many to print at most. All without it."
+    Workflow(@latest-versions)
+      params
+        versions = {{ command.arguments.versions.split(",") }}
+        // Number(undefined) would be refused, as it isn't a number.
+        count = {{ command.options.count === undefined ? undefined : Number(command.options.count) }}
+    Outputs
+      Output(@as-json)
+      Output(lines)
+        // undefined writes nothing, where "" would write an empty line.
+        stdout = {{ workflow.versions.length > 0 ? workflow.versions.join("\n") : undefined }}
+
+  Workflow(next-version)
+    Params
+      from: string
+      bump: "major" | "minor" | "patch"
+      times: integer
+        minimum = 1
+    Result
+      valid: boolean
+      version?: string
+    Steps
+      WorkflowStep(parts)
+        workflow = @read-version
+        params
+          version = {{ params.from }}
+
+      HaltStep(not_a_version)
+        condition = {{ state.parts === null }}
+        resolver
+          valid = false
+
+      DataStep(next)
+        resolver = {{
+          const [major, minor, patch] = state.parts
+          if (params.bump === "major") {
+            return [major + params.times, 0, 0]
+          }
+          return params.bump === "minor" ? [major, minor + params.times, 0] : [major, minor, patch + params.times]
+        }}
+
+      DataStep(result)
+        resolver
+          valid = true
+          version = {{ state.next.join(".") }}
+
+  Workflow(latest-versions)
+    description = "The latest first, without what isn't a version."
+    Params
+      versions: [string]
+      count?: integer
+        minimum = 1
+    Result
+      versions: [string]
+    Steps
+      ForEachStep(parts)
+        collection = {{ params.versions }}
+        WorkflowStep
+          workflow = @read-version
+          params
+            version = {{ item }}
+
+      DataStep(result)
+        resolver
+          versions = {{
+            state.parts
+              .filter((parts) => parts !== null)
+              .toSorted((a, b) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2])
+              .slice(0, params.count)
+              .map((parts) => parts.join("."))
+          }}
+
+  Workflow(read-version)
+    description = "The three numbers of a version. null for what isn't one."
+    Params
+      version: string
+    Result: [integer]
+      nullable = true
+    Steps
+      DataStep(numbers)
+        resolver = {{ params.version.match(/^(\d+)\.(\d+)\.(\d+)$/)?.slice(1).map(Number) }}

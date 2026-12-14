@@ -105,7 +105,7 @@ Expect
 The matchers are `equals` (no other keys), `like` (an example), `oneOf`, `greaterThan`, `greaterThanOrEqual`, `lessThan`, `lessThanOrEqual`, `closeTo`, `length`, `contains`, `matches` (the whole text), `startsWith`, `endsWith`, `type`, `defined`, and `not` with matchers below it.
 
 - A name that doesn't exist is `undefined` here too, so `that = {{ result.typo !== 2 }}` passes: prefer examples.
-- The `error` of a failed step has its `message` and, if there is one, a `code`. It has a `stepId` too, but not when an expression threw.
+- The `error` of a failed workflow has its `message` and, if there is one, a `code`. Don't expect a `stepId`: it is there only when a step's condition or value was refused, not when a connector or an expression failed.
 - `that` and the `value` of a `Check` read `outcome`, `result`, `value`, `state`, `reply` and `error`. The `condition` and the answer of a mock read the `request` of a connector, or the `params` of a workflow or an agent. All of these, and every other value of a test file, read `config` and `fixtures`.
 
 ## Mocks

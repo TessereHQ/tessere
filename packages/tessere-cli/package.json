@@ -36,9 +36,13 @@
       "default": "./dist/util.js"
     }
   },
+  "tessere": {
+    "skill": "skill/chapter.markdown"
+  },
   "files": [
     "dist",
     "services.yaml",
+    "skill/chapter.markdown",
     "npm-shrinkwrap.json",
     "NOTICE",
     "!dist/**/*.map",

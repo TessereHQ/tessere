@@ -1,0 +1,44 @@
+// Makes gift vouchers: the helpers on util, and where an id and the day come
+// from.
+App
+  name = "Gift vouchers"
+  command = "vouchers"
+  version = "1.0.0"
+
+  Command(make)
+    description = "Makes vouchers, and prints a line for each."
+    Arguments
+      Argument(day)
+        description = "The first day they are valid, such as 2026-03-01."
+    Options
+      Option(count)
+        description = "How many to make."
+        default = "1"
+      Option(months)
+        description = "How long they are valid."
+        default = "12"
+    Workflow(@make-vouchers)
+      params
+        // A workflow can make neither an id nor the time.
+        ids = {{ util.lodash.times(Number(command.options.count), () => util.uuid()) }}
+        day = {{ command.arguments.day }}
+        months = {{ Number(command.options.months) }}
+    Outputs
+      Output(vouchers)
+        stdout = {{ workflow.map((voucher) => `${voucher.code}  until ${voucher.until}`).join("\n") }}
+
+  Workflow(make-vouchers)
+    Params
+      ids: [uuid]
+      day: date
+      months: integer
+        minimum = 1
+    Result:
+      - code: string
+        until: date
+    Steps
+      DataStep(until)
+        resolver = {{ util.date(params.day).add(params.months, "month").subtract(1, "day").format("YYYY-MM-DD") }}
+
+      DataStep(vouchers)
+        resolver = {{ params.ids.map((id) => ({ code: id.slice(0, 8).toUpperCase(), until: state.until })) }}

@@ -1,0 +1,196 @@
+// The desk of a library that lends tools: finds a tool, lends it, and adds and
+// removes members. A command-line app, for a database with these tables:
+//
+//   CREATE TABLE tools (id serial PRIMARY KEY, name text NOT NULL, stock int NOT NULL, deposit numeric(8, 2) NOT NULL);
+//   CREATE TABLE members (id serial PRIMARY KEY, email text NOT NULL UNIQUE);
+//   CREATE TABLE loans (
+//     id bigserial PRIMARY KEY,
+//     tool_id int NOT NULL REFERENCES tools (id),
+//     member_id int NOT NULL REFERENCES members (id),
+//     due date NOT NULL
+//   );
+App
+  name = "Tool library"
+  command = "toolshed"
+  version = "1.0.0"
+
+  Config
+    pg
+      host = %env(PG_HOST, "localhost")%
+      port = %env(PG_PORT, "5432")%
+      user = %env(PG_USER, "library")%
+      password = %secret(PG_PASSWORD)%
+
+  PostgresConnector(library)
+    Config
+      host = {{ config.pg.host }}
+      port = {{ config.pg.port }}
+      database = "library"
+      user = {{ config.pg.user }}
+      password = {{ config.pg.password }}
+    Queries
+      // Without a text, every tool. The cast says what type a null has.
+      Query(find-tools)
+        sql = "SELECT id, name, stock, deposit FROM tools WHERE :text::text IS NULL OR name ILIKE '%' || :text || '%' ORDER BY name LIMIT 50"
+      Query(add-member)
+        sql = "INSERT INTO members (email) VALUES (:email) ON CONFLICT (email) DO NOTHING RETURNING id"
+      // One statement, so that a loan is added only if a tool was taken.
+      Query(lend-tool)
+        sql = "WITH taken AS (UPDATE tools SET stock = stock - 1 WHERE id = :tool AND stock > 0 RETURNING id) INSERT INTO loans (tool_id, member_id, due) SELECT id, :member, CURRENT_DATE + :days::int FROM taken RETURNING id, due"
+      // Two statements, in one transaction.
+      Query(remove-member)
+        sql = "DELETE FROM loans WHERE member_id = :id; DELETE FROM members WHERE id = :id"
+
+  Command(find)
+    description = "Lists the tools, or those with a text in their name."
+    Options
+      Option(text)
+        description = "A part of the name."
+    Workflow(@find-tools)
+      params
+        text = {{ command.options.text }}
+    Outputs
+      Output
+        stdout = {{ workflow.tools }}
+
+  Command(join)
+    description = "Adds a member."
+    Arguments
+      Argument(email)
+        description = "Their email address."
+    Workflow(@add-member)
+      params
+        email = {{ command.arguments.email }}
+    Outputs
+      Output(known)
+        condition = {{ workflow.id === undefined }}
+        stderr = "Already a member"
+        exitCode = 2
+      Output(added)
+        stdout = "Member {{ workflow.id }}"
+
+  Command(lend)
+    description = "Lends a tool to a member."
+    Arguments
+      Argument(tool)
+        description = "The tool's number."
+      Argument(member)
+        description = "The member's number."
+    Options
+      Option(days)
+        description = "For how long."
+        default = "14"
+    Workflow(@lend-tool)
+      params
+        tool = {{ Number(command.arguments.tool) }}
+        member = {{ Number(command.arguments.member) }}
+        days = {{ Number(command.options.days) }}
+    Outputs
+      Output(none-left)
+        condition = {{ workflow.outcome === "none-left" }}
+        stderr = "None left"
+        exitCode = 2
+      Output(lent)
+        stdout = "Due on {{ workflow.due }}"
+
+  Command(leave)
+    description = "Removes a member, with their loans."
+    Arguments
+      Argument(member)
+        description = "The member's number."
+    Workflow(@remove-member)
+      params
+        id = {{ Number(command.arguments.member) }}
+    Outputs
+      Output(unknown)
+        condition = {{ !workflow.removed }}
+        stderr = "No such member"
+        exitCode = 2
+
+  Workflow(find-tools)
+    Params
+      text?: string
+    Result
+      tools:
+        - id: integer
+          name: string
+          stock: integer
+          deposit: number
+    Steps
+      ConnectorStep(tools)
+        connector = @library
+        options
+          query = @find-tools
+          params
+            // undefined would fail the step.
+            text = {{ params.text ?? null }}
+
+      DataStep(result)
+        resolver
+          tools = {{ state.tools.rows }}
+
+  Workflow(add-member)
+    description = "Gives the new member's id, and none for an address that is a member's already."
+    Params
+      email: email
+    Result
+      id?: integer
+    Steps
+      ConnectorStep(member)
+        connector = @library
+        options
+          query = @add-member
+          params
+            email = {{ params.email }}
+
+      DataStep(result)
+        resolver
+          id = {{ state.member.row?.id }}
+
+  Workflow(lend-tool)
+    Params
+      tool: integer
+      member: integer
+      days: integer
+        minimum = 1
+    Result
+      outcome: "lent" | "none-left"
+      due?: date
+    Steps
+      ConnectorStep(loan)
+        connector = @library
+        options
+          query = @lend-tool
+          params
+            tool = {{ params.tool }}
+            member = {{ params.member }}
+            days = {{ params.days }}
+
+      // No row isn't a failure: row is null.
+      HaltStep(none_left)
+        condition = {{ state.loan.row === null }}
+        resolver
+          outcome = "none-left"
+
+      DataStep(result)
+        resolver
+          outcome = "lent"
+          due = {{ state.loan.row.due }}
+
+  Workflow(remove-member)
+    Params
+      id: integer
+    Result
+      removed: boolean
+    Steps
+      ConnectorStep(member)
+        connector = @library
+        options
+          query = @remove-member
+          params
+            id = {{ params.id }}
+
+      // Without RETURNING there are no rows: rowCount says what changed.
+      DataStep(result)
+        resolver
+          removed = {{ state.member.rowCount === 1 }}

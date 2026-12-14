@@ -8,6 +8,10 @@ import { DebugAdapter } from '@tessere/debugger-dap';
 import { Runtime, ServiceLocator } from '@tessere/runtime';
 import { distribution } from './index';
 
+// The first test to load the distribution's components takes seconds on a busy
+// machine.
+jest.setTimeout(30_000);
+
 // What the CLI Distribution adds to its components: its name, version,
 // command and service definition, and the wiring in that definition. What
 // the components do is tested in their packages, and end to end in

@@ -1,0 +1,181 @@
+// The tests of index.tess, and of what an app makes of a command line.
+TestSuite
+  description = "Version numbers"
+
+  Test(raises-a-part)
+    Command(@next)
+      // The line after the command's name, as the shell splits it.
+      args = ["--from", "1.4.2", "--bump", "minor"]
+    Expect
+      reply
+        exitCode = 0
+        stdout = "1.5.0\n"
+        stderr = ""
+
+  Test(prints-json)
+    Command(@next)
+      args = ["-f", "1.4.2", "--times", "2", "--json"]
+    Expect
+      Check
+        value = {{ JSON.parse(reply.stdout) }}
+        equals
+          valid = true
+          version = "1.4.4"
+
+  Test(indents-json)
+    Command(@next)
+      args = ["-f", "1.4.2", "--json"]
+    Expect
+      reply
+        stdout = "{\n  \"valid\": true,\n  \"version\": \"1.4.3\"\n}\n"
+
+  Test(takes-a-default-from-the-environment)
+    env
+      VERSIONS_BUMP = "major"
+    Command(@next)
+      args = ["--from", "1.4.2"]
+    Expect
+      reply
+        stdout = "2.0.0\n"
+
+  // The command did its work, so the outcome is completed all the same.
+  Test(refuses-what-is-not-a-version)
+    Command(@next)
+      args = ["--from", "latest", "--json"]
+    Expect
+      outcome = "completed"
+      reply
+        exitCode = 2
+        stdout = ""
+        stderr = "latest isn't a version, such as 1.4.2\n"
+
+  // Params refuse it, and Output(failed) says why. Color tags are left out.
+  Test(refuses-no-times)
+    Command(@next)
+      args = ["--from", "1.4.2", "--times", "0"]
+    Expect
+      reply
+        exitCode = 3
+        stdout = ""
+      Check
+        value = {{ reply.stderr }}
+        startsWith = "versions next: "
+        endsWith = "times must be at least 1\n"
+
+  TestSuite(lists)
+    description = "Text with a line for each version, or none"
+
+    Test(one-a-line)
+      Command(@latest)
+        args = ["--versions", "1.4.2,1.10.0,1.9.1"]
+      Expect
+        reply
+          stdout = "1.10.0\n1.9.1\n1.4.2\n"
+
+    Test(no-more-than)
+      Command(@latest)
+        args = ["--versions", "1.4.2,1.10.0,1.9.1", "--count", "1"]
+      Expect
+        reply
+          stdout = "1.10.0\n"
+
+    Test(writes-nothing)
+      Command(@latest)
+        args = ["--versions", "none"]
+      Expect
+        reply
+          exitCode = 0
+          stdout = ""
+
+    Test(text-is-not-a-count)
+      Command(@latest)
+        args = ["--versions", "1.4.2", "--count", "two"]
+      Expect
+        reply
+          exitCode = 3
+
+  TestSuite(lines)
+    description = "What the app reads of a line, and what it refuses"
+
+    // The workflow isn't called for a line that the app refuses.
+    Mocks
+      Workflow(@next-version)
+        Call
+          result
+            valid = true
+            version = "called"
+
+    // It answers with the command's help, on stderr, and 1.
+    Test(needs-its-arguments)
+      Command(@next)
+      Expect
+        reply
+          exitCode = 1
+          stdout = ""
+        Check
+          value = {{ reply.stderr }}
+          contains = "Missing or invalid arguments for command: next"
+
+    Test(takes-no-equals-sign)
+      Command(@next)
+        args = ["--from=1.4.2"]
+      Expect
+        reply
+          exitCode = 1
+
+    Test(takes-no-option-twice)
+      Command(@next)
+        args = ["--from", "1.4.2", "--from", "1.4.3"]
+      Expect
+        reply
+          exitCode = 1
+
+    Test(takes-no-value-that-starts-with-a-dash)
+      Command(@next)
+        args = ["--from", "1.4.2", "--times", "-1"]
+      Expect
+        reply
+          exitCode = 1
+
+    Test(takes-no-empty-value)
+      Command(@next)
+        args = ["--from", ""]
+      Expect
+        reply
+          exitCode = 1
+
+    Test(takes-only-values-of-an-enum)
+      Command(@next)
+        args = ["--from", "1.4.2", "--bump", "build"]
+      Expect
+        reply
+          exitCode = 1
+
+    Test(ignores-what-it-does-not-know)
+      Command(@next)
+        args = ["--from", "1.4.2", "--tiems", "3", "--times=3", "more"]
+      Expect
+        reply
+          exitCode = 0
+          stdout = "called\n"
+
+    Test(is-quiet)
+      Command(@next)
+        args = ["--from", "1.4.2", "--quiet"]
+      Expect
+        reply
+          exitCode = 0
+          stdout = ""
+
+    // The app's help, which doesn't show the command's options.
+    Test(helps)
+      Command(@next)
+        args = ["--help"]
+      Expect
+        reply
+          exitCode = 0
+        Check
+          value = {{ reply.stdout }}
+          contains = "versions <command> [arguments] [options]"
+          not
+            contains = "--bump"

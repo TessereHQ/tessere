@@ -1,0 +1,185 @@
+// A library that lends tools: what a loan costs, and lending one to a shop's
+// customer. The tools are in Config, so that the service needs no database.
+Service
+  name = "Tool library"
+
+  Config
+    port = %env(PORT, "8080")%
+    api_key = %secret(API_KEY)%
+    tools
+      - id = 1
+        name = "Drill"
+        per_day = 4
+        free = 2
+      - id = 2
+        name = "Tile saw"
+        per_day = 12.5
+        free = 0
+
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+
+    Routes
+      Route(lend)
+        method = "POST"
+        path = "/tools/{toolId}/loans"
+        Handlers
+          // The listener's handler, which answers only what it refuses.
+          Handler(@check-key)
+          Handler(lend)
+            Validators
+              Validator
+                // Text in the URL, and an integer from here on.
+                Path
+                  toolId: integer
+                Body
+                  days: integer
+                    minimum = 1
+                  deliver: boolean = false
+                  address?: string
+                Responder
+                  body
+                    message = "The loan is not valid"
+                    errors = {{ errors }}
+              Validator
+                condition = {{ !request.body.deliver || request.body.address !== undefined }}
+                Responder
+                  statusCode = 422
+            Workflow(@lend-tool)
+              params
+                shop = {{ vars.shop }}
+                toolId = {{ request.params.toolId }}
+                days = {{ request.body.days }}
+                address = {{ request.body.address }}
+            Responders
+              Responder(unknown)
+                condition = {{ workflow.outcome === "unknown-tool" }}
+                statusCode = 404
+                body
+                  message = "No such tool"
+              Responder(none-left)
+                condition = {{ workflow.outcome === "none-left" }}
+                statusCode = 409
+                body
+                  message = "All of them are lent"
+              Responder(lent)
+                statusCode = 201
+                body = {{ workflow.loan }}
+
+      Route(price)
+        method = "GET"
+        path = "/tools/{toolId}/price"
+        Handlers
+          Handler
+            Validators
+              Validator
+                Path
+                  toolId: integer
+                Query
+                  days: integer = 1
+                    minimum = 1
+                Responder
+                  body
+                    errors = {{ errors }}
+            Workflow(@price-loan)
+              params
+                toolId = {{ request.params.toolId }}
+                days = {{ request.query.days }}
+            Responders
+              Responder(unknown)
+                condition = {{ workflow === null }}
+                statusCode = 404
+              Responder(priced)
+                body
+                  price = {{ workflow }}
+
+      // Without a call: it only responds.
+      Route(home)
+        method = "GET"
+        path = "/"
+        Handlers
+          Handler
+            Responders
+              Responder
+                headers
+                  content-type = "text/html; charset=utf-8"
+                body = "<h1>Tool library</h1>"
+
+    // Run only where a route names them, as Handler(@check-key).
+    Handlers
+      Handler(check-key)
+        store
+          shop = {{ request.headers["x-shop"] ?? "counter" }}
+        Responders
+          Responder
+            condition = {{ request.headers["x-api-key"] !== config.api_key }}
+            statusCode = 401
+            body
+              message = "Send a valid x-api-key"
+
+    // By these ids, they replace what the listener answers itself.
+    Responders
+      Responder(not-found)
+        body
+          message = "There is nothing at this address"
+      Responder(internal-server-error)
+        body
+          message = "Something went wrong. Give us this reference"
+          reference = {{ session.id }}
+
+  Workflow(lend-tool)
+    Params
+      shop: string
+      toolId: integer
+      days: integer
+      address?: string
+    Result
+      outcome: "lent" | "none-left" | "unknown-tool"
+      loan?:
+        tool: string
+        shop: string
+        price: number
+        address?: string
+    Steps
+      DataStep(tool)
+        resolver = {{ config.tools.find((tool) => tool.id === params.toolId) }}
+
+      HaltStep(unknown)
+        condition = {{ state.tool === null }}
+        resolver
+          outcome = "unknown-tool"
+
+      HaltStep(none_left)
+        condition = {{ state.tool.free === 0 }}
+        resolver
+          outcome = "none-left"
+
+      WorkflowStep(price)
+        workflow = @price-loan
+        params
+          toolId = {{ params.toolId }}
+          days = {{ params.days }}
+
+      DataStep(result)
+        resolver
+          outcome = "lent"
+          loan
+            tool = {{ state.tool.name }}
+            shop = {{ params.shop }}
+            price = {{ state.price }}
+            address = {{ params.address }}
+
+  Workflow(price-loan)
+    description = "What a loan costs. null for a tool that isn't there."
+    Params
+      toolId: integer
+      days: integer
+    Result: number
+      nullable = true
+    Steps
+      DataStep(tool)
+        resolver = {{ config.tools.find((tool) => tool.id === params.toolId) }}
+
+      DataStep(price)
+        resolver = {{ state.tool === null ? null : state.tool.per_day * params.days }}

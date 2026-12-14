@@ -1,0 +1,117 @@
+// Orders books for a bookshop from its wholesaler, whose API finds a book by
+// its ISBN and takes orders.
+Service
+  name = "Book orders"
+
+  Config
+    port = %env(PORT, "8080")%
+    wholesaler_url = %env(WHOLESALER_URL, "https://wholesaler.example.com/v1")%
+    wholesaler_token = %secret(WHOLESALER_TOKEN)%
+
+  HttpConnector(wholesaler)
+    Config
+      baseUrl = {{ config.wholesaler_url }}
+      // For each attempt, so a call takes 10 seconds at most, and the delays.
+      timeout = 5_000
+      retryCount = 1
+      retryDelay = 500
+      // Sent with each call.
+      headers
+        authorization = "Bearer {{ config.wholesaler_token }}"
+
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+    Routes
+      Route(order)
+        method = "POST"
+        path = "/orders"
+        Handlers
+          Handler
+            Validators
+              Validator
+                Body
+                  id: uuid
+                  isbn: string
+                    pattern = "\\d{13}"
+                  copies: integer
+                    minimum = 1
+                  note?: string
+                Responder
+                  body
+                    errors = {{ errors }}
+            Workflow(@order-book)
+              params = {{ request.body }}
+            Responders
+              Responder(ordered)
+                condition = {{ workflow.outcome === "ordered" }}
+                statusCode = 201
+                body
+                  number = {{ workflow.number }}
+                  title = {{ workflow.title }}
+              Responder(unknown)
+                condition = {{ workflow.outcome === "unknown-book" }}
+                statusCode = 404
+              Responder(sold-out)
+                condition = {{ workflow.outcome === "sold-out" }}
+                statusCode = 409
+              Responder(unavailable)
+                statusCode = 502
+                body
+                  message = "The wholesaler can't take orders now"
+
+  Workflow(order-book)
+    description = "Orders copies of a book from the wholesaler."
+    Params
+      id: uuid
+      isbn: string
+      copies: integer
+      note?: string
+    Result
+      outcome: "ordered" | "unknown-book" | "sold-out" | "unavailable"
+      number?: string
+      title?: string
+    Steps
+      ConnectorStep(book)
+        connector = @wholesaler
+        options
+          method = "GET"
+          path = "/books"
+          // Encoded for you, as a path is not.
+          query
+            isbn = {{ params.isbn }}
+
+      // A 404 is a response like any other, so the step didn't fail.
+      HaltStep(unknown)
+        condition = {{ state.book.status === 404 }}
+        resolver
+          outcome = "unknown-book"
+
+      // Any status but 200 says nothing about the book.
+      HaltStep(unavailable)
+        condition = {{ state.book.status !== 200 }}
+        resolver
+          outcome = "unavailable"
+
+      ConnectorStep(order)
+        connector = @wholesaler
+        options
+          method = "POST"
+          path = "/orders"
+          // For this call, beside the connector's.
+          headers
+            idempotency-key = {{ params.id }}
+          // Sent as JSON, without the note if there is none.
+          body
+            book = {{ state.book.data.id }}
+            copies = {{ params.copies }}
+            note = {{ params.note }}
+
+      DataStep(result)
+        resolver = {{
+          const { status, data } = state.order
+          if (status === 201) {
+            return { outcome: "ordered", number: data.number, title: state.book.data.title }
+          }
+          return { outcome: status === 409 ? "sold-out" : "unavailable" }
+        }}

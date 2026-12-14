@@ -1,0 +1,134 @@
+// The tests of index.tess. They run no SQL: a mock answers in its place.
+TestSuite
+  description = "Tool library"
+
+  env
+    PG_PASSWORD = "unused"
+
+  Test(lends-a-tool)
+    Mocks
+      Connector(@library)
+        Call
+          times = 1
+          // The query and its params, as the step writes them.
+          request
+            query = @lend-tool
+            params
+              tool = 4
+              member = 7
+              days = 14
+          // All three, as Postgres would give them.
+          response
+            rows
+              - id = 31
+                due = "2026-03-16"
+            rowCount = 1
+            row
+              id = 31
+              due = "2026-03-16"
+    Command(@lend)
+      args = ["--tool", "4", "--member", "7"]
+    Expect
+      reply
+        exitCode = 0
+        stdout = "Due on 2026-03-16\n"
+
+  Test(has-none-left)
+    Mocks
+      Connector(@library)
+        Call
+          // No row isn't an error.
+          response
+            rows = []
+            rowCount = 0
+            row = null
+    Workflow(@lend-tool)
+      params
+        tool = 4
+        member = 7
+        days = 14
+    Expect
+      result
+        outcome = "none-left"
+
+  // What a constraint refuses fails the step.
+  Test(knows-no-such-member)
+    Mocks
+      Connector(@library)
+        Call
+          error
+            message = "violates foreign key constraint"
+            code = "PG_CONSTRAINT"
+    Workflow(@lend-tool)
+      params
+        tool = 4
+        member = 99
+        days = 14
+    Expect
+      outcome = "failed"
+      error
+        code = "PG_CONSTRAINT"
+
+  Test(finds-every-tool)
+    Mocks
+      Connector(@library)
+        Call
+          request
+            query = @find-tools
+            params
+              text = null
+          response
+            rows
+              - id = 4
+                name = "Drill"
+                stock = 2
+                deposit = 12.5
+            rowCount = 1
+            row
+              id = 4
+              name = "Drill"
+              stock = 2
+              deposit = 12.5
+    Workflow(@find-tools)
+      params
+    Expect
+      result
+        tools
+          - id = 4
+
+  Test(knows-the-address)
+    Mocks
+      Connector(@library)
+        Call
+          request
+            query = @add-member
+            params
+              email = "ada@example.com"
+          response
+            rows = []
+            rowCount = 0
+            row = null
+    Command(@join)
+      args = ["--email", "ada@example.com"]
+    Expect
+      reply
+        exitCode = 2
+
+  Test(removes-a-member)
+    Mocks
+      Connector(@library)
+        Call
+          request
+            query = @remove-member
+            params
+              id = 7
+          response
+            rows = []
+            rowCount = 1
+            row = null
+    Workflow(@remove-member)
+      params
+        id = 7
+    Expect
+      result
+        removed = true

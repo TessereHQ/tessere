@@ -241,7 +241,7 @@ Use `dependencies`, not `devDependencies`, for other `@tessere` packages, includ
 
 ## Skills
 
-`tessere skill` writes a skill in the [Agent Skills](https://agentskills.io) format, from which a coding agent learns to write scripts for a distribution (CLI-014, SKILL-001 to SKILL-005 in [SPEC.md](SPEC.md#76-agents-that-write-scripts)). It is made of the base, [packages/distro/skill/base.markdown](packages/distro/skill/base.markdown), which every distribution has, and the chapters that packages publish. [Writing a chapter](docs/internals.md#writing-a-chapter) shows a package's files, and [the distro SPEC](packages/distro/SPEC.md#5-the-skill) how the skill is composed. Today the service, workflow, test and JavaScript expression packages have chapters.
+`tessere skill` writes a skill in the [Agent Skills](https://agentskills.io) format, from which a coding agent learns to write scripts for a distribution (CLI-014, SKILL-001 to SKILL-005 in [SPEC.md](SPEC.md#76-agents-that-write-scripts)). It is made of the base, [packages/distro/skill/base.markdown](packages/distro/skill/base.markdown), which every distribution has, and the chapters that packages publish. [Writing a chapter](docs/internals.md#writing-a-chapter) shows a package's files, and [the distro SPEC](packages/distro/SPEC.md#5-the-skill) how the skill is composed. Today the service, app, workflow, HTTP listener, HTTP connector, PostgreSQL connector, test and JavaScript expression packages have chapters, and so have the Standard Distribution and the CLI Distribution.
 
 To write or change a chapter, or the base, write the script first, then the fence:
 
@@ -253,7 +253,7 @@ What the checks refuse, in the `skills` step of `npm run lint` ([scripts/check-s
 
 - a chapter that is missing, that `files` doesn't publish, or whose frontmatter is more than a `description` of at most 300 characters, or that doesn't start with its title, its only `#` heading;
 - a code fence that isn't closed, that has no label, or a `tess` fence that isn't an excerpt of a script beside it, which the `examples` step has validated and tested;
-- a block, in a fence or in inline code, that no manifest has, or that a distribution with the chapter may not have: only the chapter's own package's and those of `@tessere/config`, `@tessere/workflow`, `@tessere/logger`, `@tessere/sink-console` and `@tessere/test` (SKILL-004), and never `util` in a `tess` fence, whose helpers a distribution chooses;
+- a block, in a fence or in inline code, that no manifest has, or that a distribution with the chapter may not have: only the chapter's own package's and those of `@tessere/config`, `@tessere/workflow`, `@tessere/logger`, `@tessere/sink-console` and `@tessere/test` (SKILL-004), and never `util` in a `tess` fence, whose helpers a distribution chooses. A distribution's own chapter may name whatever its `services.yaml` wires, and `util`;
 - a link that isn't absolute, since a chapter is exported without the files around it, and a link to this repository whose file or heading doesn't exist;
 - a skill that `tessere skill` writes in the wrong format, that doesn't name every block of the distribution, whose links break, or that differs when it is exported again.
 

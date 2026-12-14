@@ -71,6 +71,9 @@ TestSuite
       Check(missing)
         value = {{ [typeof Object.assign, typeof Object.groupBy, typeof Math.random] }}
         equals = ["undefined", "undefined", "undefined"]
+      Check(inherited)
+        value = {{ ["constructor" in config, Object.keys(config).includes("constructor")] }}
+        equals = [true, false]
       Check(there)
         value = {{ [Number.isNaN(Number("x")), parseFloat("1.5 kg"), Number.isInteger(2)] }}
         equals = [true, 1.5, true]
