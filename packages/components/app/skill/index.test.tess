@@ -167,7 +167,7 @@ TestSuite
           exitCode = 0
           stdout = ""
 
-    // The app's help, which doesn't show the command's options.
+    // The help of the command, with its options.
     Test(helps)
       Command(@next)
         args = ["--help"]
@@ -176,6 +176,7 @@ TestSuite
           exitCode = 0
         Check
           value = {{ reply.stdout }}
-          contains = "versions <command> [arguments] [options]"
-          not
-            contains = "--bump"
+          contains = "versions next [arguments] [options]"
+        Check
+          value = {{ reply.stdout }}
+          contains = "--bump"

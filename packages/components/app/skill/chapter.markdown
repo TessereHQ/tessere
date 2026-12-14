@@ -70,7 +70,7 @@ tessere run --script src/index.tess -- next --from 1.4.2 --bump minor
 - It refuses a line without an `Argument`, a directive given twice, an empty value, one that starts with `-`, such as `-1`, and one that an `enum` doesn't have. It then writes the command's help to stderr, which doesn't say what was wrong, and exits with 1. No script can change that, so tell the user if they ask for another message or code. A space before the value, `" -1"`, lets it through.
 - So a list is one text, `--versions 1.4.2,1.10.0`, which `params` splits.
 - `-q`, `-c`, `-v` and `-h` are taken, with `--quiet`, `--nocolor`, `--version` and `--help`. `validate` accepts an option with one of them, and the app then doesn't start. Any test of a command shows it.
-- `--help` lists the commands, also after the name of one, and never the options of a command.
+- `--help` shows the help of the command it follows, with its options, such as `next --help`, and the app's commands without one.
 
 ## From text to parameters
 

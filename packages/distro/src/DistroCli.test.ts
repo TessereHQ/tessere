@@ -69,6 +69,16 @@ describe('the tessere-distro command', () => {
     }
   });
 
+  it("shows a command's help with --help after it, and runs nothing (CLI-012)", async () => {
+    expect(await main(['check', '--help'])).toBe(0);
+    const help = output.results.join('\n');
+    expect(help).toContain('tessere-distro check [arguments] [options]');
+    expect(help).toContain('--dir');
+    expect(help).not.toContain('Available commands:');
+    expect(output.logs).toEqual([]);
+    expect(output.errors).toEqual([]);
+  });
+
   it('refuses a command it does not have', async () => {
     expect(await main(['build'])).toBe(1);
     expect(output.errors).toEqual([expect.stringContaining("Unknown command: 'build'")]);

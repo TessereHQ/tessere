@@ -86,7 +86,7 @@ async function main(): Promise<number> {
 
   const command = interpreter.getCommand();
   if (command === null) {
-    interpreter.displayHelp(process.argv[2]);
+    interpreter.displayHelp(interpreter.getSelection().unknown);
     return 1;
   }
 
@@ -169,7 +169,77 @@ The three types:
 - **A `VALUE` can't start with `-`,** because that looks like another flag. Negative numbers can't be passed this way, and an empty value isn't accepted either.
 - **A flag can only be used once** per command line.
 - **Command names ignore case, flags don't.** `GREET` finds `greet`, but `--WHO` isn't `--who`.
-- **`--help` isn't built in.** Running your tool with no arguments shows the help. If you'd like a `--help` flag, add it as an option and call `displayHelp()` yourself.
+- **`--help` comes with `runProgram`.** `runProgram` answers it, with the options that `standardOptions` gives, by showing the help of the command or group it follows. `Interpreter` alone doesn't: running your tool with no arguments shows the help, and for a `--help` flag you add it as an option and call `displayHelp()` yourself.
+
+## Sub-commands
+
+A command can sit in a group, as `export skills`. A group has a `name`, a `description` and its own `commands`, and takes no arguments or options: its commands do. Groups can hold groups. `runProgram` follows the line through them, runs the command, and gives your code its `path`, since two groups may each have a command of the same name:
+
+```ts
+import { ParameterType, runProgram, standardOptions } from '@tessere/cli';
+import type { Program } from '@tessere/cli';
+
+const program: Program = {
+  title: 'Greeter',
+  version: '1.0.0',
+  name: 'greeter',
+  options: standardOptions('greeter'),
+  commands: [
+    {
+      name: 'export',
+      description: 'Write something out',
+      commands: [
+        {
+          name: 'skills',
+          description: 'Write the skills',
+          arguments: [
+            {
+              name: 'target',
+              description: 'Where to write them',
+              type: ParameterType.VALUE,
+              directives: ['--target'],
+              example: '--target out',
+            },
+          ],
+        },
+      ],
+    },
+  ],
+};
+
+process.exitCode = await runProgram(program, process.argv.slice(2), ({ path, parameters, console }) => {
+  switch (path.join(' ')) {
+    case 'export skills':
+      console.write(`Writing the skills to ${String(parameters.target)}`);
+      return Promise.resolve(0);
+    default:
+      return Promise.resolve(1);
+  }
+});
+```
+
+A group alone shows its help, and so does `--help` after it:
+
+```console
+$ greeter export
+Greeter version 1.0.0
+
+Write something out
+
+Usage:
+  greeter export <command> [arguments] [options]
+
+Available commands:
+  skills                         Write the skills
+
+Global options:
+  -q, --quiet                    Only show errors
+  -c, --nocolor                  Do not use colors
+  -v, --version                  Show the name and version of greeter
+  -h, --help                     Show this help
+```
+
+A line that names nothing in a group, such as `greeter export foo`, writes `Unknown command: 'export foo'` and the group's help to stderr, and gives 1. In a `Program`, `commands` is a list of `Command` and `CommandGroup`, so code that reads it must allow for both.
 
 ## Reading the command line
 
@@ -179,17 +249,18 @@ The three types:
 const forTest = new Interpreter(program, ['greet', '--who', 'Sam']);
 ```
 
-| Method                        | What it does                                                                                       |
-| ----------------------------- | -------------------------------------------------------------------------------------------------- |
-| `init()`                      | Shows the help and returns `false` if there are no arguments, otherwise returns `true`             |
-| `getCommand()`                | Returns the command that was asked for, or `null`                                                  |
-| `getParameters(command)`      | Returns that command's arguments and options by `name`, or `null` if something is missing or wrong |
-| `getGlobalOptions()`          | Returns the options that work with every command, or `null` if something is wrong                  |
-| `displayHelp(unknown?)`       | Shows the help. Pass the name that wasn't recognized to report it as an unknown command            |
-| `displayCommandHelp(command)` | Reports missing or invalid arguments, and shows how to use the command                             |
-| `getBanner()`                 | Returns the title and version line                                                                 |
-| `setConsole(console)`         | Changes where output goes, such as to a quiet console once you've read the options                 |
-| `getConsole()`                | Returns the current console                                                                        |
+| Method                        | What it does                                                                                                                             |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `init()`                      | Shows the help and returns `false` if there are no arguments, or only the name of a group, otherwise returns `true`                      |
+| `getSelection()`              | Returns what the line leads to: its `path` of names, its `target` and the `unknown` item, if any                                         |
+| `getCommand()`                | Returns the command that was asked for, or `null` if there is none, or only a group                                                      |
+| `getParameters(command)`      | Returns that command's arguments and options by `name`, or `null` if something is missing or wrong                                       |
+| `getGlobalOptions()`          | Returns the options that work with every command, or `null` if something is wrong                                                        |
+| `displayHelp(unknown?)`       | Shows the help of the program, the group or the command the line names. Pass `getSelection().unknown` to report it as an unknown command |
+| `displayCommandHelp(command)` | Reports missing or invalid arguments, and shows how to use the command                                                                   |
+| `getBanner()`                 | Returns the title and version line                                                                                                       |
+| `setConsole(console)`         | Changes where output goes, such as to a quiet console once you've read the options                                                       |
+| `getConsole()`                | Returns the current console                                                                                                              |
 
 `Interpreter` doesn't run your commands or end the process. Your code decides that, as in the quick start, including setting a non-zero `process.exitCode` when something goes wrong.
 
