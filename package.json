@@ -45,6 +45,7 @@
     "test:cov": "node scripts/test.mjs --coverage",
     "test:packages": "node scripts/test-packages.mjs",
     "test:image": "node scripts/test-image.mjs",
+    "test:systems": "node scripts/test-systems.mjs",
     "vsix": "node scripts/vscode.mjs",
     "prepare": "node scripts/install-hooks.mjs && node scripts/install-kafka-client.mjs"
   },

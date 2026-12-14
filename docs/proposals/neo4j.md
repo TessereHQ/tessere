@@ -1,6 +1,6 @@
 # Proposal: the Neo4j connector
 
-Status: draft, 2026-12-04. Implemented, and tested without Neo4j: unit tested with the real driver against a stand-in for Neo4j's server that speaks its protocol, Bolt, and end to end, in `packages/qa`, with a script of its own against a Neo4j of the test's own that keeps a small graph in memory. It has not run against Neo4j itself. The specification's requirements wait for the proposal to be accepted (section 16).
+Status: draft, 2026-12-04. Implemented, and unit tested without Neo4j, with the real driver against a stand-in for Neo4j's server that speaks its protocol, Bolt, and end to end, in `packages/qa`, with a script of its own against a Neo4j of the test's own that keeps a small graph in memory. By hand, it first ran against Neo4j 5.26 on 2026-12-15; `npm run test:systems neo4j` tests it against Neo4j end to end (NFR-024). The specification's requirements wait for the proposal to be accepted (section 16).
 
 This proposal adds `@tessere/connector-neo4j`, which provides `Neo4jConnector`: a connector that runs Cypher queries against a Neo4j graph, with the Cypher fixed when a script is written and the values a run gives sent apart from it, as parameters. It is the Postgres connector for a graph database. It follows the principles of [the Postgres connector](postgres.md), and uses what that proposal added to the platform, declared requests and references into a connector, without changing either. What is new is how Cypher writes its parameters and labels, how a graph's values become JSON, and how the members of a cluster share reads and writes. Section 8 shows what the connector gives agents, which is the reason to propose it now.
 
@@ -412,7 +412,7 @@ request:
 - **Other ways to sign in** ([OQ-46](../../SPEC.md#oq-46-signing-in-without-a-password)): Neo4j takes a bearer token, such as one of single sign-on.
 - **Other databases that speak Bolt**, such as Memgraph and Amazon Neptune (section 13).
 - **The Standard Distribution.** The proposal includes the connector, as it includes the other databases; the driver is JavaScript, and adds little to the image. Graphs are less common than tables, so a reviewer may prefer to leave it to the distributions that need it (NG1).
-- **End-to-end tests against Neo4j itself**, which could run `examples/hello-neo4j` with its Compose file.
+- **End-to-end tests against Neo4j itself.** Answered: `npm run test:systems neo4j` runs them, with scripts of their own (NFR-018, NFR-024).
 - The open questions of [the Postgres proposal](postgres.md#15-open-questions) that apply to every database connector: declared responses, large results, health (CONN-006) and changes to the database's schema.
 
 ## 16. Accepting the proposal

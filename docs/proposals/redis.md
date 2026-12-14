@@ -1,6 +1,6 @@
 # Proposal: the Redis connector
 
-Status: draft, 2026-12-03. Implemented, and tested without Redis: unit tested with the real client against a stand-in for Redis's server that speaks its protocol, RESP, and end to end, in `packages/qa`, with a script of its own against a Redis of the test's own that keeps its keys in memory. It has not run against Redis itself. The specification's requirements wait for the proposal to be accepted (section 13).
+Status: draft, 2026-12-03. Implemented, and unit tested without Redis, with the real client against a stand-in for Redis's server that speaks its protocol, RESP, and end to end, in `packages/qa`, with a script of its own against a Redis of the test's own that keeps its keys in memory. By hand, it first ran against Redis 8 on 2026-12-15; `npm run test:systems redis` tests it against Redis end to end (NFR-024). The specification's requirements wait for the proposal to be accepted (section 13).
 
 This proposal adds `@tessere/connector-redis`, which provides `RedisConnector`: a connector that runs one Redis command for each step that uses it, on keys whose shape the script fixes, with the values a run gives sent only as values. It follows the principles of [the Postgres connector](postgres.md) and [the MongoDB connector](mongodb.md), and uses the declared request of the Postgres proposal (CONN-008) without changing the platform. Reading from Redis as messages arrive, from a stream or a channel, is a listener's work, and a proposal of its own (section 12).
 
@@ -271,7 +271,7 @@ Two rules of the platform shape the manifest. The builder passes a setting's dec
 - **Commands on several keys**, such as `MGET`, and `DEL` of several keys, whose number a run gives. The shape of each key would still be fixed, with one part a list.
 - **More commands**: `GETEX` and `GETDEL`, `HEXPIRE` for the fields of a hash (Redis 7.4), `ZRANK`, `ZRANGE` by text (`BYLEX`), and reading a large hash or set in pages with `HSCAN` and `SSCAN`.
 - **Binary values**, as a `base64` format, as the Kafka connector has.
-- **End-to-end tests against Redis itself**, which could run `examples/hello-redis` with its Compose file.
+- **End-to-end tests against Redis itself.** Answered: `npm run test:systems redis` runs them, with scripts of their own (NFR-018, NFR-024).
 - **The memory of agents.** [The draft proposal for agents' memory](ai-agent-memory.md) keeps conversations in a `RedisConnector`, under its `keyPrefix`, with keys that expire.
 - The open questions of [the Postgres proposal](postgres.md#15-open-questions) that apply to every connector: commands as tools for agents, declared responses, and health (CONN-006).
 

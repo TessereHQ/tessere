@@ -1,11 +1,13 @@
 # Runs the same checks as the pre-commit hook (.githooks/pre-commit), and
-# four that only CI runs: on a pull request, a changeset for each package it
+# five that only CI runs: on a pull request, a changeset for each package it
 # changes; the tea shop's tests through the tessere command; the VS Code
-# extension's .vsix; and the Standard Distribution's Docker image, which needs
-# a Docker daemon. On main, once they pass, it opens or updates the Version
-# Packages pull request, releases what that pull request versioned when it is
-# merged, and publishes the images of the Standard Distribution and the CLI
-# Distribution to GitHub's container registry (CONTRIBUTING.md, "Releasing").
+# extension's .vsix; the Standard Distribution's Docker image, which needs a
+# Docker daemon; and, on the pull requests that need them, the tests against
+# real systems, which need one too. On main, once they pass, it opens or
+# updates the Version Packages pull request, releases what that pull request
+# versioned when it is merged, and publishes the images of the Standard
+# Distribution and the CLI Distribution to GitHub's container registry
+# (CONTRIBUTING.md, "Releasing").
 name: CI
 
 on:
@@ -83,6 +85,45 @@ jobs:
       - run: npm install -g "$(node -p "require('./package.json').packageManager")"
       - run: npm ci
       - run: npm run test:image
+
+  # The tests against real systems, such as databases (NFR-024): before each
+  # release, on the Version Packages pull request, and on a pull request that
+  # changes them, their runner or this workflow. They are slow, so other pull
+  # requests don't wait for them.
+  systems:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      # The whole history, so that the next step finds where the pull request
+      # left its base.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # Whether the tests run. An error of git counts as a change, so that it
+      # doesn't leave them out.
+      - id: needed
+        run: |
+          if [ "$GITHUB_HEAD_REF" = changeset-release/main ] ||
+            ! git diff --quiet "origin/$GITHUB_BASE_REF...HEAD" -- \
+              packages/qa/systems scripts/test-systems.mjs .github/workflows/ci.yml; then
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'Nothing to run: this is no release, and the tests against real systems are unchanged.'
+          fi
+
+      - if: steps.needed.outputs.run == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - if: steps.needed.outputs.run == 'true'
+        run: npm install -g "$(node -p "require('./package.json').packageManager")"
+      - if: steps.needed.outputs.run == 'true'
+        run: npm ci
+      - if: steps.needed.outputs.run == 'true'
+        run: npm run test:systems
 
   # On main: opens the Version Packages pull request, or updates it, when
   # changesets that release something are pending, and not empty ones alone, with the token of the release bot, so that CI runs

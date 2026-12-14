@@ -15,7 +15,9 @@
  *   npm run test:cov dsl
  *
  * Building first refreshes declarations imported across packages. Tests are type-checked without
- * emitting files before Jest runs, since Jest's transform only strips types.
+ * emitting files before Jest runs, since Jest's transform only strips types. The tests of
+ * `packages/qa/systems` are type-checked too, but don't run: `test-systems.mjs` runs them, against
+ * real systems.
  *
  * With `--coverage`, which `test:cov` passes, coverage is collected from every source file of the
  * selected packages, so that a module without tests counts as uncovered rather than being left out.
@@ -68,7 +70,7 @@ const config = ts.getParsedCommandLineOfConfigFile(
     },
   },
 );
-const testRoots = selected.map((pkg) => resolve(root, pkg.path, 'src') + sep);
+const testRoots = selected.map((pkg) => resolve(root, pkg.path) + sep);
 const files = selected.length
   ? config.fileNames.filter((file) => testRoots.some((dir) => file.startsWith(dir)))
   : config.fileNames;

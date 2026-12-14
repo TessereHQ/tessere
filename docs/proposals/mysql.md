@@ -1,6 +1,6 @@
 # Proposal: the MySQL connector
 
-Status: draft, 2026-11-23. Implemented, and unit tested without a database: around a stand-in for the driver, and with the real driver against a stand-in for MySQL's server that speaks its client/server protocol. By hand, it ran against MySQL 8.4 on 2026-12-15; automated runs against MySQL are for end-to-end tests. The specification's requirements wait for the proposal to be accepted (section 9).
+Status: draft, 2026-11-23. Implemented, and unit tested without a database: around a stand-in for the driver, and with the real driver against a stand-in for MySQL's server that speaks its client/server protocol. By hand, it first ran against MySQL 8.4 on 2026-12-15; `npm run test:systems mysql` tests it against MySQL end to end (NFR-024). The specification's requirements wait for the proposal to be accepted (section 9).
 
 This proposal adds `@tessere/connector-mysql`, which provides `MysqlConnector`: the [Postgres connector](postgres.md) for MySQL. It follows the same principles, and reuses what that proposal adds to the platform, declared requests and references into a connector, without changing either. This proposal describes only where MySQL makes the connector differ, and why.
 
@@ -112,7 +112,7 @@ Nothing changes in the platform: the declared request and the reference into a c
 ## 8. Open questions
 
 - **MariaDB.** `mysql2` speaks to it, but MariaDB has no `max_execution_time`, takes `RETURNING`, and reports JSON as text. A `MariadbConnector`, or a setting, would be needed.
-- **End-to-end tests against MySQL itself.** The unit tests need no database: they stand in for the driver, and for MySQL's server. What only MySQL can show, such as how it runs a statement, rolls back a transaction or stops a statement with `KILL QUERY`, belongs in end-to-end tests, which could run `examples/hello-mysql` with its Compose file.
+- **End-to-end tests against MySQL itself.** The unit tests need no database: they stand in for the driver, and for MySQL's server. What only MySQL can show, such as how it runs a statement, rolls back a transaction or stops a statement with `KILL QUERY`, belongs in end-to-end tests. Answered: `npm run test:systems mysql` runs them, with scripts of their own (NFR-018, NFR-024).
 - **`LIMIT :n`.** MySQL takes an integer for `LIMIT`, and the driver sends a number as a double unless MySQL tells it the parameter's type, which recent versions do. A literal in the SQL always works.
 - **SQL modes.** The connector reads strings with backslash escapes, MySQL's default. A server with `NO_BACKSLASH_ESCAPES` reads `'\'` as a whole string, so the connector could find a parameter where MySQL sees text. Reading the session's `sql_mode` would settle it.
 - The open questions of [the Postgres proposal](postgres.md#15-open-questions), such as agent tools and declared responses, which apply to both.
