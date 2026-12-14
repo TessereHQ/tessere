@@ -18,6 +18,9 @@ export const USERS = {
   mongodb: { user: 'tester', password: 'systems-test' },
   neo4j: { user: 'neo4j', password: 'systems-test' },
   redis: { user: 'default', password: 'systems-test' },
+  kafka: { user: 'tester', password: 'systems-test' },
+  rabbitmq: { user: 'tester', password: 'systems-test' },
+  activemq: { user: 'tester', password: 'systems-test' },
 } as const;
 
 /** The database of MySQL, Postgres and MongoDB that the tests use. */
@@ -81,6 +84,21 @@ export async function startService(script: string, env: Readonly<Record<string, 
       await deleteDir();
     },
   };
+}
+
+/**
+ * Waits for what a system does in its own time.
+ *
+ * @throws Error if it isn't done within `timeout` milliseconds.
+ */
+export async function until(done: () => boolean | Promise<boolean>, timeout = 10_000): Promise<void> {
+  const end = Date.now() + timeout;
+  while (!(await done())) {
+    if (Date.now() > end) {
+      throw new Error(`It did not happen within ${String(timeout / 1000)} seconds`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
 }
 
 // Starts a script on a runtime, which is closed again if the script doesn't start.

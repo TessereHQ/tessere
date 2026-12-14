@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { PostgresConnector } from '@tessere/connector-postgres';
 import type { PostgresConnectorConfig } from '@tessere/connector-postgres';
-import { DATABASE, HOST, portOf, startService, USERS } from './Systems';
+import { DATABASE, HOST, portOf, startService, until, USERS } from './Systems';
 
 // The Postgres connector against a Postgres server (NFR-024): a script from
 // HTTP to its table and back, and then only what the connector's unit tests
@@ -110,17 +110,6 @@ function connect(config: PostgresConnectorConfig = {}) {
   const connector = new PostgresConnector('check', undefined, { ...where, timeout: 10_000, ...config }, [], { emit });
   open.push(connector);
   return { connector, emit };
-}
-
-// Waits for what the server does in its own time.
-async function until(done: () => boolean | Promise<boolean>): Promise<void> {
-  const end = Date.now() + 10_000;
-  while (!(await done())) {
-    if (Date.now() > end) {
-      throw new Error('It did not happen within 10 seconds');
-    }
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
 }
 
 it('runs a script from HTTP to its table and back, and sells a seat once for ten requests at once', async () => {

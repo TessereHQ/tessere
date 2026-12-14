@@ -33,7 +33,7 @@ It starts the systems of [compose.yaml](systems/compose.yaml), which the first t
 
 To add a system:
 
-1. Add a service to `compose.yaml`, with a health check that passes only once the system is ready, its port on `127.0.0.1` for Docker to pick, and no data kept. The files that set it up go beside it.
+1. Add a service to `compose.yaml`, with a health check that passes only once the system is ready, its port on `127.0.0.1` for Docker to pick, and no data kept. A system that tells its clients its own address, as Kafka does, needs its port from `scripts/test-systems.mjs` instead. The files that set it up go beside it.
 2. Add the user that the tests sign in as to `USERS` in [Systems.ts](systems/Systems.ts), which holds what the tests share: `portOf` gives a system's port, and `startService` runs a script against it.
 3. Write its tests in a file named after the service, such as `Mysql.test.ts` for `mysql`. `npm run test:systems` finds both by the service's name.
 

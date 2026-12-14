@@ -611,7 +611,7 @@ Phases 1 to 4 are implemented. `npm run test:image`, which needs Docker, checks 
 - **Topics by pattern**, such as every topic whose name starts with `shop.`, which librdkafka can subscribe to.
 - **Consumer lag**, as a metric of the listener, from librdkafka's statistics: how far behind its partitions are.
 - **Health** (CONN-006) and readiness (RT-006): a connector that can't reach its brokers, and a listener that hasn't joined its group.
-- **End-to-end tests** against Kafka itself, which could run `examples/hello-kafka` with its Compose file in a job of CI that has Docker, as `test:image` does.
+- **End-to-end tests** against Kafka itself. Answered: `npm run test:systems kafka` runs them, with a script of their own (NFR-018, NFR-024).
 - **Static membership** (`group.instance.id`), so that an instance that restarts within `sessionTimeout` keeps its partitions, without a rebalance. Each worker of each instance needs an id of its own.
 - **Starting at a time**, such as from the messages of the last hour, for a new group.
 - **Failure handling for the whole listener**, so that a listener of many routes gives it once.

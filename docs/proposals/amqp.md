@@ -1,6 +1,6 @@
 # Proposal: the AMQP listener and connector
 
-Status: draft, 2026-11-30. Its phases 1 to 4 are implemented (section 22): `@tessere/amqp`, the connector and the listener, which the Standard Distribution includes, and [examples/hello-amqp](../../examples/hello-amqp/index.tess), which runs on them. What implementing it found in the client is in section 19. The [listener-amqp](../../packages/components/listener-amqp/SPEC.md), [connector-amqp](../../packages/components/connector-amqp/SPEC.md) and [amqp](../../packages/components/amqp/SPEC.md) SPECs say what is implemented. Its tests run on brokers of their own, which the client serves: nothing has run against a real RabbitMQ or ActiveMQ yet. The specification's requirements wait for the proposal to be accepted (section 24).
+Status: draft, 2026-11-30. Its phases 1 to 4 are implemented (section 22): `@tessere/amqp`, the connector and the listener, which the Standard Distribution includes, and [examples/hello-amqp](../../examples/hello-amqp/index.tess), which runs on them. What implementing it found in the client is in section 19. The [listener-amqp](../../packages/components/listener-amqp/SPEC.md), [connector-amqp](../../packages/components/connector-amqp/SPEC.md) and [amqp](../../packages/components/amqp/SPEC.md) SPECs say what is implemented. Its unit tests run on brokers of their own, which the client serves; `npm run test:systems rabbitmq activemq` tests it against RabbitMQ and ActiveMQ Classic end to end (NFR-024). The specification's requirements wait for the proposal to be accepted (section 24).
 
 This proposal lets services take part in messaging through brokers that speak [AMQP 1.0](https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-overview-v1.0-os.html), such as [RabbitMQ](https://www.rabbitmq.com), [ActiveMQ Classic](https://activemq.apache.org/components/classic/) and [ActiveMQ Artemis](https://activemq.apache.org/components/artemis/). The two components are designed together, with a package they share, as the Kafka components are ([the Kafka proposal](kafka.md)):
 
@@ -412,7 +412,7 @@ Phases 1 to 4 are implemented. No test runs against a real RabbitMQ or ActiveMQ 
 - **Durable subscriptions** to ActiveMQ's topics, which need a stable container id and link name.
 - **A format by content type**, that reads a body as its `contentType` says.
 - **Health and readiness** (CONN-006, RT-006), from the connection's state.
-- **End-to-end tests against real brokers**, in a CI job with Docker.
+- **End-to-end tests against real brokers.** Answered: `npm run test:systems rabbitmq activemq` runs them, with scripts of their own (NFR-018, NFR-024).
 
 ## 24. Accepting the proposal
 

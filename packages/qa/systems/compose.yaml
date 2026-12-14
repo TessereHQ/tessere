@@ -5,7 +5,8 @@
 #
 # Docker picks the ports, on the host's loopback only, so that they never
 # clash with those of another system: the tests get them from
-# scripts/test-systems.mjs. The passwords are in Systems.ts too.
+# scripts/test-systems.mjs, which picks Kafka's itself. The passwords are in
+# Systems.ts too.
 services:
   mysql:
     image: mysql:8.4
@@ -86,6 +87,80 @@ services:
     ports: ['127.0.0.1::6379']
     healthcheck:
       test: ['CMD-SHELL', 'redis-cli -a systems-test --no-auth-warning ping | grep -q PONG']
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  kafka:
+    image: apache/kafka:4.4.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      # The tests sign in, on HOST; kafka.sh runs in the container, on LOCAL.
+      KAFKA_LISTENERS: HOST://:9092,LOCAL://localhost:29092,CONTROLLER://localhost:9093
+      # Kafka tells its clients where to connect to, so it must know the
+      # host's port when it starts.
+      KAFKA_ADVERTISED_LISTENERS: HOST://127.0.0.1:${KAFKA_PORT:-9092},LOCAL://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: HOST:SASL_PLAINTEXT,LOCAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: LOCAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      # kafka.sh gives the user its password for SCRAM.
+      KAFKA_LISTENER_NAME_HOST_SASL_ENABLED_MECHANISMS: PLAIN,SCRAM-SHA-256,SCRAM-SHA-512
+      KAFKA_LISTENER_NAME_HOST_PLAIN_SASL_JAAS_CONFIG: >-
+        org.apache.kafka.common.security.plain.PlainLoginModule required user_tester="systems-test";
+      KAFKA_LISTENER_NAME_HOST_SCRAM___SHA___256_SASL_JAAS_CONFIG: >-
+        org.apache.kafka.common.security.scram.ScramLoginModule required;
+      KAFKA_LISTENER_NAME_HOST_SCRAM___SHA___512_SASL_JAAS_CONFIG: >-
+        org.apache.kafka.common.security.scram.ScramLoginModule required;
+      # Everyone may do everything, but with a topic that kafka.sh gives rights
+      # to, where nobody has others. The broker and kafka.sh don't sign in.
+      KAFKA_AUTHORIZER_CLASS_NAME: org.apache.kafka.metadata.authorizer.StandardAuthorizer
+      KAFKA_ALLOW_EVERYONE_IF_NO_ACL_FOUND: 'true'
+      KAFKA_SUPER_USERS: User:ANONYMOUS
+      # One broker can hold one copy of Kafka's own topics.
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      # A group's first member gets its partitions at once.
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      # Kafka's default: it makes a topic that a client asks for, unless the
+      # client says not to, as Tessere's do.
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'true'
+    ports: ['127.0.0.1:${KAFKA_PORT:-9092}:9092']
+    volumes: ['./kafka.sh:/kafka.sh:ro']
+    # Ready once it answers, and has run kafka.sh, which the check runs until
+    # it succeeds, and then no more.
+    healthcheck:
+      test: ['CMD-SHELL', 'test -f /tmp/ready || (sh /kafka.sh && touch /tmp/ready)']
+      interval: 2s
+      timeout: 60s
+      retries: 60
+
+  rabbitmq:
+    image: rabbitmq:4.4
+    ports: ['127.0.0.1::5672']
+    volumes:
+      - ./rabbitmq.conf:/etc/rabbitmq/conf.d/90-systems.conf:ro
+      - ./rabbitmq.json:/etc/rabbitmq/definitions.json:ro
+    # It listens once it has made what rabbitmq.json holds. Not checked with
+    # RabbitMQ's own commands, which, as root, can make the cookie file
+    # before the server does, which then can't read it.
+    healthcheck:
+      test: ['CMD-SHELL', 'bash -c "exec 3<>/dev/tcp/127.0.0.1/5672"']
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  # ActiveMQ Classic, which makes a queue when it is first used.
+  activemq:
+    image: apache/activemq-classic:6.2.0
+    environment:
+      ACTIVEMQ_CONNECTION_USER: tester
+      ACTIVEMQ_CONNECTION_PASSWORD: systems-test
+    ports: ['127.0.0.1::5672']
+    healthcheck:
+      test: ['CMD-SHELL', 'bash -c "exec 3<>/dev/tcp/127.0.0.1/5672"']
       interval: 2s
       timeout: 5s
       retries: 60

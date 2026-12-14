@@ -16,11 +16,11 @@
  *
  * It builds `packages/qa` and the packages it depends on, starts the systems with Docker Compose,
  * as a project of this process's own, so that runs don't get in each other's way, and waits until
- * they are ready. The tests get the ports that Docker picked, by system, as JSON in
- * `TESSERE_SYSTEMS`. Then it deletes the systems with what they hold, also when a test fails, a
- * system doesn't start, or a signal such as that of Ctrl+C ends the run. Each run needs empty
- * systems, so Jest's `--watch` and `--watchAll`, which run the tests again on the same ones, are
- * refused.
+ * they are ready. The tests get the ports of the host, by system, as JSON in `TESSERE_SYSTEMS`:
+ * those that Docker picked, and Kafka's, which this script picks, since Kafka has to know it when
+ * it starts. Then it deletes the systems with what they hold, also when a test fails, a system
+ * doesn't start, or a signal such as that of Ctrl+C ends the run. Each run needs empty systems, so
+ * Jest's `--watch` and `--watchAll`, which run the tests again on the same ones, are refused.
  *
  * Nothing is skipped: it fails when Docker isn't there, when a system doesn't start, whose logs it
  * then ends with, and when a system has no test file. Otherwise its exit status is Jest's. It needs
@@ -28,6 +28,7 @@
  */
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { constants } from 'node:os';
 import { basename, join, relative } from 'node:path';
 import { parse } from 'yaml';
@@ -48,6 +49,8 @@ const names = [...new Set(firstOption === -1 ? args : args.slice(0, firstOption)
 // npm takes the `--` away; it is there when the script is run without npm.
 const jestOptions = firstOption === -1 ? [] : args.slice(firstOption).filter((arg, i) => i > 0 || arg !== '--');
 const systems = names.length ? names : Object.keys(services);
+// The port of the host that Kafka gets, which compose.yaml reads.
+const env = { ...process.env, KAFKA_PORT: String(await freePort()) };
 
 // The program that runs, which a signal ends; the signal, if one came; and whether the systems are
 // being deleted, which a signal doesn't end.
@@ -92,11 +95,22 @@ function run(command, commandArgs, options, { show = false } = {}) {
 // ends it, or lets it finish deleting. In the folder of the Compose file, since Compose reads the
 // `.env` of the folder it runs in, and the root's isn't for it.
 function docker(dockerArgs, output) {
-  return run('docker', dockerArgs, { cwd: folder, detached: true, stdio: ['ignore', 'pipe', 'pipe'] }, output);
+  return run('docker', dockerArgs, { cwd: folder, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] }, output);
 }
 
 function compose(composeArgs, output) {
   return docker(['compose', '-p', project, '-f', composeFile, ...composeArgs], output);
+}
+
+function freePort() {
+  const server = createServer();
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
 }
 
 // The test file of a system, named after it: that of mysql is Mysql.test.ts.
@@ -149,8 +163,8 @@ async function start() {
   return status === 0;
 }
 
-// Prints the end of the logs of the systems that aren't ready: those that failed, or else those
-// that still start; all of them when Compose doesn't say.
+// Prints the end of the logs of the systems that aren't ready, and their last health check: of those
+// that failed, or else those that still start; of all of them when Compose doesn't say.
 async function printLogs() {
   const { status, stdout } = await compose(['ps', '--all', '--format', '{{.Service}} {{.State}} {{.Health}}']);
   const lines = status === 0 ? stdout.split('\n').filter(Boolean) : systems;
@@ -160,14 +174,25 @@ async function printLogs() {
   for (const [system] of failed.length ? failed : waiting) {
     const logs = await compose(['logs', '--no-color', '--no-log-prefix', '--tail', '40', system]);
     step(`\nThe end of the logs of ${system}:\n${logs.stdout}${logs.stderr}`.trimEnd());
+    const check = await lastHealthCheck(system);
+    if (check) {
+      step(`\nThe last health check of ${system}:\n${check}`);
+    }
   }
 }
 
-// The ports of the host that Docker gave the systems, by system.
+// What the last health check of a system wrote, which its logs don't hold.
+async function lastHealthCheck(system) {
+  const id = (await compose(['ps', '--all', '--quiet', system])).stdout.trim();
+  const { status, stdout } = await docker(['inspect', '--format', '{{json .State.Health}}', id]);
+  return status === 0 ? JSON.parse(stdout)?.Log?.at(-1)?.Output.trim() : undefined;
+}
+
+// The ports of the host at which the systems are, by system.
 async function findPorts() {
   const ports = {};
   for (const system of systems) {
-    // Such as 127.0.0.1::3306, of which Docker picks the host's port.
+    // Such as 127.0.0.1::3306, whose last part is the port in the container.
     const inside = services[system].ports[0].split(':').at(-1);
     const { status, stdout, stderr } = await compose(['port', system, inside]);
     const port = Number(stdout.trim().split(':').at(-1));

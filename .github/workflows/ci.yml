@@ -86,10 +86,10 @@ jobs:
       - run: npm ci
       - run: npm run test:image
 
-  # The tests against real systems, such as databases (NFR-024): before each
-  # release, on the Version Packages pull request, and on a pull request that
-  # changes them, their runner or this workflow. They are slow, so other pull
-  # requests don't wait for them.
+  # The tests against real systems, such as databases and brokers (NFR-024):
+  # before each release, on the Version Packages pull request, and on a pull
+  # request that changes them, their runner or this workflow. They are slow, so
+  # other pull requests don't wait for them.
   systems:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
