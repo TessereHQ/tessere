@@ -16,6 +16,7 @@ The specifications are the authority on what each part must do. This guide expla
 - [Core contracts](#core-contracts)
 - [Kinds of component](#kinds-of-component)
 - [Distributions](#distributions)
+- [The skill for coding agents](#the-skill-for-coding-agents)
 - [Using the runtime as a library](#using-the-runtime-as-a-library)
 - [Conventions](#conventions)
 
@@ -596,7 +597,32 @@ Tests are Jest files next to the code, `src/**/*.test.ts`, run by `npm test`. ES
 - `README.md`: how to use the package, for script authors, or for engineers if it provides no types.
 - `SPEC.md`: what the package must do, as requirements, and a Status section that says what is implemented. Every component has one (NFR-011); see [packages/components/SPEC.md](../packages/components/SPEC.md).
 - `manifest.yaml`: a `description` for each type, and comments for anything a schema can't say.
+- `skill/chapter.markdown`, optionally: what a coding agent needs to know of the package's blocks beyond the manifest ([Writing a chapter](#writing-a-chapter)).
 - A component of the Standard Distribution also lists its events in the [logger SPEC, section 6.4](../packages/components/logger/SPEC.md#64-events-of-the-standard-components), its blocks in the [Reference](reference.md#blocks), and its spans and metrics in the Reference's [Telemetry](reference.md#telemetry).
+
+### Writing a chapter
+
+A component can have a chapter in the skill that `tessere skill` exports. Most don't need one: the manifest already says which blocks the component has and what each takes. Write one for what it can't say, such as how the blocks behave together, a mistake that `tessere validate` accepts without a word, or how to mock the component in a test. [The components SPEC](../packages/components/SPEC.md#a-chapter-for-the-agent-skill) says when one is worth it, and [CORE-016](../packages/system/manifest/SPEC.md#1-component-manifests) what it must be like.
+
+A package holds the chapter and, beside it, the scripts its code comes from:
+
+```
+skill/
+├── chapter.markdown   published: frontmatter with a description, a title, the text
+├── index.tess         not published: the script that the chapter's `tess` fences are taken from
+└── index.test.tess    not published: its tests
+```
+
+The `package.json` names the chapter beside the manifest, and publishes only the chapter:
+
+```json
+{
+  "tessere": { "manifest": "manifest.yaml", "skill": "skill/chapter.markdown" },
+  "files": ["dist", "manifest.yaml", "skill/chapter.markdown", "NOTICE"]
+}
+```
+
+It is `.markdown` because a distribution's image deletes every `.md` file of the packages it installs. A chapter stands alone, since a distribution may have no other: it names only its own blocks and those every distribution starts with, and links to nothing but absolute URLs. [CONTRIBUTING.md](../CONTRIBUTING.md#skills) says how to write one and what the checks refuse.
 
 ## Core contracts
 
@@ -727,6 +753,16 @@ An event subscriber implements `IEventSubscriber`: `receive(event)` is called fo
 ## Distributions
 
 A distribution is the runtime wired with a chosen set of components, with the `tessere` command of `@tessere/distro`, and what `ServiceLocator.create` loads: a service definition, `services.yaml`, whose component packages and shared services are resolved from the definition's own folder, so that they are the distribution's own dependencies ([From script to running service](#from-script-to-running-service)). The Standard Distribution, [`@tessere/tessere`](../packages/tessere), is one. How to build one, choose its components with `tessere-distro`, and publish it as an npm package or an image is in [Building a distribution](distro.md), for distribution maintainers.
+
+## The skill for coding agents
+
+`tessere skill --target <folder>` ([packages/distro/src/Skill.ts](../packages/distro/src/Skill.ts), [its SPEC](../packages/distro/SPEC.md#5-the-skill)) writes what a coding agent needs to write scripts for a distribution, in the [Agent Skills](https://agentskills.io) format. It is composed from three sources, and it loads no component's code and reads no `.env`:
+
+- **The export.** The distribution's blocks, expression engines and helpers, as `tessere components --json` prints them (DIST-005). The skill names the blocks that the distribution has, and none that it excludes, and lists those whose package has no chapter with the command that describes them.
+- **The base.** [packages/distro/skill/base.markdown](../packages/distro/skill/base.markdown), published with `@tessere/distro`: the loop of looking up, writing, validating and testing, the language, and the mistakes that `validate` doesn't report. It is the same for every distribution, so it names only the blocks that every distribution starts with, and refers to the chapters only as "the chapters listed at the end".
+- **The chapters.** One for each package that names one under `tessere.skill` in its `package.json`: the distribution's own, then the component packages in the order of `services.yaml`, then the expression engines. Each becomes a file in `references/`, and a line in the skill's index.
+
+The result is `SKILL.md`, which an agent reads whole, and the chapters, which it opens when it needs them. Every file it wrote starts with a comment that names the distribution's package, which is how exporting again finds what to replace, and why a skill of another distribution is refused. How to write a chapter for a component is in [Writing a chapter](#writing-a-chapter).
 
 ## Using the runtime as a library
 

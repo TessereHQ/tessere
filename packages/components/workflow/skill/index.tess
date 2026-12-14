@@ -1,0 +1,179 @@
+// What an order of a stationery shop costs. The shop's products and members
+// are in Config, where a real shop would ask its other systems.
+Service
+  name = "Stationery quotes"
+
+  Config
+    members = ["ada"]
+    products
+      - sku = "pen"
+        price = 2
+      - sku = "ink"
+        price = 9.5
+      - sku = "press"
+        price = 120
+
+  HttpListener(api)
+    Config
+      port = 8080
+    Routes
+      Route(quote)
+        method = "POST"
+        path = "/quotes"
+        Handlers
+          Handler
+            Validators
+              Validator
+                Body
+                  customer: string
+                  country: string
+                  express: boolean = false
+                  lines: [@line]
+                Responder
+                  body
+                    errors = {{ errors }}
+            Workflow(@quote-order)
+              params = {{ request.body }}
+            Responders
+              Responder
+                body = {{ workflow }}
+
+  Schema(line)
+    sku: string
+    quantity: integer
+      minimum = 1
+
+  Workflow(quote-order)
+    description = "Says what an order costs, or which of its products the shop doesn't sell."
+    Params
+      customer: string
+      country: string
+      express: boolean = false
+      lines: [@line]
+      Rules
+        // What a schema can't say. It refuses the call, as the schema does.
+        Rule(express-nearby)
+          condition = {{ !params.express || params.country === "NL" }}
+          error
+            message = "Express is only for the Netherlands"
+    Result
+      outcome: "quoted" | "not-sold"
+      skus?: [string]
+      discount?: number
+      total?: number
+    Steps
+      // Asks for both at once.
+      BundleStep(order)
+        concurrent = true
+        Steps
+          WorkflowStep(customer)
+            workflow = @find-customer
+            params
+              id = {{ params.customer }}
+          ForEachStep(lines)
+            collection = {{ params.lines }}
+            concurrency = 4
+            // Without an id: its values are the for-each's, in the list's order.
+            WorkflowStep
+              workflow = @price-line
+              params
+                sku = {{ item.sku }}
+                quantity = {{ item.quantity }}
+        // Runs once all have ended, and gives the bundle's value.
+        resolver
+          member = {{ state.customer.member }}
+          lines = {{ state.lines }}
+
+      // state.customer and state.lines are gone here: only state.order is left.
+      DataStep(not_sold)
+        resolver = {{ state.order.lines.filter((line) => line.amount === undefined).map((line) => line.sku) }}
+
+      HaltStep(refused)
+        condition = {{ state.not_sold.length > 0 }}
+        // The workflow's result, which its Result checks too.
+        resolver
+          outcome = "not-sold"
+          skus = {{ state.not_sold }}
+
+      DataStep(goods)
+        resolver = {{ state.order.lines.reduce((sum, line) => sum + line.amount, 0) }}
+
+      // Skipped for who isn't a member: state.discount is null then.
+      DataStep(discount)
+        condition = {{ state.order.member }}
+        resolver = {{ state.goods * 0.1 }}
+
+      SwitchStep(freight)
+        value = {{ params.express ? "express" : params.country }}
+        Cases
+          Case(express)
+            equals = "express"
+            DataStep
+              resolver = 12
+          Case(near)
+            oneOf = ["NL", "BE"]
+            DataStep
+              resolver = 5
+          Case(far)
+            equals = "US"
+            // Several steps for a case go in a bundle too.
+            BundleStep
+              Steps
+                DataStep(parcels)
+                  resolver = {{ Math.ceil(state.goods / 100) }}
+              resolver = {{ state.parcels * 25 }}
+        Default
+          DataStep
+            resolver = 15
+
+      DataStep(result)
+        resolver
+          outcome = "quoted"
+          // undefined leaves a key out, where null would be refused.
+          discount = {{ state.discount ?? undefined }}
+          total = {{ state.goods - (state.discount ?? 0) + state.freight }}
+
+  Workflow(find-customer)
+    Params
+      id: string
+    Result
+      member: boolean
+      // Builds the result once the steps have run. Here there are none.
+      resolver
+        member = {{ config.members.includes(params.id) }}
+
+  Workflow(price-line)
+    description = "What a line costs. One without an amount is of a product the shop doesn't sell."
+    Params
+      sku: string
+      quantity: integer
+    Result
+      sku: string
+      amount?: number
+    Steps
+      // Stored as null when find gives undefined.
+      DataStep(product)
+        resolver = {{ config.products.find((product) => product.sku === params.sku) }}
+
+      HaltStep(not_sold)
+        condition = {{ state.product === null }}
+        resolver
+          sku = {{ params.sku }}
+
+      AssertStep(priced)
+        condition = {{ state.product.price > 0 }}
+        message = "Every product has a price"
+        data
+          product = {{ state.product }}
+
+      DataStep(line)
+        resolver
+          sku = {{ params.sku }}
+          amount = {{ state.product.price * params.quantity }}
+
+      // Skipped below 10, so that the result is the value of the step above.
+      DataStep(bulk)
+        condition = {{ params.quantity >= 10 }}
+        resolver
+          sku = {{ params.sku }}
+          amount = {{ state.line.amount * 0.8 }}

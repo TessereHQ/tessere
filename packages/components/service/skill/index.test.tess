@@ -1,0 +1,48 @@
+// The tests of what index.tess holds itself, its listener.
+TestSuite
+  description = "Group visits"
+
+  Test(plans)
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/visits"
+        body
+          visitors = 31
+          day = "2026-03-02"
+    Expect
+      reply
+        statusCode = 201
+        body
+          day = "2026-03-02"
+          guides = 3
+
+  Test(too-many)
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/visits"
+        body
+          visitors = 41
+          day = "2026-03-02"
+    Expect
+      reply
+        statusCode = 409
+
+  // The listener answers what a client gets wrong. The workflow isn't called.
+  Test(nobody)
+    Mocks
+      Workflow(@plan-visit)
+        Call
+          error
+            message = "Called for nobody"
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/visits"
+        body
+          visitors = 0
+          day = "2026-03-02"
+    Expect
+      reply
+        statusCode = 400

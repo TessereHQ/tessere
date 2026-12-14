@@ -11,6 +11,8 @@
  * - `--version` names the distribution and its version;
  * - `validate` works on files mounted at the working folder, `/work`, and fails for a script
  *   with errors;
+ * - `skill` writes the distribution's agent skill into a mounted folder, with the chapters of its
+ *   packages, which the image must keep although it leaves out their other Markdown;
  * - the image doesn't run as root;
  * - it holds no type declarations or source maps, which Node doesn't load, but the licences of
  *   its packages;
@@ -34,7 +36,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { connect, createServer } from 'node:net';
 import { join } from 'node:path';
 import { parse } from 'yaml';
@@ -281,6 +283,20 @@ try {
   );
   assert.deepEqual(exported.distribution, { name, version });
   assert.equal(exported.format, 1);
+
+  step("skill writes the agent skill into a mounted folder, with its packages' chapters");
+  // As this user, as docker/tessere runs it, so that the files can be written here, and removed.
+  const user = ['--user', `${process.getuid()}:${process.getgid()}`];
+  dockerOk(['run', '--rm', ...user, ...mount, image, 'skill', '--target', 'skills/tessere']);
+  const chapter = 'references/tessere/workflow.md';
+  assert.ok(
+    existsSync(join(dir, 'skills/tessere', chapter)),
+    'The skill has no chapter of @tessere/workflow: does the image hold its skill/chapter.markdown?',
+  );
+  assert.ok(
+    readFileSync(join(dir, 'skills/tessere/SKILL.md'), 'utf8').includes(`(${chapter})`),
+    "SKILL.md doesn't link to the chapter of @tessere/workflow",
+  );
 
   step("The image doesn't run as root (RT-004)");
   assert.notEqual(dockerOk(['run', '--rm', '--entrypoint', 'id', image, '-u']), '0');

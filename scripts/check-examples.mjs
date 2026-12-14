@@ -1,6 +1,6 @@
 /**
- * Validates the scripts of the examples and the docs against the distributions they run on, and
- * type-checks the examples in TypeScript.
+ * Validates the scripts of the examples, the docs and the agent skill's chapters against the
+ * distributions they run on, and type-checks the examples in TypeScript.
  *
  * Usage:
  *   npm run lint [examples]
@@ -8,21 +8,24 @@
  *
  * `npm run lint` runs this as its `examples` step, after the build; run directly, it needs the
  * packages built. It accepts no arguments. Each directory in `examples/` must hold its script at
- * `index.tess` or `src/index.tess`, or else be an example in TypeScript, which wires the
- * components up in code and has a `tsconfig.json`: it is type-checked with `tsc -p` against the
- * built packages' declarations, and any error fails the check. A directory whose name starts with
- * a dot, such as `.vscode` or `.claude`, is an editor's or another tool's, not an example, and is
- * left out. The docs' script is `docs/index.tess`. A script runs on the
- * distribution whose `services.yaml` is in its example's directory, if there is one; on the CLI
- * Distribution, `packages/tessere-cli/services.yaml`, if its root block is `App`, a command-line
- * app; and on the Standard Distribution, `packages/tessere/services.yaml`, otherwise. Any diagnostic, a warning
- * included, fails the check. An example with test files, `*.test.tess`, has them run too, as
- * `tessere test --path <example>` runs them, each against the script that holds the file it tests,
- * and any test that fails, or file that can't run, fails the check.
+ * `index.tess` or `src/index.tess`, or else be an example in TypeScript, which wires the components
+ * up in code and has a `tsconfig.json`: it is type-checked with `tsc -p` against the built
+ * packages' declarations, and any error fails the check. A directory whose name starts with a dot,
+ * such as `.vscode` or `.claude`, is an editor's or another tool's, not an example, and is left
+ * out. The docs' script is `docs/index.tess`. The script of a chapter of the agent skill, which
+ * `tessere skill` exports, is `skill/index.tess` in the chapter's package, or beside the skill's
+ * base in `packages/distro`: the chapter's code is taken from it (see `check-skills.mjs`), so a
+ * `skill/` folder must have one. A script runs on the distribution whose `services.yaml` is in its
+ * example's directory, if there is one; on the CLI Distribution,
+ * `packages/tessere-cli/services.yaml`, if its root block is `App`, a command-line app; and on the
+ * Standard Distribution, `packages/tessere/services.yaml`, otherwise. Any diagnostic, a warning
+ * included, fails the check. An example or a chapter with test files, `*.test.tess`, has them run
+ * too, as `tessere test --path <example>` runs them, each against the script that holds the file it
+ * tests, and any test that fails, or file that can't run, fails the check.
  *
- * This is what keeps the examples and the docs in step with the code. The tests never read them
- * (NFR-018): they are documentation, which changes for its readers, so a test that relied on one
- * would change what it tests whenever the documentation did.
+ * This is what keeps the examples, the docs and the chapters in step with the code. The tests never
+ * read them (NFR-018): they are documentation, which changes for its readers, so a test that relied
+ * on one would change what it tests whenever the documentation did.
  */
 import { existsSync, globSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -31,7 +34,7 @@ import { Runtime, TEST_FILES } from '@tessere/runtime';
 import { distribution as standard } from '@tessere/tessere';
 import { distribution as cli } from '@tessere/tessere-cli';
 import { passed, reportLines } from '@tessere/test';
-import { root, spawn } from './workspace.mjs';
+import { packages, root, spawn } from './workspace.mjs';
 
 // Keeps the system log out of the output.
 const env = { LOG_LEVEL: 'fatal' };
@@ -48,6 +51,9 @@ function rootBlockOf(script) {
   }
   return token.type === TokenType.IDENTIFIER ? token.value : undefined;
 }
+
+// The distribution that a script's root block calls for.
+const distributionOf = (script) => (rootBlockOf(script) === 'App' ? cli : standard);
 
 // Each script, with the distribution it runs on: one with the service
 // definition of the example's own and the Standard Distribution's packages,
@@ -80,10 +86,23 @@ function examples() {
       script,
       distribution: existsSync(own)
         ? { ...standard, name: relative(root, dir), services: own }
-        : rootBlockOf(script) === 'App'
-          ? cli
-          : standard,
+        : distributionOf(script),
     });
+  }
+  // The agent skill's chapters, each in its package, and the skill's base.
+  for (const { path } of packages) {
+    const dir = join(root, path, 'skill');
+    if (!existsSync(dir)) {
+      continue;
+    }
+    const script = join(dir, 'index.tess');
+    if (!existsSync(script)) {
+      console.error(
+        `${path}/skill has no index.tess: a chapter's code is taken from that script, which is validated and tested here. Add it, with its tests in index.test.tess.`,
+      );
+      process.exit(1);
+    }
+    scripts.push({ dir, script, distribution: distributionOf(script) });
   }
   return { scripts, typescript };
 }
@@ -152,7 +171,9 @@ for (const dir of typescript) {
 
 const total = scripts.length + typescript.length;
 if (failed > 0) {
-  console.error(`${failed} of ${total} examples are not valid, their tests fail, or they don't type-check.`);
+  console.error(
+    `${failed} of ${total} examples, docs and chapters are not valid, their tests fail, or they don't type-check.`,
+  );
   process.exit(1);
 }
 const checks =
@@ -160,5 +181,5 @@ const checks =
     ? 'the example in TypeScript type-checks'
     : `the ${typescript.length} examples in TypeScript type-check`;
 process.stderr.write(
-  `All ${scripts.length} example scripts are valid, the tests of ${tested} of them pass, and ${checks}.\n`,
+  `All ${scripts.length} scripts of the examples, the docs and the skill's chapters are valid, the tests of ${tested} of them pass, and ${checks}.\n`,
 );

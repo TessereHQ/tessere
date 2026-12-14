@@ -191,6 +191,20 @@ It runs that `tessere` once, as `tessere components --json`, and keeps what it p
 
 It debugs scripts too: press F5 with a script open, and it runs the script with `tessere debug` and pauses it at your breakpoints, or with a test file open, and it runs its tests with `tessere test --debug` ([Debugging](#debugging)).
 
+### Having an agent build your service
+
+A coding agent that has never seen Tessere's language guesses at it, and `tessere validate` accepts some of its wrong guesses, such as a read of a step that doesn't exist. Give it the skill of your distribution, which teaches it how to write, check and test scripts, with the blocks your installation has. For an agent such as Claude Code, run this in your project:
+
+```bash
+./tessere skill --target .claude/skills/tessere
+```
+
+Codex and other agents that follow the [Agent Skills](https://agentskills.io) format look in `.agents/skills/tessere` instead. Commit the folder, so that everyone who works on the project, and their agents, have it. Then ask the agent for what you want, such as "Build a service that tells what a stay in a garage costs, and test it."
+
+The agent first looks up each block it needs, with `tessere components --type <Block>`, as you would. It writes the script and its tests together, runs `tessere validate` and `tessere test` until both are clean, and starts the service with `tessere run`. The skill tells it which mistakes `validate` can't see, so that it writes a test for each.
+
+When you update Tessere, run the command again. The skill says which version it came from, and an agent that finds the installed command at another version tells you to export it again. It replaces its own files and leaves anything you added to the folder. [The reference](reference.md#giving-an-agent-the-skill) lists what it writes and refuses. A distribution of your organization's gives the agent the chapters of its own components in the same way ([Building a distribution](distro.md#giving-the-skill-chapters)).
+
 ## Running a service
 
 Three commands do the work:

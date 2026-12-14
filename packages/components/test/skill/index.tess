@@ -1,0 +1,89 @@
+// What an amount of money is worth in euros, at the rate that another system
+// gives, less a fee.
+Service
+  name = "Money exchange"
+
+  Config
+    // Percent. The environment gives text.
+    fee = %env(FEE, "0")%
+    rates_token = %secret(RATES_TOKEN)%
+
+  HttpConnector(rates)
+    Config
+      baseUrl = "https://rates.example.com"
+      headers
+        authorization = "Bearer {{ config.rates_token }}"
+
+  HttpListener(api)
+    Config
+      port = 8080
+    Routes
+      Route(exchange)
+        method = "GET"
+        path = "/exchanges/{currency}"
+        Handlers
+          Handler
+            Validators
+              Validator
+                Query
+                  amount: number
+                    exclusiveMinimum = 0
+                Responder
+                  body
+                    errors = {{ errors }}
+            Workflow(@exchange)
+              params
+                currency = {{ request.params.currency }}
+                amount = {{ request.query.amount }}
+            Responders
+              Responder(unknown)
+                condition = {{ workflow.outcome === "unknown-currency" }}
+                statusCode = 404
+              Responder(exchanged)
+                body
+                  euros = {{ workflow.euros }}
+
+  Workflow(exchange)
+    Params
+      currency: string
+      amount: number
+        exclusiveMinimum = 0
+    Result
+      outcome: "exchanged" | "unknown-currency"
+      euros?: number
+    Steps
+      WorkflowStep(rate)
+        workflow = @find-rate
+        params
+          currency = {{ params.currency }}
+
+      HaltStep(unknown)
+        condition = {{ state.rate === null }}
+        resolver
+          outcome = "unknown-currency"
+
+      DataStep(euros)
+        resolver = {{ Math.round(params.amount * state.rate * (100 - Number(config.fee))) / 100 }}
+
+      DataStep(result)
+        resolver
+          outcome = "exchanged"
+          euros = {{ state.euros }}
+
+  Workflow(find-rate)
+    description = "Asks for the rate of a currency. null when there is none."
+    Params
+      currency: string
+    Result: number
+      nullable = true
+    Steps
+      ConnectorStep(answer)
+        connector = @rates
+        options
+          method = "GET"
+          path = "/latest"
+          query
+            currency = {{ params.currency }}
+
+      DataStep(rate)
+        resolver = {{ state.answer.status === 200 ? state.answer.data.rate : null }}

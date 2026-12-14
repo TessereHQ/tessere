@@ -1,0 +1,71 @@
+// The tests of index.tess.
+TestSuite
+  description = "Parking"
+
+  // The only variables that the tests see: never those of the machine.
+  env
+    FREE_MINUTES = "10"
+
+  Test(rounds-up-to-the-hour)
+    Workflow(@price-stay)
+      params
+        garage = "station"
+        minutes = 61
+    // An example: keys it leaves out aren't checked.
+    Expect
+      result
+        total = 7
+        label = "7.00 euros"
+
+  Test(no-such-garage)
+    Workflow(@price-stay)
+      params
+        garage = "airport"
+        minutes = 61
+    Expect
+      result
+        found = false
+
+  Test(free-with-a-badge)
+    Workflow(@price-stay)
+      params
+        garage = "station"
+        minutes = 600
+        badge = "AB123"
+    Expect
+      result
+        total = 0
+
+  // An expression, since a badge written out is refused before the tests run.
+  Test(a-pattern-matches-the-whole-text)
+    Workflow(@price-stay)
+      params = {{ ({ garage: "station", minutes: 5, badge: "AB1234" }) }}
+    Expect
+      outcome = "rejected"
+
+  Test(what-nothing-reports)
+    Workflow(@price-stay)
+      params
+        garage = "harbour"
+        minutes = 600
+    Expect
+      result
+        total = 12
+      Check(text-from-the-environment)
+        value = {{ config.free_minutes + 1 }}
+        equals = "101"
+      Check(a-template-is-text)
+        value = "{{ 1 + 1 }}"
+        equals = "2"
+      Check(a-dollar-is-text)
+        value = "${result.total}"
+        startsWith = "$"
+      Check(nothing-in-a-template)
+        value = "Hello {{ result.typo }}"
+        equals = "Hello undefined"
+      Check(no-such-step)
+        value = {{ [state.typo, config.garages[0].typo] }}
+        equals = {{ [undefined, undefined] }}
+      Check(a-lost-backslash)
+        value = "ddd"
+        matches = "\d+"

@@ -31,20 +31,22 @@ tessere <command> [arguments] [options]
 | `bundle`     | `--script`, `-s` `<file>`, `--target`, `-t` `<file or directory>` | Validates the script and writes it to the target as one file: see [Bundling a script](#bundling-a-script)                                                                                    | 0 if it was written, 1 if the script has errors               |
 | `test`       | `--path`, `-p` `<file or directory>`                              | Runs the tests of a path, in its `*.test.tess` files, with mocks in place of the systems their scripts call: see [Running tests](#running-tests), and with `--debug` [Debugging](#debugging) | 0 if every test passes, 1 otherwise                           |
 | `components` |                                                                   | Lists the blocks scripts can use in the distribution, by kind, with their descriptions, or shows one: see [Listing the components](#listing-the-components)                                  | 0, 1 if the distribution doesn't load                         |
+| `skill`      | `--target`, `-t` `<folder>`                                       | Writes the skill from which a coding agent learns to write the distribution's scripts: see [Giving an agent the skill](#giving-an-agent-the-skill)                                           | 0 if it was written, 1 if it wasn't                           |
 
-| Command option              | Commands                                     | What it does                                                                                                                                                  |
-| --------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--root`, `-r` `<dir>`      | `validate`, `run`, `debug`, `bundle`, `test` | The project root, which the script's imports and files can't leave. By default the script's directory. `test` looks for no script above it                    |
-| `--script`, `-s` `<file>`   | `test`                                       | The script to check every test file against. By default, each is checked against the scripts that hold the file it tests: see [Running tests](#running-tests) |
-| `--only` `<ids>`            | `test`                                       | Runs only the tests, and the suites of tests, with these ids, separated by commas                                                                             |
-| `--workers`, `-w` `<count>` | `run`                                        | How many workers run the service, in place of `TESSERE_WORKERS`: see [Running on several workers](#running-on-several-workers)                                |
-| `--watch`                   | `run`                                        | Restarts the service when a file it reads changes, for development: see [Restarting on changes](#restarting-on-changes)                                       |
-| `--debug`                   | `test`                                       | Runs the tests in debug mode, one at a time, once a debugger has attached and set its breakpoints: see [Debugging](#debugging)                                |
-| `--debug-host` `<host>`     | `debug`, `test`                              | The address the debug session listens on. By default `127.0.0.1`, which only this machine reaches                                                             |
-| `--debug-port` `<port>`     | `debug`, `test`                              | The port the debug session listens on, `0` for any free one, which the system log names. By default `4711`                                                    |
-| `--no-wait`                 | `debug`                                      | Starts the listeners at once, without waiting for a debugger to set its breakpoints                                                                           |
-| `--type` `<type>`           | `components`                                 | Shows what one type is and what can be written in it, such as `--type HttpListener`, or a type nested in it, such as `--type HttpListener.Handler`            |
-| `--json`                    | `components`                                 | Prints the distribution's export instead, as JSON, for tools such as the VS Code extension                                                                    |
+| Command option              | Commands                                     | What it does                                                                                                                                                    |
+| --------------------------- | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--root`, `-r` `<dir>`      | `validate`, `run`, `debug`, `bundle`, `test` | The project root, which the script's imports and files can't leave. By default the script's directory. `test` looks for no script above it                      |
+| `--script`, `-s` `<file>`   | `test`                                       | The script to check every test file against. By default, each is checked against the scripts that hold the file it tests: see [Running tests](#running-tests)   |
+| `--only` `<ids>`            | `test`                                       | Runs only the tests, and the suites of tests, with these ids, separated by commas                                                                               |
+| `--workers`, `-w` `<count>` | `run`                                        | How many workers run the service, in place of `TESSERE_WORKERS`: see [Running on several workers](#running-on-several-workers)                                  |
+| `--watch`                   | `run`                                        | Restarts the service when a file it reads changes, for development: see [Restarting on changes](#restarting-on-changes)                                         |
+| `--debug`                   | `test`                                       | Runs the tests in debug mode, one at a time, once a debugger has attached and set its breakpoints: see [Debugging](#debugging)                                  |
+| `--debug-host` `<host>`     | `debug`, `test`                              | The address the debug session listens on. By default `127.0.0.1`, which only this machine reaches                                                               |
+| `--debug-port` `<port>`     | `debug`, `test`                              | The port the debug session listens on, `0` for any free one, which the system log names. By default `4711`                                                      |
+| `--no-wait`                 | `debug`                                      | Starts the listeners at once, without waiting for a debugger to set its breakpoints                                                                             |
+| `--type` `<type>`           | `components`                                 | Shows what one type is and what can be written in it, such as `--type HttpListener`, or a type nested in it, such as `--type HttpListener.Handler`              |
+| `--json`                    | `components`                                 | Prints the distribution's export instead, as JSON, for tools such as the VS Code extension                                                                      |
+| `--target`, `-t` `<folder>` | `skill`                                      | The folder to write the skill to, whose name becomes the skill's, such as `.claude/skills/tessere`: see [Giving an agent the skill](#giving-an-agent-the-skill) |
 
 | Option            | What it does                                       |
 | ----------------- | -------------------------------------------------- |
@@ -158,6 +160,43 @@ A type nested in another, such as an HTTP listener's `Handler`, is named by its 
 Its name alone shows the top-level type of that name, or, if there is none, the first nested one. When other types have the name too, the last line gives their paths.
 
 With `--json`, it prints the distribution's **export** instead: one JSON document holding everything needed to check a script against the distribution without running it. That is the distribution's name and version, the version of its DSL, the manifests of its components, its expression engines, and what `process` holds. The VS Code extension checks scripts with it. `tessere components` reads no `.env` file, so that the export is the same wherever it is made.
+
+### Giving an agent the skill
+
+`tessere skill --target <folder>` writes a skill for coding agents, in the [Agent Skills](https://agentskills.io) format, from which an agent learns to write, check and test the scripts of the distribution. It writes `SKILL.md`, which the agent reads whole whenever it uses the skill, and a file in `references/` for each chapter that a package of the distribution has, which it opens when it needs it:
+
+```bash
+./tessere skill --target .claude/skills/tessere
+```
+
+```console
+Wrote the skill of Tessere Standard Distribution 0.6.0 to /home/me/shop/.claude/skills/tessere
+  SKILL.md
+  references/tessere/service.md
+  references/tessere/workflow.md
+  references/tessere/test.md
+  references/tessere/expression-javascript.md
+```
+
+The skill names the blocks, expression engines and helpers of this distribution, and no others, so a distribution that leaves a component out leaves it out of the skill. For a block whose package has no chapter, it names the command that describes it, `tessere components --type <Block>`. It writes the distribution's own command where it shows one, such as `tessere-cli test` for the CLI Distribution.
+
+Claude Code looks for skills in `.claude/skills/<name>/` of a project, and Codex and other agents that follow the Agent Skills format in `.agents/skills/<name>/`. Give `--target` the folder of the agent you use. The last part of its path is the skill's name: 1 to 64 of `a` to `z`, `0` to `9` and `-`, with no `-` at either end and no two in a row. The Standard Distribution's skill is best called `tessere`, and the CLI Distribution's `tessere-cli`.
+
+Run it again after you update the distribution. The skill says which version it was exported from, and when to export it again. Exporting again replaces the files that an earlier export of the same distribution wrote, removes those it no longer writes, and leaves everything else in the folder as it is.
+
+It refuses, and changes nothing, when:
+
+- the name of the target's folder isn't one the format allows;
+- a `SKILL.md` is there that `tessere skill` didn't write, or that it wrote for another distribution, so that `tessere` and `tessere-cli` can't overwrite each other's skills;
+- another file that it didn't write is where one of its files goes;
+- a chapter that a package names is missing, or isn't written as it should be.
+
+```console
+$ ./tessere skill --target .claude/skills/Tessere_Skill
+'Tessere_Skill' can't be the name of a skill, which is that of its folder: it must have 1 to 64 characters, of a to z, 0 to 9 and -, with no - at either end and no two in a row, such as --target .claude/skills/tessere
+```
+
+Like `tessere components`, it reads no `.env` file, and runs no component's code, so the skill is the same wherever it is made. [Having an agent build your service](user-guide.md#having-an-agent-build-your-service) in the user guide shows how to use it, and [Building a distribution](distro.md#giving-the-skill-chapters) how a distribution adds its own chapters.
 
 ### Running tests
 

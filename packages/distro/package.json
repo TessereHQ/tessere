@@ -32,6 +32,7 @@
   },
   "files": [
     "dist",
+    "skill/base.markdown",
     "NOTICE",
     "!dist/**/*.map",
     "!dist/**/*.test.*"

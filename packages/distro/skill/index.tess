@@ -1,0 +1,83 @@
+// What parking costs. The base of the skill, base.markdown, shows its Config
+// and its workflow, which any root block can hold.
+Service
+  name = "Parking"
+
+  Config
+    // The environment gives text, also for a default.
+    free_minutes = %env(FREE_MINUTES, "15")%
+    garages
+      - id = "station"
+        per_hour = 3.5
+        most = 24
+      - id = "harbour"
+        per_hour = 2
+        most = 12
+
+  HttpListener(api)
+    Config
+      port = 8080
+    Routes
+      Route(price)
+        method = "GET"
+        path = "/garages/{garage}/price"
+        Handlers
+          Handler
+            Validators
+              Validator
+                Query
+                  minutes: integer
+                    minimum = 0
+                Responder
+                  body
+                    errors = {{ errors }}
+            Workflow(@price-stay)
+              params
+                garage = {{ request.params.garage }}
+                minutes = {{ request.query.minutes }}
+            Responders
+              Responder(unknown)
+                condition = {{ !workflow.found }}
+                statusCode = 404
+              Responder(price)
+                body = {{ workflow }}
+
+  Workflow(price-stay)
+    description = "What a stay in a garage costs."
+    Params
+      garage: string
+      minutes: integer
+        minimum = 0
+      // Two letters and three digits: the whole text must match.
+      badge?: string
+        pattern = "[A-Z]{2}\\d{3}"
+    Result
+      found: boolean
+      total?: number
+      label?: string
+    Steps
+      DataStep(garage)
+        resolver = {{ config.garages.find((garage) => garage.id === params.garage) }}
+
+      // Ends the workflow with this result when find gave nothing.
+      HaltStep(unknown)
+        condition = {{ state.garage === null }}
+        resolver
+          found = false
+
+      // Statements give their value with return.
+      DataStep(total)
+        resolver = {{
+          if (params.badge !== undefined || params.minutes <= Number(config.free_minutes)) {
+            return 0
+          }
+          const hours = Math.ceil(params.minutes / 60)
+          return Math.min(hours * state.garage.per_hour, state.garage.most)
+        }}
+
+      // Without a resolver in Result, the last step's value is the result.
+      DataStep(price)
+        resolver
+          found = true
+          total = {{ state.total }}
+          label = "{{ state.total.toFixed(2) }} euros"

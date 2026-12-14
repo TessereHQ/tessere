@@ -215,7 +215,17 @@ describe('the tessere command', () => {
     const help = output.results.join('\n');
     expect(help).toContain('@tessere/test-distribution version 0.0.0');
     expect(help).toContain('tessere <command> [arguments] [options]');
-    for (const command of ['validate', 'run', 'debug', 'bundle', 'test', '--version', '--help']) {
+    for (const command of [
+      'validate',
+      'run',
+      'debug',
+      'bundle',
+      'test',
+      'components',
+      'skill',
+      '--version',
+      '--help',
+    ]) {
       expect(help).toContain(command);
     }
     expect(output.errors).toEqual([]);
@@ -236,6 +246,9 @@ describe('the tessere command', () => {
     expect(output.errors).toEqual([expect.stringContaining("Unknown command: 'launch'")]);
     expect(await main(distribution, ['validate'])).toBe(1);
     expect(output.errors.at(-1)).toContain('Missing or invalid arguments for command: validate');
+    expect(await main(distribution, ['skill'])).toBe(1);
+    expect(output.errors.at(-1)).toContain('Missing or invalid arguments for command: skill');
+    expect(output.logs.join('')).toContain('--target .claude/skills/tessere');
     // Help shown for a mistake is not a result.
     expect(output.results).toEqual([]);
   });
@@ -784,8 +797,8 @@ type Who = { worker: number; pid: number };
 
 // Asks the service on a port which worker answers, on a connection of its
 // own, since the primary hands each connection, not each request, to the
-// next worker.
-function who(port: number): Promise<Who> {
+// next worker. With a limit, it gives up after that many milliseconds.
+function who(port: number, limit?: number): Promise<Who> {
   return new Promise((resolve, reject) => {
     const asked = request(
       {
@@ -795,6 +808,7 @@ function who(port: number): Promise<Who> {
         method: 'POST',
         agent: false,
         headers: { 'content-type': 'application/json' },
+        ...(limit === undefined ? {} : { signal: AbortSignal.timeout(limit) }),
       },
       (response) => {
         let body = '';
@@ -918,9 +932,11 @@ describe('the tessere command on several workers', () => {
     });
     process.kill(second?.pid ?? 0, 'SIGKILL');
 
-    // Worker 2 answers again, from a new process.
+    // Worker 2 answers again, from a new process. A connection that the
+    // primary hands to the old one before it notices its end is never
+    // answered, nor closed, so ask again after a while.
     await until(async () => {
-      const answer = await who(port).catch(() => undefined);
+      const answer = await who(port, 1_000).catch(() => undefined);
       return answer?.worker === 2 && answer.pid !== second?.pid;
     });
     process.emit('SIGTERM', 'SIGTERM');

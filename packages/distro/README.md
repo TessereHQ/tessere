@@ -71,7 +71,21 @@ import { main, readDistribution } from '@tessere/distro';
 process.exitCode = await main(readDistribution(fileURLToPath(new URL('..', import.meta.url))));
 ```
 
-`main` parses the command line and runs the command, `validate`, `run`, `bundle` or `test`, and resolves with the exit code. `tessere --version` prints the distribution's name and version, and the system log names them when a service starts. The name is the package's, unless the distribution's `services.yaml` gives one to show, such as `name: Acme Distribution`, which `tessere --version`, the help and `tessere components` show instead. The command runs scripts on the runtime engine of [`@tessere/runtime`](../runtime), which you can use directly to run scripts from your own code. [Building a distribution](../../docs/distro.md) has the whole package, and its image.
+`main` parses the command line and runs the command, and resolves with the exit code:
+
+| Command      | Does                                                                                               |
+| ------------ | -------------------------------------------------------------------------------------------------- |
+| `validate`   | Checks a script and reports its problems                                                           |
+| `run`        | Starts the service a script describes, or runs the app it describes once                           |
+| `debug`      | Runs a script as `run` does, for a debugger to attach to                                           |
+| `bundle`     | Writes a script as one file, with its imports and files included                                   |
+| `test`       | Runs the tests of a path                                                                           |
+| `components` | Lists the types that scripts can use in the distribution, or shows one of them                     |
+| `skill`      | Writes a skill from which a coding agent learns to write the distribution's scripts, or updates it |
+
+`tessere skill --target .claude/skills/tessere` writes the skill in the [Agent Skills](https://agentskills.io) format to that folder: what is the same for every distribution, what the distribution's own blocks and helpers are, and the chapters of its packages. Run it again after an update of the distribution. It replaces only what it wrote there itself. A component gives a chapter, and so does the distribution's own package, by naming a Markdown file in its `package.json`, as `"tessere": { "skill": "skill/chapter.markdown" }`; [the manifest SPEC](../system/manifest/SPEC.md#1-component-manifests) says how it is written.
+
+`tessere --version` prints the distribution's name and version, and the system log names them when a service starts. The name is the package's, unless the distribution's `services.yaml` gives one to show, such as `name: Acme Distribution`, which `tessere --version`, the help and `tessere components` show instead. The command runs scripts on the runtime engine of [`@tessere/runtime`](../runtime), which you can use directly to run scripts from your own code. [Building a distribution](../../docs/distro.md) has the whole package, and its image.
 
 ## License
 

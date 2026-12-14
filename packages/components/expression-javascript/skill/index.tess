@@ -1,0 +1,64 @@
+// The hours of a timesheet, by project, and what they cost: what is a path, a
+// short calculation or a few statements of JavaScript.
+Service
+  name = "Timesheets"
+
+  Config
+    // Text, as everything from the environment.
+    rate = %env(RATE, "80")%
+    // Evaluated once, when the service starts.
+    cents_a_minute = {{ Number(config.rate) * 100 / 60 }}
+
+  ScheduleListener(weekly)
+    Schedules
+      Schedule(sunday)
+        cron = "0 20 * * 0"
+        Workflow(@sum-timesheet)
+          params
+            until = {{ schedule.time.slice(0, 10) }}
+            entries = []
+
+  Workflow(sum-timesheet)
+    Params
+      until: date
+      client?: string
+      entries:
+        - day: date
+          project: string
+          time: string
+            pattern = "\\d{1,2}:\\d{2}"
+    Result
+      title: string
+      projects:
+        - project: string
+          minutes: integer
+          cost: number
+      last?: date
+    Steps
+      // Dates are text, and those written as YYYY-MM-DD compare as such.
+      DataStep(entries)
+        resolver = {{ params.entries.filter((entry) => entry.day <= params.until) }}
+
+      // A body of statements gives its value with return.
+      DataStep(projects)
+        resolver = {{
+          const minutes = {}
+          for (const { project, time } of state.entries) {
+            const [hours, rest] = time.split(":").map(Number)
+            minutes[project] = (minutes[project] ?? 0) + hours * 60 + rest
+          }
+          return Object.entries(minutes)
+            .map(([project, total]) => ({
+              project,
+              minutes: total,
+              cost: Math.round(total * config.cents_a_minute) / 100
+            }))
+            .toSorted((a, b) => b.minutes - a.minutes)
+        }}
+
+      DataStep(result)
+        resolver
+          title = "Hours for {{ params.client ?? 'the office' }}"
+          projects = {{ state.projects }}
+          // undefined for an empty list, so that the key is left out.
+          last = {{ state.entries.map((entry) => entry.day).toSorted().at(-1) }}
