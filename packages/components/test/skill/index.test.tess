@@ -1,0 +1,188 @@
+// The tests of index.tess.
+TestSuite
+  description = "Money exchange"
+
+  // Each variable without a default, and each secret. Any value does here,
+  // since only the connector reads it, and that is mocked.
+  env
+    RATES_TOKEN = "unused"
+
+  TestSuite(exchanging)
+    description = "With a mock of the workflow that finds the rate"
+
+    // For every test of the suite.
+    Mocks
+      Workflow(@find-rate)
+        // The first call that matches answers.
+        Call(dollar)
+          params
+            currency = "USD"
+          result = 0.9
+        // Without params, it answers the rest.
+        Call(unknown)
+          result = null
+
+    Test(dollars)
+      Workflow(@exchange)
+        params
+          currency = "USD"
+          amount = 50
+      Expect
+        result
+          outcome = "exchanged"
+          euros = 45
+
+    Test(less-a-fee)
+      // Wins over the file's env, and over the script's defaults.
+      env
+        FEE = "1.5"
+      Workflow(@exchange)
+        params
+          currency = "USD"
+          amount = 50
+      Expect
+        result
+          euros = 44.33
+
+    Test(unknown-currency)
+      Workflow(@exchange)
+        params
+          currency = "XXX"
+          amount = 50
+      Expect
+        result
+          outcome = "unknown-currency"
+        // The steps after the halt didn't run.
+        Check(stopped)
+          value = {{ state.euros }}
+          defined = false
+
+    Test(asks-once)
+      // Tried before the suite's calls.
+      Mocks
+        Workflow(@find-rate)
+          Call
+            // The test fails if this call isn't made exactly once.
+            times = 1
+            params
+              currency = "JPY"
+            result = {{ params.currency.length / 500 }}
+      Workflow(@exchange)
+        params
+          currency = "JPY"
+          amount = 1000
+      Expect
+        result
+          euros = 6
+
+    Test(over-http)
+      Listener(@api)
+        event
+          method = "GET"
+          path = "/exchanges/USD"
+          query
+            amount = "50"
+      Expect
+        reply
+          statusCode = 200
+          body
+            euros = 45
+
+    Test(nothing-over-http)
+      Listener(@api)
+        event
+          method = "GET"
+          path = "/exchanges/XXX"
+          query
+            amount = "50"
+      // The listener did its work, so the call has completed all the same.
+      Expect
+        outcome = "completed"
+        reply
+          statusCode = 404
+
+    // An expression, since an amount written out is refused before any test runs.
+    Test(no-amount)
+      Workflow(@exchange)
+        params = {{ ({ currency: "USD", amount: 0 }) }}
+      Expect
+        outcome = "rejected"
+
+    // One step, given what the steps before it would have stored.
+    Test(rounds-to-the-cent)
+      Workflow(@exchange)
+        step = "euros"
+        params
+          currency = "USD"
+          amount = 0.99
+        state
+          rate = 0.915
+      Expect
+        value = 0.91
+
+    Test(goes-on-with-a-rate)
+      Workflow(@exchange)
+        step = "unknown"
+        params
+          currency = "USD"
+          amount = 1
+        state
+          rate = 0.9
+      Expect
+        outcome = "skipped"
+
+  TestSuite(finding)
+    description = "With a mock of the connector"
+
+    Test(asks-for-the-currency)
+      Mocks
+        Connector(@rates)
+          Call(latest)
+            times = 1
+            // What the step's options give, and not what is sent.
+            request
+              method = "GET"
+              path = "/latest"
+              query
+                currency = "USD"
+            // All that the step stores.
+            response
+              status = 200
+              data
+                rate = 0.9
+      Workflow(@find-rate)
+        params
+          currency = "USD"
+      Expect
+        result = 0.9
+
+    Test(an-answer-without-data)
+      Mocks
+        Connector(@rates)
+          Call
+            response
+              status = 200
+      Workflow(@find-rate)
+        params
+          currency = "USD"
+      Expect
+        outcome = "failed"
+        // An expression threw, so the error doesn't name its step.
+        Check
+          value = {{ error.stepId }}
+          defined = false
+
+    Test(no-answer)
+      Mocks
+        Connector(@rates)
+          Call
+            error
+              message = "The rates can't be reached"
+              code = "ECONNREFUSED"
+      Workflow(@find-rate)
+        params
+          currency = "USD"
+      Expect
+        outcome = "failed"
+        error
+          code = "ECONNREFUSED"

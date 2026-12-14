@@ -5,10 +5,13 @@
  *   npm run test:packages
  *
  * This command accepts no arguments, and checks every package that isn't private, which is every
- * package but packages/qa. It checks that builds remove stale test output, plants another
- * stale file in every `dist/`, and verifies that clean packaging removes those files. It also checks required
- * files, including each component's manifest, and entry points, rejects test files, source maps, TypeScript sources and other unexpected files, installs the tarballs into a temporary
- * consumer (which needs network access for their npm dependencies), imports every package at runtime, and type-checks the same imports.
+ * package but packages/qa. It checks that builds remove stale test output, plants another stale
+ * file in every `dist/`, and verifies that clean packaging removes those files. It also checks
+ * required files, including each component's manifest, the chapter that a package gives the agent
+ * skill and the skill's base in packages/distro, and entry points, rejects the scripts that a
+ * chapter's code is taken from, test files, source maps, TypeScript sources and other unexpected
+ * files, installs the tarballs into a temporary consumer (which needs network access for their npm
+ * dependencies), imports every package at runtime, and type-checks the same imports.
  *
  * Temporary tarballs, the consumer project, and captured command output are created under `.tmp/`
  * and removed in a `finally` block. Run through npm so the script can reuse the invoking npm binary
@@ -90,6 +93,12 @@ try {
     if (metadata.tessere?.manifest) {
       requiredFiles.push(metadata.tessere.manifest.replace(/^\.\//, ''));
     }
+    // The text that the package gives the agent skill, which `tessere skill` reads from it.
+    const skill =
+      pkg.name === '@tessere/distro' ? 'skill/base.markdown' : metadata.tessere?.skill?.replace(/^\.\//, '');
+    if (skill) {
+      requiredFiles.push(skill);
+    }
     for (const required of requiredFiles) {
       assert(files.has(required), `${pkg.name} is missing ${required}`);
     }
@@ -102,8 +111,10 @@ try {
       // Only the JavaScript and its type declarations: no TypeScript sources, and no source maps,
       // which would point to them.
       assert(!/\.map$/.test(path), `${pkg.name} packed a source map: ${path}`);
+      // Nothing else of `skill/`: its scripts are there for the repository's checks.
       assert(
-        /^(dist\/|package\.json$|README\.md$|LICENSE$|NOTICE$|manifest\.yaml$|services\.yaml$)/.test(path),
+        path === skill ||
+          /^(dist\/|package\.json$|README\.md$|LICENSE$|NOTICE$|manifest\.yaml$|services\.yaml$)/.test(path),
         `${pkg.name} packed an unexpected file: ${path}`,
       );
     }

@@ -1,0 +1,21 @@
+// The tests of plan-visit.tess. They run against index.tess, whose Config the
+// workflow reads.
+TestSuite
+  description = "Planning a visit"
+
+  Test(as-many-as-fit)
+    Workflow(@plan-visit)
+      params
+        visitors = 40
+    Expect
+      result
+        outcome = "planned"
+        guides = 3
+
+  Test(one-more)
+    Workflow(@plan-visit)
+      params
+        visitors = 41
+    Expect
+      result
+        outcome = "too-many"

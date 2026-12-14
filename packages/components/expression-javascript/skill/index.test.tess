@@ -1,0 +1,85 @@
+// The tests of index.tess, and of what an expression has.
+TestSuite
+  description = "Timesheets"
+
+  fixtures
+    entries
+      - day = "2026-03-03"
+        project = "bridge"
+        time = "7:30"
+      - day = "2026-03-02"
+        project = "tunnel"
+        time = "8:10"
+      - day = "2026-03-04"
+        project = "bridge"
+        time = "1:05"
+      - day = "2026-03-09"
+        project = "bridge"
+        time = "8:00"
+
+  Test(sums-by-project)
+    Workflow(@sum-timesheet)
+      params
+        until = "2026-03-08"
+        entries = {{ fixtures.entries }}
+    Expect
+      result
+        title = "Hours for the office"
+        projects
+          - project = "bridge"
+            minutes = 515
+            cost = 686.67
+          - project = "tunnel"
+            minutes = 490
+            cost = 653.33
+        last = "2026-03-04"
+
+  Test(no-entries)
+    env
+      RATE = "100"
+    Workflow(@sum-timesheet)
+      params
+        until = "2026-03-08"
+        client = "Ada"
+        entries = []
+    Expect
+      Check
+        value = {{ result }}
+        equals
+          title = "Hours for Ada"
+          projects = []
+
+  Test(what-an-expression-has)
+    Workflow(@sum-timesheet)
+      params
+        until = "2026-03-08"
+        entries = []
+    Expect
+      Check(text-from-the-environment)
+        value = {{ config.rate + 1 }}
+        equals = "801"
+      Check(a-template-is-text)
+        value = "{{ 1 + 1 }}"
+        equals = "2"
+      Check(nothing-in-a-template)
+        value = "{{ result.typo }}, {{ null }}, {{ [1, 2] }} and {{ ({ a: 1 }) }}"
+        equals = "undefined, null, 1,2 and [object Object]"
+      Check(a-path-without-return)
+        value = {{ if (result.projects.length > 0) { return "some" } }}
+        defined = false
+      // These are missing, and validate doesn't see it.
+      Check(missing)
+        value = {{ [typeof Object.assign, typeof Object.groupBy, typeof Math.random] }}
+        equals = ["undefined", "undefined", "undefined"]
+      Check(there)
+        value = {{ [Number.isNaN(Number("x")), parseFloat("1.5 kg"), Number.isInteger(2)] }}
+        equals = [true, 1.5, true]
+      Check(left-out-of-json)
+        value = {{ JSON.stringify({ a: undefined, b: null }) }}
+        equals = '{"b":null}'
+      Check(read-only)
+        value = {{ try { return fixtures.entries.sort() } catch (error) { return error.message } }}
+        startsWith = "Cannot assign to read only property"
+      Check(a-copy)
+        value = {{ [...fixtures.entries].sort((a, b) => a.day < b.day ? -1 : 1)[0].day }}
+        equals = "2026-03-02"

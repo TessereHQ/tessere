@@ -106,6 +106,7 @@ Each package has the same shape:
 ├── README.md               Usage, for people who use the package
 ├── SPEC.md                 Specification, for people who build it
 ├── manifest.yaml           Components only: the types the package provides to scripts
+├── skill/                  Optional: its chapter of the agent skill, and the scripts that its code is taken from (see Skills)
 ├── src/                    TypeScript source
 └── dist/                   Build output (git-ignored, published)
 ```
@@ -148,7 +149,7 @@ Use this order while implementing and verifying a change:
 
 1. **Build during development.** Run `npm run build <package>` for a quick type check and to refresh the package output consumed by other workspaces. For continuous feedback, run `npx tsc -b --watch` instead.
 2. **Format before checking.** Run `npm run format` after editing. It rewrites supported files, which prevents the later formatting check from failing on changes Prettier can fix automatically.
-3. **Run static checks.** Run `npm run lint`. It builds first, then runs type-aware ESLint, checks Prettier formatting, detects circular runtime imports, validates the scripts of the [examples](examples) and the [docs](docs) against their distributions, type-checks the examples in TypeScript, checks that each distribution's `services.yaml` is in step with its `package.json`, checks that each component's `SPEC.md` specifies its debugging (DBG-011), checks the pending changesets (see [Changesets](#changesets)), and checks the packages' licensing and the licenses of what they install (see [Licensing](#licensing)). Tests never use those scripts (NFR-018 in [SPEC.md](SPEC.md)), so this is what keeps them valid.
+3. **Run static checks.** Run `npm run lint`. It builds first, then runs type-aware ESLint, checks Prettier formatting, detects circular runtime imports, validates the scripts of the [examples](examples), the [docs](docs) and the packages' `skill/` folders against their distributions, type-checks the examples in TypeScript, checks that each distribution's `services.yaml` is in step with its `package.json`, checks the agent skill's chapters and base, and the skill that `tessere skill` makes of them (see [Skills](#skills)), checks that each component's `SPEC.md` specifies its debugging (DBG-011), checks the pending changesets (see [Changesets](#changesets)), and checks the packages' licensing and the licenses of what they install (see [Licensing](#licensing)). Tests never use those scripts or the chapters' (NFR-018 in [SPEC.md](SPEC.md)), so this is what keeps them valid.
 4. **Run behavior tests.** Run `npm run test:cov`. It builds packages and type-checks tests without emitting them before Jest executes them, then fails if a package's tests cover less than 80% of its code (NFR-016). `npm test` runs the same tests without measuring coverage, which is quicker while working.
 5. **Verify distributable packages.** Run `npm run test:packages` last. It cleanly packs every workspace but the private `qa`, checks the archive contents, installs the tarballs into a temporary offline consumer, then verifies runtime imports and TypeScript declarations.
 
@@ -180,7 +181,7 @@ npm run build
 | -------------------------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `npm run build`            | During implementation               | Type-checks and builds packages in dependency order with `tsc -b`; unchanged packages are skipped.                                                                                                                                                                                                          |
 | `npm run format`           | After editing, before lint          | Rewrites repository files into the configured Prettier format.                                                                                                                                                                                                                                              |
-| `npm run lint`             | Before tests and commits            | Builds, runs type-aware ESLint, checks formatting, checks circular imports, validates the example scripts, checks the distributions' `services.yaml`, the pending changesets and the licenses.                                                                                                              |
+| `npm run lint`             | Before tests and commits            | Builds, runs type-aware ESLint, checks formatting, checks circular imports, validates the example scripts, checks the distributions' `services.yaml`, the agent skill, the pending changesets and the licenses.                                                                                             |
 | `npm test`                 | After static checks                 | Builds packages, type-checks tests without emitting them, then runs Jest.                                                                                                                                                                                                                                   |
 | `npm run test:cov`         | After static checks; before commits | Runs `npm test` with code coverage of every source file, writes HTML, LCOV and JSON reports to `reports/coverage/`, also per package, and fails below the 80% minimum per package (NFR-016).                                                                                                                |
 | `npm run test:packages`    | After tests; before a release       | Exercises clean packaging and validates archive contents, runtime imports, and consumer type declarations for all published packages.                                                                                                                                                                       |
@@ -205,11 +206,11 @@ npm test workflow runtime
 npm run build runtime          # also builds the packages runtime depends on
 npm run pack core -- --dry-run # cleanly build and inspect one package
 npm test core -- --watch       # flags for Jest go after --
-npm run lint core eslint       # only the named lint steps: eslint, prettier, circular, specs, examples, distributions, changesets, licenses
+npm run lint core eslint       # only the named lint steps: eslint, prettier, circular, specs, examples, distributions, skills, changesets, licenses
 npm run test:cov dsl           # coverage of one package
 ```
 
-Options for TypeScript, Jest or npm pack go after `--`, as shown above. `npm run lint` instead accepts the step names `eslint`, `prettier`, `circular`, `specs`, `examples`, `distributions`, `changesets`, and `licenses`; with no step names it runs all eight, except that naming packages skips `examples`, `distributions`, `changesets`, and `licenses`, which check no package. `npm run format`, `npm run test:packages`, `npm run changeset`, `npm run changeset:check`, `npm run version:packages`, `npm run release`, and `npm run prepare` always operate at repository level and do not accept package selectors.
+Options for TypeScript, Jest or npm pack go after `--`, as shown above. `npm run lint` instead accepts the step names `eslint`, `prettier`, `circular`, `specs`, `examples`, `distributions`, `skills`, `changesets`, and `licenses`; with no step names it runs all nine, except that naming packages skips `examples`, `distributions`, `skills`, `changesets`, and `licenses`, which check no package. `npm run format`, `npm run test:packages`, `npm run changeset`, `npm run changeset:check`, `npm run version:packages`, `npm run release`, and `npm run prepare` always operate at repository level and do not accept package selectors.
 
 The scripts live in [scripts/](scripts) and find the packages through the `references` in the root `tsconfig.json`, so package manifests need no scripts of their own.
 
@@ -237,6 +238,28 @@ To make one package depend on another, for example `workflow` on `core`:
 2. Add `{ "path": "../../core" }` to the `references` in `packages/components/workflow/tsconfig.json`.
 
 Use `dependencies`, not `devDependencies`, for other `@tessere` packages, including ones imported only for types. The published `.d.ts` files import from them, so consumers need them installed. A package that only tests use, such as a component a test's own service definition loads, is a `devDependency`, with a `references` entry so that it is built before the tests run.
+
+## Skills
+
+`tessere skill` writes a skill in the [Agent Skills](https://agentskills.io) format, from which a coding agent learns to write scripts for a distribution (CLI-014, SKILL-001 to SKILL-005 in [SPEC.md](SPEC.md#76-agents-that-write-scripts)). It is made of the base, [packages/distro/skill/base.markdown](packages/distro/skill/base.markdown), which every distribution has, and the chapters that packages publish. [Writing a chapter](docs/internals.md#writing-a-chapter) shows a package's files, and [the distro SPEC](packages/distro/SPEC.md#5-the-skill) how the skill is composed. Today the service, workflow, test and JavaScript expression packages have chapters.
+
+To write or change a chapter, or the base, write the script first, then the fence:
+
+1. **Write the script and its tests.** The code of a chapter is taken from `skill/index.tess`, and its tests are `skill/index.test.tess`, both beside the chapter, outside `files`. Run `./tessere validate --script packages/<package>/skill/index.tess` and `./tessere test --path packages/<package>/skill`. A script may use blocks that its chapter doesn't name, such as a `Service` that needs a listener to validate.
+2. **Then the chapter.** Each fence labelled `tess` is an excerpt of one of the `.tess` files beside it, with a line `// ...` for the lines left out. Never change code in a fence: change the script, and copy the excerpt. Fences are labelled `tess`, `bash`, `json`, `yaml` or `console`.
+3. **Read the result.** `./tessere skill --target .tmp/skill/tessere` writes the skill as an agent reads it.
+
+What the checks refuse, in the `skills` step of `npm run lint` ([scripts/check-skills.mjs](scripts/check-skills.mjs)):
+
+- a chapter that is missing, that `files` doesn't publish, or whose frontmatter is more than a `description` of at most 300 characters, or that doesn't start with its title, its only `#` heading;
+- a code fence that isn't closed, that has no label, or a `tess` fence that isn't an excerpt of a script beside it, which the `examples` step has validated and tested;
+- a block, in a fence or in inline code, that no manifest has, or that a distribution with the chapter may not have: only the chapter's own package's and those of `@tessere/config`, `@tessere/workflow`, `@tessere/logger`, `@tessere/sink-console` and `@tessere/test` (SKILL-004), and never `util` in a `tess` fence, whose helpers a distribution chooses;
+- a link that isn't absolute, since a chapter is exported without the files around it, and a link to this repository whose file or heading doesn't exist;
+- a skill that `tessere skill` writes in the wrong format, that doesn't name every block of the distribution, whose links break, or that differs when it is exported again.
+
+**Changing a block means looking at its chapter.** A pull request that changes a block, the language or the command, such as renaming an attribute or changing how a step behaves, updates the chapter, or the base, in the same pull request. The checks catch a block that no longer exists, and an excerpt that no longer matches its script, but not an attribute renamed in inline code or a sentence that is no longer true. Search the chapters for the name.
+
+**A chapter is published,** so it needs a changeset, for the package whose chapter it is: `minor` for a new chapter, which adds to what the package publishes, and `patch` for a correction ([The level of a change](#the-level-of-a-change)). A change to the script that its code is taken from, which isn't published, needs none.
 
 ## Licensing
 

@@ -1,0 +1,17 @@
+// What a visit needs. It knows nothing of HTTP, so that any listener, or
+// another workflow, can call it.
+Workflow(plan-visit)
+  Params
+    visitors: integer
+  Result
+    outcome: "planned" | "too-many"
+    guides?: integer
+  Steps
+    HaltStep(too_many)
+      condition = {{ params.visitors > config.most_visitors }}
+      resolver
+        outcome = "too-many"
+    DataStep(plan)
+      resolver
+        outcome = "planned"
+        guides = {{ Math.ceil(params.visitors / 15) }}

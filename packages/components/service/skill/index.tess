@@ -1,0 +1,44 @@
+// Group visits to a museum: a service whose workflow is in a file of its own.
+Service
+  name = "Group visits"
+  version = "1.0.0"
+
+  Config
+    port = %env(PORT, "8080")%
+    most_visitors = 40
+
+  // Turns a request into parameters, and a result into a reply.
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+    Routes
+      Route(plan-visit)
+        method = "POST"
+        path = "/visits"
+        Handlers
+          Handler
+            Validators
+              Validator
+                Body
+                  visitors: integer
+                    minimum = 1
+                  day: date
+                Responder
+                  body
+                    errors = {{ errors }}
+            Workflow(@plan-visit)
+              params
+                visitors = {{ request.body.visitors }}
+            Responders
+              Responder(too-many)
+                condition = {{ workflow.outcome === "too-many" }}
+                statusCode = 409
+                body
+                  message = "At most {{ config.most_visitors }} visitors can come at once"
+              Responder(planned)
+                statusCode = 201
+                body
+                  day = {{ request.body.day }}
+                  guides = {{ workflow.guides }}
+
+  import "./workflow/plan-visit.tess"

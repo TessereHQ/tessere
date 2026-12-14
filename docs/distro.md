@@ -12,6 +12,7 @@ This guide is for distribution maintainers: the engineers who decide which compo
 - [The service definition](#the-service-definition)
 - [The system log](#the-system-log)
 - [The tessere command](#the-tessere-command)
+- [Giving the skill chapters](#giving-the-skill-chapters)
 - [Publishing it](#publishing-it)
 - [Testing it](#testing-it)
 - [The Standard Distribution](#the-standard-distribution)
@@ -346,6 +347,55 @@ name: Acme Distribution
 `tessere --version` then prints `Acme Distribution 1.0.0`, and the help and `tessere components` use that name too. The system log, telemetry and the distribution's export still name the package, `@acme/tessere`, which is what identifies the distribution (DIST-004, DIST-011). Every distribution's command is named `tessere`, so scripts, documentation and Dockerfiles work on any of them. Two distributions can't both be installed globally on one machine: install each in a project of its own, and run it with `npx tessere`, or use its image.
 
 Editor support comes with every distribution too. The VS Code extension checks a project's scripts against the distribution that the project uses, by running its `tessere components --json`, which prints the distribution's export: the manifests of its components and the rest of what checking a script needs. Your own components are then checked as the standard ones are, with nothing more to do. The extension looks for the project's own `tessere` first: a project that commits a copy of the Docker script with your image as its default, as `./tessere`, gets your distribution in the editor and in a terminal alike.
+
+## Giving the skill chapters
+
+Every distribution has the skill of [`tessere skill`](reference.md#giving-an-agent-the-skill) at no cost: the command writes it from the distribution's service definition, so it names the blocks, expression engines and helpers that the distribution has, and no others. Components can add to it, with chapters, and so can the distribution itself.
+
+**Chapters of your components.** A component package of your own has a chapter when its `package.json` names one, as [the component SPEC](../packages/components/SPEC.md#a-chapter-for-the-agent-skill) and [Writing a chapter](internals.md#writing-a-chapter) describe. A distribution that depends on the package has it in its skill, with nothing to do, and one that excludes all of the package's types leaves it out. The chapters of the standard components come the same way.
+
+**A chapter of the distribution.** Its own chapter is for what is true of the distribution as a whole: the helpers it mounts, the rules of your organization, how its services are tested and deployed. Name it in the distribution's `package.json`, under `tessere`, beside its `services.yaml`, and list it in `files`:
+
+```json
+{
+  "name": "@acme/tessere",
+  "version": "1.0.0",
+  "tessere": {
+    "skill": "skill/chapter.markdown"
+  },
+  "files": ["bin", "services.yaml", "skill/chapter.markdown"]
+}
+```
+
+A chapter starts with a `description` that says when to open it, then its title, then its text. It may name any block that the distribution wires, and `util`, since it is the distribution's own:
+
+````markdown
+---
+description: >-
+  Read it before you write any script for Acme: the rules that every service of the organization follows, and what
+  util.uuid() is for.
+---
+
+# Acme services
+
+Every workflow has a `description`, and every service a `version`.
+
+Give each new record an id with `util.uuid()`. A workflow can't call it, since it varies, so call it where the workflow is
+started, and pass the id as a parameter:
+
+```tess
+Workflow(@place-order)
+  params
+    id = {{ util.uuid() }}
+    lines = {{ request.body.lines }}
+```
+
+Run `tessere test --path .` before you hand a service over. A service whose tests fail isn't deployed.
+````
+
+The skill then lists it first, tells the agent to read it before it writes a script, and holds its file as `references/acme/tessere.md`. Name the file `.markdown`, not `.md`: the distribution's image deletes every `.md` file of the packages it installs, and a chapter that ends in `.md` would be missing from the skill that the image exports. Keep the scripts that its code is taken from in the repository and out of `files`, and test them, so that the chapter stays true.
+
+**Giving the skill to your users.** Its users run the distribution's command, `tessere skill --target .claude/skills/tessere`, in their project, and with the image's Docker script, `./tessere skill --target .claude/skills/tessere`, which writes into the project's folder. The skill's name is the target's folder, and the skill says which distribution and version it came from. A skill of another distribution in the same folder is refused, so two distributions' skills must go in folders of their own. When you release a new version, tell your users to export it again, as the skill itself tells an agent to.
 
 ## Publishing it
 

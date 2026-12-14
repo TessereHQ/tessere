@@ -1,0 +1,195 @@
+// The tests of index.tess, which show how each kind of step ends.
+TestSuite
+  description = "Stationery quotes"
+
+  Test(a-members-order)
+    Workflow(@quote-order)
+      params
+        customer = "ada"
+        country = "US"
+        lines
+          - sku = "press"
+            quantity = 1
+          - sku = "ink"
+            quantity = 2
+          - sku = "pen"
+            quantity = 10
+    Expect
+      result
+        outcome = "quoted"
+        discount = 15.5
+        total = 189.5
+      // Each step's value by its id, but not those of a bundle's steps.
+      state
+        order
+          member = true
+          // In the list's order, though they ran at once.
+          lines
+            - amount = 120
+            - amount = 19
+            - amount = 16
+        goods = 155
+        freight = 50
+      that = {{ state.parcels === undefined && state.lines === undefined }}
+
+  Test(no-member)
+    Workflow(@quote-order)
+      params
+        customer = "grace"
+        country = "BE"
+        lines
+          - sku = "pen"
+            quantity = 1
+    Expect
+      state
+        discount = null
+      Check
+        value = {{ result }}
+        equals
+          outcome = "quoted"
+          total = 7
+
+  Test(not-sold)
+    Workflow(@quote-order)
+      params
+        customer = "ada"
+        country = "NL"
+        lines
+          - sku = "pen"
+            quantity = 1
+          - sku = "tea"
+            quantity = 1
+    Expect
+      // A workflow that halted has completed.
+      outcome = "completed"
+      result
+        outcome = "not-sold"
+        skus = ["tea"]
+      that = {{ state.goods === undefined }}
+
+  Test(elsewhere)
+    Workflow(@quote-order)
+      step = "freight"
+      params
+        customer = "ada"
+        country = "AU"
+        lines = []
+    Expect
+      value = 15
+
+  Test(express)
+    Workflow(@quote-order)
+      step = "freight"
+      params
+        customer = "ada"
+        country = "NL"
+        express = true
+        lines = []
+    Expect
+      value = 12
+
+  Test(nothing-to-run)
+    Workflow(@quote-order)
+      step = "lines"
+      params
+        customer = "ada"
+        country = "NL"
+        lines = []
+    Expect
+      value = []
+
+  // A condition gives true or false: anything else fails the step.
+  Test(a-condition-is-a-boolean)
+    Workflow(@quote-order)
+      step = "discount"
+      params
+        customer = "ada"
+        country = "NL"
+        lines = []
+      state
+        goods = 10
+        order
+          member = "yes"
+    Expect
+      outcome = "failed"
+      error
+        code = "WORKFLOW_INVALID_CONDITION"
+
+  Test(an-assertion-fails-the-workflow)
+    Workflow(@price-line)
+      step = "priced"
+      params
+        sku = "pen"
+        quantity = 1
+      state
+        product
+          price = 0
+    Expect
+      outcome = "failed"
+      error
+        code = "WORKFLOW_ASSERTION_FAILED"
+
+  Test(a-rule-refuses-the-call)
+    Workflow(@quote-order)
+      params
+        customer = "ada"
+        country = "US"
+        express = true
+        lines = []
+    Expect
+      outcome = "rejected"
+      error
+        problems
+          - rule = "express-nearby"
+
+  TestSuite(failures)
+    description = "What a step that fails does"
+
+    Mocks
+      Workflow(@price-line)
+        Call
+          error
+            message = "The price list is closed"
+
+    fixtures
+      order
+        customer = "ada"
+        country = "NL"
+        lines
+          - sku = "pen"
+            quantity = 1
+
+    Test(fails-the-workflow)
+      Workflow(@quote-order)
+        params = {{ fixtures.order }}
+      Expect
+        outcome = "failed"
+        error
+          message = "The price list is closed"
+
+    Test(answers-without-the-reason)
+      Listener(@api)
+        event
+          method = "POST"
+          path = "/quotes"
+          body = {{ fixtures.order }}
+      Expect
+        reply
+          statusCode = 500
+          body
+            message = "Internal Server Error"
+
+  // Parameters that Params refuse are the script's mistake.
+  Test(refused-parameters)
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/quotes"
+        body
+          customer = "ada"
+          country = "US"
+          express = true
+          lines = []
+    Expect
+      reply
+        statusCode = 500

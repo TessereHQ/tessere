@@ -13,6 +13,7 @@ import type { Distribution, ScriptOptions } from '@tessere/runtime';
 import { Runtime, TEST_FILES } from '@tessere/runtime';
 import { Primary, runWorker } from './Cluster';
 import { terminalText } from './Documentation';
+import { exportSkill } from './Skill';
 import type { ForkWorker, IPrimaryChannel } from './Cluster';
 import { FileWatcher, recordingReader } from './Watch';
 import { resolveWorkers, WORKER_VARIABLE, workerOf, WORKERS_VARIABLE } from './Workers';
@@ -35,6 +36,14 @@ const target: Argument = {
   type: ParameterType.VALUE,
   directives: ['-t', '--target'],
   example: '--target ./dist',
+};
+
+const skillTarget: Argument = {
+  name: 'target',
+  description: "The folder to write the skill to, whose name becomes the skill's",
+  type: ParameterType.VALUE,
+  directives: ['-t', '--target'],
+  example: '--target .claude/skills/tessere',
 };
 
 const root: Option = {
@@ -200,6 +209,12 @@ const programOf = (distribution: Distribution): Program => ({
       name: 'components',
       description: 'Lists the types scripts can use in the distribution, by kind, or shows one of them',
       options: [typeOption, json],
+    },
+    {
+      name: 'skill',
+      description:
+        "Writes a skill from which a coding agent learns to write the distribution's scripts, or updates it there",
+      arguments: [skillTarget],
     },
   ],
 });
@@ -834,6 +849,31 @@ class ComponentsCommand implements IRuntimeCommand {
   }
 }
 
+// `tessere skill` (CLI-014): writes the distribution's agent skill to a
+// folder, in place of one that it wrote there before.
+class SkillCommand implements IRuntimeCommand {
+  constructor(
+    private readonly output: Console,
+    private readonly distribution: Distribution,
+  ) {}
+
+  async run(parameters: Parameters): Promise<number> {
+    const { directory, written, removed } = await exportSkill(
+      this.distribution,
+      String(parameters.target),
+      programOf(this.distribution).commands.map(({ name }) => name),
+    );
+    this.output.write(
+      [
+        `Wrote the skill of ${titleOf(this.distribution)} ${this.distribution.version} to ${directory}`,
+        ...written.map((path) => `  ${path}`),
+        ...removed.map((path) => `  removed ${path}`),
+      ].join('\n'),
+    );
+    return 0;
+  }
+}
+
 // `tessere test` (CLI-004): runs the test files of --path, and exits non-zero
 // if a test fails, or the script or a test file has errors. The results go
 // to stdout, and the system log, from the level LOG_LEVEL gives, error if it
@@ -947,10 +987,10 @@ export async function main(
       output.writeError(`Only run and debug take a command line after --, for an app: ${command.name} doesn't`);
       return 1;
     }
-    // A project's .env configures what runs its scripts. The export describes
-    // the distribution alone, whatever folder it is made in.
+    // A project's .env configures what runs its scripts. The export and the
+    // skill describe the distribution alone, whatever folder they are made in.
     const envFile = new EnvFile('.env');
-    if (command.name !== 'components') {
+    if (command.name !== 'components' && command.name !== 'skill') {
       envFile.load();
     }
 
@@ -961,6 +1001,7 @@ export async function main(
       bundle: new BundleCommand(output, distribution),
       test: new TestCommand(output, distribution),
       components: new ComponentsCommand(output, distribution),
+      skill: new SkillCommand(output, distribution),
     };
     return (await commands[command.name]?.run(parameters)) ?? 1;
   });

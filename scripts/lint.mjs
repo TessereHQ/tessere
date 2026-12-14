@@ -2,20 +2,22 @@
  * Runs repository lint checks for all packages or selected packages.
  *
  * Usage:
- *   npm run lint [<package> ...] [eslint|prettier|circular|specs|examples|distributions|changesets|licenses ...]
+ *   npm run lint [<package> ...] [eslint|prettier|circular|specs|examples|distributions|skills|changesets|licenses ...]
  *
  * Package selectors may be folder names, npm names, or repository-relative paths. With no package
  * selectors, checks cover the whole repository. With no step names, every step runs: `eslint`
  * performs type-aware linting, `prettier` checks formatting, `circular` uses madge to detect
- * runtime import cycles, `specs` checks that the SPEC.md of each component specifies its
- * debugging (see `check-specs.mjs`), `examples` validates the scripts of `examples/` and `docs/`
- * against their distributions (see `check-examples.mjs`), and `distributions` checks that the
- * services.yaml of each distribution in the repository is in step with its package.json (see
- * `check-distributions.mjs`), and `changesets` checks the pending changesets of `.changeset/` (see
- * `check-changesets.mjs`), and `licenses` checks that every package is under Apache-2.0 and that
- * what the released ones install is under a license they may use (see `check-licenses.mjs`).
- * `examples`, `distributions`, `changesets` and `licenses` check no package, so package selectors
- * skip them unless they are named. Unknown arguments fail the command.
+ * runtime import cycles, `specs` checks that the SPEC.md of each component specifies its debugging
+ * (see `check-specs.mjs`), `examples` validates the scripts of `examples/` and `docs/`, and those
+ * of the agent skill's chapters, against their distributions (see `check-examples.mjs`), and
+ * `distributions` checks that the services.yaml of each distribution in the repository is in step
+ * with its package.json (see `check-distributions.mjs`), and `skills` checks those chapters, and
+ * the skill that `tessere skill` makes of them for each distribution (see `check-skills.mjs`), and
+ * `changesets` checks the pending changesets of `.changeset/` (see `check-changesets.mjs`), and
+ * `licenses` checks that every package is under Apache-2.0 and that what the released ones install
+ * is under a license they may use (see `check-licenses.mjs`). `examples`, `distributions`,
+ * `skills`, `changesets` and `licenses` cover the whole repository, so package selectors skip them
+ * unless they are named. Unknown arguments fail the command.
  *
  * Examples:
  *   npm run lint
@@ -58,15 +60,16 @@ const steps = {
   // keep lint running.
   examples: () => script('scripts/check-examples.mjs'),
   distributions: () => script('scripts/check-distributions.mjs'),
+  skills: () => script('scripts/check-skills.mjs'),
   changesets: () => script('scripts/check-changesets.mjs'),
   licenses: () => script('scripts/check-licenses.mjs'),
 };
 
-// The steps that check no package, which naming packages leaves out.
-const repositorySteps = ['examples', 'distributions', 'changesets', 'licenses'];
+// The steps that cover the whole repository, which naming packages leaves out.
+const repositorySteps = ['examples', 'distributions', 'skills', 'changesets', 'licenses'];
 
 // The repository's steps that run the built packages.
-const builtSteps = ['examples', 'distributions'];
+const builtSteps = ['examples', 'distributions', 'skills'];
 
 // Runs one of the repository's check scripts, with the arguments given, and exits if it fails.
 function script(path, args = []) {
@@ -88,8 +91,9 @@ for (const name of rest) {
   }
 }
 
-// The examples run on the built runtime and the components their distributions list, and the
-// distributions are loaded, so they need every package built, whichever packages are named.
+// The examples run on the built runtime and the components their distributions list, the
+// distributions are loaded, and their commands export the skills, so they need every package
+// built, whichever packages are named.
 if (selectedSteps.some((name) => builtSteps.includes(name))) {
   build([]);
 } else if (selectedSteps.includes('eslint')) {
