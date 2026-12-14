@@ -1,0 +1,245 @@
+// The tests of index.tess. They run no Cypher: a mock answers in its place.
+TestSuite
+  description = "Hiking trails"
+
+  env
+    NEO4J_PASSWORD = "unused"
+
+  // A response needs all seven, so each test changes only what differs.
+  fixtures
+    unchanged
+      nodesCreated = 0
+      nodesDeleted = 0
+      relationshipsCreated = 0
+      relationshipsDeleted = 0
+      propertiesSet = 0
+      labelsAdded = 0
+      labelsRemoved = 0
+
+  Test(finds-a-way)
+    Mocks
+      Connector(@trails)
+        Call
+          times = 1
+          request
+            query = @find-way
+            params
+              from = "blue-tarn"
+              to = "high-col"
+          response
+            rows
+              - huts = ["Blue Tarn", "Long Moor", "High Col"]
+                km = 21.5
+            rowCount = 1
+            row
+              huts = ["Blue Tarn", "Long Moor", "High Col"]
+              km = 21.5
+            counters = {{ fixtures.unchanged }}
+    Listener(@api)
+      event
+        method = "GET"
+        path = "/ways/blue-tarn/high-col"
+    Expect
+      reply
+        statusCode = 200
+        body
+          outcome = "found"
+          km = 21.5
+
+  Test(finds-no-way)
+    Mocks
+      Connector(@trails)
+        Call
+          // Finding nothing isn't an error.
+          response
+            rows = []
+            rowCount = 0
+            row = null
+            counters = {{ fixtures.unchanged }}
+    Workflow(@find-way)
+      params
+        from = "blue-tarn"
+        to = "nowhere"
+    Expect
+      result
+        outcome = "no-way"
+
+  TestSuite(adding-a-hut)
+    Mocks
+      Connector(@trails)
+        Call(new)
+          request
+            query = @add-hut
+            params
+              id = "blue-tarn"
+              name = "Blue Tarn"
+              beds = 12
+              lon = -3.1
+              lat = 54.5
+          response
+            rows = []
+            rowCount = 0
+            row = null
+            counters = {{ ({ ...fixtures.unchanged, nodesCreated: 1, labelsAdded: 1, propertiesSet: 4 }) }}
+        Call(known)
+          response
+            rows = []
+            rowCount = 0
+            row = null
+            counters = {{ fixtures.unchanged }}
+
+    Test(adds-it)
+      Workflow(@add-hut)
+        params
+          id = "blue-tarn"
+          name = "Blue Tarn"
+          beds = 12
+          lon = -3.1
+          lat = 54.5
+      Expect
+        result
+          added = true
+
+    Test(knows-it)
+      Workflow(@add-hut)
+        params
+          id = "high-col"
+          name = "High Col"
+          beds = 8
+          lon = -3
+          lat = 54.4
+      Expect
+        result
+          added = false
+
+  Test(adds-a-trail)
+    Mocks
+      Connector(@trails)
+        Call
+          times = 1
+          request
+            query = @set-trail
+            params
+              from = "blue-tarn"
+              to = "long-moor"
+              km = 12
+              closed = null
+          response
+            rows
+              - km = 12
+            rowCount = 1
+            row
+              km = 12
+            counters = {{ ({ ...fixtures.unchanged, relationshipsCreated: 1, propertiesSet: 1 }) }}
+    Workflow(@set-trail)
+      params
+        from = "blue-tarn"
+        to = "long-moor"
+        km = 12
+    Expect
+      result
+        outcome = "added"
+
+  Test(changes-a-trail)
+    Mocks
+      Connector(@trails)
+        Call
+          request
+            params
+              closed = "2026-04-30"
+          response
+            rows
+              - km = 12
+            rowCount = 1
+            row
+              km = 12
+            counters = {{ ({ ...fixtures.unchanged, propertiesSet: 2 }) }}
+    Workflow(@set-trail)
+      params
+        from = "blue-tarn"
+        to = "long-moor"
+        km = 12
+        closed = "2026-04-30"
+    Expect
+      result
+        outcome = "changed"
+
+  Test(knows-no-such-hut)
+    Mocks
+      Connector(@trails)
+        Call
+          response
+            rows = []
+            rowCount = 0
+            row = null
+            counters = {{ fixtures.unchanged }}
+    Workflow(@set-trail)
+      params
+        from = "blue-tarn"
+        to = "nowhere"
+        km = 3
+    Expect
+      result
+        outcome = "unknown-hut"
+
+  Test(books-beds)
+    Mocks
+      Connector(@trails)
+        Call
+          request
+            query = @book-beds
+            params
+              hut = "high-col"
+              beds = 2
+          response
+            rows
+              - free = 6
+            rowCount = 1
+            row
+              free = 6
+            counters = {{ ({ ...fixtures.unchanged, propertiesSet: 3 }) }}
+    Workflow(@book-beds)
+      params
+        hut = "high-col"
+        beds = 2
+    Expect
+      result
+        booked = true
+        free = 6
+
+  Test(is-full)
+    Mocks
+      Connector(@trails)
+        Call
+          // The query locked the hut, which counts too, and gave no row.
+          response
+            rows = []
+            rowCount = 0
+            row = null
+            counters = {{ ({ ...fixtures.unchanged, propertiesSet: 2 }) }}
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/huts/high-col/bookings"
+        body
+          beds = 9
+    Expect
+      reply
+        statusCode = 409
+
+  // Two bookings that wait for each other, also after the retries.
+  Test(fails-on-a-deadlock)
+    Mocks
+      Connector(@trails)
+        Call
+          error
+            message = "Neo4j stopped it as a deadlock"
+            code = "NEO4J_CONFLICT"
+    Workflow(@book-beds)
+      params
+        hut = "high-col"
+        beds = 2
+    Expect
+      outcome = "failed"
+      error
+        code = "NEO4J_CONFLICT"

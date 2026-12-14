@@ -1,0 +1,178 @@
+// The tests of index.tess. They run no SQL: a mock answers in its place.
+TestSuite
+  description = "Campsite"
+
+  env
+    MYSQL_PASSWORD = "unused"
+
+  Test(books-a-pitch)
+    Mocks
+      Connector(@campsite)
+        Call(guest)
+          times = 1
+          request
+            query = @save-guest
+            params
+              email = "ann@example.com"
+              name = "Ann"
+          // The SELECT, which is the last statement, has rows and no insertId.
+          response
+            rows
+              - id = 7
+            rowCount = 1
+            row
+              id = 7
+        Call(booking)
+          times = 1
+          // The query and its params, as the step writes them.
+          request
+            query = @book-pitch
+            params
+              pitch = 3
+              guest = 7
+              arrives = "2027-07-10"
+              departs = "2027-07-12"
+          // An INSERT has no rows.
+          response
+            rows = []
+            rowCount = 1
+            row = null
+            insertId = 31
+    Command(@book)
+      args = ["--pitch", "3", "--email", "ann@example.com", "--name", "Ann", "--arrives", "2027-07-10", "--departs", "2027-07-12"]
+    Expect
+      reply
+        exitCode = 0
+        stdout = "Booking 31\n"
+
+  TestSuite(refusals)
+    description = "With a guest who is known"
+
+    Mocks
+      Connector(@campsite)
+        Call(guest)
+          request
+            query = @save-guest
+          response
+            rows
+              - id = 7
+            rowCount = 1
+            row
+              id = 7
+
+    Test(finds-it-taken)
+      Mocks
+        Connector(@campsite)
+          Call(booking)
+            request
+              query = @book-pitch
+            // Inserting nothing isn't an error.
+            response
+              rows = []
+              rowCount = 0
+              row = null
+      Command(@book)
+        args = ["--pitch", "3", "--email", "ann@example.com", "--name", "Ann", "--arrives", "2027-07-10", "--departs", "2027-07-12"]
+      Expect
+        reply
+          exitCode = 2
+
+    // What a constraint refuses fails the step.
+    Test(refuses-to-leave-before-arriving)
+      Mocks
+        Connector(@campsite)
+          Call(booking)
+            request
+              query = @book-pitch
+            error
+              message = "Check constraint 'bookings_chk_1' is violated."
+              code = "MYSQL_CONSTRAINT"
+      Workflow(@book-pitch)
+        params
+          pitch = 3
+          email = "ann@example.com"
+          name = "Ann"
+          arrives = "2027-07-12"
+          departs = "2027-07-10"
+      Expect
+        outcome = "failed"
+        error
+          code = "MYSQL_CONSTRAINT"
+
+  Test(lists-every-free-pitch)
+    Mocks
+      Connector(@campsite)
+        Call
+          times = 1
+          request
+            query = @free-pitches
+            params
+              arrives = "2027-07-10"
+              departs = "2027-07-12"
+              power = null
+          // power as MySQL gives it, and not as true.
+          response
+            rows
+              - id = 3
+                name = "Oak"
+                power = 1
+                price = 27.5
+              - id = 4
+                name = "Pine"
+                power = 0
+                price = 31
+            rowCount = 2
+            row
+              id = 3
+              name = "Oak"
+              power = 1
+              price = 27.5
+    Workflow(@free-pitches)
+      params
+        arrives = "2027-07-10"
+        departs = "2027-07-12"
+    Expect
+      result
+        pitches
+          - name = "Oak"
+            power = true
+          - name = "Pine"
+            power = false
+
+  Test(checks-in-once)
+    Mocks
+      Connector(@campsite)
+        Call
+          times = 1
+          request
+            query = @check-in
+            params
+              id = 31
+          response
+            rows = []
+            rowCount = 0
+            row = null
+    Command(@arrive)
+      args = ["--booking", "31"]
+    Expect
+      reply
+        exitCode = 2
+
+  Test(cancels-several)
+    Mocks
+      Connector(@campsite)
+        Call
+          times = 1
+          request
+            query = @cancel-bookings
+            params
+              ids = [31, 32, 33]
+          response
+            rows = []
+            rowCount = 2
+            row = null
+    Command(@cancel)
+      args = ["--bookings", "31,32,33"]
+    Expect
+      reply
+        stdout = "Cancelled: 2\n"

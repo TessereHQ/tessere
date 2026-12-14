@@ -1,0 +1,240 @@
+// The desk of a campsite: finds the pitches that are free, books one, checks
+// a guest in and cancels bookings. A command-line app, for a MySQL database
+// with these tables:
+//
+//   CREATE TABLE pitches (
+//     id int AUTO_INCREMENT PRIMARY KEY,
+//     name varchar(40) NOT NULL,
+//     power tinyint(1) NOT NULL,
+//     price decimal(6, 2) NOT NULL
+//   );
+//   CREATE TABLE guests (
+//     id int AUTO_INCREMENT PRIMARY KEY,
+//     email varchar(200) NOT NULL UNIQUE,
+//     name varchar(100) NOT NULL
+//   );
+//   CREATE TABLE bookings (
+//     id bigint AUTO_INCREMENT PRIMARY KEY,
+//     pitch_id int NOT NULL,
+//     guest_id int NOT NULL,
+//     arrives date NOT NULL,
+//     departs date NOT NULL,
+//     checked_in timestamp NULL,
+//     FOREIGN KEY (pitch_id) REFERENCES pitches (id),
+//     FOREIGN KEY (guest_id) REFERENCES guests (id),
+//     CHECK (departs > arrives)
+//   );
+App
+  name = "Campsite"
+  command = "campsite"
+  version = "1.0.0"
+
+  Config
+    mysql
+      host = %env(MYSQL_HOST, "localhost")%
+      port = %env(MYSQL_PORT, "3306")%
+      user = %env(MYSQL_USER, "campsite")%
+      password = %secret(MYSQL_PASSWORD)%
+
+  MysqlConnector(campsite)
+    Config
+      host = {{ config.mysql.host }}
+      port = {{ config.mysql.port }}
+      database = "campsite"
+      user = {{ config.mysql.user }}
+      password = {{ config.mysql.password }}
+      // Without TLS, MySQL 8 refuses a user's first sign-in.
+      ssl = "require"
+      // For a deadlock, which is safe to try again.
+      retryCount = 3
+      retryDelay = 50
+    Queries
+      // Without a choice of power, every pitch that is free.
+      Query(free-pitches)
+        sql = "SELECT id, name, power, price FROM pitches WHERE (:power IS NULL OR power = :power) AND NOT EXISTS (SELECT 1 FROM bookings WHERE pitch_id = pitches.id AND arrives < :departs AND departs > :arrives) ORDER BY price, name LIMIT 50"
+      // The second statement gives the id, also of a guest who was there.
+      Query(save-guest)
+        sql = "INSERT INTO guests (email, name) VALUES (:email, :name) ON DUPLICATE KEY UPDATE name = :name; SELECT id FROM guests WHERE email = :email"
+      // The first statement locks the pitch, so that bookings of it wait for each other.
+      Query(book-pitch)
+        sql = "SELECT id FROM pitches WHERE id = :pitch FOR UPDATE; INSERT INTO bookings (pitch_id, guest_id, arrives, departs) SELECT id, :guest, :arrives, :departs FROM pitches WHERE id = :pitch AND NOT EXISTS (SELECT 1 FROM bookings WHERE pitch_id = :pitch AND arrives < :departs AND departs > :arrives)"
+      Query(check-in)
+        sql = "UPDATE bookings SET checked_in = NOW() WHERE id = :id AND checked_in IS NULL"
+      // JSON_TABLE makes rows of the list.
+      Query(cancel-bookings)
+        sql = "DELETE FROM bookings WHERE checked_in IS NULL AND id IN (SELECT wanted.id FROM JSON_TABLE(:ids, '$[*]' COLUMNS (id bigint PATH '$')) AS wanted)"
+
+  Command(free)
+    description = "Lists the pitches that are free."
+    Arguments
+      Argument(arrives)
+        description = "The first night, such as 2027-07-10."
+      Argument(departs)
+        description = "The day of leaving."
+    Options
+      Option(power)
+        description = "Only those with power."
+        type = "switch"
+    Workflow(@free-pitches)
+      params
+        arrives = {{ command.arguments.arrives }}
+        departs = {{ command.arguments.departs }}
+        power = {{ command.options.power ? true : undefined }}
+    Outputs
+      Output
+        stdout = {{ workflow.pitches }}
+
+  Command(book)
+    description = "Books a pitch for a guest."
+    Arguments
+      Argument(pitch)
+        description = "The pitch's number."
+      Argument(email)
+        description = "The guest's email address."
+      Argument(name)
+        description = "The guest's name."
+      Argument(arrives)
+        description = "The first night, such as 2027-07-10."
+      Argument(departs)
+        description = "The day of leaving."
+    Workflow(@book-pitch)
+      params
+        pitch = {{ Number(command.arguments.pitch) }}
+        email = {{ command.arguments.email }}
+        name = {{ command.arguments.name }}
+        arrives = {{ command.arguments.arrives }}
+        departs = {{ command.arguments.departs }}
+    Outputs
+      Output(taken)
+        condition = {{ workflow.outcome === "taken" }}
+        stderr = "Not free then"
+        exitCode = 2
+      Output(booked)
+        stdout = "Booking {{ workflow.booking }}"
+
+  Command(arrive)
+    description = "Checks a guest in."
+    Arguments
+      Argument(booking)
+        description = "The booking's number."
+    Workflow(@check-in)
+      params
+        booking = {{ Number(command.arguments.booking) }}
+    Outputs
+      Output(refused)
+        condition = {{ !workflow.done }}
+        stderr = "No such booking, or checked in already"
+        exitCode = 2
+
+  Command(cancel)
+    description = "Cancels bookings, but those of guests who are there."
+    Arguments
+      Argument(bookings)
+        description = "Their numbers, with commas between them."
+    Workflow(@cancel-bookings)
+      params
+        bookings = {{ command.arguments.bookings.split(",").map(Number) }}
+    Outputs
+      Output
+        stdout = "Cancelled: {{ workflow.cancelled }}"
+
+  Workflow(free-pitches)
+    Params
+      arrives: date
+      departs: date
+      power?: boolean
+    Result
+      pitches:
+        - id: integer
+          name: string
+          power: boolean
+          price: number
+    Steps
+      ConnectorStep(free)
+        connector = @campsite
+        options
+          query = @free-pitches
+          params
+            arrives = {{ params.arrives }}
+            departs = {{ params.departs }}
+            // undefined would fail the step.
+            power = {{ params.power ?? null }}
+
+      DataStep(result)
+        resolver
+          // MySQL's boolean is 0 or 1.
+          pitches = {{ state.free.rows.map((pitch) => ({ ...pitch, power: pitch.power === 1 })) }}
+
+  Workflow(book-pitch)
+    Params
+      pitch: integer
+      email: email
+      name: string
+      arrives: date
+      departs: date
+    Result
+      outcome: "booked" | "taken"
+      booking?: integer
+    Steps
+      ConnectorStep(guest)
+        connector = @campsite
+        options
+          query = @save-guest
+          params
+            email = {{ params.email }}
+            name = {{ params.name }}
+
+      ConnectorStep(booking)
+        connector = @campsite
+        options
+          query = @book-pitch
+          params
+            pitch = {{ params.pitch }}
+            guest = {{ state.guest.row.id }}
+            arrives = {{ params.arrives }}
+            departs = {{ params.departs }}
+
+      // Inserting nothing isn't a failure.
+      HaltStep(taken)
+        condition = {{ state.booking.rowCount === 0 }}
+        resolver
+          outcome = "taken"
+
+      DataStep(result)
+        resolver
+          outcome = "booked"
+          booking = {{ state.booking.insertId }}
+
+  Workflow(check-in)
+    Params
+      booking: integer
+    Result
+      done: boolean
+    Steps
+      ConnectorStep(booking)
+        connector = @campsite
+        options
+          query = @check-in
+          params
+            id = {{ params.booking }}
+
+      DataStep(result)
+        resolver
+          done = {{ state.booking.rowCount === 1 }}
+
+  Workflow(cancel-bookings)
+    Params
+      bookings: [integer]
+    Result
+      cancelled: integer
+    Steps
+      ConnectorStep(bookings)
+        connector = @campsite
+        options
+          query = @cancel-bookings
+          params
+            ids = {{ params.bookings }}
+
+      DataStep(result)
+        resolver
+          cancelled = {{ state.bookings.rowCount }}

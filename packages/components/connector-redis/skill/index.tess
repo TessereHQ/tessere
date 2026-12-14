@@ -1,0 +1,257 @@
+// The entrance of a swimming pool: lets each ticket in once, up to the number
+// of visitors that the pool holds, limits how often a card may be tried, and
+// keeps the last temperature of the water. Everything is in Redis, under
+// keys such as pool:ticket:T-1.
+Service
+  name = "Pool entrance"
+
+  Config
+    port = %env(PORT, "8080")%
+    most_visitors = 250
+    redis
+      url = %env(REDIS_URL, "redis://localhost:6379")%
+      password = %secret(REDIS_PASSWORD)%
+
+  RedisConnector(pool)
+    Config
+      url = {{ config.redis.url }}
+      password = {{ config.redis.password }}
+      // Before every key, and not before a channel.
+      keyPrefix = "pool:"
+      // It is 30 seconds without this, also while there is no connection.
+      timeout = 2_000
+
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+    Routes
+      Route(enter)
+        method = "POST"
+        path = "/entries"
+        Handlers
+          Handler
+            Validators
+              Validator
+                Body
+                  ticket: string
+                    minLength = 1
+                  gate: string
+                Responder
+                  body
+                    errors = {{ errors }}
+            Workflow(@enter)
+              params
+                ticket = {{ request.body.ticket }}
+                gate = {{ request.body.gate }}
+            Responders
+              Responder(entered)
+                condition = {{ workflow.outcome === "entered" }}
+                statusCode = 201
+                body = {{ workflow }}
+              Responder(refused)
+                statusCode = 409
+                body = {{ workflow }}
+
+      Route(leave)
+        method = "POST"
+        path = "/exits"
+        Handlers
+          Handler
+            Workflow(@leave)
+            Responders
+              Responder
+                body = {{ workflow }}
+
+      Route(try-card)
+        method = "POST"
+        path = "/cards/{card}/tries"
+        Handlers
+          Handler
+            Workflow(@count-try)
+              params
+                card = {{ request.params.card }}
+            Responders
+              Responder(too-many)
+                condition = {{ !workflow.allowed }}
+                statusCode = 429
+              Responder(allowed)
+                statusCode = 204
+
+      Route(note-water)
+        method = "PUT"
+        path = "/water"
+        Handlers
+          Handler
+            Validators
+              Validator
+                Body
+                  celsius: number
+                  at: date-time
+                Responder
+                  body
+                    errors = {{ errors }}
+            Workflow(@note-water)
+              params
+                celsius = {{ request.body.celsius }}
+                at = {{ request.body.at }}
+            Responders
+              Responder
+                statusCode = 204
+
+      Route(water)
+        method = "GET"
+        path = "/water"
+        Handlers
+          Handler
+            Workflow(@water)
+            Responders
+              Responder(unknown)
+                condition = {{ !workflow.known }}
+                statusCode = 404
+              Responder(known)
+                body = {{ workflow.water }}
+
+  Workflow(enter)
+    description = "Lets a ticket in once a day, while there is room."
+    Params
+      ticket: string
+      gate: string
+    Result
+      outcome: "entered" | "used" | "full"
+      inside?: integer
+    Steps
+      // Sets the key only if it isn't there, with its expiry, in one command.
+      ConnectorStep(first)
+        connector = @pool
+        options
+          command = "SET"
+          key = ["ticket", {{ params.ticket }}]
+          value = {{ params.gate }}
+          condition = "NX"
+          ttl = 86_400_000
+
+      // false if the key was there, which isn't a failure.
+      HaltStep(used)
+        condition = {{ !state.first.value }}
+        resolver
+          outcome = "used"
+
+      // Counts first and looks then: two visitors at once get two numbers.
+      ConnectorStep(inside)
+        connector = @pool
+        options
+          command = "INCRBY"
+          key = "inside"
+
+      BundleStep(full)
+        condition = {{ state.inside.value > config.most_visitors }}
+        Steps
+          ConnectorStep(out)
+            connector = @pool
+            options
+              command = "INCRBY"
+              key = "inside"
+              by = -1
+          ConnectorStep(unused)
+            connector = @pool
+            options
+              command = "DEL"
+              key = ["ticket", {{ params.ticket }}]
+        resolver = true
+
+      DataStep(result)
+        resolver
+          outcome = {{ state.full ? "full" : "entered" }}
+          inside = {{ state.full ? undefined : state.inside.value }}
+
+  Workflow(leave)
+    Result
+      inside: integer
+    Steps
+      ConnectorStep(inside)
+        connector = @pool
+        options
+          command = "INCRBY"
+          key = "inside"
+          by = -1
+
+      DataStep(result)
+        resolver
+          inside = {{ state.inside.value }}
+
+  Workflow(count-try)
+    description = "Allows a card five tries in ten minutes."
+    Params
+      card: string
+    Result
+      allowed: boolean
+    Steps
+      ConnectorStep(tries)
+        connector = @pool
+        options
+          command = "INCRBY"
+          key = ["tries", {{ params.card }}]
+
+      ConnectorStep(left)
+        connector = @pool
+        options
+          command = "PTTL"
+          key = ["tries", {{ params.card }}]
+
+      // -1 is a key that never expires: a new one, or one whose PEXPIRE
+      // was never sent, as after a failure, which this makes good.
+      ConnectorStep(expiry)
+        condition = {{ state.left.value === -1 }}
+        connector = @pool
+        options
+          command = "PEXPIRE"
+          key = ["tries", {{ params.card }}]
+          ttl = 600_000
+
+      DataStep(result)
+        resolver
+          allowed = {{ state.tries.value <= 5 }}
+
+  Workflow(note-water)
+    Params
+      celsius: number
+      at: date-time
+    Result: any
+    Steps
+      ConnectorStep(kept)
+        connector = @pool
+        options
+          command = "SET"
+          key = "water"
+          // Only json writes an object.
+          value
+            celsius = {{ params.celsius }}
+            at = {{ params.at }}
+          format = "json"
+          ttl = 900_000
+
+  Workflow(water)
+    Result
+      known: boolean
+      water?:
+        celsius: number
+        at: date-time
+    Steps
+      ConnectorStep(kept)
+        connector = @pool
+        options
+          command = "GET"
+          key = "water"
+          // The same format as the SET, or value is the JSON's text.
+          format = "json"
+
+      // null: nobody set it, or it has expired.
+      HaltStep(unknown)
+        condition = {{ state.kept.value === null }}
+        resolver
+          known = false
+
+      DataStep(result)
+        resolver
+          known = true
+          water = {{ state.kept.value }}
