@@ -1,0 +1,99 @@
+// The tests of index.tess, and of what the helpers on util do.
+TestSuite
+  description = "Gift vouchers"
+
+  fixtures
+    shop = "Ada & Co"
+    ids = ["7f0c1d0a-9d5e-4a57-9d35-0f4f3c1b2a61", "0b5e7a3c-52f4-4c1e-8a0f-6c2d9b1e4f70"]
+
+  Test(prints-a-line-for-each)
+    Command(@make)
+      args = ["--day", "2026-03-01", "--count", "2"]
+    Expect
+      reply
+        exitCode = 0
+      Check
+        value = {{ reply.stdout }}
+        matches = "([0-9A-F]{8}  until 2027-02-28\\n){2}"
+
+  Test(makes-codes-of-ids)
+    Workflow(@make-vouchers)
+      params
+        ids = {{ fixtures.ids }}
+        day = "2026-03-15"
+        months = 3
+    Expect
+      result
+        - code = "7F0C1D0A"
+          until = "2026-06-14"
+        - code = "0B5E7A3C"
+          until = "2026-06-14"
+
+  // A date is an object, which params and a result that ask for a date refuse.
+  Test(a-date-is-not-text)
+    Workflow(@make-vouchers)
+      params
+        ids = []
+        day = {{ util.date("2026-03-10") }}
+        months = 1
+    Expect
+      outcome = "rejected"
+
+  Test(what-the-helpers-do)
+    Workflow(@make-vouchers)
+      params
+        ids = {{ fixtures.ids }}
+        day = "2026-03-01"
+        months = 1
+    Expect
+      Check(a-date-is-an-object)
+        value = {{ util.date("2026-03-10") }}
+        type = "object"
+      Check(a-date-in-a-template)
+        value = "{{ util.date('2026-03-10') }}"
+        equals = "Tue, 10 Mar 2026 00:00:00 GMT"
+      Check(a-date-as-text)
+        value = {{ [util.date("2026-03-10").format("YYYY-MM-DD"), util.date("2026-03-10").toISOString()] }}
+        equals = ["2026-03-10", "2026-03-10T00:00:00.000Z"]
+      Check(a-day-in-utc)
+        value = {{ util.date("2026-03-01T00:30:00+01:00").format("YYYY-MM-DD") }}
+        equals = "2026-02-28"
+      Check(not-a-date)
+        value = {{ [util.date("31-12-2026").format("YYYY-MM-DD"), util.date("31-12-2026").isValid()] }}
+        equals = ["Invalid Date", false]
+      Check(the-same-day)
+        value = {{ [util.date("2026-03-10") === util.date("2026-03-10"), util.date("2026-03-10").isSame(util.date("2026-03-10"))] }}
+        equals = [false, true]
+      Check(no-time-zones)
+        value = {{ typeof util.date("2026-03-10").tz }}
+        equals = "undefined"
+      Check(no-current-time)
+        value = {{ try { return util.date() } catch (error) { return error.message } }}
+        startsWith = "util.date needs a value"
+      Check(rounding)
+        value = {{ [util.lodash.round(1.005, 2), Math.round(1.005 * 100) / 100] }}
+        equals = [1.01, 1]
+      Check(what-is-given-stays-as-it-is)
+        value = {{ [util.lodash.set(fixtures, "shop", "x").shop, util.lodash.merge({}, fixtures, { shop: "x" }).shop] }}
+        equals = ["Ada & Co", "x"]
+      Check(no-chains)
+        value = {{ typeof util.lodash }}
+        equals = "object"
+      Check(a-query-gives-a-list)
+        value = {{ [util.jsonpath(result, "$[0].code"), util.jsonpath(result, "$..typo")] }}
+        equals
+          - ["7F0C1D0A"]
+          - []
+      Check(base64-takes-text)
+        value = {{ try { return util.base64.encode({ a: 1 }) } catch (error) { return error.message } }}
+        equals = "util.base64.encode needs a string"
+      // Why Mustache isn't for a terminal.
+      Check(mustache-escapes-and-keeps-indentation)
+        value = (mus){{
+          {{fixtures.shop}}
+          {{{fixtures.shop}}}
+        }}
+        equals = "Ada &amp; Co\n          Ada & Co"
+      Check(coffeescript)
+        value = (pour){{ (n * 2 for n in [1, 2, 3] when n > 1) }}
+        equals = [4, 6]

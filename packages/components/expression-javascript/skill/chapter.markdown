@@ -42,6 +42,7 @@ Arrow functions, `const` and `let`, `if`, `switch`, `for (const x of list)`, `tr
 
 - `Object` has only `keys`, `values`, `entries` and `fromEntries`. For `Object.assign`, write `{ ...a, ...b }`, and for `Object.groupBy`, fill an object in a loop, as above.
 - `Math` has no `random`, and nothing gives the current time.
+- **`key in object` and `object[key]` also find what every object inherits,** such as `constructor`, which a client may well send. Look a key from outside up with `Object.keys(prices).includes(key)`, or with `find` in a list.
 - **What an expression is given can't be changed.** `params.lines.sort()`, `.reverse()` and `.push(x)` throw. Write `params.lines.toSorted()`, `.toReversed()` and `[...params.lines, x]`. A copy by spread is one level deep: the objects in it are still the originals.
 
 A regular expression that holds a quote or an escaped `/` gives the error `Unterminated expression`. Use a method of text there, such as `text.replaceAll("/", "-")`.

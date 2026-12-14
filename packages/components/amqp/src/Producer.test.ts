@@ -113,6 +113,8 @@ async function broker(): Promise<Broker> {
   const server = container.listen({ port: 0, host: '127.0.0.1' });
   const sockets = new Set<Socket>();
   server.on('connection', (socket: Socket) => {
+    // Or each new link waits 40 ms, for TCP to join its small packets.
+    socket.setNoDelay(true);
     sockets.add(socket);
     socket.on('close', () => sockets.delete(socket));
   });

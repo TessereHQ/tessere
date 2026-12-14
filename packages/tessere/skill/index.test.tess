@@ -1,0 +1,146 @@
+// The tests of index.tess, and of what the helpers on util do.
+TestSuite
+  description = "Payment reminders"
+
+  env
+    BOOKS_USER = "reminders"
+    BOOKS_PASSWORD = "test"
+
+  fixtures
+    batch = "7f0c1d0a-9d5e-4a57-9d35-0f4f3c1b2a61"
+
+  Test(reminds-of-what-is-late)
+    Mocks
+      Connector(@books)
+        Call(unpaid)
+          times = 1
+          request
+            method = "GET"
+            path = "/invoices"
+          response
+            status = 200
+            data
+              - customer = "Ada & Co"
+                number = "2026-014"
+                sent_on = "2026-01-31"
+                amount = 250
+              - customer = "Ada & Co"
+                number = "2026-009"
+                sent_on = "2026-01-20"
+                amount = 99.95
+              - customer = "Brill"
+                number = "2026-021"
+                sent_on = "2026-02-20"
+                amount = 40
+        Call(letter)
+          times = 1
+          request
+            method = "POST"
+            path = "/letters"
+            body
+              batch = {{ fixtures.batch }}
+              customer = "Ada & Co"
+              html = "<p>Dear Ada &amp; Co, you owe us 349.95 euros, since 2026-02-19:</p>\n                <ul><li>2026-014</li><li>2026-009</li></ul>"
+          response
+            status = 201
+    Workflow(@remind-customers)
+      params
+        batch = {{ fixtures.batch }}
+        today = "2026-03-10"
+    Expect
+      result
+        - customer = "Ada & Co"
+          invoices = ["2026-014", "2026-009"]
+          since = "2026-02-19"
+          total = 349.95
+
+  // The listener gives the id and the day, and nothing is late.
+  Test(passes-an-id-and-the-day)
+    Mocks
+      Connector(@books)
+        Call
+          response
+            status = 200
+            data = []
+      Workflow(@remind-customers)
+        Call
+          times = 1
+          condition = {{ params.batch.length === 36 && params.today === "2026-03-10" }}
+          result = []
+    Listener(@mornings)
+      event
+        schedule = "remind"
+        time = "2026-03-10T07:00:00Z"
+    Expect
+      reply
+        outcome = "completed"
+
+  // A date is an object, which params and a result that ask for a date refuse.
+  Test(a-date-is-not-text)
+    Workflow(@remind-customers)
+      params
+        batch = {{ fixtures.batch }}
+        today = {{ util.date("2026-03-10") }}
+    Expect
+      outcome = "rejected"
+
+  Test(what-the-helpers-do)
+    Mocks
+      Connector(@books)
+        Call
+          response
+            status = 200
+            data = []
+    Workflow(@remind-customers)
+      params
+        batch = {{ fixtures.batch }}
+        today = "2026-03-10"
+    Expect
+      Check(a-date-is-an-object)
+        value = {{ util.date("2026-03-10") }}
+        type = "object"
+      Check(a-date-in-a-template)
+        value = "{{ util.date('2026-03-10') }}"
+        equals = "Tue, 10 Mar 2026 00:00:00 GMT"
+      Check(a-date-as-text)
+        value = {{ [util.date("2026-03-10").format("YYYY-MM-DD"), util.date("2026-03-10").toISOString()] }}
+        equals = ["2026-03-10", "2026-03-10T00:00:00.000Z"]
+      Check(a-day-in-utc)
+        value = {{ util.date("2026-03-01T00:30:00+01:00").format("YYYY-MM-DD") }}
+        equals = "2026-02-28"
+      Check(the-end-of-a-month)
+        value = {{ util.date("2026-01-31").add(1, "month").format("YYYY-MM-DD") }}
+        equals = "2026-02-28"
+      Check(not-a-date)
+        value = {{ [util.date("31-12-2026").format("YYYY-MM-DD"), util.date("31-12-2026").isValid()] }}
+        equals = ["Invalid Date", false]
+      Check(the-same-day)
+        value = {{ [util.date("2026-03-10") === util.date("2026-03-10"), util.date("2026-03-10").isSame(util.date("2026-03-10"))] }}
+        equals = [false, true]
+      Check(no-time-zones)
+        value = {{ typeof util.date("2026-03-10").tz }}
+        equals = "undefined"
+      Check(no-current-time)
+        value = {{ try { return util.date() } catch (error) { return error.message } }}
+        startsWith = "util.date needs a value"
+      Check(rounding)
+        value = {{ [util.lodash.round(1.005, 2), Math.round(1.005 * 100) / 100] }}
+        equals = [1.01, 1]
+      Check(what-is-given-stays-as-it-is)
+        value = {{ [util.lodash.set(config, "user", "x").user, util.lodash.merge({}, config, { user: "x" }).user] }}
+        equals = ["reminders", "x"]
+      Check(no-chains)
+        value = {{ typeof util.lodash }}
+        equals = "object"
+      Check(a-query-gives-a-list)
+        value = {{ [util.jsonpath(fixtures, "$.batch").length, util.jsonpath(fixtures, "$.typo").length] }}
+        equals = [1, 0]
+      Check(base64-takes-text)
+        value = {{ try { return util.base64.encode({ a: 1 }) } catch (error) { return error.message } }}
+        equals = "util.base64.encode needs a string"
+      Check(mustache-escapes)
+        value = (mus){{ {{fixtures.batch}} {{#fixtures}}{{typo}}{{/fixtures}}{{{config.user}}} }}
+        equals = "7f0c1d0a-9d5e-4a57-9d35-0f4f3c1b2a61 reminders"
+      Check(coffeescript)
+        value = (pour){{ (n * 2 for n in [1, 2, 3] when n > 1) }}
+        equals = [4, 6]

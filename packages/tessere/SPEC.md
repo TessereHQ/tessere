@@ -35,6 +35,7 @@ The package depends on `@tessere/distro` and on exactly the component packages i
 
 - [src/index.ts](src/index.ts) exports `distribution`, the `Distribution` that `readDistribution` reads from this package: its name and version, and its `services.yaml`.
 - [src/util.ts](src/util.ts) exports the helpers that `services.yaml` mounts (RT-020), which the package exports as `@tessere/tessere/util`.
+- [skill/chapter.markdown](skill/chapter.markdown) is its chapter of the agent skill (SKILL-002): how to install the command, the helpers and where they go wrong, where a workflow gets an id and the time from, and when a script belongs to the CLI Distribution. The scripts that its code is taken from are beside it, and aren't published.
 - [src/bin.ts](src/bin.ts), the package's `tessere` bin, runs `main`, the `tessere` command of `@tessere/distro`, with that distribution, and sets the exit code of the process to what it gives.
 
 ## 3. Starting a service

@@ -163,7 +163,7 @@ With `--json`, it prints the distribution's **export** instead: one JSON documen
 
 ### Giving an agent the skill
 
-`tessere skill --target <folder>` writes a skill for coding agents, in the [Agent Skills](https://agentskills.io) format, from which an agent learns to write, check and test the scripts of the distribution. It writes `SKILL.md`, which the agent reads whole whenever it uses the skill, and a file in `references/` for each chapter that a package of the distribution has, which it opens when it needs it:
+`tessere skill --target <folder>` writes a skill for coding agents, in the [Agent Skills](https://agentskills.io) format, from which an agent learns to write, check and test the scripts of the distribution. It writes `SKILL.md`, which the agent reads whole whenever it uses the skill, and a file in `references/` for each chapter, which it opens when it needs it: first the distribution's own, `tessere.md` here, then those that its packages have:
 
 ```bash
 ./tessere skill --target .claude/skills/tessere
@@ -172,8 +172,12 @@ With `--json`, it prints the distribution's **export** instead: one JSON documen
 ```console
 Wrote the skill of Tessere Standard Distribution 0.6.0 to /home/me/shop/.claude/skills/tessere
   SKILL.md
+  references/tessere/tessere.md
   references/tessere/service.md
   references/tessere/workflow.md
+  references/tessere/listener-http.md
+  references/tessere/connector-http.md
+  references/tessere/connector-postgres.md
   references/tessere/test.md
   references/tessere/expression-javascript.md
 ```

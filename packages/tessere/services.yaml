@@ -74,10 +74,18 @@ services:
   JavaScriptExpressions:
     class: '@tessere/expression-javascript#ExpressionEngine'
     util:
-      lodash: '@tessere/tessere/util#lodash'
-      jsonpath: '@tessere/tessere/util#jsonpath'
-      date: '@tessere/tessere/util#date'
-      base64: '@tessere/tessere/util#base64'
+      lodash:
+        from: '@tessere/tessere/util#lodash'
+        description: The functions of lodash 4, such as util.lodash.groupBy(list, "country"), but none that vary or run later.
+      jsonpath:
+        from: '@tessere/tessere/util#jsonpath'
+        description: The list of what a JSONPath query matches, as in util.jsonpath(data, "$.items[*].sku").
+      date:
+        from: '@tessere/tessere/util#date'
+        description: A Day.js date in UTC, as in util.date(day).add(30, "day").format("YYYY-MM-DD"). It needs a value, and is text only once formatted.
+      base64:
+        from: '@tessere/tessere/util#base64'
+        description: Base64 of text, as util.base64.encode(text) and util.base64.decode(text).
       uuid:
         from: '@tessere/tessere/util#uuid'
         varies: true

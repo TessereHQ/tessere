@@ -1,9 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from '@jest/globals';
+import { describe, expect, it, jest } from '@jest/globals';
 import { DebugAdapter } from '@tessere/debugger-dap';
 import { Runtime, ServiceLocator } from '@tessere/runtime';
 import { distribution } from './index';
+
+// The first test to load the distribution's components takes seconds on a busy
+// machine.
+jest.setTimeout(30_000);
 
 // What the Standard Distribution adds to its components: its name, version
 // and service definition, and the wiring in that definition. What the

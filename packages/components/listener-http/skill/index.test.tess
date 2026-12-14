@@ -1,0 +1,287 @@
+// The tests of index.tess: what a client gets for each request. No port is
+// opened.
+TestSuite
+  description = "Tool library"
+
+  env
+    API_KEY = "test-key"
+
+  Test(price)
+    Listener(@api)
+      event
+        method = "GET"
+        path = "/tools/2/price"
+        // Text, as in a URL: days = 3 is refused.
+        query
+          days = "3"
+    Expect
+      reply
+        statusCode = 200
+        body
+          price = 37.5
+
+  Test(price-by-default)
+    Listener(@api)
+      event
+        method = "GET"
+        path = "/tools/2/price"
+    Expect
+      reply
+        body
+          price = 12.5
+
+  Test(refuses-a-query)
+    Listener(@api)
+      event
+        method = "GET"
+        path = "/tools/2/price"
+        query
+          days = "1.5"
+          page = "2"
+    Expect
+      reply
+        statusCode = 400
+        // One for each value that is wrong: its place, its name and what is wrong.
+        body
+          errors
+            - in = "query"
+              name = "days"
+              problems
+                - code = "type"
+            - in = "query"
+              name = "page"
+              problems
+                - code = "unknown"
+
+  // A query parameter that is given twice is a list, which isn't an integer.
+  Test(twice)
+    Listener(@api)
+      event
+        method = "GET"
+        path = "/tools/2/price"
+        query
+          days = ["1", "2"]
+    Expect
+      reply
+        statusCode = 400
+
+  Test(no-price)
+    Listener(@api)
+      event
+        method = "GET"
+        path = "/tools/9/price"
+    Expect
+      reply
+        statusCode = 404
+        // Without a body in the responder, the response is empty.
+        body = null
+
+  Test(home)
+    Listener(@api)
+      event
+        method = "GET"
+        path = "/"
+    Expect
+      reply
+        statusCode = 200
+        headers
+          content-type = "text/html; charset=utf-8"
+        body = "<h1>Tool library</h1>"
+
+  Test(no-such-address)
+    Listener(@api)
+      event
+        method = "GET"
+        // With a / at its end, it is another path.
+        path = "/tools/1/price/"
+    Expect
+      reply
+        statusCode = 404
+        body
+          message = "There is nothing at this address"
+
+  Test(no-such-method)
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/tools/1/price"
+    Expect
+      reply
+        statusCode = 405
+        headers
+          allow = "GET, HEAD"
+
+  // What fails is in the log, not in the response.
+  Test(a-workflow-fails)
+    Mocks
+      Workflow(@price-loan)
+        Call
+          error
+            message = "The price list is gone"
+    Listener(@api)
+      event
+        method = "GET"
+        path = "/tools/1/price"
+    Expect
+      reply
+        statusCode = 500
+        body
+          message = "Something went wrong. Give us this reference"
+      Check
+        value = {{ reply.body.reference }}
+        type = "string"
+      Check
+        value = {{ JSON.stringify(reply) }}
+        not
+          contains = "price list"
+
+  TestSuite(lending)
+    description = "POST /tools/{toolId}/loans"
+
+    fixtures
+      headers
+        // Names in any case, as from a client. The script reads them in lower case.
+        X-Api-Key = "test-key"
+        X-Shop = "harbour"
+
+    Test(lends)
+      Listener(@api)
+        event
+          method = "POST"
+          path = "/tools/1/loans"
+          headers = {{ fixtures.headers }}
+          // Sent as JSON.
+          body
+            days = 2
+            deliver = true
+            address = "Quay 4"
+      Expect
+        reply
+          statusCode = 201
+          body
+            tool = "Drill"
+            // From vars: the handler before this one stored it.
+            shop = "harbour"
+            price = 8
+            address = "Quay 4"
+
+    Test(none-left)
+      Listener(@api)
+        event
+          method = "POST"
+          path = "/tools/2/loans"
+          headers = {{ fixtures.headers }}
+          body
+            days = 2
+      Expect
+        reply
+          statusCode = 409
+
+    Test(unknown-tool)
+      Listener(@api)
+        event
+          method = "POST"
+          path = "/tools/9/loans"
+          headers = {{ fixtures.headers }}
+          body
+            days = 2
+      Expect
+        reply
+          statusCode = 404
+          body
+            message = "No such tool"
+
+    // The handler for the key runs first, so nobody checks the body.
+    Test(needs-a-key)
+      Listener(@api)
+        event
+          method = "POST"
+          path = "/tools/1/loans"
+          body
+            days = 0
+      Expect
+        reply
+          statusCode = 401
+
+    // One validator reports all that its parts find.
+    Test(says-what-is-wrong)
+      Listener(@api)
+        event
+          method = "POST"
+          path = "/tools/drill/loans"
+          headers = {{ fixtures.headers }}
+          body
+            days = 0
+            colour = "red"
+      Expect
+        reply
+          statusCode = 400
+        Check
+          value = {{ reply.body.errors.map((error) => `${error.in} ${error.pointer}`) }}
+          equals = ["path /toolId", "body /days", "body /colour"]
+
+    // A body has types of its own, so nothing converts it.
+    Test(text-in-a-body)
+      Listener(@api)
+        event
+          method = "POST"
+          path = "/tools/1/loans"
+          headers = {{ fixtures.headers }}
+          body
+            days = "2"
+      Expect
+        reply
+          statusCode = 400
+
+    Test(no-body)
+      Listener(@api)
+        event
+          method = "POST"
+          path = "/tools/1/loans"
+          headers = {{ fixtures.headers }}
+      Expect
+        reply
+          statusCode = 400
+
+    Test(delivery-without-an-address)
+      Listener(@api)
+        event
+          method = "POST"
+          path = "/tools/1/loans"
+          headers = {{ fixtures.headers }}
+          body
+            days = 2
+            deliver = true
+      Expect
+        reply
+          statusCode = 422
+
+    // The listener refuses a body that it can't read before the route runs, so
+    // also before the route asks for a key.
+    Test(unreadable-json)
+      Listener(@api)
+        event
+          method = "POST"
+          path = "/tools/1/loans"
+          headers
+            content-type = "application/json"
+          body = "{days"
+      Expect
+        reply
+          statusCode = 400
+          body
+            message = "Bad Request"
+
+    Test(empty-object)
+      Listener(@api)
+        event
+          method = "POST"
+          path = "/tools/1/loans"
+          headers = {{ fixtures.headers }}
+          body = {{ ({}) }}
+      Expect
+        reply
+          statusCode = 400
+        Check
+          value = {{ reply.body.errors.map((error) => `${error.in} ${error.pointer}`) }}
+          equals = ["body /days"]
