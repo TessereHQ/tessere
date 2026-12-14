@@ -2477,7 +2477,7 @@ How messages are handled:
 
 - **Up to `Config.concurrency` at once**, 10 by default, of all the listener's addresses, started in the order they came, and finished in any order. [The Reference](reference.md#amqplistener) says how to handle the messages of a queue one after another.
 - **At least once.** The listener settles a message only once it has handled it, so no message is lost, but one can be handled twice: after a crash, or after a connection lost before the broker had the outcome. Make the workflow safe to run twice for the same message, by keying what it does on an id the message holds, such as the order's, or on `message.messageId`.
-- **When the service stops**, the listener gives back the messages it hasn't started, which the broker gives to another consumer, and lets the runs in progress finish, for up to `Config.drainTimeout` milliseconds, 10000 by default.
+- **When the service stops**, the listener gives back the messages it hasn't started, which the broker gives to another consumer, and lets the runs in progress finish, for up to `Config.drainTimeout` milliseconds, 10000 by default. The message of a run that needs longer is delivered again.
 
 ### When a message can't be handled
 

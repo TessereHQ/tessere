@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { afterEach, describe, expect, it } from '@jest/globals';
 import type * as Rhea from 'rhea';
 import type { ILogger } from '@tessere/core';
-import type { AmqpDelivery } from './Consumer';
+import type { AmqpDelivery, Settlement } from './Consumer';
 import { AmqpConsumer, consumedMessage } from './Consumer';
 import { readBody } from './Formats';
 import { amqpConnection } from './Settings';
@@ -39,6 +39,9 @@ type Broker = {
   // How each delivery was settled, in order: its outcome, and what came with it.
   readonly settled: { address: string; outcome: string; detail?: unknown }[];
   readonly sent: Sent[];
+  // What it was told, in the order it read it: each outcome, as 'o-1
+  // accepted', 'link closed' and 'connection closed'.
+  readonly heard: string[];
   readonly queue: (address: string, ...messages: Rhea.Message[]) => void;
   // What the broker holds for an address, not yet sent.
   readonly waiting: (address: string) => number;
@@ -75,6 +78,11 @@ function outcomeOf(state: unknown): { outcome: string; detail?: unknown } {
   return { outcome: outcome ?? 'none' };
 }
 
+// A frame the broker reads, as rhea's methods that read one take it.
+type Frame = {
+  readonly performative: { readonly first: number; readonly last?: number | null; readonly state: unknown };
+};
+
 // A broker of queues. `missing` doesn't exist. A delivery that isn't settled
 // when its link or connection goes is put back at the head of its queue.
 // The receiver, sender or delivery of an event, which it has.
@@ -98,6 +106,7 @@ async function broker(): Promise<Broker> {
   const senders = new Map<string, Rhea.Sender[]>();
   const settled: Broker['settled'] = [];
   const sent: Sent[] = [];
+  const heard: string[] = [];
   const unsettled = new Set<Sent>();
   // How many messages each link was given: rhea counts a link's credit down
   // only as it writes a transfer, so what it hasn't written yet counts too.
@@ -122,15 +131,39 @@ async function broker(): Promise<Broker> {
       }
     }
   };
-  // What a link or connection that goes leaves unsettled goes back.
+  // What a link or connection that goes leaves unsettled goes back. Of what
+  // was settled before, in the same read, rhea tells only later.
   const giveBack = (gone: (record: Sent) => boolean): void => {
     for (const record of [...unsettled].reverse()) {
-      if (gone(record)) {
+      if (gone(record) && !record.delivery.remote_settled) {
         unsettled.delete(record);
         queues.set(record.address, [record.message, ...(queues.get(record.address) ?? [])]);
       }
     }
   };
+  // rhea's events don't come in the order of the frames: a close's comes as
+  // it is read, and an outcome's after the rest of what was read with it. So
+  // the frames are noted as rhea reads them, by methods its typings leave out.
+  container.on('connection_open', (context: Rhea.EventContext) => {
+    const reader = context.connection as unknown as Record<string, (frame: Frame) => void>;
+    const note = (method: string, told: (frame: Frame) => string[]): void => {
+      const read = reader[method];
+      reader[method] = (frame) => {
+        heard.push(...told(frame));
+        read?.call(reader, frame);
+      };
+    };
+    note('on_disposition', ({ performative: { first, last, state } }) => {
+      const { unwrap_outcome } = rhea.message as unknown as { unwrap_outcome: (state: unknown) => unknown };
+      const { outcome } = outcomeOf(unwrap_outcome(state));
+      return sent
+        .filter(({ delivery }) => delivery.link.connection === context.connection)
+        .filter(({ delivery }) => delivery.id >= first && delivery.id <= (last ?? first))
+        .map(({ message }) => `${String(message.message_id)} ${outcome}`);
+    });
+    note('on_detach', () => ['link closed']);
+    note('on_close', () => ['connection closed']);
+  });
   container.on('sender_open', (context: Rhea.EventContext) => {
     const sender = senderOf(context);
     const address = addressOf(sender);
@@ -179,6 +212,7 @@ async function broker(): Promise<Broker> {
     port: (server.address() as AddressInfo).port,
     settled,
     sent,
+    heard,
     drop: () => {
       for (const socket of sockets) {
         socket.destroy();
@@ -240,6 +274,9 @@ async function until(condition: () => boolean, timeout = 5_000): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
 }
+
+// The outcomes among what a broker heard.
+const outcomesAmong = (heard: readonly string[]): string[] => heard.filter((told) => !told.endsWith(' closed'));
 
 const order = (id: string): Rhea.Message => ({
   message_id: id,
@@ -392,6 +429,160 @@ describe('AmqpConsumer', () => {
     await orders.start([{ address: 'orders', prefetch: 1 }], { message: (delivery) => got.push(delivery) });
     await until(() => got.length === 2);
     expect(got[1]?.message.messageId).toBe('o-1');
+  });
+
+  it.each<[Settlement, string, number]>([
+    ['accept', 'accepted', 0],
+    ['reject', 'rejected', 0],
+    ['release', 'released', 1],
+    ['requeue', 'modified', 1],
+  ])('tells the broker to %s a message before it closes, when it stops at once', async (settlement, outcome, back) => {
+    const { port, queue, heard, waiting } = await broker();
+    const orders = consumer(port);
+    const got: AmqpDelivery[] = [];
+    await orders.start([{ address: 'orders', prefetch: 1 }], { message: (delivery) => got.push(delivery) });
+    queue('orders', order('o-1'));
+    await until(() => got.length === 1);
+    expect(got[0]?.settle(settlement)).toBe(true);
+    await orders.stop();
+    expect(heard).toEqual([`o-1 ${outcome}`, 'link closed', 'connection closed']);
+    expect(waiting('orders')).toBe(back);
+  });
+
+  it('sends the outcomes that wait, each its own and in their order, before it closes its links and its connection', async () => {
+    const { port, queue, heard, waiting } = await broker();
+    const orders = consumer(port);
+    const got: AmqpDelivery[] = [];
+    await orders.start(
+      [
+        { address: 'orders', prefetch: 5 },
+        { address: 'returns', prefetch: 3 },
+      ],
+      { message: (delivery) => got.push(delivery) },
+    );
+    queue('orders', order('o-1'), order('o-2'), order('o-3'), order('o-4'), order('o-5'));
+    queue('returns', order('r-1'), order('r-2'), order('r-3'));
+    await until(() => got.length === 8);
+    const told: [string, Settlement][] = [
+      ['o-1', 'accept'],
+      ['o-2', 'reject'],
+      ['o-3', 'accept'],
+      ['r-1', 'accept'],
+      ['r-2', 'release'],
+      ['o-4', 'requeue'],
+      ['o-5', 'reject'],
+    ];
+    for (const [id, settlement] of told) {
+      expect(got.find(({ message }) => message.messageId === id)?.settle(settlement)).toBe(true);
+    }
+    await orders.stop();
+    expect(heard).toEqual([
+      'o-1 accepted',
+      'o-2 rejected',
+      'o-3 accepted',
+      'r-1 accepted',
+      'r-2 released',
+      'o-4 modified',
+      'o-5 rejected',
+      'link closed',
+      'link closed',
+      'connection closed',
+    ]);
+    // r-3 wasn't settled: it goes back with its link.
+    expect([waiting('orders'), waiting('returns')]).toEqual([1, 2]);
+  });
+
+  it('sends what is settled while it sends the outcomes before it', async () => {
+    const { port, queue, heard } = await broker();
+    const orders = consumer(port);
+    const got: AmqpDelivery[] = [];
+    await orders.start([{ address: 'orders', prefetch: 2 }], { message: (delivery) => got.push(delivery) });
+    queue('orders', order('o-1'), order('o-2'));
+    await until(() => got.length === 2);
+    got[0]?.settle('reject');
+    const stopping = orders.stop();
+    expect(got[1]?.settle('accept')).toBe(true);
+    await stopping;
+    expect(heard).toEqual(['o-1 rejected', 'o-2 accepted', 'link closed', 'connection closed']);
+  });
+
+  it('settles nothing once it has closed its links, before the broker has answered or after', async () => {
+    const { port, queue, heard, sent, waiting } = await broker();
+    const orders = consumer(port);
+    const got: AmqpDelivery[] = [];
+    await orders.start([{ address: 'orders', prefetch: 2 }], { message: (delivery) => got.push(delivery) });
+    queue('orders', order('o-1'));
+    await until(() => got.length === 1);
+    // No outcome waits, so the links are closed at once.
+    const stopping = orders.stop();
+    // The broker sends another before it reads that.
+    queue('orders', order('o-2'));
+    // As a run does that goes on past the drain timeout.
+    expect(got[0]?.settle('accept')).toBe(false);
+    expect(got[0]?.signal.aborted).toBe(true);
+    await stopping;
+    expect(got[0]?.settle('accept')).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(heard).toEqual(['link closed', 'connection closed']);
+    // Both went back with their link.
+    expect([sent.length, got.length, waiting('orders')]).toEqual([2, 1, 2]);
+  });
+
+  it('releases what still comes while it stops, as what it released does, and ends', async () => {
+    const { port, queue, sent, heard, waiting } = await broker();
+    const orders = consumer(port);
+    const got: AmqpDelivery[] = [];
+    await orders.start([{ address: 'orders', prefetch: 100 }], { message: (delivery) => got.push(delivery) });
+    // The broker has credit left for as many again, and gives back at once what it is given back.
+    queue('orders', ...Array.from({ length: 50 }, (_, index) => order(`o-${String(index)}`)));
+    await until(() => got.length === 50);
+    for (const delivery of got) {
+      delivery.settle('release');
+    }
+    await orders.stop();
+    await until(() => waiting('orders') === 50);
+    expect(got).toHaveLength(50);
+    expect(sent.length).toBeGreaterThan(50);
+    expect(sent.length).toBeLessThanOrEqual(100);
+    expect(heard.slice(-2)).toEqual(['link closed', 'connection closed']);
+    expect(outcomesAmong(heard).every((told) => told.endsWith(' released'))).toBe(true);
+  });
+
+  it('stops when its connection is lost as it stops, and drops the outcomes the broker had not read', async () => {
+    const { port, queue, drop, heard, waiting } = await broker();
+    const orders = consumer(port);
+    const got: AmqpDelivery[] = [];
+    await orders.start([{ address: 'orders', prefetch: 50 }], { message: (delivery) => got.push(delivery) });
+    queue('orders', ...Array.from({ length: 50 }, (_, index) => order(`o-${String(index)}`)));
+    await until(() => got.length === 50);
+    for (const delivery of got) {
+      delivery.settle('reject');
+    }
+    const start = Date.now();
+    const stopping = orders.stop();
+    drop();
+    await stopping;
+    // Without waiting for an answer of a broker that is gone.
+    expect(Date.now() - start).toBeLessThan(2_000);
+    // It may have connected again by then, and closed that connection.
+    expect(outcomesAmong(heard)).toEqual([]);
+    expect(waiting('orders')).toBe(50);
+  });
+
+  it('stops while its connection is made again, and when it never had one', async () => {
+    const { port, queue, drop, heard } = await broker();
+    const orders = consumer(port);
+    const got: AmqpDelivery[] = [];
+    await orders.start([{ address: 'orders', prefetch: 2 }], { message: (delivery) => got.push(delivery) });
+    queue('orders', order('o-1'), order('o-2'));
+    await until(() => got.length === 2);
+    drop();
+    expect(got[0]?.settle('reject')).toBe(true);
+    await until(() => got[0]?.signal.aborted === true);
+    expect(got[1]?.settle('accept')).toBe(false);
+    await orders.stop();
+    expect(outcomesAmong(heard)).toEqual([]);
+    await consumer(port).stop();
   });
 });
 
