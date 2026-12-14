@@ -1,3 +1,4 @@
+import { jest } from '@jest/globals';
 import { AmqpConnector } from '@tessere/connector-amqp';
 import { AmqpListener, AmqpRoute, WorkflowCall } from '@tessere/listener-amqp';
 import type { AmqpListenerConfig, AmqpRouteOptions, MessageValue } from '@tessere/listener-amqp';
@@ -18,6 +19,8 @@ export type Reading = Omit<AmqpRouteOptions, 'workflow'> & {
 
 /** A listener that reads, the messages its runs got, in their order, and the names of its events. */
 export type Reader = {
+  /** How many messages the broker has sent it, with those that wait for their run. */
+  received(): number;
   readonly messages: readonly MessageValue[];
   readonly events: readonly string[];
   stop(): Promise<void>;
@@ -64,6 +67,8 @@ export class Clients {
     // The workflow's parameters are the message itself.
     const params = { resolve: (values: Record<string, unknown>) => Promise.resolve(values.message) };
     listener.setRoutes([new AmqpRoute('all', address, { ...route, workflow: new WorkflowCall('run', params) })]);
+    // Nothing that is public tells of a message that waits.
+    const received = jest.spyOn(listener as unknown as { received(delivery: unknown): void }, 'received');
     this.closing.push(() => listener.stop());
     await listener.start({
       config: {},
@@ -73,7 +78,7 @@ export class Clients {
         await run?.(message as MessageValue);
       },
     });
-    return { messages, events, stop: () => listener.stop() };
+    return { received: () => received.mock.calls.length, messages, events, stop: () => listener.stop() };
   }
 
   /** Starts a script as a service, whose Config reads the broker and the password as BROKERS and PASSWORD. */
@@ -92,27 +97,46 @@ export class Clients {
 }
 
 /**
- * Sends five messages to a queue, stops a listener while it runs the first
- * and holds the others, and gives what it ran and what the next listener gets.
+ * Sends five messages to a queue, stops a listener that holds them all while
+ * it runs the first, and gives that listener and the next one, with what each
+ * ran.
+ *
+ * @param atOnce Whether the broker gives a message that comes back to another
+ *   listener at once, so that the next gets the four while the first still
+ *   runs its own, or only once the first has closed its link.
  */
-export async function stopWhileMessagesWait(clients: Clients, queue: string): Promise<[Reader, Reader]> {
+export async function stopWhileMessagesWait(
+  clients: Clients,
+  queue: string,
+  { atOnce }: { readonly atOnce: boolean },
+): Promise<[Reader, Reader]> {
   const connector = await clients.connect();
   await connector.do({ address: queue, messages: [1, 2, 3, 4, 5].map((value) => ({ value })) });
   let finish = nothing as () => void;
   const finished = new Promise<void>((resolve) => {
     finish = resolve;
   });
-  const first = await clients.listen(queue, { config: { concurrency: 1 }, run: () => finished });
+  const first = await clients.listen(queue, {
+    config: { concurrency: 1, drainTimeout: 30_000 },
+    run: () => finished,
+  });
+  let next: Reader | undefined;
   try {
-    await until(() => first.messages.length === 1);
-  } finally {
+    await until(() => first.received() === 5 && first.messages.length === 1);
     const stopped = first.stop();
+    if (atOnce) {
+      const other = await clients.listen(queue);
+      next = other;
+      await until(() => other.messages.length >= 4);
+    }
     finish();
     await stopped;
+  } finally {
+    finish();
   }
-  const next = await clients.listen(queue);
-  await until(() => next.messages.length >= 4);
+  const last = next ?? (await clients.listen(queue));
+  await until(() => last.messages.length >= 4);
   // Once it has stopped, nothing more can come.
-  await next.stop();
-  return [first, next];
+  await last.stop();
+  return [first, last];
 }

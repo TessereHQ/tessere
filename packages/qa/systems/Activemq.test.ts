@@ -186,7 +186,8 @@ describe('a listener', () => {
   });
 
   it('that stops gives back the messages it holds, each once, and not as failed', async () => {
-    const [stopped, next] = await stopWhileMessagesWait(clients, 'queue://gloves');
+    // ActiveMQ keeps what comes back for the same listener until its link closes.
+    const [stopped, next] = await stopWhileMessagesWait(clients, 'queue://gloves', { atOnce: false });
 
     expect(stopped.messages.map(({ value }) => value)).toEqual([1]);
     expect(stopped.events).toContain('message.completed');

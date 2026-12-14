@@ -242,8 +242,8 @@ describe('a listener', () => {
     }
   });
 
-  it('that stops gives back the messages it holds, each once, and not as failed', async () => {
-    const [stopped, next] = await stopWhileMessagesWait(clients, '/queues/waiting');
+  it('that stops gives back the messages it holds at once, each once, and not as failed', async () => {
+    const [stopped, next] = await stopWhileMessagesWait(clients, '/queues/waiting', { atOnce: true });
 
     expect(stopped.messages.map(({ value }) => value)).toEqual([1]);
     expect(stopped.events).toContain('message.completed');
