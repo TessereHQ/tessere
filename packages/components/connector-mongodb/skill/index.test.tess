@@ -1,0 +1,197 @@
+// The tests of index.tess. They ask no database: a mock answers in its place.
+TestSuite
+  description = "Museum register"
+
+  env
+    MONGODB_URI = "mongodb://localhost"
+
+  Test(lends-an-object)
+    Mocks
+      Connector(@museum)
+        Call
+          times = 1
+          // The query and its params, as the step writes them.
+          request
+            query = @lend-object
+            params
+              id = "6b1a01c0a1b2c3d4e5f60718"
+              to = "City Museum"
+              until = "2027-09-01"
+          // The object after the change, as the step stores it.
+          response
+            documents
+              - _id = "6b1a01c0a1b2c3d4e5f60718"
+                title = "Harbour at dawn"
+            document
+              _id = "6b1a01c0a1b2c3d4e5f60718"
+              title = "Harbour at dawn"
+            count = 1
+    Command(@lend)
+      args = ["--id", "6b1a01c0a1b2c3d4e5f60718", "--to", "City Museum", "--until", "2027-09-01"]
+    Expect
+      reply
+        exitCode = 0
+        stdout = "Lent Harbour at dawn\n"
+
+  Test(has-lent-it-already)
+    Mocks
+      Connector(@museum)
+        Call
+          // Finding none isn't an error.
+          response
+            documents = []
+            document = null
+            count = 0
+    Workflow(@lend-object)
+      params
+        id = "6b1a01c0a1b2c3d4e5f60718"
+        to = "City Museum"
+        until = "2027-09-01"
+    Expect
+      result
+        lent = false
+
+  Test(adds-an-object)
+    Mocks
+      Connector(@museum)
+        Call
+          times = 1
+          request
+            query = @add-object
+            params
+              number = "1987.12"
+              title = "Harbour at dawn"
+              value = "12500.50"
+              acquired = "1987-05-04"
+              room = null
+          response
+            documents = []
+            document = null
+            count = 1
+            insertedIds = ["6b1a01c0a1b2c3d4e5f60718"]
+            insertedId = "6b1a01c0a1b2c3d4e5f60718"
+    Command(@add)
+      args = ["--number", "1987.12", "--title", "Harbour at dawn", "--value", "12500.50", "--acquired", "1987-05-04"]
+    Expect
+      reply
+        stdout = "6b1a01c0a1b2c3d4e5f60718\n"
+
+  Test(knows-the-number)
+    Mocks
+      Connector(@museum)
+        Call
+          // It matched one, and inserted none.
+          response
+            documents = []
+            document = null
+            count = 1
+    Command(@add)
+      args = ["--number", "1987.12", "--title", "Harbour at dawn", "--value", "12500.50", "--acquired", "1987-05-04"]
+    Expect
+      reply
+        exitCode = 2
+
+  Test(changes-only-the-room)
+    Mocks
+      Connector(@museum)
+        Call
+          times = 1
+          request
+            query = @change-object
+            params
+              id = "6b1a01c0a1b2c3d4e5f60718"
+              title = null
+              room = "4"
+          response
+            documents = []
+            document = null
+            count = 1
+    Command(@change)
+      args = ["--id", "6b1a01c0a1b2c3d4e5f60718", "--room", "4"]
+    Expect
+      reply
+        exitCode = 0
+
+  Test(shows-an-object)
+    Mocks
+      Connector(@museum)
+        Call
+          times = 1
+          request
+            query = @object-by-id
+            params
+              id = "6b1a01c0a1b2c3d4e5f60718"
+          // A decimal as a number, and a date as text.
+          response
+            documents
+              - _id = "6b1a01c0a1b2c3d4e5f60718"
+                value = 12500.5
+                acquired = "1987-05-04T00:00:00.000Z"
+            document
+              _id = "6b1a01c0a1b2c3d4e5f60718"
+              value = 12500.5
+              acquired = "1987-05-04T00:00:00.000Z"
+            count = 1
+    Workflow(@show-object)
+      params
+        id = "6b1a01c0a1b2c3d4e5f60718"
+    Expect
+      result
+        found = true
+        object
+          value = 12500.5
+
+  // Its Params refuse the text, before the step would fail.
+  Test(refuses-an-id-of-another-form)
+    Workflow(@show-object)
+      params = {{ ({ id: "1987.12" }) }}
+    Expect
+      outcome = "rejected"
+
+  Test(lists-every-object)
+    Mocks
+      Connector(@museum)
+        Call
+          times = 1
+          request
+            query = @find-objects
+            params
+              room = null
+          response
+            documents
+              - _id = "6b1a01c0a1b2c3d4e5f60718"
+                number = "1987.12"
+                title = "Harbour at dawn"
+                room = "3"
+              - _id = "6b1a01c0a1b2c3d4e5f60719"
+                number = "1990.3"
+                title = "Teapot"
+                room = null
+            document
+              _id = "6b1a01c0a1b2c3d4e5f60718"
+              number = "1987.12"
+              title = "Harbour at dawn"
+              room = "3"
+            count = 2
+    Workflow(@find-objects)
+      params
+    Expect
+      result
+        objects
+          - number = "1987.12"
+          - number = "1990.3"
+
+  // Nothing in a workflow can catch it.
+  Test(fails-when-the-database-is-away)
+    Mocks
+      Connector(@museum)
+        Call
+          error
+            message = "No server could be reached"
+            code = "MONGODB_CONNECTION"
+    Workflow(@find-objects)
+      params
+    Expect
+      outcome = "failed"
+      error
+        code = "MONGODB_CONNECTION"

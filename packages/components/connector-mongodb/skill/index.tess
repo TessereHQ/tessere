@@ -1,0 +1,323 @@
+// The register of a museum's collection: finds objects, adds one, changes
+// one and lends one to another museum. A command-line app, for a MongoDB
+// database with the collection objects, which must exist, and this index:
+//
+//   db.objects.createIndex({ number: 1 }, { unique: true })
+//
+// An object, as it is kept:
+//
+//   {
+//     _id: ObjectId('6b1a01c0a1b2c3d4e5f60718'),
+//     number: '1987.12',
+//     title: 'Harbour at dawn',
+//     room: '3',
+//     value: Decimal128('12500.50'),
+//     acquired: ISODate('1987-05-04T00:00:00Z'),
+//     loan: { to: 'City Museum', until: ISODate('2027-09-01T00:00:00Z') }
+//   }
+App
+  name = "Museum register"
+  command = "museum"
+  version = "1.0.0"
+
+  Config
+    // A secret, since it holds the password: mongodb://museum:...@localhost:27017
+    mongodb_uri = %secret(MONGODB_URI)%
+
+  MongodbConnector(museum)
+    Config
+      uri = {{ config.mongodb_uri }}
+      database = "museum"
+    Queries
+      // Without a room, every object.
+      Query(find-objects)
+        collection = "objects"
+        operation = "find"
+        filter
+          "$or"
+            - "$expr"
+                "$eq" = [":room", null]
+            - room = ":room"
+        projection
+          number = 1
+          title = 1
+          room = 1
+        sort
+          number = 1
+        limit = 50
+
+      Query(object-by-id)
+        collection = "objects"
+        operation = "find"
+        filter
+          // As text, the id would match nothing.
+          _id
+            "$oid" = ":id"
+
+      // Adds the object, or changes nothing if its number is known.
+      Query(add-object)
+        collection = "objects"
+        operation = "updateOne"
+        filter
+          number = ":number"
+        update
+          "$setOnInsert"
+            title = ":title"
+            room = ":room"
+            value
+              "$numberDecimal" = ":value"
+            acquired
+              "$date" = ":acquired"
+        upsert = true
+
+      // A pipeline, so that a null leaves the field as it is.
+      Query(change-object)
+        collection = "objects"
+        operation = "updateOne"
+        filter
+          _id
+            "$oid" = ":id"
+        update
+          - "$set"
+              title
+                "$ifNull" = [":title", "$title"]
+              room
+                "$ifNull" = [":room", "$room"]
+              changed = "$$NOW"
+
+      // Finds it and changes it at once, so that nobody else lends it in between.
+      Query(lend-object)
+        collection = "objects"
+        operation = "findOneAndUpdate"
+        filter
+          _id
+            "$oid" = ":id"
+          // Also matches an object without a loan.
+          loan = null
+        update
+          "$set"
+            loan
+              to = ":to"
+              until
+                "$date" = ":until"
+
+  Command(find)
+    description = "Lists the objects, or those of a room."
+    Options
+      Option(room)
+        description = "The room."
+    Workflow(@find-objects)
+      params
+        room = {{ command.options.room }}
+    Outputs
+      Output
+        stdout = {{ workflow.objects }}
+
+  Command(show)
+    description = "Shows an object."
+    Arguments
+      Argument(id)
+        description = "The object's id."
+    Workflow(@show-object)
+      params
+        id = {{ command.arguments.id }}
+    Outputs
+      Output(unknown)
+        condition = {{ !workflow.found }}
+        stderr = "No such object"
+        exitCode = 2
+      Output(found)
+        stdout = {{ workflow.object }}
+
+  Command(add)
+    description = "Adds an object."
+    Arguments
+      Argument(number)
+        description = "Its number, such as 1987.12."
+      Argument(title)
+        description = "Its title."
+      Argument(value)
+        description = "What it is worth, in euros."
+      Argument(acquired)
+        description = "When the museum got it, such as 1987-05-04."
+    Options
+      Option(room)
+        description = "The room, if it is on show."
+    Workflow(@add-object)
+      params
+        number = {{ command.arguments.number }}
+        title = {{ command.arguments.title }}
+        value = {{ command.arguments.value }}
+        acquired = {{ command.arguments.acquired }}
+        room = {{ command.options.room }}
+    Outputs
+      Output(known)
+        condition = {{ workflow.id === undefined }}
+        stderr = "This number is in use"
+        exitCode = 2
+      Output(added)
+        stdout = {{ workflow.id }}
+
+  Command(change)
+    description = "Changes the title or the room of an object."
+    Arguments
+      Argument(id)
+        description = "The object's id."
+    Options
+      Option(title)
+        description = "Its new title."
+      Option(room)
+        description = "Its new room."
+    Workflow(@change-object)
+      params
+        id = {{ command.arguments.id }}
+        title = {{ command.options.title }}
+        room = {{ command.options.room }}
+    Outputs
+      Output(unknown)
+        condition = {{ !workflow.found }}
+        stderr = "No such object"
+        exitCode = 2
+
+  Command(lend)
+    description = "Lends an object to another museum."
+    Arguments
+      Argument(id)
+        description = "The object's id."
+      Argument(to)
+        description = "The other museum."
+      Argument(until)
+        description = "The day it comes back, such as 2027-09-01."
+    Workflow(@lend-object)
+      params
+        id = {{ command.arguments.id }}
+        to = {{ command.arguments.to }}
+        until = {{ command.arguments.until }}
+    Outputs
+      Output(away)
+        condition = {{ !workflow.lent }}
+        stderr = "No such object, or lent already"
+        exitCode = 2
+      Output(lent)
+        stdout = "Lent {{ workflow.title }}"
+
+  Workflow(find-objects)
+    Params
+      room?: string
+    Result
+      objects:
+        - _id: string
+          number: string
+          title: string
+          room?: string
+            nullable = true
+    Steps
+      ConnectorStep(objects)
+        connector = @museum
+        options
+          query = @find-objects
+          params
+            // undefined would fail the step.
+            room = {{ params.room ?? null }}
+
+      DataStep(result)
+        resolver
+          objects = {{ state.objects.documents }}
+
+  Workflow(show-object)
+    Params
+      // Any other text would fail the step.
+      id: string
+        pattern = "[0-9a-f]{24}"
+    Result
+      found: boolean
+      object?: object
+        additionalProperties = true
+    Steps
+      ConnectorStep(object)
+        connector = @museum
+        options
+          query = @object-by-id
+          params
+            id = {{ params.id }}
+
+      DataStep(result)
+        resolver
+          found = {{ state.object.document !== null }}
+          object = {{ state.object.document ?? undefined }}
+
+  Workflow(add-object)
+    description = "Gives the new object's id, and none for a number that is known."
+    Params
+      number: string
+      title: string
+      // Digits, so that the decimal is exact.
+      value: string
+        pattern = "\\d+(\\.\\d{1,2})?"
+      acquired: date
+      room?: string
+    Result
+      id?: string
+    Steps
+      ConnectorStep(added)
+        connector = @museum
+        options
+          query = @add-object
+          params
+            number = {{ params.number }}
+            title = {{ params.title }}
+            value = {{ params.value }}
+            acquired = {{ params.acquired }}
+            room = {{ params.room ?? null }}
+
+      // count is 1 in both cases.
+      DataStep(result)
+        resolver
+          id = {{ state.added.insertedId ?? undefined }}
+
+  Workflow(change-object)
+    Params
+      id: string
+        pattern = "[0-9a-f]{24}"
+      title?: string
+      room?: string
+    Result
+      found: boolean
+    Steps
+      ConnectorStep(changed)
+        connector = @museum
+        options
+          query = @change-object
+          params
+            id = {{ params.id }}
+            title = {{ params.title ?? null }}
+            room = {{ params.room ?? null }}
+
+      DataStep(result)
+        resolver
+          found = {{ state.changed.count === 1 }}
+
+  Workflow(lend-object)
+    Params
+      id: string
+        pattern = "[0-9a-f]{24}"
+      to: string
+      until: date
+    Result
+      lent: boolean
+      title?: string
+    Steps
+      ConnectorStep(object)
+        connector = @museum
+        options
+          query = @lend-object
+          params
+            id = {{ params.id }}
+            to = {{ params.to }}
+            until = {{ params.until }}
+
+      // The object as it is now, or null if none matched.
+      DataStep(result)
+        resolver
+          lent = {{ state.object.document !== null }}
+          title = {{ state.object.document?.title }}

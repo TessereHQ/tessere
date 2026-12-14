@@ -1,0 +1,224 @@
+// The tests of index.tess. They reach no Redis: a mock answers in its place,
+// and keeps nothing from one step to the next.
+TestSuite
+  description = "Pool entrance"
+
+  env
+    REDIS_PASSWORD = "unused"
+
+  TestSuite(entering)
+    Mocks
+      Connector(@pool)
+        Call(first)
+          request
+            command = "SET"
+            key = ["ticket", "T-1"]
+            value = "north"
+            condition = "NX"
+            // A ttl that the step misspelt would be undefined here.
+            ttl = 86_400_000
+          response
+            value = true
+        // SET with NX gives false, and not an error.
+        Call(used)
+          request
+            command = "SET"
+            key = ["ticket", "T-2"]
+          response
+            value = false
+
+    Test(enters)
+      Mocks
+        Connector(@pool)
+          Call
+            times = 1
+            request
+              command = "INCRBY"
+              key = "inside"
+            response
+              value = 250
+      Listener(@api)
+        event
+          method = "POST"
+          path = "/entries"
+          body
+            ticket = "T-1"
+            gate = "north"
+      Expect
+        reply
+          statusCode = 201
+          body
+            outcome = "entered"
+            inside = 250
+
+    Test(is-full)
+      Mocks
+        Connector(@pool)
+          Call(out)
+            times = 1
+            request
+              command = "INCRBY"
+              by = -1
+            response
+              value = 250
+          Call(in)
+            times = 1
+            request
+              command = "INCRBY"
+            response
+              value = 251
+          Call(unused)
+            times = 1
+            request
+              command = "DEL"
+              key = ["ticket", "T-1"]
+            response
+              value = 1
+      Workflow(@enter)
+        params
+          ticket = "T-1"
+          gate = "north"
+      Expect
+        result
+          outcome = "full"
+
+    Test(knows-the-ticket)
+      Workflow(@enter)
+        params
+          ticket = "T-2"
+          gate = "north"
+      Expect
+        result
+          outcome = "used"
+
+  Test(leaves)
+    Mocks
+      Connector(@pool)
+        Call
+          request
+            command = "INCRBY"
+            key = "inside"
+            by = -1
+          response
+            value = 12
+    Workflow(@leave)
+    Expect
+      result
+        inside = 12
+
+  // Each command of a step has a Call, with what it would give.
+  Test(counts-the-first-try)
+    Mocks
+      Connector(@pool)
+        Call(tries)
+          request
+            command = "INCRBY"
+            key = ["tries", "C-7"]
+          response
+            value = 1
+        Call(left)
+          request
+            command = "PTTL"
+            key = ["tries", "C-7"]
+          response
+            value = -1
+        Call(expiry)
+          times = 1
+          request
+            command = "PEXPIRE"
+            key = ["tries", "C-7"]
+            ttl = 600_000
+          response
+            value = true
+    Workflow(@count-try)
+      params
+        card = "C-7"
+    Expect
+      result
+        allowed = true
+
+  Test(refuses-the-sixth-try)
+    Mocks
+      Connector(@pool)
+        Call(tries)
+          request
+            command = "INCRBY"
+          response
+            value = 6
+        // No Call for PEXPIRE, which would fail the test.
+        Call(left)
+          request
+            command = "PTTL"
+          response
+            value = 480_000
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/cards/C-7/tries"
+    Expect
+      reply
+        statusCode = 429
+
+  Test(notes-the-water)
+    Mocks
+      Connector(@pool)
+        Call
+          times = 1
+          request
+            command = "SET"
+            key = "water"
+            value
+              celsius = 24.5
+              at = "2026-12-14T08:30:00Z"
+            format = "json"
+            ttl = 900_000
+          response
+            value = true
+    Workflow(@note-water)
+      params
+        celsius = 24.5
+        at = "2026-12-14T08:30:00Z"
+
+  Test(reads-the-water)
+    Mocks
+      Connector(@pool)
+        Call
+          request
+            command = "GET"
+            key = "water"
+            format = "json"
+          response
+            value
+              celsius = 24.5
+              at = "2026-12-14T08:30:00Z"
+    Workflow(@water)
+    Expect
+      result
+        known = true
+        water
+          celsius = 24.5
+
+  Test(knows-no-water)
+    Mocks
+      Connector(@pool)
+        Call
+          response
+            value = null
+    Workflow(@water)
+    Expect
+      result
+        known = false
+
+  // No step runs after it, and nothing can catch it.
+  Test(fails-without-redis)
+    Mocks
+      Connector(@pool)
+        Call
+          error
+            message = "Redis can't be reached"
+            code = "REDIS_CONNECTION"
+    Workflow(@water)
+    Expect
+      outcome = "failed"
+      error
+        code = "REDIS_CONNECTION"

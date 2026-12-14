@@ -1,0 +1,245 @@
+// The hiking trails between mountain huts: finds a way from one hut to
+// another, adds huts and trails, and books beds. For a graph of
+// (:Hut {id, name, free, at})-[:TRAIL {km, closed}]-(:Hut), with this
+// constraint, which the script can't make:
+//
+//   CREATE CONSTRAINT hut_id FOR (h:Hut) REQUIRE h.id IS UNIQUE;
+Service
+  name = "Hiking trails"
+
+  Config
+    port = %env(PORT, "8080")%
+    neo4j
+      uri = %env(NEO4J_URI, "neo4j://localhost:7687")%
+      user = %env(NEO4J_USER, "neo4j")%
+      password = %secret(NEO4J_PASSWORD)%
+
+  Neo4jConnector(trails)
+    Config
+      uri = {{ config.neo4j.uri }}
+      user = {{ config.neo4j.user }}
+      password = {{ config.neo4j.password }}
+      // Somebody waits for the answer. It is 30 seconds without this.
+      timeout = 5_000
+      // Only for what changed nothing, such as a deadlock. It is 0 without this.
+      retryCount = 2
+      retryDelay = 100
+    Queries
+      // Names for the columns, and no nodes. date() is today, in UTC.
+      Query(find-way)
+        cypher = "MATCH (a:Hut {id: $from}), (b:Hut {id: $to}) WHERE a <> b MATCH p = shortestPath((a)-[:TRAIL*..20]-(b)) WHERE all(t IN relationships(p) WHERE t.closed IS NULL OR t.closed < date()) RETURN [h IN nodes(p) | h.name] AS huts, reduce(km = 0.0, t IN relationships(p) | km + t.km) AS km"
+      // MERGE on the id alone, and the rest only for a new hut.
+      Query(add-hut)
+        cypher = "MERGE (h:Hut {id: $id}) ON CREATE SET h.name = $name, h.free = $beds, h.at = point({longitude: $lon, latitude: $lat})"
+      // 12 km would be an integer, and a date a text, without the functions.
+      Query(set-trail)
+        cypher = "MATCH (a:Hut {id: $from}), (b:Hut {id: $to}) MERGE (a)-[t:TRAIL]-(b) SET t.km = toFloat($km), t.closed = date($closed) RETURN t.km AS km"
+      // The first SET locks the hut, so that only one booking at a time reads
+      // how many beds are free.
+      Query(book-beds)
+        cypher = "MATCH (h:Hut {id: $hut}) SET h.lock = true REMOVE h.lock WITH h WHERE h.free >= $beds SET h.free = h.free - $beds RETURN h.free AS free"
+
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+    Routes
+      Route(way)
+        method = "GET"
+        path = "/ways/{from}/{to}"
+        Handlers
+          Handler
+            Workflow(@find-way)
+              params
+                from = {{ request.params.from }}
+                to = {{ request.params.to }}
+            Responders
+              Responder(none)
+                condition = {{ workflow.outcome === "no-way" }}
+                statusCode = 404
+              Responder(found)
+                body = {{ workflow }}
+
+      Route(hut)
+        method = "PUT"
+        path = "/huts/{id}"
+        Handlers
+          Handler
+            Validators
+              Validator
+                Body
+                  name: string
+                  beds: integer
+                  lon: number
+                  lat: number
+                Responder
+                  body
+                    errors = {{ errors }}
+            Workflow(@add-hut)
+              params
+                id = {{ request.params.id }}
+                name = {{ request.body.name }}
+                beds = {{ request.body.beds }}
+                lon = {{ request.body.lon }}
+                lat = {{ request.body.lat }}
+            Responders
+              Responder(known)
+                condition = {{ !workflow.added }}
+                statusCode = 409
+              Responder(added)
+                statusCode = 201
+
+      Route(trail)
+        method = "PUT"
+        path = "/ways/{from}/{to}"
+        Handlers
+          Handler
+            Validators
+              Validator
+                Body
+                  km: number
+                  closed?: date
+                Responder
+                  body
+                    errors = {{ errors }}
+            Workflow(@set-trail)
+              params
+                from = {{ request.params.from }}
+                to = {{ request.params.to }}
+                km = {{ request.body.km }}
+                closed = {{ request.body.closed }}
+            Responders
+              Responder(unknown)
+                condition = {{ workflow.outcome === "unknown-hut" }}
+                statusCode = 404
+              Responder(set)
+                body = {{ workflow }}
+
+      Route(booking)
+        method = "POST"
+        path = "/huts/{id}/bookings"
+        Handlers
+          Handler
+            Validators
+              Validator
+                Body
+                  beds: integer
+                    minimum = 1
+                Responder
+                  body
+                    errors = {{ errors }}
+            Workflow(@book-beds)
+              params
+                hut = {{ request.params.id }}
+                beds = {{ request.body.beds }}
+            Responders
+              Responder(full)
+                condition = {{ !workflow.booked }}
+                statusCode = 409
+              Responder(booked)
+                statusCode = 201
+                body = {{ workflow }}
+
+  Workflow(find-way)
+    description = "The way with the fewest stages, of trails that are open today."
+    Params
+      from: string
+      to: string
+    Result
+      outcome: "found" | "no-way"
+      huts?: [string]
+      km?: number
+    Steps
+      ConnectorStep(way)
+        connector = @trails
+        options
+          query = @find-way
+          params
+            from = {{ params.from }}
+            to = {{ params.to }}
+
+      // Finding nothing isn't a failure: row is null.
+      HaltStep(none)
+        condition = {{ state.way.row === null }}
+        resolver
+          outcome = "no-way"
+
+      DataStep(result)
+        resolver
+          outcome = "found"
+          huts = {{ state.way.row.huts }}
+          km = {{ state.way.row.km }}
+
+  Workflow(add-hut)
+    description = "Adds a hut, unless there is one with the id."
+    Params
+      id: string
+      name: string
+      beds: integer
+      lon: number
+      lat: number
+    Result
+      added: boolean
+    Steps
+      ConnectorStep(hut)
+        connector = @trails
+        options
+          query = @add-hut
+          params
+            id = {{ params.id }}
+            name = {{ params.name }}
+            beds = {{ params.beds }}
+            lon = {{ params.lon }}
+            lat = {{ params.lat }}
+
+      // Without a RETURN there are no rows: counters says what changed.
+      DataStep(result)
+        resolver
+          added = {{ state.hut.counters.nodesCreated === 1 }}
+
+  Workflow(set-trail)
+    description = "Adds the trail between two huts, or changes it. closed is its last closed day."
+    Params
+      from: string
+      to: string
+      km: number
+      closed?: date
+    Result
+      outcome: "added" | "changed" | "unknown-hut"
+    Steps
+      ConnectorStep(trail)
+        connector = @trails
+        options
+          query = @set-trail
+          params
+            from = {{ params.from }}
+            to = {{ params.to }}
+            km = {{ params.km }}
+            // undefined would fail the step. null removes the property.
+            closed = {{ params.closed ?? null }}
+
+      // No row: MATCH found no hut, and nothing after it ran.
+      DataStep(result)
+        resolver
+          outcome = {{ state.trail.row === null ? "unknown-hut" : state.trail.counters.relationshipsCreated === 1 ? "added" : "changed" }}
+
+  Workflow(book-beds)
+    Params
+      hut: string
+      beds: integer
+        minimum = 1
+    Result
+      booked: boolean
+      free?: integer
+    Steps
+      ConnectorStep(booking)
+        connector = @trails
+        options
+          query = @book-beds
+          params
+            hut = {{ params.hut }}
+            beds = {{ params.beds }}
+
+      DataStep(result)
+        resolver
+          booked = {{ state.booking.row !== null }}
+          free = {{ state.booking.row?.free }}
