@@ -476,11 +476,73 @@ describe('KafkaConsumer', () => {
     60_000,
   );
 
-  it.concurrent('commits nothing, and stops, when it was never started', async () => {
+  it.concurrent('refuses to commit, and stops, when it was never started', async () => {
     const member = consumer({ groupId: 'idle' });
-    await member.commit([{ topic: 'reads', partition: 0, offset: 1 }]);
+    await member.commit([]);
+    await expect(member.commit([{ topic: 'reads', partition: 0, offset: 1 }])).rejects.toMatchObject({
+      code: 'KAFKA_CONNECTION',
+      message: "KafkaListener 'orders' could not commit its offsets: it is not in its group",
+    });
     await member.stop();
   });
+
+  it.concurrent(
+    'has its group keep what it committed just before it stops, and refuses a commit from then on',
+    async () => {
+      await mock.send('leaves', [
+        { key: 'k', value: 'one', partition: 0 },
+        { key: 'k', value: 'two', partition: 0 },
+        { key: 'k', value: 'three', partition: 0 },
+      ]);
+      const told = seen();
+      const member = consumer({ groupId: 'leaves' });
+      let late: Promise<unknown> = Promise.resolve();
+      await member.start(['leaves'], {
+        ...handlers(told),
+        revoked: async () => {
+          late = member.commit([{ topic: 'leaves', partition: 0, offset: 2 }]).catch((error: unknown) => error);
+          await late;
+        },
+      });
+      await until(() => told.messages.length === 3);
+      await member.commit([{ topic: 'leaves', partition: 0, offset: 1 }]);
+      await member.stop();
+      expect(await late).toMatchObject({ code: 'KAFKA_CONNECTION' });
+
+      const next = seen();
+      await consumer({ groupId: 'leaves' }).start(['leaves'], handlers(next));
+      await until(() => next.messages.length >= 2);
+      expect(values(next)).toEqual(['0 two', '0 three']);
+    },
+    90_000,
+  );
+
+  it.concurrent(
+    'fails a commit that is still waiting for Kafka when it stops, which that does not hold up',
+    async () => {
+      faults.set('waits', (client) => {
+        // As the client does when Kafka refuses a commit: it says nothing.
+        client.commitOffsets = () => Promise.resolve();
+      });
+      await mock.send('waits', [{ key: 'k', value: 'before', partition: 0 }]);
+      const member = consumer({ groupId: 'waits', startFrom: 'latest' });
+      await member.start(['waits'], handlers(seen()));
+      const commit = member.commit([{ topic: 'waits', partition: 0, offset: 1 }]).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const before = Date.now();
+      await member.stop();
+      expect(await commit).toMatchObject({
+        code: 'KAFKA_TIMEOUT',
+        message: "KafkaListener 'orders' left its group before Kafka said that it has its offsets",
+      });
+      // It would go on asking for 5 seconds.
+      expect(Date.now() - before).toBeLessThan(3_000);
+    },
+    60_000,
+  );
 
   it.concurrent(
     'fails to start when no broker can be reached',

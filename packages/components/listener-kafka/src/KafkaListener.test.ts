@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type {
   ExecutionStarter,
   ExecutionValues,
@@ -40,6 +40,12 @@ type FakeConsumer = {
   refused: CommitOffset[][];
   // What a commit waits for before Kafka has it.
   answer: Promise<unknown>;
+  // The partitions it has, and the rebalance in progress, which it waits for before it leaves.
+  owned: TopicPartition[];
+  rebalance: Promise<void>;
+  // Aborted once it leaves its group, after which it takes no commit. `leaving` is told first.
+  left: AbortController;
+  leaving: () => void | Promise<void>;
   paused: TopicPartition[];
   resumed: TopicPartition[];
   stopped: number;
@@ -60,7 +66,7 @@ let producer: FakeProducer;
 jest.unstable_mockModule('./Client', () => ({
   createConsumer: (options: KafkaConsumerOptions) => {
     consumer.options = options;
-    let owned: TopicPartition[] = [];
+    consumer.left = new AbortController();
     return {
       start: async (topics: readonly string[], handlers: ConsumerHandlers) => {
         consumer.topics = topics;
@@ -68,17 +74,30 @@ jest.unstable_mockModule('./Client', () => ({
         if (consumer.startError !== undefined) {
           throw consumer.startError;
         }
-        owned = [...consumer.assignment];
-        await handlers.assigned(owned);
+        consumer.owned = [...consumer.assignment];
+        await handlers.assigned(consumer.assignment);
       },
       commit: async (offsets: readonly CommitOffset[]) => {
+        const { signal } = consumer.left;
+        if (signal.aborted) {
+          consumer.refused.push([...offsets]);
+          throw new Error('it is not in its group');
+        }
         if (consumer.failures > 0) {
           consumer.failures -= 1;
           consumer.refused.push([...offsets]);
           throw new Error('COORDINATOR_NOT_AVAILABLE');
         }
         consumer.commits.push([...offsets]);
-        await consumer.answer;
+        // A commit that still waits for Kafka when it leaves fails.
+        await Promise.race([
+          consumer.answer,
+          new Promise((_resolve, reject) => {
+            signal.addEventListener('abort', () => {
+              reject(new Error('it left its group before Kafka answered'));
+            });
+          }),
+        ]);
       },
       pause: (partitions: readonly TopicPartition[]) => {
         consumer.paused.push(...partitions);
@@ -86,14 +105,16 @@ jest.unstable_mockModule('./Client', () => ({
       resume: (partitions: readonly TopicPartition[]) => {
         consumer.resumed.push(...partitions);
       },
-      // As the client leaves its group: the listener is told it loses its partitions first.
+      // As the client leaves its group: it takes no commit from then on, waits
+      // for a rebalance in progress, and tells the listener that it loses the
+      // partitions it has left.
       stop: async () => {
         consumer.stopped += 1;
-        const handlers = consumer.handlers;
-        if (handlers !== undefined && owned.length > 0) {
-          const lost = owned;
-          owned = [];
-          await handlers.revoked(lost, false);
+        consumer.left.abort();
+        await consumer.leaving();
+        await consumer.rebalance;
+        if (consumer.owned.length > 0) {
+          await revoke(consumer.owned);
         }
       },
     };
@@ -117,6 +138,14 @@ jest.unstable_mockModule('./Client', () => ({
     };
   },
 }));
+
+// The group takes partitions away, and waits for the listener.
+function revoke(partitions: readonly TopicPartition[], lost = false): Promise<void> {
+  const keys = new Set(partitions.map(({ topic, partition }) => `${topic}/${String(partition)}`));
+  consumer.owned = consumer.owned.filter(({ topic, partition }) => !keys.has(`${topic}/${String(partition)}`));
+  consumer.rebalance = handlers().revoked(partitions, lost);
+  return consumer.rebalance;
+}
 
 const { KafkaListener } = await import('./KafkaListener');
 const { KafkaRoute } = await import('./KafkaRoute');
@@ -301,6 +330,10 @@ beforeEach(() => {
     failures: 0,
     refused: [],
     answer: Promise.resolve(),
+    owned: [],
+    rebalance: Promise.resolve(),
+    left: new AbortController(),
+    leaving: () => undefined,
     paused: [],
     resumed: [],
     stopped: 0,
@@ -1014,6 +1047,196 @@ describe('KafkaListener', () => {
     });
     expect(consumer.stopped).toBe(1);
     expect(producer.closed).toBe(1);
+  });
+
+  describe('with runs in progress', () => {
+    const at = (partition: number, offset: number) => ({ topic: 'shop.orders', partition, offset });
+    const first = { topic: 'shop.orders', partition: 0 };
+    const logged = (text: string) => logs.entries.filter((entry) => entry.message === text);
+    const STILL = 'Runs were still going after the drain timeout';
+    const REFUSED = 'The Kafka listener could not commit its offsets';
+
+    // A listener with a run of each partition given, each of which ends as
+    // the test says. Its time is the test's from then on.
+    async function running(partitions: readonly number[], drainTimeout = 2_000) {
+      const gates = new Map(partitions.map((partition) => [`o-${String(partition)}`, deferred()]));
+      const { calls, resolve } = resolverOf((_id, params) => {
+        const gate = gates.get((params as { orderId: string }).orderId);
+        return gate === undefined ? Promise.resolve('done') : gate.promise;
+      });
+      const shop = listener({ drainTimeout }, [route('placed')]);
+      await shop.start(contextOf(resolve));
+      for (const partition of partitions) {
+        handlers().message(message(partition, 5, { orderId: `o-${String(partition)}` }));
+      }
+      await until(() => calls.length === partitions.length);
+      jest.useFakeTimers();
+      return {
+        shop,
+        stop: () => {
+          const state = { stopped: false, done: Promise.resolve() };
+          state.done = shop.stop().then(() => {
+            state.stopped = true;
+          });
+          return state;
+        },
+        end: (partition: number) => {
+          gates.get(`o-${String(partition)}`)?.resolve('done');
+        },
+      };
+    }
+    const pass = (time: number) => jest.advanceTimersByTimeAsync(time);
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('waits for them once when it stops, and neither commits one that ends later nor says that it did', async () => {
+      const { stop, end } = await running([0]);
+      const stopping = stop();
+      await pass(1_999);
+      expect(consumer.stopped).toBe(0);
+      await pass(1);
+      expect(stopping.stopped).toBe(true);
+      expect(logged(STILL)).toHaveLength(1);
+      end(0);
+      await pass(5_000);
+      expect(events.names()).toContain('message.completed');
+      expect(consumer.commits).toEqual([]);
+      expect(consumer.refused).toEqual([]);
+    });
+
+    it('commits one that ends in time, and leaves its group at once', async () => {
+      const { stop, end } = await running([0, 1]);
+      const stopping = stop();
+      await pass(1_000);
+      end(0);
+      await pass(500);
+      end(1);
+      await pass(0);
+      expect(stopping.stopped).toBe(true);
+      expect(commits()).toEqual(expect.arrayContaining([at(0, 6), at(1, 6)]));
+      expect(consumer.refused).toEqual([]);
+      expect(logged(STILL)).toEqual([]);
+    });
+
+    it('commits one that ends after the wait, while it commits the others', async () => {
+      const { stop, end } = await running([0, 1]);
+      const kafka = deferred();
+      consumer.answer = kafka.promise;
+      const stopping = stop();
+      end(0);
+      await pass(2_000);
+      expect(consumer.commits).toEqual([[at(0, 6)]]);
+      end(1);
+      await pass(100);
+      expect(consumer.stopped).toBe(0);
+      kafka.resolve(undefined);
+      await pass(0);
+      expect(consumer.commits).toEqual([[at(0, 6)], [at(1, 6)]]);
+      expect(stopping.stopped).toBe(true);
+      expect(logged(REFUSED)).toEqual([]);
+    });
+
+    it('leaves one that ends while it leaves its group to the next start', async () => {
+      const { stop, end } = await running([0]);
+      consumer.leaving = async () => {
+        end(0);
+        await pass(10);
+      };
+      const stopping = stop();
+      await pass(2_000);
+      await stopping.done;
+      expect(events.names()).toContain('message.completed');
+      expect(consumer.commits).toEqual([]);
+      expect(consumer.refused).toEqual([]);
+    });
+
+    it('gives those of partitions the group takes away while it stops what is left of the one wait', async () => {
+      const { stop, end } = await running([0, 1]);
+      const stopping = stop();
+      await pass(1_500);
+      const revoked = revoke([first, { topic: 'shop.orders', partition: 1 }]);
+      await pass(400);
+      end(0);
+      await pass(99);
+      expect(stopping.stopped).toBe(false);
+      await pass(1);
+      expect(stopping.stopped).toBe(true);
+      await revoked;
+      expect(commits()).toEqual([at(0, 6)]);
+      expect(consumer.refused).toEqual([]);
+      expect(logged(STILL)).toHaveLength(1);
+    });
+
+    it('commits those of partitions the group had begun to take away when it stops, until they go', async () => {
+      const { stop, end } = await running([0, 1]);
+      const revoked = revoke([first, { topic: 'shop.orders', partition: 1 }]);
+      await pass(1_000);
+      const stopping = stop();
+      end(0);
+      // The partitions go 2 seconds after the group began to take them.
+      await pass(1_000);
+      await revoked;
+      expect(commits()).toEqual([at(0, 6)]);
+      expect(stopping.stopped).toBe(false);
+      // Its next owner handles the message again.
+      end(1);
+      await pass(0);
+      expect(stopping.stopped).toBe(true);
+      expect(commits()).toEqual([at(0, 6)]);
+      expect(consumer.refused).toEqual([]);
+    });
+
+    it('gives those of partitions the group takes away the drain timeout, and goes on with the others', async () => {
+      const { shop, end } = await running([0, 1]);
+      let gone = false;
+      const revoked = revoke([first]).then(() => {
+        gone = true;
+      });
+      await pass(1_999);
+      expect(gone).toBe(false);
+      await pass(1);
+      await revoked;
+      expect(logged(STILL)).toHaveLength(1);
+      end(0);
+      end(1);
+      await pass(0);
+      await shop.stop();
+      expect(commits()).toEqual([at(1, 6)]);
+    });
+
+    it("leaves its group 5 seconds after the wait when Kafka doesn't answer, and says what it could not commit", async () => {
+      const { stop, end } = await running([0]);
+      consumer.answer = new Promise(() => undefined);
+      const stopping = stop();
+      end(0);
+      await pass(4_999);
+      expect(consumer.stopped).toBe(0);
+      await pass(1);
+      expect(stopping.stopped).toBe(true);
+      expect(consumer.commits).toEqual([[at(0, 6)]]);
+      expect(logged(REFUSED).map(({ details }) => details)).toEqual([
+        { listener: 'shop', partitions: ['shop.orders/0'], error: 'it left its group before Kafka answered' },
+      ]);
+    });
+
+    it('sends its last offsets within those 5 seconds even when Kafka has not answered the commit before', async () => {
+      const { stop, end } = await running([0, 1]);
+      consumer.answer = new Promise(() => undefined);
+      end(0);
+      await pass(0);
+      // The group takes the partition away, so that it is committed at once.
+      const revoked = revoke([first]);
+      await pass(0);
+      expect(consumer.commits).toEqual([[at(0, 6)]]);
+      const stopping = stop();
+      end(1);
+      await pass(5_000);
+      expect(stopping.stopped).toBe(true);
+      await revoked;
+      expect(commits()).toContainEqual(at(1, 6));
+    });
   });
 
   it('handles a message again after a fault the script did not cause, while its partition waits', async () => {

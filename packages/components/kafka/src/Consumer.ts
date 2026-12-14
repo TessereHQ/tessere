@@ -113,6 +113,25 @@ function keyOf({ topic, partition }: TopicPartition): string {
   return `${topic}/${String(partition)}`;
 }
 
+// What `ask` gives, or undefined once the signal is aborted.
+async function unlessAborted<T>(signal: AbortSignal, ask: () => Promise<T>): Promise<T | undefined> {
+  if (signal.aborted) {
+    return undefined;
+  }
+  let aborted: () => void = () => undefined;
+  const abort = new Promise<undefined>((resolve) => {
+    aborted = () => {
+      resolve(undefined);
+    };
+  });
+  signal.addEventListener('abort', aborted, { once: true });
+  try {
+    return await Promise.race([ask(), abort]);
+  } finally {
+    signal.removeEventListener('abort', aborted);
+  }
+}
+
 // The client's logger, as the KafkaJS-style API takes it: its warnings and
 // errors go to the system log.
 function clientLogger(logger: ILogger, fields: Readonly<Record<string, string>>): Confluent.KafkaJS.Logger {
@@ -140,7 +159,8 @@ function clientLogger(logger: ILogger, fields: Readonly<Record<string, string>>)
  */
 export class KafkaConsumer {
   private consumer: Confluent.KafkaJS.Consumer | undefined;
-  // Aborted when it stops, which ends its wait to ask Kafka again.
+  // Aborted when it stops, which ends its waits: to ask Kafka again, and for
+  // what Kafka says of a commit.
   private leaving = new AbortController();
   // Its partitions for which the group has no offset yet, or may have none.
   private readonly unplaced = new Set<string>();
@@ -268,12 +288,24 @@ export class KafkaConsumer {
    * at the partition's end again, where a commit that Kafka refuses otherwise
    * only means that messages are read twice.
    *
-   * @throws KafkaError if they can't be sent, or the group still has no offset for a partition.
+   * Nothing can be committed once it stops: the client refuses it, even from
+   * `handlers.revoked`. A commit whose offsets were sent by then is taken, if
+   * Kafka answers, but it fails when it is still waiting to know.
+   *
+   * @throws KafkaError if it has stopped, or never started, they can't be
+   *   sent, the group still has no offset for a partition, or it stops before
+   *   it knows.
    */
   async commit(offsets: readonly CommitOffset[]): Promise<void> {
-    const { consumer } = this;
-    if (consumer === undefined || offsets.length === 0) {
+    if (offsets.length === 0) {
       return;
+    }
+    const { consumer, leaving } = this;
+    if (consumer === undefined) {
+      throw new KafkaError(
+        `${this.options.what} could not commit its offsets: it is not in its group`,
+        'KAFKA_CONNECTION',
+      );
     }
     try {
       await consumer.commitOffsets(
@@ -282,6 +314,7 @@ export class KafkaConsumer {
       await this.confirm(
         consumer,
         offsets.filter((offset) => this.unplaced.has(keyOf(offset))),
+        leaving.signal,
       );
     } catch (error) {
       throw toKafkaError(error, `${this.options.what} could not commit its offsets`);
@@ -300,7 +333,8 @@ export class KafkaConsumer {
 
   /**
    * Leaves the group, after `handlers.revoked` has run for the partitions it
-   * holds, and disconnects.
+   * holds, and disconnects. Nothing can be committed from here on, but the
+   * client waits for Kafka's answer to the commits it has sent.
    */
   async stop(): Promise<void> {
     const consumer = this.consumer;
@@ -407,11 +441,22 @@ export class KafkaConsumer {
 
   // Waits until the group has an offset for these partitions. The client
   // doesn't say whether Kafka took a commit, so it is read back.
-  private async confirm(consumer: Confluent.KafkaJS.Consumer, partitions: readonly TopicPartition[]): Promise<void> {
+  private async confirm(
+    consumer: Confluent.KafkaJS.Consumer,
+    partitions: readonly TopicPartition[],
+    leaving: AbortSignal,
+  ): Promise<void> {
     const until = Date.now() + CONFIRM_TIMEOUT;
     let left = partitions;
     while (left.length > 0) {
-      for (const { topic, partition, offset } of await this.offsetsOf(consumer, left)) {
+      const found = await unlessAborted(leaving, () => this.offsetsOf(consumer, left));
+      if (found === undefined) {
+        throw new KafkaError(
+          `${this.options.what} left its group before Kafka said that it has its offsets`,
+          'KAFKA_TIMEOUT',
+        );
+      }
+      for (const { topic, partition, offset } of found) {
         if (offset >= 0) {
           this.unplaced.delete(keyOf({ topic, partition }));
         }
