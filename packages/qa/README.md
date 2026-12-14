@@ -24,12 +24,12 @@ They follow the repository's rules for tests. Every script, document and data fi
 What only a real system can show, such as how MySQL runs a connector's statements, is tested in [systems](systems), apart from the tests above (NFR-024). With Docker, from the root of the repository:
 
 ```bash
-npm run test:systems                      # every system
-npm run test:systems mysql redis          # only those named
-npm run test:systems neo4j -- --watchAll  # options for Jest go after --
+npm run test:systems                         # every system
+npm run test:systems mysql redis             # only those named
+npm run test:systems neo4j -- -t 'signs in'  # options for Jest go after --
 ```
 
-It starts the systems of [compose.yaml](systems/compose.yaml), which the first time fetches their images, runs the tests of each, and deletes the systems again, however the run ends. It fails, rather than skips, when Docker isn't there or a system doesn't start. `npm test qa` type-checks these tests, but doesn't run them. CI runs them before each release, and when they change.
+It starts the systems of [compose.yaml](systems/compose.yaml), which the first time fetches their images, runs the tests of each, and deletes the systems again, however the run ends. It fails, rather than skips, when Docker isn't there or a system doesn't start. Jest's `--watch` and `--watchAll` are refused, since each run needs empty systems. `npm test qa` type-checks these tests, but doesn't run them. CI runs them before each release, and when they change.
 
 To add a system:
 

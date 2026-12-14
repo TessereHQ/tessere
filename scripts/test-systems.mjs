@@ -12,13 +12,15 @@
  * Examples:
  *   npm run test:systems
  *   npm run test:systems mysql redis
- *   npm run test:systems neo4j -- --watchAll
+ *   npm run test:systems neo4j -- -t 'signs in'
  *
  * It builds `packages/qa` and the packages it depends on, starts the systems with Docker Compose,
  * as a project of this process's own, so that runs don't get in each other's way, and waits until
  * they are ready. The tests get the ports that Docker picked, by system, as JSON in
  * `TESSERE_SYSTEMS`. Then it deletes the systems with what they hold, also when a test fails, a
- * system doesn't start, or a signal such as that of Ctrl+C ends the run.
+ * system doesn't start, or a signal such as that of Ctrl+C ends the run. Each run needs empty
+ * systems, so Jest's `--watch` and `--watchAll`, which run the tests again on the same ones, are
+ * refused.
  *
  * Nothing is skipped: it fails when Docker isn't there, when a system doesn't start, whose logs it
  * then ends with, and when a system has no test file. Otherwise its exit status is Jest's. It needs
@@ -177,7 +179,7 @@ async function findPorts() {
   return ports;
 }
 
-// Runs the systems' tests, and gives Jest's exit status. Jest has the terminal, for --watchAll.
+// Runs the systems' tests, and gives Jest's exit status.
 async function runTests(ports) {
   const { status } = await run(
     process.execPath,
@@ -214,6 +216,11 @@ async function remove() {
 const unknown = names.filter((name) => !Object.hasOwn(services, name));
 if (unknown.length) {
   exit(`Unknown system "${unknown.join('", "')}". Systems: ${Object.keys(services).join(', ')}.`);
+}
+// Jest would run the tests again on systems that hold what the run before left.
+const watch = jestOptions.find((option) => /^--watch(All)?(=true)?$/.test(option));
+if (watch) {
+  exit(`These tests can't run with ${watch}: each run needs empty systems, which only a new run starts.`);
 }
 const untested = systems.filter((system) => !existsSync(testFile(system)));
 if (untested.length) {
