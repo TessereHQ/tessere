@@ -74,7 +74,7 @@ Tessere is a TypeScript monorepo of independently published npm packages under t
 
 Dependencies flow one way: the system packages in `packages/system`, `core`, `dsl`, `manifest`, `schema`, `cli` and `console`, are what Tessere is built from, and every other package may depend on them; components, which a distribution chooses, may depend on them, and on other components only [for the reasons the specification gives](SPEC.md#each-component-stands-on-its-own); the runtime depends on system packages and components, `framework` depends on the runtime and the components it chooses, the logger and the console sink, `distro` depends on the runtime, system packages and components, and a distribution, such as the Standard Distribution, depends on `distro` and the components it includes, and nothing else. A system package depends only on other system packages (SYS-001), `core` on none, and components never depend on the runtime, `framework` or `distro`. Nothing depends on `framework`. Each component stands on its own: code that looks alike in two of them, such as two listeners' handlers or two databases' connectors, stays in each (COMP-001). What components may share belongs in `core`, another system package or the library of their protocol or product, such as `kafka` (COMP-002), not in the runtime. `qa`, the end-to-end tests, depends on the runtime and the components its tests use, and nothing depends on it.
 
-A distribution's tests cover only what it adds: its name and version, its bin and its wiring. Tests that run scripts across components, end to end, go in [packages/qa](packages/qa), on its own distribution (NFR-019 in [SPEC.md](SPEC.md)), and those against real systems, such as databases, in its [systems](packages/qa/systems) folder (NFR-024).
+A distribution's tests cover only what it adds: its name and version, its bin and its wiring. Tests that run scripts across components, end to end, go in [packages/qa](packages/qa), on its own distribution (NFR-019 in [SPEC.md](SPEC.md)), and those against real systems, such as databases and brokers, in its [systems](packages/qa/systems) folder (NFR-024).
 
 The VS Code extension in [packages/vscode](packages/vscode) is not an npm package. It is a private workspace, built as a `.vsix` with `npm run vsix`, which highlights `.tess` scripts and checks them as they are typed, against the distribution of their project; [its README](packages/vscode/README.md) says how to install it.
 
@@ -94,7 +94,7 @@ tessere/
     ├── distro/             The base of every distribution: the tessere command and tessere-distro
     ├── tessere/            The Standard Distribution and its Dockerfile
     ├── qa/                 The components' end-to-end tests (private, never published)
-    │   └── systems/        Those against real systems, such as databases
+    │   └── systems/        Those against real systems, such as databases and brokers
     └── vscode/             The VS Code extension (not an npm package)
 ```
 
