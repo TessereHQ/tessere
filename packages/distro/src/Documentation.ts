@@ -1,9 +1,11 @@
-// A type's documentation in a terminal: what an editor shows as Markdown, as
-// `tessere components --type` prints it (CLI-003), with its bold words
-// highlighted, its code as it is written, and its tables as aligned columns.
+// A type's documentation in a terminal: the Markdown that the DSL's language
+// service writes, as `tessere components --type` prints it (CLI-003), with its
+// bold words highlighted, its code as it is written, and its tables as aligned
+// columns.
 
 // What separates the summary of a type's documentation from its tables, and
-// its tables from each other.
+// its tables from each other, each of which may have a title and text above
+// it.
 const SECTION = /\n\n---\n\n(?:&nbsp;\n\n)?/;
 
 // Inline Markdown as text: bold, highlighted where it may be, and code
@@ -48,19 +50,14 @@ function table(lines: readonly string[]): string[] {
   return [`<highlight>${format(heading)}</highlight>`, ...rows.map((row) => `  ${format(row)}`)];
 }
 
-/** A type's documentation, in the Markdown an editor shows, as text for a terminal. */
+/** A type's documentation, in the Markdown `LanguageService.document` writes, as text for a terminal. */
 export function terminalText(markdown: string): string {
   const lines: string[] = [];
-  for (const section of markdown.split(SECTION)) {
-    if (section.startsWith('|')) {
-      lines.push(...table(section.split('\n').filter((line) => line.startsWith('|'))));
+  for (const block of markdown.split(SECTION).flatMap((section) => section.split('\n\n'))) {
+    if (block.startsWith('|')) {
+      lines.push(...table(block.split('\n').filter((line) => line.startsWith('|'))));
     } else {
-      lines.push(
-        section
-          .split('\n\n')
-          .map((paragraph) => inline(paragraph, true))
-          .join('\n\n'),
-      );
+      lines.push(inline(block, true));
     }
     lines.push('');
   }

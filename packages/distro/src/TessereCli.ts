@@ -135,7 +135,7 @@ const noWait: Option = {
 const typeOption: Option = {
   name: 'type',
   description:
-    'Shows what one type is and what can be written in it, such as HttpListener, as an editor shows it over a block of it',
+    "Shows one type, such as HttpListener, or HttpListener.Handler, which is nested in it: what can be written in it, a connector's request and response, and the event and the reply of a listener or a command",
   type: ParameterType.VALUE,
   directives: ['--type'],
   example: '--type HttpListener',
@@ -783,10 +783,12 @@ class DebugCommand implements IRuntimeCommand {
 
 // `tessere components` (CLI-003): the types a script can use in the
 // distribution, by kind, with their descriptions, or, with --type, the
-// documentation of one, as an editor's hover shows it: its description, what
-// its parentheses take, and its entries. With --json, the distribution's
-// export instead (DIST-005), which tools such as the VS Code extension check
-// scripts with, written as it is, whatever --quiet says.
+// documentation of one, by its name or its path: what an editor's hover shows,
+// its description, what its parentheses take and its entries, and then a
+// connector's request and response, or the event and the reply of a listener
+// or a command. With --json, the distribution's export instead (DIST-005),
+// which tools such as the VS Code extension check scripts with, written as it
+// is, whatever --quiet says.
 class ComponentsCommand implements IRuntimeCommand {
   constructor(
     private readonly output: Console,

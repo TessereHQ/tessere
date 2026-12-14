@@ -1,5 +1,12 @@
-import { linkManifest, propertyOf, selectorsOf } from '@tessere/manifest';
-import type { ComponentSelector, Manifest, ManifestSchema, ManifestType, TypeTable } from '@tessere/manifest';
+import { fieldSchemaOf, linkManifest, propertyOf, selectorsOf } from '@tessere/manifest';
+import type {
+  ComponentSelector,
+  Manifest,
+  ManifestSchema,
+  ManifestType,
+  SchemaField,
+  TypeTable,
+} from '@tessere/manifest';
 import { basename, isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
@@ -314,8 +321,28 @@ function childTakes(property: ManifestSchema): string {
   return [open, describeSchema(rest)].filter((part) => part !== '').join(', ');
 }
 
-// A row of an entries' table: the entry, and its cells after its name.
-type Row = { readonly name: string; readonly required: boolean; readonly cells: readonly string[] };
+// What an entry takes, then what its manifest says of it.
+function described(takes: string, schema: ManifestSchema): string {
+  return [takes, schema.description].filter((part) => part !== undefined && part !== '').join(' — ');
+}
+
+// A row of an entries' table: the entry, its cells after its name, and the
+// entries it holds, if they have rows of their own.
+type Row = {
+  readonly name: string;
+  readonly required: boolean;
+  readonly cells: readonly string[];
+  readonly nested?: readonly Row[];
+};
+
+// Rows in the order a table shows them: the required ones first, each
+// followed by those nested in it.
+function inOrder(rows: readonly Row[]): Row[] {
+  return [...rows.filter(({ required }) => required), ...rows.filter(({ required }) => !required)].flatMap((row) => [
+    row,
+    ...inOrder(row.nested ?? []),
+  ]);
+}
 
 // A Markdown table of entries, the required ones first, each group in the
 // order the manifest declares them, with every column aligned left, since a
@@ -325,11 +352,10 @@ function tableOf(headings: readonly string[], rows: readonly Row[]): string {
   if (rows.length === 0) {
     return '';
   }
-  const ordered = [...rows.filter(({ required }) => required), ...rows.filter(({ required }) => !required)];
   return [
     `| ${headings.join(' | ')} |`,
     `| ${headings.map(() => ':---').join(' | ')} |`,
-    ...ordered.map(
+    ...inOrder(rows).map(
       ({ name, required, cells }) => `| ${[`**${code(marked(name, required))}**`, ...cells.map(cell)].join(' | ')} |`,
     ),
   ].join('\n');
@@ -356,15 +382,19 @@ function isSchemaBlock(property: ManifestSchema): boolean {
   return property['x-tessere']?.schema !== undefined || property.items?.['x-tessere']?.schema !== undefined;
 }
 
-/** What a schema says of a value, in a few words, such as `integer, 1 to 65535, default 8080`. */
-export function describeSchema(schema: ManifestSchema): string {
+/**
+ * What a schema says of a value, in a few words, such as `integer, 1 to 65535, default 8080`.
+ *
+ * @param listed The most values of an `enum` that it names.
+ */
+export function describeSchema(schema: ManifestSchema, listed = LISTED): string {
   const parts: string[] = [];
   const options = schema['x-tessere'];
   if (options?.reference !== undefined) {
     parts.push(`a reference to a ${options.reference}, as \`@id\``);
   } else if (schema.enum !== undefined) {
-    const values = schema.enum.slice(0, LISTED).map(literal).join(', ');
-    parts.push(`one of ${values}${schema.enum.length > LISTED ? ', …' : ''}`);
+    const values = schema.enum.slice(0, listed).map(literal).join(', ');
+    parts.push(`one of ${values}${schema.enum.length > listed ? ', …' : ''}`);
   } else if (schema.const !== undefined) {
     parts.push(literal(schema.const));
   } else if (schema.type === 'array' || schema.items !== undefined) {
@@ -418,6 +448,89 @@ export function describeSchema(schema: ManifestSchema): string {
     parts.push('names events');
   }
   return parts.join(', ');
+}
+
+// The schemas a type declares besides its blocks' (CORE-016), each with what it
+// is to someone who writes a script, or a test of one.
+function fieldTitles({ kind }: ManifestType): [SchemaField, string][] {
+  return [
+    ['request', 'Request: the options of a ConnectorStep'],
+    ['response', 'Response: what the step stores'],
+    ['event', `Event: what a test gives the ${kind}`],
+    ['reply', `Reply: what the ${kind} gives back`],
+  ];
+}
+
+const CHOICES = [
+  ['exactlyOne', 'exactly one of'],
+  ['atMostOne', 'at most one of'],
+  ['atLeastOne', 'at least one of'],
+] as const;
+
+const LIST = new Intl.ListFormat('en-GB');
+
+// What a schema says of a value, as `describeSchema` says it of an attribute,
+// and more, which a hover doesn't: that a value without a type is any value,
+// every value of an enum, and, of a value that is a list or something else,
+// such as a text or a list of its parts, both.
+function describeValue(schema: ManifestSchema): string {
+  const { items, type = 'array', ...rest } = schema;
+  if (items !== undefined) {
+    const item = describeValue(items);
+    const list = `a list of ${item.includes(', ') ? `(${item})` : item}`;
+    return describeSchema({ ...rest, type: [type].flat().map((each) => (each === 'array' ? list : each)) }, Infinity);
+  }
+  const typed = typeOfSchema(schema) !== undefined || schema.const !== undefined;
+  return [typed ? '' : 'any value', describeSchema(schema, Infinity)].filter((part) => part !== '').join(', ');
+}
+
+// What a field of those schemas holds, and what the manifest says of it: its
+// value, what each key of an object with keys of any name holds, and which of
+// its fields an object gives in place of each other.
+function describeField(schema: ManifestSchema): string {
+  const { additionalProperties: values, properties = {}, 'x-tessere': options } = schema;
+  const takes = [
+    describeValue(schema),
+    typeof values === 'object' ? `each value ${describeValue(values)}` : '',
+    values === false && Object.keys(properties).length === 0 ? 'without fields' : '',
+    ...CHOICES.map(([rule, words]) => {
+      const names = options?.[rule];
+      return names === undefined ? '' : `with ${words} ${LIST.format(names.map(code))}`;
+    }),
+  ];
+  return described(takes.filter((part) => part !== '').join(', '), schema);
+}
+
+// The fields of an object, or of the objects of a list, as rows, each followed
+// by those it holds, at any depth, named by their path, such as `fault.code`
+// and `messages[].offset`. An object inside one of the same schema (`around`),
+// as a `$ref` to itself gives, doesn't give its fields again.
+function fieldRows(schema: ManifestSchema, path = '', around: readonly ManifestSchema[] = []): Row[] {
+  if (schema.items !== undefined) {
+    return fieldRows(schema.items, `${path}[]`, around);
+  }
+  if (around.includes(schema)) {
+    return [];
+  }
+  return Object.entries(schema.properties ?? {}).map(([key, property]) => {
+    const name = path === '' ? key : `${path}.${key}`;
+    return {
+      name,
+      required: schema.required?.includes(key) === true,
+      cells: [describeField(property)],
+      nested: fieldRows(property, name, [...around, schema]),
+    };
+  });
+}
+
+// One of those schemas, below its title: a table of its fields, and, above it,
+// what is said of the whole, if that is more than that it is an object.
+function fieldsText(title: string, schema: ManifestSchema): string {
+  const rows = fieldRows(schema);
+  const whole = describeField(schema);
+  return [`**${title}**`, rows.length > 0 && whole === 'object' ? '' : whole, tableOf(['Fields', 'Description'], rows)]
+    .filter((part) => part !== '')
+    .join('\n\n');
 }
 
 // A type after a colon, as a script writes it (DSL-116).
@@ -640,24 +753,35 @@ export class LanguageService {
   }
 
   /**
-   * The documentation of a type, in Markdown, as a hover over a block of it
-   * shows it: a top-level type, or else the first type nested in one with
-   * that name. Undefined for a type that the distribution doesn't have.
+   * The documentation of a type, in Markdown, as `tessere components --type`
+   * prints it: what a hover over a block of it shows, then the fields of what
+   * a connector is given and gives back, and of what a test gives a listener,
+   * or a command, and gets back. The type is named by its name, or by its
+   * path for one nested in another, such as `HttpListener.Handler`. A name
+   * that several have is that of the top-level one, or else of the first
+   * nested one, the least nested first, and the others are named at the end.
+   * Undefined for a type that the distribution doesn't have.
    */
   document(name: string): string | undefined {
-    const top = this.top(name);
-    if (top !== undefined) {
-      return this.describeType(top);
+    const [found, ...others] = this.allTypes().filter(({ path, place }) => path === name || place.name === name);
+    if (found === undefined) {
+      return undefined;
     }
-    for (const [owner, type] of Object.entries(this.topLevel)) {
-      const nested = type.types?.[name];
-      if (nested !== undefined && Object.hasOwn(type.types ?? {}, name)) {
-        const tables = [nested.types ?? {}, type.types ?? {}, this.topLevel];
-        const scope = { ...placeOf(nested, this.topLevel, new Map()), types: tables };
-        return this.describeType({ kind: 'block', name, type: nested, tables, scope }, code(owner));
-      }
-    }
-    return undefined;
+    const { path, place } = found;
+    const shown = path === name ? '' : `This is ${code(path)}. `;
+    const paths = LIST.format(others.map((other) => code(other.path)));
+    return hoverText(
+      [this.describeType(place)],
+      [
+        ...fieldTitles(place.type).map(([field, title]) => {
+          const schema = fieldSchemaOf(place.type, field);
+          return schema === undefined ? '' : fieldsText(title, schema);
+        }),
+        paths === ''
+          ? ''
+          : `${shown}Other types are named ${code(name)} too, and ${code('--type')} shows each by its path: ${paths}.`,
+      ],
+    );
   }
 
   /**
@@ -1400,6 +1524,35 @@ export class LanguageService {
     return { kind: 'block', name, type, tables: scope.types, scope };
   }
 
+  // A block of a type found in a place's types, as one that nothing around it
+  // says more of.
+  private placeIn(name: string, type: ManifestType, tables: readonly TypeTable[]): Extract<Place, { kind: 'block' }> {
+    const inner = [type.types ?? {}, ...tables];
+    return {
+      kind: 'block',
+      name,
+      type,
+      tables: inner,
+      scope: { ...placeOf(type, this.topLevel, new Map()), types: inner },
+    };
+  }
+
+  // Every type, with its path: the top-level ones, then those nested in them,
+  // such as `HttpListener.Handler`, the least nested first.
+  private allTypes(): { readonly path: string; readonly place: Extract<Place, { kind: 'block' }> }[] {
+    const found = Object.entries(this.topLevel).map(([name, type]) => ({
+      path: name,
+      place: this.placeIn(name, type, [this.topLevel]),
+    }));
+    // The types added on the way are visited too, after those before them.
+    for (const { path, place } of found) {
+      for (const [name, type] of Object.entries(place.type.types ?? {})) {
+        found.push({ path: `${path}.${name}`, place: this.placeIn(name, type, place.tables) });
+      }
+    }
+    return found;
+  }
+
   // The place an entry leads into, for the entries below it.
   // Its scope is the validator's there: what the properties around it allow.
   private enter(place: Place, name: string): Place | undefined {
@@ -1612,11 +1765,9 @@ export class LanguageService {
     const attributes: Row[] = [];
     for (const [name, property] of Object.entries(schema.properties ?? {})) {
       const required = schema.required?.includes(name) === true;
-      const describe = (takes: string): string =>
-        [takes, property.description].filter((part) => part !== undefined && part !== '').join(' — ');
       const entryForm = formOf(name, property);
       if (entryForm === 'attribute') {
-        attributes.push({ name, required, cells: [describe(describeSchema(property))] });
+        attributes.push({ name, required, cells: [described(describeSchema(property), property)] });
         continue;
       }
       let form: string;
@@ -1637,7 +1788,7 @@ export class LanguageService {
         form = 'child';
         takes = childTakes(property);
       }
-      children.push({ name, required, cells: [form, describe(takes)] });
+      children.push({ name, required, cells: [form, described(takes, property)] });
     }
     return [tableOf(['Children', 'Form', 'Description'], children), tableOf(['Attributes', 'Description'], attributes)];
   }
@@ -1668,17 +1819,7 @@ export class LanguageService {
   ): Extract<Place, { kind: 'block' }> | undefined {
     const [name, ...others] = this.acceptedNames(selectorsOf(property) ?? [], tables);
     const type = name === undefined || others.length > 0 ? undefined : findType(tables, name);
-    if (name === undefined || type === undefined) {
-      return undefined;
-    }
-    const inner = [type.types ?? {}, ...tables];
-    return {
-      kind: 'block',
-      name,
-      type,
-      tables: inner,
-      scope: { ...placeOf(type, this.topLevel, new Map()), types: inner },
-    };
+    return name === undefined || type === undefined ? undefined : this.placeIn(name, type, tables);
   }
 
   private acceptedNames(selectors: readonly ComponentSelector[], tables: readonly TypeTable[]): string[] {

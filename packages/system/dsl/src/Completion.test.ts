@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from '@jest/globals';
-import type { Manifest } from '@tessere/manifest';
+import type { Manifest, ManifestSchema, ManifestType } from '@tessere/manifest';
 import type { ScriptDefinition } from './Definitions';
 import { LanguageService } from './LanguageService';
 import type { Completion, CompletionContext } from './LanguageService';
@@ -336,5 +336,224 @@ describe('the documentation of a type', () => {
     expect(service.document('HttpListener')).toContain('**HttpListener** · listener · `@acme/web`');
     expect(service.document('Route')).toContain('**Route** · route');
     expect(service.document('Nothing')).toBeUndefined();
+  });
+
+  // Connectors, a listener and an app, whose commands take what a test gives
+  // them as a listener does, with a type named Handler at every level.
+  const handler = (description: string): ManifestType => ({ kind: 'handler', id: 'none', description, schema: {} });
+  const connector = (request: ManifestSchema, response?: ManifestSchema): ManifestType => ({
+    kind: 'connector',
+    id: 'required',
+    description: 'Calls a system.',
+    schema: { additionalProperties: false, properties: {} },
+    request,
+    ...(response === undefined ? {} : { response }),
+  });
+  const commands = ['GET', 'SET', 'DEL', 'EXISTS', 'PERSIST', 'HGET', 'HSET', 'HDEL', 'SADD', 'SREM'];
+  const tree: ManifestSchema = {
+    type: 'object',
+    properties: { name: { type: 'string' }, branches: { type: 'array', items: { $ref: '#/$defs/Tree' } } },
+  };
+  const documented = new LanguageService({
+    components: [
+      {
+        package: '@acme/connectors',
+        manifest: {
+          $defs: { Tree: tree },
+          types: {
+            StoreConnector: connector(
+              {
+                type: 'object',
+                required: ['command'],
+                additionalProperties: false,
+                properties: {
+                  key: {
+                    type: ['string', 'array'],
+                    minItems: 1,
+                    items: { type: ['string', 'number'], minLength: 1 },
+                    description: 'A text, or a list of parts.',
+                  },
+                  value: { description: 'What to store.', 'x-tessere': { expression: 'runtime' } },
+                  members: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      properties: { score: { type: 'number' }, value: {} },
+                      required: ['value'],
+                    },
+                  },
+                  command: { enum: commands },
+                },
+                'x-tessere': { exactlyOne: ['value', 'members'], atMostOne: ['key', 'value', 'members'] },
+              },
+              {
+                type: 'object',
+                required: ['status'],
+                properties: {
+                  fault: {
+                    type: ['object', 'null'],
+                    default: null,
+                    properties: {
+                      code: { type: 'string', description: 'What went wrong.' },
+                      at: { type: 'object', properties: { line: { type: 'integer' } } },
+                    },
+                    required: ['code'],
+                  },
+                  headers: {
+                    type: 'object',
+                    additionalProperties: { type: ['string', 'array'], items: { type: 'string' } },
+                  },
+                  status: { type: 'integer', description: 'The status.' },
+                },
+              },
+            ),
+            PingConnector: connector({ type: 'object', additionalProperties: false }, {}),
+            ListConnector: connector(
+              { type: 'object', description: 'What the list is filtered by.' },
+              { type: 'array', items: { type: 'object', properties: { id: { type: 'string' } } } },
+            ),
+            TreeConnector: connector({ $ref: '#/$defs/Tree' }),
+            Handler: handler('One of no listener.'),
+          },
+        },
+      },
+      {
+        package: '@acme/web',
+        manifest: {
+          types: {
+            WebListener: {
+              kind: 'listener',
+              id: 'required',
+              schema: { properties: {} },
+              inject: {
+                event: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+                reply: { type: 'object', properties: { status: { type: 'integer' } } },
+              },
+              types: {
+                Handler: handler('One of a web listener.'),
+                Route: { kind: 'route', id: 'none', schema: {}, types: { Handler: handler('One of a web route.') } },
+              },
+            },
+            App: {
+              kind: 'app',
+              id: 'none',
+              schema: {},
+              types: {
+                Route: { kind: 'route', id: 'none', schema: {} },
+                Command: {
+                  kind: 'command',
+                  id: 'required',
+                  schema: {},
+                  inject: {
+                    event: { type: 'object', properties: { args: { type: 'array', items: { type: 'string' } } } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    ],
+  });
+  // The sections after those a hover shows.
+  const after = (name: string): string[] => {
+    const type = name.split('.').at(-1) ?? '';
+    const sections = (documented.document(name) ?? '').split('\n\n---\n\n&nbsp;\n\n');
+    expect(sections[0]).toContain(`**${type}**`);
+    return sections.filter((section) => !section.startsWith(`**${type}**`) && !section.startsWith('| Parameters'));
+  };
+
+  it("has a connector's request and response, each field with what it holds, and the fields inside it by their paths", () => {
+    expect(after('StoreConnector')).toEqual([
+      [
+        '**Request: the options of a ConnectorStep**',
+        '',
+        'object, with exactly one of `value` and `members`, with at most one of `key`, `value` and `members`',
+        '',
+        '| Fields | Description |',
+        '| :--- | :--- |',
+        `| **\`command!\`** | one of ${commands.map((command) => `\`"${command}"\``).join(', ')} |`,
+        '| **`key?`** | string or a list of (string or number, at least 1 characters), at least 1 — A text, or a list of parts. |',
+        '| **`value?`** | any value, may be an expression, evaluated as it runs — What to store. |',
+        '| **`members?`** | a list of object |',
+        '| **`members[].value!`** | any value |',
+        '| **`members[].score?`** | number |',
+      ].join('\n'),
+      [
+        '**Response: what the step stores**',
+        '',
+        '| Fields | Description |',
+        '| :--- | :--- |',
+        '| **`status!`** | integer — The status. |',
+        '| **`fault?`** | object or null, default `null` |',
+        '| **`fault.code!`** | string — What went wrong. |',
+        '| **`fault.at?`** | object |',
+        '| **`fault.at.line?`** | integer |',
+        '| **`headers?`** | object, each value string or a list of string |',
+      ].join('\n'),
+    ]);
+  });
+
+  it('says what a request or a response without fields of its own is, and what a list holds', () => {
+    expect(after('PingConnector')).toEqual([
+      '**Request: the options of a ConnectorStep**\n\nobject, without fields',
+      '**Response: what the step stores**\n\nany value',
+    ]);
+    expect(after('ListConnector')).toEqual([
+      '**Request: the options of a ConnectorStep**\n\nobject — What the list is filtered by.',
+      '**Response: what the step stores**\n\na list of object\n\n| Fields | Description |\n| :--- | :--- |\n| **`[].id?`** | string |',
+    ]);
+  });
+
+  it('gives the fields of an object that holds itself once', () => {
+    expect(after('TreeConnector')).toEqual([
+      [
+        '**Request: the options of a ConnectorStep**',
+        '',
+        '| Fields | Description |',
+        '| :--- | :--- |',
+        '| **`name?`** | string |',
+        '| **`branches?`** | a list of object |',
+      ].join('\n'),
+    ]);
+  });
+
+  it('has the event a test gives a listener, or a command, and the reply, if the type declares one', () => {
+    expect(after('WebListener')).toEqual([
+      '**Event: what a test gives the listener**\n\n| Fields | Description |\n| :--- | :--- |\n| **`path!`** | string |',
+      '**Reply: what the listener gives back**\n\n| Fields | Description |\n| :--- | :--- |\n| **`status?`** | integer |',
+    ]);
+    expect(after('App.Command')).toEqual([
+      '**Event: what a test gives the command**\n\n| Fields | Description |\n| :--- | :--- |\n| **`args?`** | a list of string |',
+    ]);
+  });
+
+  it('finds a nested type by its path, at any depth, and nothing by a path that leads nowhere', () => {
+    expect(documented.document('WebListener.Handler')).toBe(
+      '**Handler** · handler · `@acme/web`\n\nOne of a web listener.',
+    );
+    expect(documented.document('WebListener.Route.Handler')).toBe(
+      '**Handler** · handler · `@acme/web`\n\nOne of a web route.',
+    );
+    for (const path of ['WebListener.Nothing', 'Route.Handler', 'WebListener.', '.Handler', 'WebListener.toString']) {
+      expect(documented.document(path)).toBeUndefined();
+    }
+  });
+
+  it('names the other types of a name, by their paths, the top-level one being shown, or the least nested', () => {
+    expect(documented.document('Handler')).toContain('One of no listener.');
+    expect(after('Handler')).toEqual([
+      'Other types are named `Handler` too, and `--type` shows each by its path: `WebListener.Handler` and `WebListener.Route.Handler`.',
+    ]);
+    expect(after('Route')).toEqual([
+      'This is `WebListener.Route`. Other types are named `Route` too, and `--type` shows each by its path: `App.Route`.',
+    ]);
+  });
+
+  it('is more than a hover shows, which is the block alone', () => {
+    const { contents } = documented.hover('StoreConnector(store)', { line: 0, column: 2 }) ?? {};
+    expect(contents).toContain('Calls a system.');
+    expect(contents).not.toContain('Request');
+    expect(documented.document('StoreConnector')?.startsWith(contents ?? 'nothing')).toBe(true);
   });
 });

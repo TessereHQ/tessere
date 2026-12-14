@@ -23,4 +23,26 @@ describe('a type’s documentation in a terminal', () => {
       ].join('\n'),
     );
   });
+
+  it('writes a table below its title, and the text between them', () => {
+    const markdown = [
+      '**PostgresConnector** · connector',
+      '**Request: the options of a ConnectorStep**\n\nobject, with exactly one of `query` and `sql`\n\n| Fields | Description |\n| :--- | :--- |\n| **`sql?`** | string |',
+      'Other types are named `Query` too.',
+    ].join('\n\n---\n\n&nbsp;\n\n');
+    expect(terminalText(markdown)).toBe(
+      [
+        '<highlight>PostgresConnector</highlight> · connector',
+        '',
+        '<highlight>Request: the options of a ConnectorStep</highlight>',
+        '',
+        'object, with exactly one of query and sql',
+        '',
+        '<highlight>Fields  Description</highlight>',
+        '  sql?    string',
+        '',
+        'Other types are named Query too.',
+      ].join('\n'),
+    );
+  });
 });

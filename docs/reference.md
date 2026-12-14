@@ -43,7 +43,7 @@ tessere <command> [arguments] [options]
 | `--debug-host` `<host>`     | `debug`, `test`                              | The address the debug session listens on. By default `127.0.0.1`, which only this machine reaches                                                             |
 | `--debug-port` `<port>`     | `debug`, `test`                              | The port the debug session listens on, `0` for any free one, which the system log names. By default `4711`                                                    |
 | `--no-wait`                 | `debug`                                      | Starts the listeners at once, without waiting for a debugger to set its breakpoints                                                                           |
-| `--type` `<type>`           | `components`                                 | Shows what one type is and what can be written in it, such as `--type HttpListener`, as the editor shows it over a block of it                                |
+| `--type` `<type>`           | `components`                                 | Shows what one type is and what can be written in it, such as `--type HttpListener`, or a type nested in it, such as `--type HttpListener.Handler`            |
 | `--json`                    | `components`                                 | Prints the distribution's export instead, as JSON, for tools such as the VS Code extension                                                                    |
 
 | Option            | What it does                                       |
@@ -136,11 +136,26 @@ data/shop.yaml          ┘
 
 `tessere components` lists the blocks that scripts can use in the distribution, grouped by kind, such as `listener` or `connector`, each with its description, from the manifests of the distribution's components. A custom distribution lists its own components with the standard ones it includes.
 
-With `--type`, it shows one of them, as the VS Code extension shows it when you hold the pointer over a block of it: what it is and its package, what its parentheses take, such as its id, and tables of its children and its attributes, the required ones first, each marked `!` if it is required and `?` if it isn't, with what it takes and its description. A type nested in another, such as an HTTP listener's `Route`, can be named too:
+With `--type`, it shows one of them, as the VS Code extension shows it when you hold the pointer over a block of it: what it is and its package, what its parentheses take, such as its id, and tables of its children and its attributes, the required ones first, each marked `!` if it is required and `?` if it isn't, with what it takes and its description:
 
 ```bash
 ./tessere components --type HttpListener
 ```
+
+Below these, it shows what the editor doesn't, in tables of fields, marked in the same way:
+
+- **For a connector,** its request, which a [ConnectorStep](#connectorstep) gives it in `options`, and its response, which the step stores. A field of the response marked `!` is one that a test's [mock](#mocks) must give; any other that the mock leaves out has its default, if it has one.
+- **For a listener that a test can give an event,** and for an app's `Command`, the event, which a [Test](#test) gives it, and its reply, which the test's `Expect` checks.
+
+A field inside another is named by its path: `fault.code` is the `code` of the object `fault`, and `messages[].offset` the `offset` of each object of the list `messages`. Above a table, it says which fields take each other's place, such as `exactly one of query and sql`.
+
+A type nested in another, such as an HTTP listener's `Handler`, is named by its path, at any depth:
+
+```bash
+./tessere components --type HttpListener.Handler
+```
+
+Its name alone shows the top-level type of that name, or, if there is none, the first nested one. When other types have the name too, the last line gives their paths.
 
 With `--json`, it prints the distribution's **export** instead: one JSON document holding everything needed to check a script against the distribution without running it. That is the distribution's name and version, the version of its DSL, the manifests of its components, its expression engines, and what `process` holds. The VS Code extension checks scripts with it. `tessere components` reads no `.env` file, so that the export is the same wherever it is made.
 
