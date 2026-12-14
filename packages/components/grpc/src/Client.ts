@@ -29,6 +29,16 @@ export type GrpcClientOptions = {
   readonly maxMessageSize?: number | undefined;
 };
 
+// How long the channel waits, in milliseconds, after a connection it couldn't
+// make, before it tries again. Until one is made, every call fails at once.
+// Each wait is 1.6 times the one before, give or take 20%. Other clients of
+// gRPC wait 1 second at first, longer than the connector's retries take, and
+// up to 120, so that calls go on failing long after the server is back. With
+// these, they work again within seconds, and a server that is down is still
+// tried only every 2 seconds or so.
+const FIRST_RECONNECT_WAIT = 150;
+const LONGEST_RECONNECT_WAIT = 2_000;
+
 /** What a call gave back. */
 export type ClientReply = {
   /** The response message, not yet decoded. */
@@ -75,6 +85,8 @@ export class GrpcClient {
           );
     this.client = new grpc.Client(options.address, credentials, {
       'grpc.max_receive_message_length': options.maxMessageSize ?? 4 * 1024 * 1024,
+      'grpc.initial_reconnect_backoff_ms': FIRST_RECONNECT_WAIT,
+      'grpc.max_reconnect_backoff_ms': LONGEST_RECONNECT_WAIT,
       ...(serverName === undefined
         ? {}
         : { 'grpc.ssl_target_name_override': serverName, 'grpc.default_authority': serverName }),
@@ -84,24 +96,35 @@ export class GrpcClient {
   /**
    * Waits until the channel is connected, for up to `timeout` milliseconds.
    *
-   * @throws GrpcError `GRPC_UNAVAILABLE` if it isn't by then.
+   * @throws GrpcError `GRPC_UNAVAILABLE` if it isn't by then, or once the
+   *   client is closed.
    */
   async waitForReady(timeout: number): Promise<void> {
+    const channel = this.client.getChannel();
+    const deadline = Date.now() + timeout;
     await new Promise<void>((resolve, reject) => {
-      this.client.waitForReady(Date.now() + timeout, (error) => {
-        if (error === undefined) {
+      // grpc-js's own wait connects a channel again that is closed meanwhile,
+      // so this one asks a channel to connect only while it is open.
+      const check = (late?: Error): void => {
+        const state = channel.getConnectivityState(false);
+        const closed = state === grpc.connectivityState.SHUTDOWN;
+        if (state === grpc.connectivityState.READY) {
           resolve();
-          return;
+        } else if (late === undefined && !closed) {
+          channel.getConnectivityState(true);
+          channel.watchConnectivityState(state, deadline, check);
+        } else {
+          reject(
+            new GrpcError(
+              `${this.options.what} can't connect to ${this.options.address} within ${String(timeout)} ms: ${closed ? 'The channel has been closed' : 'Failed to connect before the deadline'}`,
+              'GRPC_UNAVAILABLE',
+              'UNAVAILABLE',
+              { cause: late },
+            ),
+          );
         }
-        reject(
-          new GrpcError(
-            `${this.options.what} can't connect to ${this.options.address} within ${String(timeout)} ms: ${error.message}`,
-            'GRPC_UNAVAILABLE',
-            'UNAVAILABLE',
-            { cause: error },
-          ),
-        );
-      });
+      };
+      check();
     });
   }
 

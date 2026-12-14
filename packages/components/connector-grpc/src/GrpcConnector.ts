@@ -79,6 +79,12 @@ const TYPE = 'GrpcConnector';
 const DEFAULT_TIMEOUT = 30_000;
 const DEFAULT_RETRY_COUNT = 2;
 const DEFAULT_RETRY_DELAY = 200;
+// How long the last retry waits, in milliseconds, for a connection that
+// couldn't be made. The client tries again by itself, at growing intervals, and
+// a call in between fails at once, even if the server is back. By default, the
+// last retry comes 600 ms after the first failure, when the next try is at most
+// 490 ms away: the rest is for connecting.
+const LAST_RETRY_WAIT = 600;
 // The metadata that carries the trace on: the connector's own, whatever a step gives.
 const TRACE_METADATA: ReadonlySet<string> = new Set(['traceparent', 'tracestate']);
 // The statuses of a call that got no answer, as an HTTP call that can't be
@@ -239,6 +245,10 @@ export class GrpcConnector implements IConnector<GrpcConnectorRequest, GrpcConne
         const status = error instanceof GrpcError ? error.status : undefined;
         if (status === 'UNAVAILABLE' && method.idempotent && attempt <= this.retryCount) {
           await new Promise((resolve) => setTimeout(resolve, this.retryDelay * 2 ** (attempt - 1)));
+          if (attempt === this.retryCount) {
+            // Without one by then, the call fails at once, and says why.
+            await this.client.waitForReady(LAST_RETRY_WAIT).catch(() => undefined);
+          }
           continue;
         }
         // The client throws for every status but OK, as gRPC's clients do:

@@ -19,9 +19,6 @@ Service
       proto = %file("passes.proto")%
       service = "alpine.v1.Passes"
       timeout = 5_000
-      // Longer than the second before a refused connection is tried again.
-      retryDelay = 1_500
-      retryCount = 1
       metadata
         authorization = "Bearer {{ config.passes_token }}"
 

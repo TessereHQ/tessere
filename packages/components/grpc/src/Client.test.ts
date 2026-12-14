@@ -1,3 +1,5 @@
+import net from 'node:net';
+import { jest } from '@jest/globals';
 import { GrpcClient, checkClientTls } from './Client';
 import { GrpcError } from './Errors';
 import type { Grpc } from './Libraries';
@@ -181,6 +183,60 @@ describe('GrpcClient', () => {
       code: 'GRPC_UNAVAILABLE',
       message: expect.stringContaining(`The test can't connect to localhost:${String(port)} within 200 ms`) as string,
     });
+  });
+
+  it('stops waiting, and connecting, when it is closed', async () => {
+    let connections = 0;
+    const refusing = net.createServer((socket) => {
+      connections += 1;
+      socket.destroy();
+    });
+    await new Promise<void>((resolve) => refusing.listen(0, '127.0.0.1', resolve));
+    try {
+      const created = connect((refusing.address() as net.AddressInfo).port);
+      const waiting = created.waitForReady(60_000);
+      await new Promise((resolve) => refusing.once('connection', resolve));
+      created.close();
+      await expect(waiting).rejects.toMatchObject({
+        code: 'GRPC_UNAVAILABLE',
+        message: expect.stringContaining('The channel has been closed') as string,
+      });
+      expect(connections).toBe(1);
+    } finally {
+      refusing.close();
+    }
+  });
+
+  it('connects again soon after a connection it could not make, and every 2 seconds or so in a long outage', async () => {
+    // Five minutes of a fake clock, without a network: each connection is
+    // refused at once.
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] });
+    const tried: number[] = [];
+    const connecting = jest.spyOn(net, 'connect').mockImplementation(() => {
+      tried.push(Date.now());
+      const socket = new net.Socket();
+      process.nextTick(() => socket.destroy(new Error('connect ECONNREFUSED')));
+      return socket;
+    });
+    try {
+      client = new GrpcClient({ address: '127.0.0.1:1', what: 'The test', tls: { tls: false } });
+      const waiting = client.waitForReady(300_000);
+      const ended = expect(waiting).rejects.toMatchObject({ code: 'GRPC_UNAVAILABLE' });
+      const start = Date.now();
+      while (Date.now() < start + 300_000) {
+        // The connection is tried, and refused, before the clock goes on.
+        await new Promise((resolve) => setImmediate(resolve));
+        jest.advanceTimersToNextTimer();
+      }
+      await ended;
+      const waits = tried.slice(1).map((time, index) => time - (tried[index] ?? 0));
+      expect(waits[0]).toBe(150);
+      expect(Math.max(...waits)).toBeLessThanOrEqual(2_400);
+      expect(Math.min(...waits.slice(10))).toBeGreaterThanOrEqual(1_600);
+    } finally {
+      connecting.mockRestore();
+      jest.useRealTimers();
+    }
   });
 
   it("checks the server's certificate against tlsCa, and fails for one it doesn't trust", async () => {
