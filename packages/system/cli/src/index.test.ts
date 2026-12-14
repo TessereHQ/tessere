@@ -2,7 +2,7 @@ import { jest } from '@jest/globals';
 import Console from '@tessere/console';
 
 import { Interpreter, ParameterType, runProgram, standardOptions } from '.';
-import type { Command, CommandLine, ICommand, Parameters, Program } from '.';
+import type { Command, CommandGroup, CommandLine, ICommand, Parameters, Program } from '.';
 
 function requireCommand(interpreter: Interpreter): Command {
   const command = interpreter.getCommand();
@@ -11,6 +11,57 @@ function requireCommand(interpreter: Interpreter): Command {
   }
   return command;
 }
+
+// A program with groups: a command of the same name in two of them, and one
+// three levels down.
+const shop: Program = {
+  title: 'Tea shop',
+  version: '1.0.0',
+  name: 'shop',
+  options: standardOptions('the shop'),
+  commands: [
+    { name: 'open', description: 'Opens the shop' },
+    {
+      name: 'export',
+      description: 'Writes what the shop has to files',
+      commands: [
+        {
+          name: 'skills',
+          description: 'Writes the skills of the staff',
+          arguments: [
+            {
+              name: 'target',
+              description: 'The folder to write to',
+              type: ParameterType.VALUE,
+              directives: ['-t', '--target'],
+              example: '--target ./skills',
+            },
+          ],
+          options: [
+            {
+              name: 'language',
+              description: 'The language to write in',
+              type: ParameterType.VALUE,
+              directives: ['-l', '--language'],
+              example: '--language nl',
+              default: 'en',
+            },
+          ],
+        },
+        {
+          name: 'stock',
+          description: 'Writes lists of the stock',
+          commands: [{ name: 'teas', description: 'Writes the teas in stock' }],
+        },
+      ],
+    },
+    {
+      name: 'import',
+      description: 'Reads what the shop has from files',
+      commands: [{ name: 'skills', description: 'Reads the skills of the staff' }],
+    },
+  ],
+};
 
 describe('cli', () => {
   let mockOutput: jest.Mock<(...args: unknown[]) => void>;
@@ -127,6 +178,17 @@ describe('cli', () => {
         expect(result).toBe(true);
         expect(mockOutput).not.toHaveBeenCalled();
       });
+
+      it("should return false and display the group's help when the line ends at a group (CLI-015)", () => {
+        expect(new Interpreter(shop, ['export'], mockConsole).init()).toBe(false);
+        expect(getOutput()).toContain('shop export <command>');
+      });
+
+      it('should return true when anything follows the group', () => {
+        expect(new Interpreter(shop, ['export', 'skills'], mockConsole).init()).toBe(true);
+        expect(new Interpreter(shop, ['export', 'foo'], mockConsole).init()).toBe(true);
+        expect(mockOutput).not.toHaveBeenCalled();
+      });
     });
 
     describe('getCommand()', () => {
@@ -166,6 +228,46 @@ describe('cli', () => {
 
         expect(command).not.toBeNull();
         expect(command?.name).toBe('start');
+      });
+    });
+
+    describe('getSelection() (CLI-015)', () => {
+      it('should follow the line through its groups to a command', () => {
+        const { path, target, unknown } = new Interpreter(shop, ['export', 'skills', '-t', 'x']).getSelection();
+        expect(path).toEqual(['export', 'skills']);
+        expect(target).toMatchObject({ description: 'Writes the skills of the staff' });
+        expect(unknown).toBeUndefined();
+
+        const deep = new Interpreter(shop, ['export', 'stock', 'teas', 'skills']);
+        expect(deep.getSelection()).toMatchObject({ path: ['export', 'stock', 'teas'], unknown: undefined });
+        expect(requireCommand(deep).name).toBe('teas');
+      });
+
+      it('should match each level whatever its case, and give the names as the definition writes them', () => {
+        const interpreter = new Interpreter(shop, [' EXPORT', 'Stock ', 'TEAS']);
+        expect(interpreter.getSelection().path).toEqual(['export', 'stock', 'teas']);
+      });
+
+      it('should stop at a group, and give no command for it', () => {
+        const interpreter = new Interpreter(shop, ['export']);
+        expect(interpreter.getSelection()).toEqual({ path: ['export'], target: shop.commands[1], unknown: undefined });
+        expect(interpreter.getCommand()).toBeNull();
+      });
+
+      it('should stop at the program for a line without arguments', () => {
+        expect(new Interpreter(shop, []).getSelection()).toEqual({ path: [], target: null, unknown: undefined });
+      });
+
+      it('should give the item that names no command, as typed', () => {
+        const unknownOf = (...args: string[]): [readonly string[], string | undefined] => {
+          const { path, unknown } = new Interpreter(shop, args).getSelection();
+          return [path, unknown];
+        };
+        expect(unknownOf('Skills')).toEqual([[], 'Skills']);
+        expect(unknownOf('export', ' Foo')).toEqual([['export'], ' Foo']);
+        expect(unknownOf('export', '--quiet', 'skills')).toEqual([['export'], '--quiet']);
+        expect(unknownOf('')).toEqual([[], '']);
+        expect(unknownOf('export', '')).toEqual([['export'], '']);
       });
     });
 
@@ -290,6 +392,18 @@ describe('cli', () => {
         const output = getOutput();
         expect(output).toContain('test');
         expect(output).not.toContain('Arguments (required):');
+      });
+
+      it('should name a command by its path only if it is the one the line names (CLI-015)', () => {
+        const command = requireCommand(new Interpreter(shop, ['export', 'skills']));
+        new Interpreter(shop, ['export', 'skills'], mockConsole).displayCommandHelp(command);
+        expect(getOutput()).toContain('Missing or invalid arguments for command: export skills');
+        expect(getOutput()).toContain('  export skills --target ./skills');
+
+        mockOutput.mockClear();
+        new Interpreter(shop, ['import', 'skills'], mockConsole).displayCommandHelp(command);
+        expect(getOutput()).toContain('Missing or invalid arguments for command: skills');
+        expect(getOutput()).toContain('  shop skills [arguments] [options]');
       });
 
       it('should display enum values when present', () => {
@@ -787,6 +901,18 @@ describe('cli', () => {
     });
   });
 
+  describe('CommandGroup type', () => {
+    it('should not compile with arguments or options of its own (CLI-015)', () => {
+      const definitions: (Command | CommandGroup)[] = [
+        // @ts-expect-error A group takes no arguments.
+        { name: 'export', description: 'Exports', commands: [], arguments: [] },
+        // @ts-expect-error A group takes no options.
+        { name: 'export', description: 'Exports', commands: [], options: [] },
+      ];
+      expect(definitions).toHaveLength(2);
+    });
+  });
+
   describe('ICommand interface', () => {
     it('should allow implementing the ICommand interface', async () => {
       class MockCommand implements ICommand {
@@ -925,13 +1051,14 @@ describe('runProgram', () => {
   async function answer(
     args: readonly string[],
     run: (line: CommandLine) => Promise<number> = () => Promise.resolve(0),
+    definition: Program = program,
   ): Promise<{ code: number; stdout: string; stderr: string; rejected: (string | null)[]; ran: CommandLine[] }> {
     const stdout = recorder();
     const stderr = recorder();
     const rejected: (string | null)[] = [];
     const ran: CommandLine[] = [];
     const code = await runProgram(
-      program,
+      definition,
       args,
       (line) => {
         ran.push(line);
@@ -965,6 +1092,7 @@ describe('runProgram', () => {
     expect(code).toBe(7);
     expect(ran).toHaveLength(1);
     expect(ran[0]?.command.name).toBe('quote');
+    expect(ran[0]?.path).toEqual(['quote']);
     expect(ran[0]?.parameters).toEqual({ country: 'NL', weight: '1' });
     expect(ran[0]?.globals).toEqual({ quiet: false, nocolor: false, version: false, help: false, json: true });
     expect(stdout).toBe('');
@@ -978,8 +1106,8 @@ describe('runProgram', () => {
     expect(ran).toEqual([]);
   });
 
-  it('writes the help to stdout for a line without arguments, or with --help', async () => {
-    for (const args of [[], ['--help'], ['quote', '-h']]) {
+  it('writes the general help to stdout for a line without arguments, or with --help and no command', async () => {
+    for (const args of [[], ['--help'], ['qoute', '-h']]) {
       const { code, stdout, stderr, ran, rejected } = await answer(args);
       expect(code).toBe(0);
       expect(stdout).toContain('Usage:\n  teashop <command> [arguments] [options]');
@@ -988,6 +1116,42 @@ describe('runProgram', () => {
       expect(ran).toEqual([]);
       expect(rejected).toEqual([]);
     }
+  });
+
+  it("writes a command's help to stdout with --help, whatever else the line gives, and runs nothing", async () => {
+    for (const args of [
+      ['quote', '-h'],
+      ['quote', '--country', 'UK', '--help'],
+    ]) {
+      const { code, stdout, stderr, ran, rejected } = await answer(args);
+      expect(code).toBe(0);
+      expect(stdout).toContain('Tea shop support version 1.0.0\n\nWhat shipping a parcel costs\n');
+      expect(stdout).toContain('Example:\n  quote --country NL');
+      expect(stdout).toContain('Usage:\n  teashop quote [arguments] [options]');
+      expect(stdout).toContain('  -w, --weight');
+      expect(stdout).toContain('  -j, --json');
+      expect(stdout).not.toContain('Available commands:');
+      expect(stdout).not.toContain('Missing or invalid');
+      expect(stderr).toBe('');
+      expect(ran).toEqual([]);
+      expect(rejected).toEqual([]);
+    }
+  });
+
+  it("takes a line whose global options it can't read for a mistake, even with --help", async () => {
+    const { code, stdout, stderr, rejected } = await answer(['quote', '--json', '--json', '--help']);
+    expect(code).toBe(1);
+    expect(stdout).toBe('');
+    expect(stderr).toContain('Missing or invalid arguments for command: quote');
+    expect(rejected).toEqual(['quote']);
+  });
+
+  it('writes the general help to stdout for an empty item, without an error, and gives 1', async () => {
+    const { code, stdout, stderr, rejected } = await answer(['']);
+    expect(code).toBe(1);
+    expect(stdout).toContain('Available commands:');
+    expect(stderr).toBe('');
+    expect(rejected).toEqual([null]);
   });
 
   it('writes the help to stderr after a command it does not have, and gives 1', async () => {
@@ -1033,5 +1197,114 @@ describe('runProgram', () => {
     } finally {
       info.mockRestore();
     }
+  });
+
+  describe('with groups of commands (CLI-015)', () => {
+    const answerShop = (...args: string[]) => answer(args, undefined, shop);
+
+    it('runs a command in a group, with its parameters and the global options after it', async () => {
+      const { code, ran, stdout, stderr } = await answerShop('export', 'skills', '-c', '--target', 'out', '-l', 'nl');
+      expect(code).toBe(0);
+      expect(ran).toHaveLength(1);
+      expect(ran[0]?.path).toEqual(['export', 'skills']);
+      expect(ran[0]?.parameters).toEqual({ target: 'out', language: 'nl' });
+      expect(ran[0]?.globals).toEqual({ quiet: false, nocolor: true, version: false, help: false });
+      expect(stdout).toBe('');
+      expect(stderr).toBe('');
+    });
+
+    it('tells commands of the same name apart by their path, at any level', async () => {
+      const paths: (readonly string[] | undefined)[] = [];
+      for (const args of [
+        ['export', 'skills', '-t', 'out'],
+        ['import', 'skills'],
+        ['export', 'stock', 'teas'],
+      ]) {
+        const { ran } = await answerShop(...args);
+        paths.push(ran[0]?.path);
+      }
+      expect(paths).toEqual([
+        ['export', 'skills'],
+        ['import', 'skills'],
+        ['export', 'stock', 'teas'],
+      ]);
+    });
+
+    it('writes the title and version with --version, after a group or a command in it', async () => {
+      for (const args of [
+        ['export', '--version'],
+        ['export', 'skills', '--version'],
+      ]) {
+        const { code, stdout, ran } = await answerShop(...args);
+        expect(code).toBe(0);
+        expect(stdout).toBe('Tea shop 1.0.0\n');
+        expect(ran).toEqual([]);
+      }
+    });
+
+    it('lists a group as one line in the general help, without what is in it', async () => {
+      const { code, stdout } = await answerShop();
+      expect(code).toBe(0);
+      expect(stdout).toContain('Usage:\n  shop <command> [arguments] [options]');
+      expect(stdout).toMatch(/^ {2}export +Writes what the shop has to files$/m);
+      expect(stdout).not.toContain('skills');
+    });
+
+    it("writes a group's help to stdout for the group alone, or with --help", async () => {
+      for (const args of [['export'], ['export', '--help'], ['export', 'foo', '--help']]) {
+        const { code, stdout, stderr, ran, rejected } = await answerShop(...args);
+        expect(code).toBe(0);
+        expect(stdout).toContain('Tea shop version 1.0.0\n\nWrites what the shop has to files\n');
+        expect(stdout).toContain('Usage:\n  shop export <command> [arguments] [options]');
+        expect(stdout).toMatch(/^ {2}skills +Writes the skills of the staff$/m);
+        expect(stdout).toMatch(/^ {2}stock +Writes lists of the stock$/m);
+        expect(stdout).not.toContain('Opens the shop');
+        expect(stdout).not.toContain('teas');
+        expect(stdout).toContain('Global options:\n  -q, --quiet');
+        expect(stderr).toBe('');
+        expect(ran).toEqual([]);
+        expect(rejected).toEqual([]);
+      }
+    });
+
+    it('writes the help of a command in a group to stdout with --help', async () => {
+      const { code, stdout, stderr, ran, rejected } = await answerShop('export', 'skills', '--help');
+      expect(code).toBe(0);
+      expect(stdout).toContain('Tea shop version 1.0.0\n\nWrites the skills of the staff\n');
+      expect(stdout).toContain('Example:\n  export skills --target ./skills');
+      expect(stdout).toContain('Usage:\n  shop export skills [arguments] [options]');
+      expect(stdout).toContain('  -l, --language');
+      expect(stderr).toBe('');
+      expect(ran).toEqual([]);
+      expect(rejected).toEqual([]);
+    });
+
+    it("writes the group's help to stderr after a command the group does not have, and gives 1", async () => {
+      for (const [args, name] of [
+        [['export', 'foo'], 'export foo'],
+        // The command comes first, as it does after the program's name.
+        [['EXPORT', '--nocolor', 'skills'], 'export --nocolor'],
+      ] as const) {
+        const { code, stdout, stderr, rejected, ran } = await answerShop(...args);
+        expect(code).toBe(1);
+        expect(stdout).toBe('');
+        expect(stderr).toContain(`Unknown command: '${name}'`);
+        expect(stderr).toContain('Usage:\n  shop export <command> [arguments] [options]');
+        expect(stderr).toMatch(/^ {2}skills +Writes the skills of the staff$/m);
+        expect(rejected).toEqual([null]);
+        expect(ran).toEqual([]);
+      }
+    });
+
+    it("writes the help of a command in a group to stderr after arguments it can't read, and gives 1", async () => {
+      const { code, stdout, stderr, rejected, ran } = await answerShop('export', 'skills');
+      expect(code).toBe(1);
+      expect(stdout).toBe('');
+      expect(stderr).toContain('Missing or invalid arguments for command: export skills');
+      expect(stderr).toContain('Example:\n  export skills --target ./skills');
+      expect(stderr).toContain('Usage:\n  shop export skills [arguments] [options]');
+      expect(rejected).toEqual(['skills']);
+      expect(ran).toEqual([]);
+    });
   });
 });

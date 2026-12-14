@@ -49,7 +49,7 @@ export type Option = BaseParameter & {
 };
 
 /**
- * Represents a CLI command with its arguments and options
+ * Represents a CLI command, which runs, with its arguments and options
  */
 export type Command = {
   /** Command name (e.g., 'server') */
@@ -60,6 +60,25 @@ export type Command = {
   arguments?: Argument[];
   /** Optional parameters */
   options?: Option[];
+  /** A command holds no commands: a group does. */
+  commands?: never;
+};
+
+/**
+ * Represents a group of commands, such as the `export` of `export skills`.
+ * It holds commands and other groups, and doesn't run itself (CLI-015).
+ */
+export type CommandGroup = {
+  /** Group name (e.g., 'export') */
+  name: string;
+  /** Human-readable description */
+  description: string;
+  /** The commands and groups in it */
+  commands: (Command | CommandGroup)[];
+  /** A group takes no arguments of its own: its commands do. */
+  arguments?: never;
+  /** A group takes no options of its own: its commands do. */
+  options?: never;
 };
 
 /**
@@ -74,8 +93,23 @@ export type Program = {
   name: string;
   /** Global options available to all commands */
   options: Option[];
-  /** Available commands */
-  commands: Command[];
+  /** Available commands, and groups of commands */
+  commands: (Command | CommandGroup)[];
+};
+
+/**
+ * What the first words of a line lead to (CLI-015)
+ */
+export type Selection = {
+  /** The names of the groups and the command, from the program down, as the definition writes them. */
+  readonly path: readonly string[];
+  /** The command or group at the path; null for the program itself. */
+  readonly target: Command | CommandGroup | null;
+  /**
+   * The item after the path, as typed, when it names no command there.
+   * Undefined if the line ends at the path, or target is a command.
+   */
+  readonly unknown: string | undefined;
 };
 
 /**
@@ -147,11 +181,12 @@ export class Interpreter {
   }
 
   /**
-   * Initializes the interpreter and displays help if no arguments provided
+   * Initializes the interpreter and displays help if no arguments provided,
+   * or only the name of a group
    * @returns true if initialization successful, false otherwise
    */
   public init(): boolean {
-    if (!this.args.length) {
+    if (this.getSelection().unknown === undefined && this.getCommand() === null) {
       this.displayHelp();
       return false;
     }
@@ -176,17 +211,42 @@ export class Interpreter {
   }
 
   /**
-   * Finds and returns the command matching the first argument
-   * @returns The matching command or null if not found
+   * Follows the line from its first item, through the groups it names, to a
+   * command, to an item that names nothing there, or to its end
+   * @returns What the line leads to
    */
-  public getCommand(): Command | null {
-    const commandName = this.args[0]?.trim().toLowerCase();
+  public getSelection(): Selection {
+    const path: string[] = [];
+    let target: Command | CommandGroup | null = null;
+    let commands: (Command | CommandGroup)[] | undefined = this.program.commands;
 
-    if (!commandName) {
-      return null;
+    for (const item of this.args) {
+      if (commands === undefined) {
+        break;
+      }
+
+      const name = item.trim().toLowerCase();
+      const found: Command | CommandGroup | undefined =
+        name === '' ? undefined : commands.find((cmd) => cmd.name.trim().toLowerCase() === name);
+      if (found === undefined) {
+        return { path, target, unknown: item };
+      }
+
+      path.push(found.name);
+      target = found;
+      commands = found.commands;
     }
 
-    return this.program.commands.find((cmd) => cmd.name.trim().toLowerCase() === commandName) ?? null;
+    return { path, target, unknown: undefined };
+  }
+
+  /**
+   * Finds and returns the command that the line names
+   * @returns The matching command, or null if the line names none, or only a group
+   */
+  public getCommand(): Command | null {
+    const { target } = this.getSelection();
+    return target === null || target.commands !== undefined ? null : target;
   }
 
   /**
@@ -198,24 +258,36 @@ export class Interpreter {
   }
 
   /**
-   * Displays general help information
-   * @param command Optional command name that was not found
+   * Displays the help of what the line names: a command, a group, or the
+   * program
+   * @param unknown Optional item that named no command there, as
+   * `getSelection` gives it, which the error shows after the groups before it
    */
-  public displayHelp(command?: string): void {
+  public displayHelp(unknown?: string): void {
+    const { path, target } = this.getSelection();
     // Help that was asked for is the result of the command; help shown because
     // of a mistake is not, so it must stay out of stdout (CLI-008).
-    const write = this.writerFor(command !== undefined && command !== '');
+    const afterMistake = unknown !== undefined && unknown !== '';
+    const write = this.writerFor(afterMistake);
 
     write(this.getBanner());
 
-    if (command) {
-      this.console.writeError(`<error>Unknown command: '${command}'</error>\n`);
+    if (afterMistake) {
+      this.console.writeError(`<error>Unknown command: '${[...path, unknown].join(' ')}'</error>\n`);
+    } else if (target !== null) {
+      write(`${target.description}\n`);
     }
 
-    write(`<highlight>Usage:</highlight>\n  ${this.program.name} <command> [arguments] [options]\n`);
+    if (target !== null && target.commands === undefined) {
+      this.writeCommandHelp(target, write);
+      return;
+    }
+
+    const name = [this.program.name, ...path].join(' ');
+    write(`<highlight>Usage:</highlight>\n  ${name} <command> [arguments] [options]\n`);
 
     write('<highlight>Available commands:</highlight>');
-    for (const cmd of this.program.commands) {
+    for (const cmd of (target ?? this.program).commands) {
       write(`  <command>${cmd.name.padEnd(30)}</command> ${cmd.description}`);
     }
     write('');
@@ -224,7 +296,8 @@ export class Interpreter {
   }
 
   /**
-   * Displays help for a specific command
+   * Displays help for a specific command, after a mistake in its arguments or
+   * options
    * @param command The command to display help for
    */
   public displayCommandHelp(command: Command): void {
@@ -232,17 +305,25 @@ export class Interpreter {
 
     write(this.getBanner());
 
-    this.console.writeError(`<error>Missing or invalid arguments for command: ${command.name}</error>\n`);
+    this.console.writeError(`<error>Missing or invalid arguments for command: ${this.nameOf(command)}</error>\n`);
+
+    this.writeCommandHelp(command, write);
+  }
+
+  // Writes the help of a command, from its example on: what help that was
+  // asked for and help after a mistake have in common.
+  private writeCommandHelp(command: Command, write: OutputFunction): void {
+    const name = this.nameOf(command);
 
     // Display example usage
     if (command.arguments && command.arguments.length > 0) {
       write('<highlight>Example:</highlight>');
       const exampleArgs = command.arguments.map((arg) => arg.example).join(' ');
-      write(`  ${command.name} ${exampleArgs}`);
+      write(`  ${name} ${exampleArgs}`);
       write('');
     }
 
-    write(`<highlight>Usage:</highlight>\n  ${this.program.name} ${command.name} [arguments] [options]\n`);
+    write(`<highlight>Usage:</highlight>\n  ${this.program.name} ${name} [arguments] [options]\n`);
 
     // Display required arguments
     if (command.arguments && command.arguments.length > 0) {
@@ -260,6 +341,14 @@ export class Interpreter {
 
     // Display global options
     this.displayOptions(this.program.options, 'Global options:', write);
+  }
+
+  // What the help calls a command: the words that select it, such as
+  // `export skills`, if it is the one the line names, and its own name
+  // otherwise, since the definition doesn't say where a command is.
+  private nameOf(command: Command): string {
+    const { path, target } = this.getSelection();
+    return target === command ? path.join(' ') : command.name;
   }
 
   // The function that writes help text: as a log message when the help is
@@ -301,7 +390,7 @@ export class Interpreter {
   public getGlobalOptions(): Parameters | null {
     try {
       const parameters: Parameters = {};
-      const globalArgs = this.getGlobalParsingArgs();
+      const globalArgs = this.getParsingArgs();
 
       // Parse global options only
       for (const option of this.program.options) {
@@ -323,7 +412,7 @@ export class Interpreter {
   public getParameters(command: Command): Parameters | null {
     try {
       const parameters: Parameters = {};
-      const commandArgs = this.getCommandParsingArgs(command);
+      const commandArgs = this.getParsingArgs();
 
       // Parse required arguments
       if (command.arguments) {
@@ -431,31 +520,10 @@ export class Interpreter {
     }
   }
 
-  // Returns the argument list used for global-option parsing.
-  // If the first token is a command, it is excluded so globals are independent from command resolution.
-  private getGlobalParsingArgs(): string[] {
-    const command = this.getCommand();
-    if (!command) {
-      return this.args;
-    }
-
-    const firstArg = this.args[0]?.trim().toLowerCase();
-    if (firstArg === command.name.trim().toLowerCase()) {
-      return this.args.slice(1);
-    }
-
-    return this.args;
-  }
-
-  // Returns the argument list used for command parsing.
-  // If the first token is the command name, it is excluded from command parameter parsing.
-  private getCommandParsingArgs(command: Command): string[] {
-    const firstArg = this.args[0]?.trim().toLowerCase();
-    if (firstArg === command.name.trim().toLowerCase()) {
-      return this.args.slice(1);
-    }
-
-    return this.args;
+  // The argument list that options and arguments are read from: the line
+  // without the words that name the command or the group.
+  private getParsingArgs(): string[] {
+    return this.args.slice(this.getSelection().path.length);
   }
 }
 
@@ -509,6 +577,12 @@ export function standardOptions(subject: string): Option[] {
 export type CommandLine = {
   /** The command the line names. */
   readonly command: Command;
+  /**
+   * The names of the groups it is in and its own, such as `['export', 'skills']`,
+   * as the definition writes them: two groups may each have a command of the
+   * same name (CLI-015).
+   */
+  readonly path: readonly string[];
   /** Its arguments and its options, by name. */
   readonly parameters: Parameters;
   /** The program's global options, by name. */
@@ -526,7 +600,8 @@ export type RunOptions = {
   console?: (globals: Parameters | null) => Console;
   /**
    * Told of a line that can't be read, before its help is written: the
-   * command it names, or null for a command the program doesn't have.
+   * command it names, or null for a command the program, or the group it
+   * names, doesn't have.
    */
   rejected?: (command: Command | null) => void;
 };
@@ -540,10 +615,13 @@ function messageOf(error: unknown): string {
  * own, and resolves with the exit code (CLI-012):
  *
  * - `--version` writes the program's title and version, and gives 0;
- * - a line without arguments, or with `--help`, writes the program's help to
- *   stdout, and gives 0;
- * - a command the program doesn't have writes the program's help to stderr,
- *   after the error, and gives 1;
+ * - a line without arguments writes the program's help to stdout, and gives 0,
+ *   and one that only names a group, the group's (CLI-015);
+ * - `--help` writes the help of what the line names, the program, a group or a
+ *   command, to stdout, and gives 0;
+ * - a command the program, or the group the line names, doesn't have writes
+ *   the help of the program, or of the group, to stderr, after the error, and
+ *   gives 1;
  * - arguments or options that can't be read write the command's help to
  *   stderr, after the error, and give 1;
  * - otherwise, it runs the command with `run`, and gives its exit code. An
@@ -570,14 +648,15 @@ export async function runProgram(
   if (!interpreter.init()) {
     return 0;
   }
-  const command = interpreter.getCommand();
   if (globals?.help === true) {
     interpreter.displayHelp();
     return 0;
   }
+  const { path, unknown } = interpreter.getSelection();
+  const command = interpreter.getCommand();
   if (command === null) {
     options.rejected?.(null);
-    interpreter.displayHelp(args[0]);
+    interpreter.displayHelp(unknown);
     return 1;
   }
   const parameters = interpreter.getParameters(command);
@@ -587,7 +666,7 @@ export async function runProgram(
     return 1;
   }
   try {
-    return await run({ command, parameters, globals, console: output });
+    return await run({ command, path, parameters, globals, console: output });
   } catch (error) {
     output.writeError(messageOf(error));
     return 1;

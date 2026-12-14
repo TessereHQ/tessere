@@ -48,12 +48,12 @@ tessere <command> [arguments] [options]
 | `--json`                    | `components`                                 | Prints the distribution's export instead, as JSON, for tools such as the VS Code extension                                                                      |
 | `--target`, `-t` `<folder>` | `skill`                                      | The folder to write the skill to, whose name becomes the skill's, such as `.claude/skills/tessere`: see [Giving an agent the skill](#giving-an-agent-the-skill) |
 
-| Option            | What it does                                       |
-| ----------------- | -------------------------------------------------- |
-| `--quiet`, `-q`   | Only show errors                                   |
-| `--nocolor`, `-c` | Don't use colors                                   |
-| `--version`, `-v` | Shows the name and version of the distribution     |
-| `--help`, `-h`    | Shows the commands and options, as no arguments do |
+| Option            | What it does                                                                  |
+| ----------------- | ----------------------------------------------------------------------------- |
+| `--quiet`, `-q`   | Only show errors                                                              |
+| `--nocolor`, `-c` | Don't use colors                                                              |
+| `--version`, `-v` | Shows the name and version of the distribution                                |
+| `--help`, `-h`    | Shows the help of the command it follows, or the commands, as no arguments do |
 
 Without arguments, `tessere` shows its commands, and a command without its arguments shows how to use it, such as `tessere test` without `--path`. Results, such as `index.tess is valid`, go to stdout. Problems and progress go to stderr, and so does the service's log when a `ConsoleSink` is set to `stderr`.
 

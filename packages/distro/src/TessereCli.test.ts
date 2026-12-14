@@ -231,6 +231,15 @@ describe('the tessere command', () => {
     expect(output.errors).toEqual([]);
   });
 
+  it("shows a command's help with --help after it, and runs nothing (CLI-012)", async () => {
+    expect(await main(distribution, ['run', '--help'])).toBe(0);
+    const help = output.results.join('\n');
+    expect(help).toContain('tessere run [arguments] [options]');
+    expect(help).toContain('--workers');
+    expect(output.logs).toEqual([]);
+    expect(output.errors).toEqual([]);
+  });
+
   it("shows the distribution by the name its service definition gives it, instead of its package's (DIST-011)", async () => {
     const titled: Distribution = { ...distribution, title: 'Test Distribution' };
     expect(await main(titled, ['--version'])).toBe(0);

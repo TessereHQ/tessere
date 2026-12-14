@@ -347,6 +347,19 @@ describe('App', () => {
     ]);
   });
 
+  it("answers --help after a command with the command's help, and runs and rejects nothing (APP-013)", async () => {
+    const { app, events } = appOf([new Command('quote', quoteOptions())], { options: [json] });
+    const context = contextOf(resolverOf().resolve);
+    const { code, stdout, stderr } = await run(app, ['quote', '--help'], context);
+    expect(code).toBe(0);
+    expect(stdout).toContain('What shipping a parcel costs');
+    expect(stdout).toContain('Usage:\n  teashop quote [arguments] [options]');
+    expect(stdout).toContain('--weight');
+    expect(stderr).toBe('');
+    expect(context.runs).toEqual([]);
+    expect(events.emitted).toEqual([]);
+  });
+
   it('keeps the session its mapping gives, and says when the mapping fails (EXC-004)', async () => {
     const mapped = new Command('quote', {
       ...quoteOptions(),
