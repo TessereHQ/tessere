@@ -122,6 +122,17 @@ describe('composeSkill', () => {
     expect(tools).not.toMatch(/service|listener|connector|agent|model/);
   });
 
+  it.each([
+    ['Lists [a]', '[Lists \\[a\\]](references/acme-tools.md)'],
+    // A heading is Markdown, so what it escapes already stays as it is.
+    ['Lists \\[a\\]', '[Lists \\[a\\]](references/acme-tools.md)'],
+    // Each would end the link's text early, or keep it from ending.
+    ['Lists \\\\[a]', '[Lists \\\\\\[a\\]](references/acme-tools.md)'],
+    ['Lists \\', '[Lists \\\\](references/acme-tools.md)'],
+  ])('links to the chapter %j by its title', (title, link) => {
+    expect(skillOf({ chapters: new Map([['acme-tools', chapter(title)]]) })).toContain(`\n- ${link}: `);
+  });
+
   it('names the package once in the description of a distribution without a title', () => {
     const { title: _, ...untitled } = parts.distribution;
     const { description } = frontmatterOf(skillOf({ distribution: untitled }));

@@ -223,9 +223,11 @@ function descriptionOf({ distribution, exported }: SkillParts): string {
   return describe(count).slice(0, DESCRIPTION_LENGTH);
 }
 
-// A Markdown link to a package's chapter.
+// A Markdown link to a package's chapter. Its title is Markdown too, so what
+// it escapes already stays, and a bracket or a backslash that would change
+// where the link's text ends is escaped.
 const linkTo = (name: string, { title }: Chapter): string =>
-  `[${title.replace(/[[\]]/g, '\\$&')}](${referenceOf(name)})`;
+  `[${title.replace(/\\.|[\\[\]]/g, (each) => (each.length > 1 ? each : `\\${each}`))}](${referenceOf(name)})`;
 
 // What SKILL.md starts with: which distribution it is of, how to run its
 // command and its scripts, what to read first, and when the skill is out of
