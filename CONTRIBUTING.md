@@ -241,7 +241,7 @@ Use `dependencies`, not `devDependencies`, for other `@tessere` packages, includ
 
 ## Skills
 
-`tessere skill` writes a skill in the [Agent Skills](https://agentskills.io) format, from which a coding agent learns to write scripts for a distribution (CLI-014, SKILL-001 to SKILL-005 in [SPEC.md](SPEC.md#76-agents-that-write-scripts)). It is made of the base, [packages/distro/skill/base.markdown](packages/distro/skill/base.markdown), which every distribution has, and the chapters that packages publish. [Writing a chapter](docs/internals.md#writing-a-chapter) shows a package's files, and [the distro SPEC](packages/distro/SPEC.md#5-the-skill) how the skill is composed. Today the service, app, workflow, HTTP listener, HTTP connector, PostgreSQL connector, test and JavaScript expression packages have chapters, and so have the Standard Distribution and the CLI Distribution.
+`tessere skill` writes a skill in the [Agent Skills](https://agentskills.io) format, from which a coding agent learns to write scripts for a distribution (CLI-014, SKILL-001 to SKILL-005 in [SPEC.md](SPEC.md#76-agents-that-write-scripts)). It is made of the base, [packages/distro/skill/base.markdown](packages/distro/skill/base.markdown), which every distribution has, and the chapters that packages publish. [Writing a chapter](docs/internals.md#writing-a-chapter) shows a package's files, and [the distro SPEC](packages/distro/SPEC.md#5-the-skill) how the skill is composed. [SPEC.md](SPEC.md#76-agents-that-write-scripts) names the packages that have a chapter: add one there when you write it.
 
 To write or change a chapter, or the base, write the script first, then the fence:
 

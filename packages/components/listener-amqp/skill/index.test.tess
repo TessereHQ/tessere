@@ -1,0 +1,213 @@
+// The tests of index.tess. Each gives the listener one message, as if it had
+// read it, and says what the listener would do with it. No broker is needed.
+TestSuite
+  description = "Print room"
+
+  // Only the connection reads it, and a test makes none.
+  env
+    AMQP_PASSWORD = "unused"
+
+  Mocks
+    Connector(@press)
+      Call(takes)
+        request
+          method = "PUT"
+          path = "/jobs/J-17"
+        response
+          status = 201
+
+  Test(prints)
+    Mocks
+      Connector(@press)
+        Call
+          times = 1
+          request
+            method = "PUT"
+            path = "/jobs/J-17"
+            // The workflow's default for what the message leaves out.
+            body
+              copies = 200
+              paper = "matte"
+              ticket = "T-5"
+          response
+            status = 201
+    Listener(@print-room)
+      event
+        address = "/queues/print.jobs"
+        subject = "job.approved"
+        correlationId = "T-5"
+        // What no parameter takes is left alone.
+        value
+          job = "J-17"
+          copies = 200
+          customer = "ada"
+    Expect
+      reply
+        route = "approved"
+        outcome = "completed"
+        action = "accept"
+        result
+          outcome = "printing"
+
+  // A workflow that ends early has handled its message.
+  Test(already-cancelled)
+    Mocks
+      Connector(@press)
+        Call
+          response
+            status = 410
+    Listener(@print-room)
+      event
+        address = "/queues/print.jobs"
+        subject = "job.approved"
+        value
+          job = "J-17"
+          copies = 200
+    Expect
+      reply
+        outcome = "completed"
+        action = "accept"
+        result
+          outcome = "already-cancelled"
+
+  // An optional parameter takes no null.
+  Test(refuses-null)
+    Workflow(@print-job)
+      params = {{ ({ job: "J-17", copies: 200, ticket: null }) }}
+    Expect
+      outcome = "rejected"
+
+  // What isn't a job is rejected at once. The press isn't asked: no mock
+  // answers for J17.
+  Test(not-a-job)
+    Listener(@print-room)
+      event
+        address = "/queues/print.jobs"
+        subject = "job.approved"
+        value
+          job = "J17"
+          copies = 200
+    Expect
+      reply
+        route = "approved"
+        outcome = "rejected"
+        action = "reject"
+
+  // With params = {{ message.value }}, one property more would do that.
+  Test(refuses-a-property-it-does-not-know)
+    Workflow(@print-job)
+      params = {{ ({ job: "J-17", copies: 200, customer: "ada" }) }}
+    Expect
+      outcome = "rejected"
+
+  // A text is the body itself. The first route of the address rejects what
+  // can't be read, whatever its condition.
+  Test(not-json)
+    Listener(@print-room)
+      event
+        address = "/queues/print.jobs"
+        subject = "job.cancelled"
+        value = "J-17"
+    Expect
+      reply
+        route = "approved"
+        outcome = "rejected"
+        action = "reject"
+
+  // Without a value, the body is empty, and message.value null.
+  Test(empty)
+    Listener(@print-room)
+      event
+        address = "/queues/print.jobs"
+        subject = "job.cancelled"
+    Expect
+      reply
+        route = "cancelled"
+        outcome = "rejected"
+        action = "reject"
+
+  Test(no-route-takes-it)
+    Listener(@print-room)
+      event
+        address = "/queues/print.jobs"
+        value
+          job = "J-17"
+    Expect
+      reply
+        outcome = "unmatched"
+        action = "reject"
+
+  TestSuite(failing)
+    description = "The press doesn't take the job"
+
+    fixtures
+      job
+        job = "J-17"
+        copies = 200
+
+    Mocks
+      Connector(@press)
+        Call
+          response
+            status = 503
+
+    Test(runs-again)
+      Listener(@print-room)
+        event
+          address = "/queues/print.jobs"
+          subject = "job.approved"
+          value = {{ fixtures.job }}
+      Expect
+        reply
+          outcome = "failed"
+          action = "retry"
+          delay = 1000
+
+    // After two retries, the third attempt is the last.
+    Test(gives-up)
+      Listener(@print-room)
+        event
+          address = "/queues/print.jobs"
+          subject = "job.approved"
+          value = {{ fixtures.job }}
+          attempt = 3
+      Expect
+        reply
+          outcome = "failed"
+          action = "reject"
+
+    // Without onFailure, it is run again for ever.
+    Test(never-gives-up)
+      Listener(@print-room)
+        event
+          address = "/queues/print.jobs"
+          subject = "job.cancelled"
+          value = {{ fixtures.job }}
+          attempt = 50
+      Expect
+        reply
+          route = "cancelled"
+          outcome = "failed"
+          action = "retry"
+          delay = 60000
+
+  // No answer fails the step, and so the run.
+  Test(press-is-down)
+    Mocks
+      Connector(@press)
+        Call
+          error
+            message = "Failed to execute HTTP request"
+    Listener(@print-room)
+      event
+        address = "/queues/print.jobs"
+        subject = "job.approved"
+        value
+          job = "J-17"
+          copies = 200
+        attempt = 2
+    Expect
+      reply
+        outcome = "failed"
+        action = "retry"
+        delay = 2000

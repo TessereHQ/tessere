@@ -1,0 +1,109 @@
+// The tests of index.tess: what each step gives the connector. No Kafka is
+// reached.
+TestSuite
+  description = "Rental desk"
+
+  Test(reports-a-defect)
+    Mocks
+      Connector(@rental)
+        Call
+          times = 1
+          request
+            topic = "rental.defects"
+            // "81" and not 81, which a mock takes and Kafka's connector doesn't.
+            key = "81"
+            value
+              id = "7f0c5a52-7c1e-4d64-9d2c-0b1a5a1f3c11"
+              part = "brake"
+            headers
+              type = "DefectReported"
+          response
+            topic = "rental.defects"
+            partition = 2
+            offset = 41
+    Listener(@desk)
+      event
+        method = "POST"
+        path = "/defects"
+        body
+          id = "7f0c5a52-7c1e-4d64-9d2c-0b1a5a1f3c11"
+          bike = 81
+          part = "brake"
+    Expect
+      reply
+        statusCode = 202
+
+  Test(kafka-does-not-answer)
+    Mocks
+      Connector(@rental)
+        Call
+          error
+            message = "Kafka didn't answer"
+            code = "KAFKA_TIMEOUT"
+    Workflow(@report-defect)
+      params
+        id = "7f0c5a52-7c1e-4d64-9d2c-0b1a5a1f3c11"
+        bike = 81
+        part = "brake"
+    Expect
+      outcome = "failed"
+      error
+        code = "KAFKA_TIMEOUT"
+
+  Test(parks-two-bikes)
+    Mocks
+      Connector(@rental)
+        Call
+          times = 1
+          request
+            topic = "rental.bikes"
+            messages
+              - key = "81"
+                value
+                  station = "harbour"
+              - key = "82"
+                value
+                  station = "harbour"
+          // The first message's place, and each one's.
+          response
+            topic = "rental.bikes"
+            partition = 0
+            offset = 7
+            messages
+              - partition = 0
+                offset = 7
+              - partition = 3
+                offset = 2
+    Workflow(@park-bikes)
+      params
+        station = "harbour"
+        bikes = [81, 82]
+    Expect
+      result = 2
+
+  Test(parks-none)
+    Workflow(@park-bikes)
+      params
+        station = "harbour"
+        bikes = []
+    Expect
+      result = 0
+
+  Test(retires-a-bike)
+    Mocks
+      Connector(@rental)
+        Call
+          times = 1
+          request
+            topic = "rental.bikes"
+            key = "81"
+            value = null
+          response
+            topic = "rental.bikes"
+            partition = 0
+            offset = 8
+    Workflow(@retire-bike)
+      params
+        bike = 81
+    Expect
+      outcome = "completed"

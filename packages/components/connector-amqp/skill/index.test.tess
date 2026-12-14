@@ -1,0 +1,138 @@
+// The tests of index.tess. Mocks answer in place of the broker.
+TestSuite
+  description = "Print dispatch"
+
+  // Only the connection reads it, and a test makes none.
+  env
+    AMQP_PASSWORD = "unused"
+
+  fixtures
+    order
+      order = "P-1"
+      customer = "ada"
+      parcels
+        - grams = 800
+        - grams = 350
+
+  Mocks
+    Connector(@broker)
+      Call(labels)
+        request
+          address = "/queues/print.labels"
+          messages
+            - messageId = "P-1-label-1"
+              value
+                order = "P-1"
+                grams = 800
+            - messageId = "P-1-label-2"
+              value
+                order = "P-1"
+                grams = 350
+        response
+          address = "/queues/print.labels"
+          messageId = "P-1-label-1"
+          // Where the script reads it: it is [] if left out.
+          messages
+            - messageId = "P-1-label-1"
+            - messageId = "P-1-label-2"
+      Call(finished)
+        request
+          address = "/exchanges/print/order.finished"
+        response
+          address = "/exchanges/print/order.finished"
+          messageId = "P-1-finished"
+
+  Test(announces)
+    Mocks
+      Connector(@broker)
+        Call(finished)
+          times = 1
+          // As the step's options write it.
+          request
+            address = "/exchanges/print/order.finished"
+            messageId = "P-1-finished"
+            subject = "order.finished"
+            properties
+              parcels = 2
+            value
+              order = "P-1"
+              customer = "ada"
+          // As the connector gives it.
+          response
+            address = "/exchanges/print/order.finished"
+            messageId = "P-1-finished"
+    Workflow(@finish-order)
+      params = {{ fixtures.order }}
+    Expect
+      result
+        message = "P-1-finished"
+        labels = 2
+
+  // The labels are sent by then, and stay sent.
+  Test(nobody-listens)
+    Mocks
+      Connector(@broker)
+        Call
+          request
+            address = "/exchanges/print/order.finished"
+          // No queue is bound to the exchange for this routing key.
+          error
+            message = "The broker didn't take the message"
+            code = "AMQP_RELEASED"
+    Workflow(@finish-order)
+      params = {{ fixtures.order }}
+    Expect
+      outcome = "failed"
+      error
+        code = "AMQP_RELEASED"
+
+  // What the client gets then.
+  Test(nobody-listens-over-http)
+    Mocks
+      Connector(@broker)
+        Call
+          request
+            address = "/exchanges/print/order.finished"
+          error
+            message = "The broker didn't take the message"
+            code = "AMQP_RELEASED"
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/orders/finished"
+        body = {{ fixtures.order }}
+    Expect
+      reply
+        statusCode = 500
+
+  // The first step fails the workflow, so the order isn't announced.
+  Test(labels-refused)
+    Mocks
+      Connector(@broker)
+        Call
+          request
+            address = "/queues/print.labels"
+          error
+            message = "The queue is full"
+            code = "AMQP_REJECTED"
+    Workflow(@finish-order)
+      params = {{ fixtures.order }}
+    Expect
+      outcome = "failed"
+      error
+        code = "AMQP_REJECTED"
+      Check
+        value = {{ state.finished }}
+        defined = false
+
+  Test(accepts)
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/orders/finished"
+        body = {{ fixtures.order }}
+    Expect
+      reply
+        statusCode = 202
+        body
+          message = "P-1-finished"
