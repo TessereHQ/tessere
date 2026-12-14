@@ -94,7 +94,8 @@ types:
               default: latest
               description: >-
                 Where it starts in a partition for which its group has no offset, or whose offset Kafka no longer has:
-                with the messages that come next, or with the oldest Kafka holds.
+                with the messages that come next, or with the oldest Kafka holds. With latest, the group keeps that place
+                from then on, even if the service stops before it has handled a message.
               x-tessere: { expression: instantiation }
             groupProtocol:
               enum: [classic, consumer]

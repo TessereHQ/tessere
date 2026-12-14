@@ -1,6 +1,6 @@
 ---
 description: >-
-  Read it before you write a service that reads Kafka topics: which messages a new consumer group misses, which route
+  Read it before you write a service that reads Kafka topics: which messages a new consumer group gets, which route
   takes a message, checking one, what a failure does to the messages behind it, dead letters, why a message is handled
   twice, and how to test a route.
 ---
@@ -14,7 +14,7 @@ KafkaListener(rental)
   Config
     brokers = {{ config.brokers }}
     groupId = {{ config.group }}
-    // Not the default, with which a new group misses messages.
+    // Also what was sent before the service first ran.
     startFrom = "earliest"
   Routes
     Route(ended)
@@ -49,7 +49,7 @@ KafkaListener(rental)
 
 ## Where a group starts
 
-- **Write `startFrom = "earliest"`,** unless the user wants old messages skipped. The default, `latest`, gives a new group only what is sent once it has joined. Each partition stays new until the group is done with a message of it, so what comes there while the service restarts is skipped too, and so is a message that was still being retried. Nothing reports it.
+- **Choose `startFrom` by the old messages.** The default, `latest`, gives a new group only what is sent once it has joined, and `"earliest"` also what its topics still hold from before. If the user doesn't say which, ask. Neither misses what comes later, even if the service stops before it has handled anything.
 - After that, the group goes on where it was. Another `groupId` starts anew.
 - **Each listener has a `groupId` of its own.** Two with the same one each get a part of the messages. So does a run on your own machine, if it reaches the cluster of the real service: take the group from the environment.
 - The topics, `deadLetter` too, must exist, or the service doesn't start. The listener makes none, so say which ones the script expects.

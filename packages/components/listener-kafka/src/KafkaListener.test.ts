@@ -12,6 +12,7 @@ import type {
 } from '@tessere/core';
 import { RecordingDebugger, RecordingTelemetry, WorkflowParamsError } from '@tessere/core';
 import type {
+  AssignedPartition,
   CommitOffset,
   ConsumedMessage,
   ConsumerHandlers,
@@ -31,9 +32,14 @@ type FakeConsumer = {
   topics: readonly string[];
   handlers: ConsumerHandlers | undefined;
   // The partitions the group gives when the listener joins.
-  assignment: TopicPartition[];
+  assignment: AssignedPartition[];
   startError: Error | undefined;
   commits: CommitOffset[][];
+  // How many commits fail before one succeeds, and those that did.
+  failures: number;
+  refused: CommitOffset[][];
+  // What a commit waits for before Kafka has it.
+  answer: Promise<unknown>;
   paused: TopicPartition[];
   resumed: TopicPartition[];
   stopped: number;
@@ -63,12 +69,16 @@ jest.unstable_mockModule('./Client', () => ({
           throw consumer.startError;
         }
         owned = [...consumer.assignment];
-        handlers.assigned(owned);
-        await Promise.resolve();
+        await handlers.assigned(owned);
       },
-      commit: (offsets: readonly CommitOffset[]) => {
+      commit: async (offsets: readonly CommitOffset[]) => {
+        if (consumer.failures > 0) {
+          consumer.failures -= 1;
+          consumer.refused.push([...offsets]);
+          throw new Error('COORDINATOR_NOT_AVAILABLE');
+        }
         consumer.commits.push([...offsets]);
-        return Promise.resolve();
+        await consumer.answer;
       },
       pause: (partitions: readonly TopicPartition[]) => {
         consumer.paused.push(...partitions);
@@ -288,6 +298,9 @@ beforeEach(() => {
     ],
     startError: undefined,
     commits: [],
+    failures: 0,
+    refused: [],
+    answer: Promise.resolve(),
     paused: [],
     resumed: [],
     stopped: 0,
@@ -879,6 +892,109 @@ describe('KafkaListener', () => {
     handlers().message(message(1, 5, { orderId: 'o-5' }));
     await until(() => consumer.commits.length === 1, 3_000);
     expect(commits()).toEqual([{ topic: 'shop.orders', partition: 1, offset: 6 }]);
+    await shop.stop();
+  }, 10_000);
+
+  // A group without an offset for a partition starts at its end each time, so
+  // that it would miss what came before the listener had handled a message.
+  describe('in a partition that is new to its group', () => {
+    const at = (offset: number) => ({ topic: 'shop.orders', partition: 0, offset });
+    const refusals = () =>
+      logs.entries.filter(({ message: text }) => text === 'The Kafka listener could not commit its offsets');
+
+    beforeEach(() => {
+      consumer.assignment = [
+        { topic: 'shop.orders', partition: 0, start: 5 },
+        { topic: 'shop.orders', partition: 1 },
+      ];
+    });
+
+    it('commits where it starts before it has a message, so that the next start goes on from there', async () => {
+      const shop = listener({}, [route('placed')]);
+      await shop.start(contextOf(resolverOf().resolve));
+      expect(consumer.commits).toEqual([[at(5)]]);
+      await shop.stop();
+      expect(consumer.commits).toEqual([[at(5)]]);
+    });
+
+    it('leaves a message that waits for a retry to the next start', async () => {
+      const shop = listener({}, [route('placed', { retryDelay: 60_000 })]);
+      await shop.start(contextOf(resolverOf(() => Promise.reject(new Error('down'))).resolve));
+      handlers().message(message(0, 5, { orderId: 'o-5' }));
+      await until(() => events.names().includes('message.retried'));
+      await shop.stop();
+      // The offset of the message itself.
+      expect(commits()).toEqual([at(5)]);
+    });
+
+    it('tries again to commit where it starts until Kafka has it, and says that it failed', async () => {
+      consumer.failures = 1;
+      const shop = listener({}, [route('placed')]);
+      await shop.start(contextOf(resolverOf().resolve));
+      expect(consumer.refused).toEqual([[at(5)]]);
+      expect(refusals().map(({ level, details }) => ({ level, details }))).toEqual([
+        {
+          level: 'warn',
+          details: { listener: 'shop', partitions: ['shop.orders/0'], error: 'COORDINATOR_NOT_AVAILABLE' },
+        },
+      ]);
+      await until(() => consumer.commits.length === 1, 3_000);
+      await shop.stop();
+      expect(consumer.commits).toEqual([[at(5)]]);
+      expect(refusals()).toHaveLength(1);
+    }, 10_000);
+
+    it('commits a message it handled in the place of a start that Kafka refused', async () => {
+      consumer.failures = 1;
+      const shop = listener({}, [route('placed')]);
+      await shop.start(contextOf(resolverOf().resolve));
+      handlers().message(message(0, 5, { orderId: 'o-5' }));
+      await until(() => events.names().includes('message.completed'));
+      await shop.stop();
+      expect(consumer.commits).toEqual([[at(6)]]);
+    });
+
+    it('tries a last time when the group takes the partition away, and never after that', async () => {
+      consumer.failures = 2;
+      const shop = listener({}, [route('placed')]);
+      await shop.start(contextOf(resolverOf().resolve));
+      await handlers().revoked([{ topic: 'shop.orders', partition: 0 }], false);
+      expect(consumer.refused).toEqual([[at(5)], [at(5)]]);
+      expect(refusals()).toHaveLength(2);
+      // Longer than between two commits: the offset may be another member's by now.
+      await new Promise((done) => setTimeout(done, 1_200));
+      await shop.stop();
+      expect(consumer.commits).toEqual([]);
+    }, 10_000);
+
+    it('says so when it stops before Kafka has where it starts, and starts anew the next time', async () => {
+      consumer.failures = 2;
+      const shop = listener({}, [route('placed')]);
+      await shop.start(contextOf(resolverOf().resolve));
+      await shop.stop();
+      expect(refusals()).toHaveLength(2);
+      consumer.assignment = [{ topic: 'shop.orders', partition: 0 }];
+      await shop.start(contextOf(resolverOf().resolve));
+      await shop.stop();
+      expect(consumer.commits).toEqual([]);
+    });
+  });
+
+  it('makes one commit after another, so that an older offset never lands on a newer one', async () => {
+    const shop = listener({}, [route('placed')]);
+    await shop.start(contextOf(resolverOf().resolve));
+    const gate = deferred();
+    consumer.answer = gate.promise;
+    handlers().message(message(0, 5, { orderId: 'o-5' }));
+    await until(() => consumer.commits.length === 1, 3_000);
+    handlers().message(message(0, 6, { orderId: 'o-6' }));
+    await until(() => events.data('message.completed').length === 2);
+    const revoked = handlers().revoked([{ topic: 'shop.orders', partition: 0 }], false);
+    await new Promise((done) => setTimeout(done, 10));
+    expect(commits().map(({ offset }) => offset)).toEqual([6]);
+    gate.resolve(undefined);
+    await revoked;
+    expect(commits().map(({ offset }) => offset)).toEqual([6, 7]);
     await shop.stop();
   }, 10_000);
 

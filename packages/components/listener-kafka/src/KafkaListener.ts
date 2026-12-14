@@ -17,6 +17,7 @@ import type {
 } from '@tessere/core';
 import { debugName, NOOP_DEBUGGER, NOOP_SPAN, NOOP_TELEMETRY, WorkflowParamsError } from '@tessere/core';
 import type {
+  AssignedPartition,
   CommitOffset,
   ConsumedMessage,
   KafkaConnection,
@@ -39,7 +40,11 @@ export type KafkaListenerConfig = Config &
     groupId: string;
     /** The name it gives Kafka: the listener's id if not given. */
     clientId?: string;
-    /** Where it starts in a partition for which its group has no offset: `latest` if not given. */
+    /**
+     * Where it starts in a partition for which its group has no offset:
+     * `latest` if not given, the partition's end, which the group then keeps
+     * as its offset.
+     */
     startFrom?: 'latest' | 'earliest';
     /** `classic` if not given, or `consumer`, KIP-848's. */
     groupProtocol?: 'classic' | 'consumer';
@@ -216,8 +221,10 @@ export class KafkaListener implements IListener, IInjectable {
   // The partitions the group takes away, until their runs have finished and
   // been committed: a run of one still counts.
   private readonly revoking = new Map<string, AbortController>();
-  // The offset to commit for each partition that has one.
+  // The offset to commit for each partition that has one, until Kafka has it.
   private readonly ready = new Map<string, CommitOffset>();
+  // The commit in progress.
+  private committing: Promise<void> | undefined;
   private commitTimer: ReturnType<typeof setInterval> | undefined;
   private stopping = false;
 
@@ -328,6 +335,8 @@ export class KafkaListener implements IListener, IInjectable {
       return;
     }
     this.stopping = false;
+    // What it could not commit before it stopped the last time.
+    this.ready.clear();
     try {
       if (this.config.verify !== false) {
         await this.verify();
@@ -356,16 +365,16 @@ export class KafkaListener implements IListener, IInjectable {
         },
       );
       this.commitTimer = setInterval(() => {
-        void this.commit([...this.ready.keys()]);
+        if (this.committing === undefined) {
+          void this.commit([...this.ready.keys()]);
+        }
       }, COMMIT_INTERVAL);
       this.commitTimer.unref();
       await consumer.start([...this.byTopic.keys()], {
         message: (message) => {
           this.received(message);
         },
-        assigned: (partitions) => {
-          this.assigned(partitions);
-        },
+        assigned: (partitions) => this.assigned(partitions),
         revoked: (partitions, lost) => this.revoked(partitions, lost),
       });
     } catch (error) {
@@ -429,11 +438,21 @@ export class KafkaListener implements IListener, IInjectable {
     this.partitions?.add(key, message);
   }
 
-  private assigned(partitions: readonly TopicPartition[]): void {
-    for (const partition of partitions) {
-      this.owned.set(keyOf(partition), new AbortController());
+  // Where the listener starts in a partition that is new to its group is
+  // committed before it reads any, as the offset of a handled message is: the
+  // group then has a place to go on from, even if the listener stops before it
+  // has handled one.
+  private async assigned(partitions: readonly AssignedPartition[]): Promise<void> {
+    const keys = partitions.map(keyOf);
+    for (const { topic, partition, start } of partitions) {
+      const key = keyOf({ topic, partition });
+      this.owned.set(key, new AbortController());
+      if (start !== undefined) {
+        this.ready.set(key, { topic, partition, offset: start });
+      }
     }
-    this.logger.info('Partitions were assigned', { listener: this.id, partitions: partitions.map(keyOf) });
+    this.logger.info('Partitions were assigned', { listener: this.id, partitions: keys });
+    await this.commit(keys);
   }
 
   // The group takes partitions away, or has lost them: their messages that
@@ -456,12 +475,11 @@ export class KafkaListener implements IListener, IInjectable {
     for (const key of keys) {
       this.revoking.delete(key);
     }
-    if (lost) {
-      for (const key of keys) {
-        this.ready.delete(key);
-      }
-    } else {
+    if (!lost) {
       await this.commit(keys);
+    }
+    for (const key of keys) {
+      this.ready.delete(key);
     }
     this.logger.info('Partitions were revoked', { listener: this.id, partitions: keys, lost });
   }
@@ -864,29 +882,41 @@ export class KafkaListener implements IListener, IInjectable {
     }
   }
 
-  // Commits the offsets that are ready for some partitions. One that Kafka
-  // refuses, as when the member no longer owns the partition, is handled
-  // again by whoever reads it next.
+  // Commits the offsets that are ready for some partitions, one commit after
+  // another, so that an older offset never lands on a newer one. Those that
+  // Kafka refuses stay ready, for the next commit, for as long as the listener
+  // owns the partition. After that, whoever reads it next goes on from the
+  // offset its group had.
   private async commit(keys: readonly string[]): Promise<void> {
-    const offsets: CommitOffset[] = [];
-    for (const key of keys) {
-      const offset = this.ready.get(key);
-      if (offset !== undefined) {
-        offsets.push(offset);
-        this.ready.delete(key);
-      }
+    while (this.committing !== undefined) {
+      await this.committing;
     }
-    if (offsets.length === 0 || this.consumer === undefined) {
+    const { consumer } = this;
+    const offsets = keys.map((key) => this.ready.get(key)).filter((offset) => offset !== undefined);
+    if (offsets.length === 0 || consumer === undefined) {
       return;
     }
+    this.committing = this.sendCommit(consumer, offsets);
+    await this.committing;
+  }
+
+  private async sendCommit(consumer: KafkaConsumer, offsets: readonly CommitOffset[]): Promise<void> {
     try {
-      await this.consumer.commit(offsets);
+      await consumer.commit(offsets);
+      for (const offset of offsets) {
+        // A message may have been handled meanwhile.
+        if (this.ready.get(keyOf(offset)) === offset) {
+          this.ready.delete(keyOf(offset));
+        }
+      }
     } catch (error) {
       this.logger.warn('The Kafka listener could not commit its offsets', {
         listener: this.id,
         partitions: offsets.map(keyOf),
         error: messageOf(error),
       });
+    } finally {
+      this.committing = undefined;
     }
   }
 

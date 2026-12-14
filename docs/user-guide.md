@@ -2284,7 +2284,7 @@ The step stores where Kafka wrote the message: its `partition` and `offset`. Whe
 
 ### Reading messages
 
-A `KafkaListener` is a member of a **consumer group**, which its `groupId` names. Kafka gives each partition of the group's topics to one member of the group, and keeps, for each partition, the offset up to which the group has handled it: its **committed offset**. So every instance of a service shares the work, and a service that restarts goes on where it left off. A group that has handled nothing starts with the messages that come next, or, with `startFrom = "earliest"`, with the oldest Kafka holds.
+A `KafkaListener` is a member of a **consumer group**, which its `groupId` names. Kafka gives each partition of the group's topics to one member of the group, and keeps, for each partition, the offset up to which the group has handled it: its **committed offset**. So every instance of a service shares the work, and a service that restarts goes on where it left off. A new group starts with the messages that come next, and goes on from there after a restart, even if it has handled none yet. With `startFrom = "earliest"`, it starts with the oldest Kafka holds.
 
 Each `Route` reads a topic. The first route of a message's topic whose `condition` holds takes the message, and runs its workflow or agent, with `params` from the message:
 
