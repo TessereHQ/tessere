@@ -1,0 +1,144 @@
+// An observatory lends nights at its telescope to its members, whose agents
+// find a free night and book it over MCP. Its booking system has an HTTP API.
+Service
+  name = "Telescope nights"
+
+  Config
+    port = %env(PORT, "8080")%
+    // Only this machine. In a container, HOST=0.0.0.0.
+    host = %env(HOST, "127.0.0.1")%
+    bookings_url = %env(BOOKINGS_URL, "http://localhost:9000")%
+    bookings_token = %secret(BOOKINGS_TOKEN)%
+    most_nights = 2
+
+  McpListener(telescope)
+    Config
+      port = {{ config.port }}
+      host = {{ config.host }}
+    Tools
+      Workflow(@find-free-nights)
+      Workflow(@book-night)
+        // Clients neither see nor choose what is set here.
+        params
+          key = {{ request.headers["x-member-key"] ?? "" }}
+
+  HttpConnector(bookings)
+    Config
+      baseUrl = {{ config.bookings_url }}
+      timeout = 5_000
+      headers
+        authorization = "Bearer {{ config.bookings_token }}"
+
+  Workflow(find-free-nights)
+    // What the agent reads of the tool.
+    description = "Lists the nights that the telescope is free, 31 at most. Only reads, and needs no member key."
+    Params
+      from: date
+        description = "The evening of the first night, such as 2027-03-14"
+      to: date
+        description = "The evening of the last night, on or after from"
+      Rules
+        // The agent gets this message.
+        Rule(order)
+          condition = {{ params.from <= params.to }}
+          error
+            message = "from must not be after to"
+    Result
+      nights:
+        - date: date
+          moon: integer
+            description = "How much of the moon is lit, in percent"
+    Steps
+      ConnectorStep(free)
+        connector = @bookings
+        options
+          method = "GET"
+          path = "/nights"
+          query
+            from = {{ params.from }}
+            to = {{ params.to }}
+            free = "true"
+      AssertStep(listed)
+        condition = {{ state.free.status === 200 }}
+        message = "The booking system gave no list of nights"
+      DataStep(result)
+        resolver
+          nights = {{ state.free.data.slice(0, 31).map(({ date, moon }) => ({ date, moon })) }}
+
+  Workflow(book-night)
+    description = "Books a night at the telescope for the member whose key the client sends, who has to pay for it. Let them confirm the date first. Booking the same night again changes nothing."
+    Params
+      key: string
+        // Left out of the log.
+        sensitive = true
+      date: date
+        description = "One of the nights that find-free-nights gave"
+    Result
+      outcome: "booked" | "taken" | "too-many" | "no-such-member"
+      number?: string
+      message?: string
+    Steps
+      WorkflowStep(member)
+        workflow = @find-member
+        params
+          key = {{ params.key }}
+      HaltStep(unknown)
+        condition = {{ state.member === null }}
+        resolver
+          outcome = "no-such-member"
+          message = "Nothing is booked. The client must send the member's key in the header x-member-key."
+      HaltStep(too_many)
+        condition = {{ state.member.nights.length >= config.most_nights && !state.member.nights.includes(params.date) }}
+        resolver
+          outcome = "too-many"
+          message = "Nothing is booked. The member has {{ state.member.nights.join(' and ') }} already."
+      // A PUT, which gives the same booking when it is sent again.
+      ConnectorStep(booking)
+        connector = @bookings
+        options
+          method = "PUT"
+          path = "/nights/{{ params.date }}/booking"
+          body
+            member = {{ state.member.id }}
+      HaltStep(taken)
+        condition = {{ state.booking.status === 409 }}
+        resolver
+          outcome = "taken"
+      AssertStep(booked)
+        condition = {{ state.booking.status === 200 }}
+        message = "The booking system didn't book the night"
+      DataStep(result)
+        resolver
+          outcome = "booked"
+          number = {{ state.booking.data.number }}
+
+  Workflow(find-member)
+    description = "Finds the member that a key belongs to, and the nights they have booked."
+    Params
+      key: string
+        sensitive = true
+    Result
+      nullable = true
+      id: string
+      nights: [date]
+    Steps
+      HaltStep(no_key)
+        condition = {{ params.key === "" }}
+        resolver = null
+      ConnectorStep(found)
+        connector = @bookings
+        options
+          method = "POST"
+          path = "/keys/check"
+          body
+            key = {{ params.key }}
+      HaltStep(unknown)
+        condition = {{ state.found.status === 404 }}
+        resolver = null
+      AssertStep(answered)
+        condition = {{ state.found.status === 200 }}
+        message = "The booking system didn't check the key"
+      DataStep(member)
+        resolver
+          id = {{ state.found.data.id }}
+          nights = {{ state.found.data.nights }}

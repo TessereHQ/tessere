@@ -1,0 +1,101 @@
+// Plans the outings of a sailing club. A harbour's MCP server knows the tides,
+// and what else a boat must know before it leaves.
+Service
+  name = "Outings"
+
+  Config
+    port = %env(PORT, "8080")%
+    harbour_url = %env(HARBOUR_URL, "http://localhost:9000/mcp")%
+    harbour_token = %secret(HARBOUR_TOKEN)%
+    // Metres of water to keep below the boat.
+    margin = 0.5
+
+  McpConnector(harbour)
+    Config
+      url = {{ config.harbour_url }}
+      // For each call, the first one's connection included.
+      timeout = 10_000
+      // Sent with each request, so every call is the club's.
+      headers
+        authorization = "Bearer {{ config.harbour_token }}"
+
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+    Routes
+      Route(outing)
+        method = "GET"
+        path = "/outings/{day}"
+        Handlers
+          Handler
+            Validators
+              Validator
+                Path
+                  day: date
+                Query
+                  draught: number
+                    minimum = 0
+                    maximum = 10
+                Responder
+                  body
+                    errors = {{ errors }}
+            Workflow(@plan-outing)
+              params
+                day = {{ request.params.day }}
+                draught = {{ request.query.draught }}
+            Responders
+              Responder(no-tides)
+                condition = {{ workflow.outcome === "no-tides" }}
+                statusCode = 502
+                body = {{ workflow }}
+              Responder(planned)
+                body = {{ workflow }}
+
+  Workflow(plan-outing)
+    description = "Says when a boat can leave the harbour on a day, and what to look out for."
+    Params
+      day: date
+      draught: number
+    Result
+      outcome: "planned" | "too-shallow" | "no-tides"
+      leave?: string
+      notices?: string
+      reason?: string
+    Steps
+      ConnectorStep(tides)
+        connector = @harbour
+        options
+          tool = "get-tides"
+          arguments
+            day = {{ params.day }}
+
+      // The tool said that it failed, and the step didn't.
+      HaltStep(no_tides)
+        condition = {{ state.tides.isError }}
+        resolver
+          outcome = "no-tides"
+          reason = {{ state.tides.text }}
+
+      DataStep(high)
+        resolver = {{
+          const { tides } = state.tides.structuredContent
+          return tides.find((tide) => tide.depth >= params.draught + config.margin) ?? null
+        }}
+      HaltStep(too_shallow)
+        condition = {{ state.high === null }}
+        resolver
+          outcome = "too-shallow"
+
+      ConnectorStep(notices)
+        connector = @harbour
+        options
+          tool = "get-notices"
+          arguments
+            day = {{ params.day }}
+
+      DataStep(result)
+        resolver
+          outcome = "planned"
+          leave = {{ state.high.time }}
+          // Text for people, without structured content.
+          notices = {{ state.notices.isError ? "Ask the harbour for its notices" : state.notices.text }}

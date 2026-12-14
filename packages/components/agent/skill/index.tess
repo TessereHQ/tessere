@@ -1,0 +1,205 @@
+// A plant clinic. Customers describe a houseplant that does poorly. An agent
+// looks up what it needs, and books a visit to the clinic.
+Service
+  name = "Plant clinic"
+
+  Config
+    port = %env(PORT, "8080")%
+    anthropic_api_key = %secret(ANTHROPIC_API_KEY)%
+    model = %env(MODEL, "claude-opus-5-5")%
+    agenda_url = %env(AGENDA_URL, "http://localhost:4100")%
+    herbarium_url = %env(HERBARIUM_URL, "http://localhost:4200/mcp")%
+    plants
+      - name = "monstera"
+        light = "Bright, but out of the sun"
+        water = "Once the top 3 cm of the soil are dry"
+      - name = "peace lily"
+        light = "Half shade"
+        water = "As soon as the leaves begin to hang"
+
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+    Routes
+      Route(message)
+        method = "POST"
+        path = "/messages"
+        Handlers
+          Handler
+            Validators
+              Validator
+                // The gateway in front of this service signs the customer in.
+                Headers
+                  x-customer: string
+                    pattern = "[a-z0-9-]+"
+                Body
+                  message: string
+                    minLength = 1
+                    maxLength = 2000
+                  // The conversation so far, which the client keeps.
+                  history: [@turn] = []
+                    maxItems = 20
+                Responder
+                  body
+                    errors = {{ errors }}
+            Workflow(@answer-message)
+              params
+                customer = {{ request.headers["x-customer"] }}
+                message = {{ request.body.message }}
+                history = {{ request.body.history }}
+            Responders
+              Responder(answer)
+                body = {{ workflow }}
+
+  // Books the visits, and knows which days are open.
+  HttpConnector(agenda)
+    Config
+      baseUrl = {{ config.agenda_url }}
+      timeout = 5_000
+
+  // The tools of another organization's server.
+  McpConnector(herbarium)
+    Config
+      url = {{ config.herbarium_url }}
+      timeout = 5_000
+
+  AnthropicModel(claude)
+    Config
+      apiKey = {{ config.anthropic_api_key }}
+      model = {{ config.model }}
+      // Less than the agent's, so that a call that hangs is tried again.
+      timeout = 20_000
+
+  // One earlier message of a conversation.
+  Schema(turn)
+    role: "user" | "assistant"
+    text: string
+
+  Agent(plant-doctor)
+    model = @claude
+    instructions = "You help customers of a plant clinic. Look a plant up before you advise, and don't guess what it needs. Offer a visit when care alone won't save it, and ask which day suits."
+    // What was said before this message: a run remembers nothing.
+    messages = {{ params.history }}
+    prompt = {{ params.message }}
+    maxTurns = 6
+    timeout = 60_000
+    tokenBudget = 60_000
+
+    Params
+      customer: string
+      message: string
+      history: [@turn] = []
+
+    Result
+      answer: string
+        // The model sees this text, and no maxLength.
+        description = "What the customer reads, in at most five sentences"
+      plant: string
+        nullable = true
+        description = "The plant by the name that find-care gives, or null if it isn't known"
+
+    Tools
+      Workflow(@find-care)
+      Workflow(@book-visit)
+        description = "Books a visit to the clinic. Call it only for a day that the customer chose."
+        params
+          // Not in the tool that the model sees, so not its choice.
+          customer = {{ params.customer }}
+      Connector(@herbarium)
+        include = ["find-disease"]
+        prefix = "herbarium_"
+
+  Workflow(find-care)
+    description = "Says what light and water a houseplant needs. Call it for each plant that the customer names."
+    Params
+      plant: string
+        description = "The common name in English, in the singular, such as monstera"
+    Result
+      found: boolean
+      light?: string
+      water?: string
+      known?: [string]
+    Steps
+      DataStep(plant)
+        resolver = {{ config.plants.find(({ name }) => name === params.plant.toLowerCase()) }}
+      // A result that the model can go on with. A step that fails would
+      // tell it only that the tool failed.
+      HaltStep(unknown)
+        condition = {{ state.plant === null }}
+        resolver
+          found = false
+          known = {{ config.plants.map(({ name }) => name) }}
+      DataStep(result)
+        resolver
+          found = true
+          light = {{ state.plant.light }}
+          water = {{ state.plant.water }}
+
+  Workflow(book-visit)
+    description = "Books a visit to the clinic, on a day that is open."
+    Params
+      customer: string
+      plant: string
+      day: date
+        description = "Such as 2027-03-01"
+    Result
+      booked: boolean
+      open_days?: [string]
+    Steps
+      ConnectorStep(open)
+        connector = @agenda
+        options
+          method = "GET"
+          path = "/open-days"
+      // Checked here, whatever the instructions say.
+      HaltStep(closed)
+        condition = {{ !state.open.data.includes(params.day) }}
+        resolver
+          booked = false
+          open_days = {{ state.open.data }}
+      // One visit for a customer and a day, however often it is asked for.
+      ConnectorStep(visit)
+        connector = @agenda
+        options
+          method = "PUT"
+          path = "/visits/{{ params.day }}/{{ params.customer }}"
+          body
+            plant = {{ params.plant }}
+      DataStep(result)
+        resolver
+          booked = {{ state.visit.status < 300 }}
+
+  Workflow(answer-message)
+    description = "Answers a customer's message, or passes it on to the desk."
+    Params
+      customer: string
+      message: string
+      history: [@turn] = []
+    Result
+      outcome: "answered" | "passed-on"
+      answer?: string
+    Steps
+      // One question to the model, without tools.
+      PromptStep(topic)
+        model = @claude
+        instructions = "You sort the messages that a plant clinic gets."
+        prompt = "What is this message about? {{ params.message }}"
+        Result
+          about: "plant" | "bill" | "other"
+
+      HaltStep(passed_on)
+        condition = {{ state.topic.about !== "plant" }}
+        resolver
+          outcome = "passed-on"
+
+      AgentStep(advice)
+        agent = @plant-doctor
+        params
+          customer = {{ params.customer }}
+          message = {{ params.message }}
+          history = {{ params.history }}
+
+      DataStep(result)
+        resolver
+          outcome = "answered"
+          answer = {{ state.advice.answer }}

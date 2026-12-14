@@ -1,0 +1,129 @@
+// The tests of index.tess. Mocks answer in place of the harbour's server.
+TestSuite
+  description = "Outings"
+
+  // Only the connector reads it, and that is mocked.
+  env
+    HARBOUR_TOKEN = "unused"
+
+  Mocks
+    Connector(@harbour)
+      Call(tides)
+        request
+          tool = "get-tides"
+          arguments
+            day = "2027-06-12"
+        // As the server gave it to a real call.
+        response
+          structuredContent
+            tides
+              - time = "04:10"
+                depth = 1.9
+              - time = "16:35"
+                depth = 2.4
+      Call(notices)
+        request
+          tool = "get-notices"
+          arguments
+            day = "2027-06-12"
+        response
+          text = "The north lock is closed."
+
+  Test(plans)
+    Workflow(@plan-outing)
+      params
+        day = "2027-06-12"
+        draught = 1.6
+    Expect
+      result
+        outcome = "planned"
+        leave = "16:35"
+        notices = "The north lock is closed."
+      // What the mock leaves out.
+      state
+        tides
+          isError = false
+          text = ""
+          content = []
+
+  Test(too-shallow)
+    Workflow(@plan-outing)
+      params
+        day = "2027-06-12"
+        draught = 2.1
+    Expect
+      result
+        outcome = "too-shallow"
+
+  // The tool's refusal is a response.
+  Test(no-tides)
+    Mocks
+      Connector(@harbour)
+        Call
+          request
+            tool = "get-tides"
+          response
+            isError = true
+            text = "No tides are known for that day"
+    Workflow(@plan-outing)
+      params
+        day = "2027-06-12"
+        draught = 1.6
+    Expect
+      result
+        outcome = "no-tides"
+        reason = "No tides are known for that day"
+
+  Test(no-tides-for-the-client)
+    Mocks
+      Connector(@harbour)
+        Call
+          request
+            tool = "get-tides"
+          response
+            isError = true
+            text = "No tides are known for that day"
+    Listener(@api)
+      event
+        method = "GET"
+        path = "/outings/2027-06-12"
+        query
+          draught = "1.6"
+    Expect
+      reply
+        statusCode = 502
+
+  Test(no-notices)
+    Mocks
+      Connector(@harbour)
+        Call
+          request
+            tool = "get-notices"
+          response
+            isError = true
+            text = "Out of order"
+    Workflow(@plan-outing)
+      params
+        day = "2027-06-12"
+        draught = 1.6
+    Expect
+      result
+        outcome = "planned"
+        notices = "Ask the harbour for its notices"
+
+  // No answer, a token that is refused, or a tool that the server doesn't have.
+  Test(no-answer)
+    Mocks
+      Connector(@harbour)
+        Call
+          error
+            message = "Failed to call the MCP tool 'get-tides'"
+    Listener(@api)
+      event
+        method = "GET"
+        path = "/outings/2027-06-12"
+        query
+          draught = "1.6"
+    Expect
+      reply
+        statusCode = 500
