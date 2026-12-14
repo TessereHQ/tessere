@@ -56,23 +56,17 @@ export type Service = {
  */
 export async function startService(script: string, env: Readonly<Record<string, string>>): Promise<Service> {
   const dir = await mkdtemp(join(tmpdir(), 'tessere-systems-'));
+  const deleteDir = () => rm(dir, { recursive: true, force: true });
   const file = join(dir, 'index.tess');
   await writeFile(file, script);
-  const port = await freePort();
-  const runtime = await Runtime.create(distribution, { env: { LOG_LEVEL: 'fatal', ...env, PORT: String(port) } });
-  const close = async () => {
-    await runtime.close();
-    await rm(dir, { recursive: true, force: true });
-  };
+  let started: [number, Runtime];
   try {
-    const { diagnostics } = await runtime.start(file);
-    if (diagnostics.length > 0) {
-      throw new Error(diagnostics.map(({ message }) => message).join('\n'));
-    }
+    started = await onFreePort((port) => startRuntime(file, { ...env, PORT: String(port) }));
   } catch (error) {
-    await close();
+    await deleteDir();
     throw error;
   }
+  const [port, runtime] = started;
   return {
     async call(method, path, body) {
       const response = await fetch(`http://${HOST}:${String(port)}${path}`, {
@@ -82,8 +76,26 @@ export async function startService(script: string, env: Readonly<Record<string, 
       const text = await response.text();
       return { status: response.status, ...(text === '' ? {} : { body: JSON.parse(text) as unknown }) };
     },
-    close,
+    async close() {
+      await runtime.close();
+      await deleteDir();
+    },
   };
+}
+
+// Starts a script on a runtime, which is closed again if the script doesn't start.
+async function startRuntime(file: string, env: Readonly<Record<string, string>>): Promise<Runtime> {
+  const runtime = await Runtime.create(distribution, { env: { LOG_LEVEL: 'fatal', ...env } });
+  try {
+    const { diagnostics } = await runtime.start(file);
+    if (diagnostics.length > 0) {
+      throw new Error(diagnostics.map(({ message }) => message).join('\n'));
+    }
+  } catch (error) {
+    await runtime.close();
+    throw error;
+  }
+  return runtime;
 }
 
 function freePort(): Promise<number> {
@@ -96,4 +108,26 @@ function freePort(): Promise<number> {
       });
     });
   });
+}
+
+// Calls `start` with a port that is free, and again with another, up to
+// three times in all, while what it starts can't listen on the port because
+// it was taken: freePort() lets the port go before then, and another process
+// can take it in between (EADDRINUSE). Gives the port, and what `start` gave.
+async function onFreePort<T>(start: (port: number) => Promise<T>): Promise<[number, T]> {
+  for (let attempt = 1; ; attempt += 1) {
+    const port = await freePort();
+    try {
+      return [port, await start(port)];
+    } catch (error) {
+      if (attempt === 3 || !portTaken(error)) {
+        throw error;
+      }
+    }
+  }
+}
+
+// Whether an error, or one that caused it, says that a port was taken.
+function portTaken(error: unknown): boolean {
+  return error instanceof Error && (error.message.includes('EADDRINUSE') || portTaken(error.cause));
 }
