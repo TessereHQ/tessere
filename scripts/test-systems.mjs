@@ -49,8 +49,10 @@ const names = [...new Set(firstOption === -1 ? args : args.slice(0, firstOption)
 // npm takes the `--` away; it is there when the script is run without npm.
 const jestOptions = firstOption === -1 ? [] : args.slice(firstOption).filter((arg, i) => i > 0 || arg !== '--');
 const systems = names.length ? names : Object.keys(services);
-// The port of the host that Kafka gets, which compose.yaml reads.
-const env = { ...process.env, KAFKA_PORT: String(await freePort()) };
+// How many ports of the host to try for Kafka, as another program can take one before Docker does.
+const PORT_ATTEMPTS = 3;
+// Docker's environment, which `start` gives the port of the host for Kafka, for compose.yaml.
+const env = { ...process.env };
 
 // The program that runs, which a signal ends; the signal, if one came; and whether the systems are
 // being deleted, which a signal doesn't end.
@@ -152,15 +154,23 @@ async function start() {
   if (missing.length) {
     step(`Fetching ${missing.join(', ')} first, which can take minutes`);
   }
-  const { status } = await compose(
-    ['up', '-d', '--wait', '--wait-timeout', String(READY_TIMEOUT), '--quiet-pull', ...systems],
-    { show: true },
-  );
-  if (status !== 0 && !signalled) {
-    step("The systems didn't start.");
-    await printLogs();
+  for (let attempt = 1; ; attempt += 1) {
+    env.KAFKA_PORT = String(await freePort());
+    const { status, stderr } = await compose(
+      ['up', '-d', '--wait', '--wait-timeout', String(READY_TIMEOUT), '--quiet-pull', ...systems],
+      { show: true },
+    );
+    if (status === 0 || signalled) {
+      return status === 0;
+    }
+    if (attempt === PORT_ATTEMPTS || !/port is already allocated|address already in use/.test(stderr)) {
+      step("The systems didn't start.");
+      await printLogs();
+      return false;
+    }
+    // Compose makes Kafka's container again, as its port is another, and goes on with the others.
+    step('Another program took the port picked for Kafka, so trying another one');
   }
-  return status === 0;
 }
 
 // Prints the end of the logs of the systems that aren't ready, and their last health check: of those
