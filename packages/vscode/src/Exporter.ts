@@ -165,19 +165,20 @@ export function lineOf(version: string): string {
  * engines that the extension doesn't have, whose expressions aren't checked.
  *
  * @param dsl The version of the DSL that the extension checks scripts with.
+ * @param command The name of the distribution's command, if it isn't `tessere`.
  */
-export function warningsOf(summary: ExportSummary, dsl: string | undefined): string[] {
+export function warningsOf(summary: ExportSummary, dsl: string | undefined, command = 'tessere'): string[] {
   const warnings: string[] = [];
   const { name, version } = summary.distribution;
   if (dsl !== undefined && lineOf(dsl) !== lineOf(summary.dsl)) {
     warnings.push(
-      `${name} ${version} checks scripts with version ${summary.dsl} of the DSL, and the editor with version ${dsl}, so they may disagree: tessere validate decides`,
+      `${name} ${version} checks scripts with version ${summary.dsl} of the DSL, and the editor with version ${dsl}, so they may disagree: ${command} validate decides`,
     );
   }
   for (const [selector, engine] of Object.entries(summary.engines)) {
     if (!BUNDLED_ENGINES.includes(engine)) {
       warnings.push(
-        `Expressions of the engine '${selector}', ${engine === '' ? 'of no package' : engine}, aren't checked in the editor, which doesn't have it: tessere validate checks them`,
+        `Expressions of the engine '${selector}', ${engine === '' ? 'of no package' : engine}, aren't checked in the editor, which doesn't have it: ${command} validate checks them`,
       );
     }
   }

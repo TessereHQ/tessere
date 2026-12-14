@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { chmod, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { dirname, extname, join, posix, resolve } from 'node:path';
 import { ServiceLocator } from '@tessere/runtime';
 import { readManifest, readPackage, undescribed } from '@tessere/manifest';
 import type { Manifest } from '@tessere/manifest';
 import { isMap, isScalar, isSeq, parseDocument } from 'yaml';
 import type { Document, Pair, YAMLMap, YAMLSeq } from 'yaml';
-import { BARE_MINIMUM, BIN, DOCKERFILE, SERVICES } from './Templates';
+import { BARE_MINIMUM, binSource, dockerfile, SERVICES } from './Templates';
 
 /** What `init` did in a distribution's folder. */
 export type InitResult = {
@@ -15,6 +15,12 @@ export type InitResult = {
   written: string[];
   /** The files that were there already, which it left as they were. */
   kept: string[];
+  /** The name of the distribution's command, its bin's, such as `tessere`. */
+  command: string;
+  /** The file of the distribution's bin, relative to the folder, such as `bin/tessere.js`. */
+  bin: string;
+  /** Whether it changed the package's type from `commonjs`, which `npm init` writes, to `module`. */
+  typeChanged: boolean;
 };
 
 /** What `update` changed in a distribution's service definition and package.json, or `check` found it would change. */
@@ -36,6 +42,7 @@ export type UpdateResult = {
 
 // The parts of a package.json that a distribution's tools read and write.
 type PackageJson = {
+  name?: string;
   type?: string;
   bin?: string | Record<string, string>;
   files?: string[];
@@ -52,6 +59,17 @@ const DISTRO = '@tessere/distro';
 // A dependency that is a Tessere package: one whose package.json names a
 // manifest (CORE-016).
 type TesserePackage = { name: string; manifest: Manifest };
+
+// A bin of a package: its name, its file, relative to the package's folder,
+// and whether that file runs the distribution, does something else, or isn't
+// there.
+type Bin = { name: string; path: string; file: 'distribution' | 'other' | 'missing' };
+
+// The bin of a distribution that names none of its own.
+const DEFAULT_BIN = { name: 'tessere', path: 'bin/tessere.js' };
+
+// What a file that runs the distribution has: an import of @tessere/distro.
+const IMPORTS_DISTRO = /\b(?:from|import|require)\s*\(?\s*(['"])@tessere\/distro\1/;
 
 // What a service definition is read as, for the checks that need its data
 // rather than its document.
@@ -136,40 +154,123 @@ function sorted(record: Record<string, string>): Record<string, string> {
   return Object.fromEntries(Object.entries(record).sort(([a], [b]) => a.localeCompare(b)));
 }
 
+// The bins of a package by name, one given as a path alone under the name npm
+// gives it, the package's without its scope.
+function namedBins({ name, bin }: PackageJson): Record<string, string> {
+  return typeof bin === 'string' ? { [(name ?? DEFAULT_BIN.name).replace(/^@[^/]+\//, '')]: bin } : { ...bin };
+}
+
+async function binsOf(folder: string, metadata: PackageJson): Promise<Bin[]> {
+  return Promise.all(
+    Object.entries(namedBins(metadata)).map(async ([name, target]) => {
+      // As npm reads it: from the package's folder, and never outside it.
+      const path = posix.join('/', target).slice(1);
+      if (!existsSync(join(folder, path))) {
+        return { name, path, file: 'missing' as const };
+      }
+      const source = await readFile(join(folder, path), 'utf8');
+      return { name, path, file: IMPORTS_DISTRO.test(source) ? ('distribution' as const) : ('other' as const) };
+    }),
+  );
+}
+
+// The bin that is the distribution's command: one whose file runs the
+// distribution, or isn't there yet, `tessere` before another. Without one, a
+// bin named `tessere` is the command all the same: its name is taken, and its
+// file may run the distribution through another module. Undefined if every bin
+// does something else.
+function distributionBin(bins: readonly Bin[]): Bin | undefined {
+  const own = bins.filter(({ file }) => file !== 'other');
+  return (
+    own.find(({ name }) => name === DEFAULT_BIN.name) ??
+    own.find(({ file }) => file === 'distribution') ??
+    own[0] ??
+    bins.find(({ name }) => name === DEFAULT_BIN.name)
+  );
+}
+
+// The first `.js` file of a package, whose meaning the package's `type`
+// decides, relative to its folder. Those of its dependencies, of folders whose
+// name starts with a dot and of a package within it aren't its own.
+async function firstJavaScriptFile(folder: string, within = ''): Promise<string | undefined> {
+  const entries = (await readdir(join(folder, within), { withFileTypes: true })).sort((a, b) =>
+    a.name.localeCompare(b.name),
+  );
+  if (within !== '' && entries.some(({ name }) => name === 'package.json')) {
+    return undefined;
+  }
+  const file = entries.find((entry) => !entry.isDirectory() && entry.name.endsWith('.js'));
+  if (file !== undefined) {
+    return posix.join(within, file.name);
+  }
+  for (const entry of entries) {
+    if (entry.isDirectory() && entry.name !== 'node_modules' && !entry.name.startsWith('.')) {
+      const found = await firstJavaScriptFile(folder, posix.join(within, entry.name));
+      if (found !== undefined) {
+        return found;
+      }
+    }
+  }
+  return undefined;
+}
+
 /**
  * Sets up a distribution in a folder that holds a package.json (DIST-008): it
  * adds the bare minimum of Tessere packages to its dependencies, at the range
- * of this tool's major, a bin named `tessere`, and writes `bin/tessere.js`,
- * a `services.yaml` that wires the bare minimum, and a `Dockerfile` that
- * builds the distribution's image from its package. It never changes what is
- * there: a dependency, a field or a file that exists is kept. There are two
- * exceptions: `@tessere/distro` as a devDependency, which it moves to the
- * dependencies, since the bin runs the tessere command from it; and the range
+ * of this tool's major, a bin, and writes the bin's file, a `services.yaml`
+ * that wires the bare minimum, and a `Dockerfile` that builds the
+ * distribution's image from its package, with its command as the entrypoint.
+ * The distribution's command is named after its bin (DIST-014): `tessere`, at
+ * `bin/tessere.js`, unless the package names one already, whose file isn't
+ * there yet or runs the distribution.
+ *
+ * It never changes what is there: a dependency, a field or a file that exists
+ * is kept. There are three exceptions: the type `commonjs`, which `npm init`
+ * writes, and which it changes to `module`, since the bin is an ES module,
+ * unless the package has `.js` files of its own, whose meaning that would
+ * change; `@tessere/distro` as a devDependency, which it moves to the
+ * dependencies, since the bin runs the command from it; and the range
  * `npm install` gives a Tessere package within major 0, `^0.y.z`, which admits
  * only one minor, and which it widens to `>=0.y.z <1.0.0`.
  *
- * @throws Error if the folder has no package.json, or its package is of
- *   type commonjs.
+ * @throws Error if the folder has no package.json, its package is of type
+ *   commonjs and has a `.js` file, or its bin names a file to write that
+ *   Node.js wouldn't run as an ES module.
  */
 export async function init(directory = '.'): Promise<InitResult> {
   const folder = resolve(directory);
   const metadata = await readPackageJson(folder);
-  if (metadata.type === 'commonjs') {
-    throw new Error(
-      'The package is of type commonjs, but a distribution\'s bin is an ES module: set "type": "module" in its package.json',
-    );
+  const typeChanged = metadata.type === 'commonjs';
+  if (typeChanged) {
+    const file = await firstJavaScriptFile(folder);
+    if (file !== undefined) {
+      throw new Error(
+        `The package is of type commonjs, but a distribution's bin is an ES module, and the type decides how Node.js runs the package's .js files, such as ${file}: make them ES modules, or rename them to .cjs, then set "type": "module" in its package.json`,
+      );
+    }
   }
-  if (typeof metadata.bin === 'string') {
+  const found = distributionBin(await binsOf(folder, metadata));
+  const bin = found ?? { ...DEFAULT_BIN, file: 'missing' };
+  if (bin.file === 'missing' && !['.js', '.mjs', ''].includes(extname(bin.path))) {
     throw new Error(
-      `The package.json gives its bin as a path, ${metadata.bin}, but a distribution's bin is named tessere: give it as { "tessere": "${metadata.bin}" }`,
+      `The package.json gives its bin ${bin.name} the file ${bin.path}, but a distribution's bin is an ES module, which Node.js runs from a .js or .mjs file: rename it in the package.json`,
     );
   }
 
   const before = JSON.stringify(metadata);
   const range = majorRange(ownVersion());
+  if (typeChanged) {
+    metadata.type = 'module';
+  }
   metadata.type ??= 'module';
-  metadata.bin = { tessere: './bin/tessere.js', ...metadata.bin };
-  metadata.files = [...new Set([...(metadata.files ?? []), 'bin', SERVICES_FILE])];
+  if (found === undefined) {
+    metadata.bin = { [bin.name]: `./${bin.path}`, ...namedBins(metadata) };
+  }
+  const files = metadata.files ?? [];
+  const published = dirname(bin.path) === '.' ? bin.path : dirname(bin.path);
+  // A folder that is published already keeps what its other entries leave out.
+  const included = files.some((entry) => published.startsWith(`${entry}/`));
+  metadata.files = [...new Set([...files, ...(included ? [] : [published]), SERVICES_FILE])];
   metadata.engines = { node: '>=24', ...metadata.engines };
   const dependencies = { ...metadata.dependencies };
   // The bin runs the tessere command of @tessere/distro, so the distribution
@@ -196,9 +297,9 @@ export async function init(directory = '.'): Promise<InitResult> {
     written.push('package.json');
   }
   for (const [path, content] of [
-    ['bin/tessere.js', BIN],
+    [bin.path, binSource(bin.name, bin.path)],
     [SERVICES_FILE, SERVICES],
-    ['Dockerfile', DOCKERFILE],
+    ['Dockerfile', dockerfile(bin.name)],
   ] as const) {
     const file = join(folder, path);
     if (existsSync(file)) {
@@ -209,10 +310,10 @@ export async function init(directory = '.'): Promise<InitResult> {
     await writeFile(file, content);
     written.push(path);
   }
-  if (written.includes('bin/tessere.js')) {
-    await chmod(join(folder, 'bin/tessere.js'), 0o755);
+  if (written.includes(bin.path)) {
+    await chmod(join(folder, bin.path), 0o755);
   }
-  return { written, kept };
+  return { written, kept, command: bin.name, bin: bin.path, typeChanged };
 }
 
 // The dependencies that are Tessere packages, with their manifests, and those
@@ -244,7 +345,7 @@ const UNDESCRIBED_NAMED = 3;
 // The components that leave types or entries of their manifests without a
 // description (CORE-031), which editors and `tessere components --type`
 // show to the authors of scripts: one warning each, naming the first few.
-function descriptionWarnings(found: readonly TesserePackage[]): string[] {
+function descriptionWarnings(found: readonly TesserePackage[], command: string): string[] {
   return found.flatMap(({ name, manifest }) => {
     const missing = undescribed(manifest);
     if (missing.length === 0) {
@@ -254,7 +355,7 @@ function descriptionWarnings(found: readonly TesserePackage[]): string[] {
     const more = missing.length > UNDESCRIBED_NAMED ? `, and ${missing.length - UNDESCRIBED_NAMED} more` : '';
     const what = missing.length === 1 ? 'type or entry has' : 'types and entries have';
     return [
-      `${name}: ${missing.length} ${what} no description, which editors and tessere components --type show: ${named}${more}`,
+      `${name}: ${missing.length} ${what} no description, which editors and ${command} components --type show: ${named}${more}`,
     ];
   });
 }
@@ -274,7 +375,7 @@ async function devDependencyWarnings(from: string, metadata: PackageJson): Promi
     );
   if (metadata.devDependencies?.[DISTRO] !== undefined && metadata.dependencies?.[DISTRO] === undefined) {
     warnings.unshift(
-      `${DISTRO} is a devDependency, but the distribution's tessere command comes from it, and a distribution's image installs no devDependencies. Make it a dependency.`,
+      `${DISTRO} is a devDependency, but the distribution's command comes from it, and a distribution's image installs no devDependencies. Make it a dependency.`,
     );
   }
   return warnings;
@@ -603,7 +704,8 @@ async function plan(
     throw new Error(`These dependencies aren't installed: ${missing.join(', ')}. Run npm install first`);
   }
   const changes: string[] = [];
-  const warnings = [...(await devDependencyWarnings(from, metadata)), ...descriptionWarnings(found)];
+  const command = (distributionBin(await binsOf(folder, metadata)) ?? DEFAULT_BIN).name;
+  const warnings = [...(await devDependencyWarnings(from, metadata)), ...descriptionWarnings(found, command)];
   updateComponents(document, found, changes);
   updateRoots(document, found, changes);
   updateServices(document, found, new Set(dependencies), changes, warnings);

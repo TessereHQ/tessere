@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from '@jest/globals';
 import { parse } from 'yaml';
 import { check, init, majorRange, ownVersion, update, widenedRange } from './Distro';
-import { DOCKERFILE, SERVICES } from './Templates';
+import { binSource, dockerfile, SERVICES } from './Templates';
 
 // Each test builds a distribution of its own, in a folder of this package,
 // from which the workspace's @tessere packages are found as they are from a
@@ -47,6 +47,17 @@ async function distribution(): Promise<string> {
   const dir = await folder();
   await init(dir);
   return dir;
+}
+
+// Writes a file of a folder, with the folders above it.
+async function write(dir: string, path: string, text = ''): Promise<void> {
+  await mkdir(dirname(join(dir, path)), { recursive: true });
+  await writeFile(join(dir, path), text);
+}
+
+// The line of a distribution's Dockerfile that starts its command.
+async function entrypoint(dir: string): Promise<string | undefined> {
+  return (await readFile(join(dir, 'Dockerfile'), 'utf8')).split('\n').find((line) => line.startsWith('ENTRYPOINT'));
 }
 
 async function packageJson(dir: string): Promise<PackageJson> {
@@ -121,6 +132,9 @@ describe('init', () => {
     expect(await init(dir)).toEqual({
       written: ['package.json', 'bin/tessere.js', 'services.yaml', 'Dockerfile'],
       kept: [],
+      command: 'tessere',
+      bin: 'bin/tessere.js',
+      typeChanged: false,
     });
     const metadata = await packageJson(dir);
     expect(metadata).toMatchObject({
@@ -144,7 +158,7 @@ describe('init', () => {
       '@tessere/workflow': range,
     });
     expect(await services(dir)).toBe(SERVICES);
-    expect(await readFile(join(dir, 'Dockerfile'), 'utf8')).toBe(DOCKERFILE);
+    expect(await readFile(join(dir, 'Dockerfile'), 'utf8')).toBe(dockerfile('tessere'));
     const bin = join(dir, 'bin/tessere.js');
     expect(await readFile(bin, 'utf8')).toContain('main(readDistribution(');
     expect((await stat(bin)).mode & 0o111).not.toBe(0);
@@ -160,11 +174,12 @@ describe('init', () => {
       dependencies: { '@tessere/service': '^0.1.5' },
       devDependencies: { typescript: '^5.0.0' },
     });
-    await mkdir(join(dir, 'bin'));
-    await writeFile(join(dir, 'Dockerfile'), 'FROM scratch\n');
-    expect(await init(dir)).toEqual({
+    await write(dir, 'bin/audit.js', "console.log('audit');\n");
+    await write(dir, 'Dockerfile', 'FROM scratch\n');
+    expect(await init(dir)).toMatchObject({
       written: ['package.json', 'bin/tessere.js', 'services.yaml'],
       kept: ['Dockerfile'],
+      command: 'tessere',
     });
     const metadata = await packageJson(dir);
     expect(metadata.bin).toEqual({ tessere: './bin/tessere.js', audit: './bin/audit.js' });
@@ -176,7 +191,7 @@ describe('init', () => {
     expect(await readFile(join(dir, 'Dockerfile'), 'utf8')).toBe('FROM scratch\n');
 
     // A second time, it has nothing left to do.
-    expect(await init(dir)).toEqual({ written: [], kept: ['bin/tessere.js', 'services.yaml', 'Dockerfile'] });
+    expect(await init(dir)).toMatchObject({ written: [], kept: ['bin/tessere.js', 'services.yaml', 'Dockerfile'] });
   });
 
   it('moves @tessere/distro from the devDependencies to the dependencies, with its range widened', async () => {
@@ -195,23 +210,140 @@ describe('init', () => {
     expect((await packageJson(among)).devDependencies).toEqual({ typescript: '^5.0.0' });
   });
 
-  it('refuses a folder without a package.json, a commonjs package, and a bin given as a path', async () => {
+  it('makes a package of type commonjs, as npm init writes it, one of ES modules', async () => {
+    const dir = await folder({ name: 'a', version: '1.0.0', main: 'index.js', type: 'commonjs' });
+    // None of these is a .js file of the package's own, whose meaning its type decides.
+    await write(dir, 'node_modules/dependency/index.js');
+    await write(dir, '.cache/build.js');
+    await write(dir, 'lib/util.cjs');
+    await write(dir, 'example/package.json', '{}');
+    await write(dir, 'example/index.js');
+    expect(await init(dir)).toMatchObject({ typeChanged: true, command: 'tessere' });
+    expect((await packageJson(dir)).type).toBe('module');
+    expect(await init(dir)).toMatchObject({ written: [], typeChanged: false });
+  });
+
+  it('refuses a package of type commonjs that has .js files of its own, naming the first, and changes nothing', async () => {
+    const dir = await folder({ name: 'a', version: '1.0.0', type: 'commonjs' });
+    await write(dir, 'src/z.js');
+    await write(dir, 'lib/deep/a.js');
+    await write(dir, 'lib/b.js');
+    await expect(init(dir)).rejects.toThrow(
+      /The package is of type commonjs.*such as lib\/b\.js: make them ES modules, or rename them to \.cjs, then set "type": "module"/,
+    );
+    expect(await readdir(dir)).toEqual(['lib', 'package.json', 'src']);
+    expect((await packageJson(dir)).type).toBe('commonjs');
+  });
+
+  // What the bin of a distribution's runs, and that of another tool.
+  const RUNS = "import { main } from '@tessere/distro';\n";
+  const OTHER = "console.log('audit');\n";
+
+  it.each<[string, { bin: unknown; files?: Record<string, string> }, { command: string; bin: string }]>([
+    ['by name, whose file is missing', { bin: { acme: 'bin/acme.js' } }, { command: 'acme', bin: 'bin/acme.js' }],
+    ['as a path alone, after the package', { bin: './cli/run.mjs' }, { command: 'acme-cli', bin: 'cli/run.mjs' }],
+    ['without an extension', { bin: { acme: 'bin/acme' } }, { command: 'acme', bin: 'bin/acme' }],
+    [
+      'whose file runs the distribution',
+      { bin: { acme: './dist/cli/acme.js' }, files: { 'dist/cli/acme.js': RUNS } },
+      { command: 'acme', bin: 'dist/cli/acme.js' },
+    ],
+    [
+      'beside a tool of another kind',
+      { bin: { audit: 'bin/audit.js', acme: 'bin/acme.js' }, files: { 'bin/audit.js': OTHER } },
+      { command: 'acme', bin: 'bin/acme.js' },
+    ],
+    [
+      'that runs the distribution, before one that is missing',
+      { bin: { audit: 'dist/audit.js', acme: 'bin/acme.js' }, files: { 'bin/acme.js': RUNS } },
+      { command: 'acme', bin: 'bin/acme.js' },
+    ],
+    [
+      'named tessere, before another',
+      { bin: { acme: 'bin/acme.js', tessere: 'bin/run.js' }, files: { 'bin/acme.js': RUNS } },
+      { command: 'tessere', bin: 'bin/run.js' },
+    ],
+    [
+      'named tessere, which may run the distribution through another module',
+      { bin: { tessere: './cli.js' }, files: { 'cli.js': "import './main.js';\n" } },
+      { command: 'tessere', bin: 'cli.js' },
+    ],
+  ])('takes the bin a package has as its command, %s', async (_, { bin, files = {} }, expected) => {
+    const dir = await folder({ name: '@acme/acme-cli', version: '1.0.0', type: 'module', bin });
+    for (const [path, text] of Object.entries(files)) {
+      await write(dir, path, text);
+    }
+    const result = await init(dir);
+    expect(result).toMatchObject(expected);
+    // The field is kept as it is, and no tessere is added beside it.
+    expect((await packageJson(dir)).bin).toEqual(bin);
+    const there = files[expected.bin];
+    expect(result[there === undefined ? 'written' : 'kept']).toContain(expected.bin);
+    expect(await readFile(join(dir, expected.bin), 'utf8')).toBe(there ?? binSource(expected.command, expected.bin));
+    expect(await entrypoint(dir)).toBe(`ENTRYPOINT ["/usr/bin/tini", "--", "${expected.command}"]`);
+
+    const before = await readFile(join(dir, 'package.json'), 'utf8');
+    expect(await init(dir)).toMatchObject({ ...expected, written: [] });
+    expect(await readFile(join(dir, 'package.json'), 'utf8')).toBe(before);
+  });
+
+  it('keeps a bin given as a path that does something else, by the name npm gives it, beside tessere', async () => {
+    const dir = await folder({ name: '@acme/audit', version: '1.0.0', bin: 'audit.js' });
+    await write(dir, 'audit.js', OTHER);
+    expect(await init(dir)).toMatchObject({ command: 'tessere', bin: 'bin/tessere.js' });
+    expect((await packageJson(dir)).bin).toEqual({ tessere: './bin/tessere.js', audit: 'audit.js' });
+  });
+
+  it("publishes the folder of the bin's file, or the file itself in the package's own folder", async () => {
+    const filesFor = async (bin: string, files?: string[]) => {
+      const dir = await folder({ name: 'a', version: '1.0.0', bin: { acme: bin }, files });
+      await init(dir);
+      return (await packageJson(dir)).files;
+    };
+    expect(await filesFor('./acme.js')).toEqual(['acme.js', 'services.yaml']);
+    expect(await filesFor('cli/acme.js', ['lib'])).toEqual(['lib', 'cli', 'services.yaml']);
+    // A folder that is published already, less what the entries after it leave out.
+    const files = ['dist', '!dist/**/*.map'];
+    expect(await filesFor('dist/cli/acme.js', files)).toEqual([...files, 'services.yaml']);
+  });
+
+  it.each([
+    ['bin/tessere.js', '..'],
+    ['dist/cli/acme.mjs', '../..'],
+    ['acme.js', '.'],
+  ])("has the bin at %s read the distribution from the package's folder", (path, root) => {
+    expect(binSource('acme', path)).toContain(`new URL('${root}', import.meta.url)`);
+  });
+
+  it("refuses a bin to write whose name Node.js doesn't run as an ES module, and changes nothing", async () => {
+    for (const path of ['bin/acme.cjs', 'bin/acme.ts', 'acme.sh']) {
+      const dir = await folder({ name: 'a', version: '1.0.0', bin: { acme: path } });
+      await expect(init(dir)).rejects.toThrow(`gives its bin acme the file ${path}, but a distribution's bin is an ES`);
+      expect(await readdir(dir)).toEqual(['package.json']);
+    }
+  });
+
+  it("refuses a folder without a package.json, or whose package.json can't be read", async () => {
     const empty = await folder(null);
     await expect(init(empty)).rejects.toThrow(`There is no package.json in ${empty}`);
-    const commonjs = await folder({ name: 'a', version: '1.0.0', type: 'commonjs' });
-    await expect(init(commonjs)).rejects.toThrow('The package is of type commonjs');
-    const path = await folder({ name: 'a', version: '1.0.0', bin: './cli.js' });
-    await expect(init(path)).rejects.toThrow(
-      "gives its bin as a path, ./cli.js, but a distribution's bin is named tessere",
-    );
     const broken = await folder(null);
     await writeFile(join(broken, 'package.json'), '{ "name": ');
     await expect(init(broken)).rejects.toThrow(`The package.json in ${broken} can't be read`);
   });
 
-  it('writes the Dockerfile of the Standard Distribution, which has nothing particular to it', async () => {
-    const standard = join(here, '../tessere/Dockerfile');
-    expect(DOCKERFILE).toBe(await readFile(standard, 'utf8'));
+  it('writes the Dockerfile of the Standard Distribution, with the name of the command alone particular to it', async () => {
+    const standard = await readFile(join(here, '../tessere/Dockerfile'), 'utf8');
+    expect(dockerfile('tessere')).toBe(standard);
+
+    const lines = dockerfile('acme').split('\n');
+    const different = standard.split('\n').flatMap((line, index) => (line === lines[index] ? [] : [lines[index]]));
+    expect(lines).toHaveLength(standard.split('\n').length);
+    expect(different).toEqual([
+      '# npm package, with its `acme` command as the entrypoint. It is built from',
+      '# package, as an image, or as both. But for the name of the command, here and',
+      "# in the entrypoint below, it is the Standard Distribution's Dockerfile.",
+      'ENTRYPOINT ["/usr/bin/tini", "--", "acme"]',
+    ]);
   });
 });
 
@@ -367,6 +499,15 @@ describe('update and check', () => {
       '@acme/listener-mainframe: 5 types and entries have no description, which editors and tessere components --type show: MainframeListener, MainframeListener.region, MainframeListener.Config.host, and 2 more',
     ]);
     expect((await check(dir)).warnings).toHaveLength(1);
+
+    // It names the distribution's own command.
+    await writeFile(
+      join(dir, 'package.json'),
+      JSON.stringify({ ...(await packageJson(dir)), bin: { acme: 'bin/tessere.js' } }),
+    );
+    expect((await check(dir)).warnings).toEqual([
+      expect.stringContaining('which editors and acme components --type show'),
+    ]);
   });
 
   it('name what gives process, unless another service does, and remove it with its package', async () => {
@@ -554,7 +695,7 @@ describe('update and check', () => {
     });
   });
 
-  it('warn when @tessere/distro, whose tessere command the bin runs, is a devDependency', async () => {
+  it('warn when @tessere/distro, whose command the bin runs, is a devDependency', async () => {
     const dir = await distribution();
     const metadata = await packageJson(dir);
     const { '@tessere/distro': distro, ...rest } = metadata.dependencies;
@@ -565,7 +706,7 @@ describe('update and check', () => {
       changes: [],
       ranges: [],
       warnings: [
-        "@tessere/distro is a devDependency, but the distribution's tessere command comes from it, and a distribution's image installs no devDependencies. Make it a dependency.",
+        "@tessere/distro is a devDependency, but the distribution's command comes from it, and a distribution's image installs no devDependencies. Make it a dependency.",
       ],
     });
   });

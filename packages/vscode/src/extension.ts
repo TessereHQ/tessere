@@ -1,7 +1,7 @@
 // The extension's entry point, in VS Code's extension host: the language
 // client, the choice of distribution, the status bar, the commands and the
 // debugger. What can be tested without VS Code is in the modules it uses.
-import { access, constants, readFile, stat } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import * as vscode from 'vscode';
@@ -22,8 +22,8 @@ import {
   versionWarning,
 } from './Debug';
 import type { Configuration } from './Debug';
-import { describeSource, findCommands, findSource, isInside, serviceImageOf } from './Distribution';
-import type { LookupOptions, Probe, Source } from './Distribution';
+import { commandName, describeSource, disk, findCommands, findSource, isInside, serviceImageOf } from './Distribution';
+import type { LookupOptions, Source } from './Distribution';
 import { Exporter, MissingImage, warningsOf } from './Exporter';
 import type { Exported } from './Exporter';
 import { launch, LaunchOutput, PUBLISHED_SETTLE, stopAfter } from './Launcher';
@@ -45,22 +45,6 @@ type Resolved = {
   /** Where the export came from, such as `./tessere` or `built in`. */
   readonly where: string;
   readonly warnings: readonly string[];
-};
-
-const probe: Probe = {
-  async isExecutable(file) {
-    try {
-      if (!(await stat(file)).isFile()) {
-        return false;
-      }
-      if (process.platform !== 'win32') {
-        await access(file, constants.X_OK);
-      }
-      return true;
-    } catch {
-      return false;
-    }
-  },
 };
 
 function messageOf(error: unknown): string {
@@ -105,7 +89,7 @@ class Distributions {
       trusted: vscode.workspace.isTrusted,
       platform: process.platform,
       env: process.env,
-      probe,
+      probe: disk,
     };
   }
 
@@ -124,7 +108,7 @@ class Distributions {
       from = { kind: 'builtin' };
       exported = await this.exporter.exportOf(from);
     }
-    warnings.push(...warningsOf(exported.summary, DSL_VERSION));
+    warnings.push(...warningsOf(exported.summary, DSL_VERSION, commandName(from)));
     const { name, version } = exported.summary.distribution;
     const where = describeSource(from, options.folder);
     this.output.info(`${directory}: ${name} ${version} (${where})`);
@@ -263,27 +247,49 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     void languageClient.sendNotification(DISTRIBUTIONS_CHANGED);
     void updateStatus();
   };
-  // Files change in bursts, such as when npm installs or several manifests
-  // are saved, so their changes are taken together.
-  let pending: NodeJS.Timeout | undefined;
-  const invalidateSoon = (): void => {
-    clearTimeout(pending);
-    pending = setTimeout(invalidate, 300);
-  };
   changed = () => {
     distributions.forget();
     void languageClient.sendNotification(DISTRIBUTIONS_CHANGED);
     void updateStatus();
   };
-  const watchers = ['**/node_modules/.package-lock.json', '**/tessere', '**/manifest.yaml', '**/services.yaml'].map(
-    (pattern) => {
+  // Files change in bursts, such as when npm installs or several manifests
+  // are saved, so their changes are taken together.
+  const soon = (action: () => void): (() => void) => {
+    let pending: NodeJS.Timeout | undefined;
+    return () => {
+      clearTimeout(pending);
+      pending = setTimeout(action, 300);
+    };
+  };
+  const watch = (patterns: readonly string[], action: () => void): vscode.Disposable[] =>
+    patterns.map((pattern) => {
       const watcher = vscode.workspace.createFileSystemWatcher(pattern);
-      watcher.onDidChange(invalidateSoon);
-      watcher.onDidCreate(invalidateSoon);
-      watcher.onDidDelete(invalidateSoon);
+      watcher.onDidChange(action);
+      watcher.onDidCreate(action);
+      watcher.onDidDelete(action);
       return watcher;
-    },
-  );
+    });
+  const watchers = [
+    ...watch(
+      [
+        '**/node_modules/.package-lock.json',
+        '**/node_modules/.bin/*',
+        '**/tessere',
+        '**/manifest.yaml',
+        '**/services.yaml',
+      ],
+      soon(invalidate),
+    ),
+    // A package.json changes which distribution a project depends on, and
+    // not what one exports, so the search is made again, and no command run
+    // for an export that the session has.
+    ...watch(
+      ['**/package.json'],
+      soon(() => {
+        changed();
+      }),
+    ),
+  ];
 
   context.subscriptions.push(
     output,
@@ -388,8 +394,8 @@ async function debugFrom(kind: 'script' | 'tests', given: vscode.Uri | undefined
 }
 
 // The debugger (DBG-012): VS Code speaks the Debug Adapter Protocol to the
-// debug session in the service itself. A launch runs `tessere debug` with the
-// command whose distribution checks the script, in a terminal of its own,
+// debug session in the service itself. A launch runs `tessere debug`, with the
+// command of the distribution that checks the script, in a terminal of its own,
 // and connects once its session listens; an attach connects to a session
 // that runs already, such as in a container.
 function registerDebugger(distributions: Distributions, output: vscode.LogOutputChannel): vscode.Disposable[] {
@@ -457,7 +463,7 @@ function registerDebugger(distributions: Distributions, output: vscode.LogOutput
       if (terminal?.output.ended === true) {
         terminal.dispose();
       }
-      const shown = launchTerminal(`Tessere: ${session.name}`, plan.title, () => {
+      const shown = launchTerminal(`Tessere: ${session.name}`, run.title, () => {
         launchedCommand.stop();
       });
       terminal = shown;
@@ -467,7 +473,7 @@ function registerDebugger(distributions: Distributions, output: vscode.LogOutput
         host: DEFAULT_DEBUG_HOST,
         port: plan.port,
         settle: run.published ? PUBLISHED_SETTLE : 0,
-        title: plan.title,
+        title: run.title,
         output: (text) => {
           shown.output.write(text);
         },
@@ -596,7 +602,7 @@ async function selectDistribution(distributions: Distributions): Promise<void> {
       label: '$(sync) Automatic',
       description:
         first === undefined ? 'the Standard Distribution, built in' : describeSource(first, folder?.uri.fsPath),
-      detail: "The project's own tessere, then the one on the PATH, then the Standard Distribution built in",
+      detail: "The project's own distribution, then the tessere on the PATH, then the Standard Distribution built in",
       apply: () => set(undefined, undefined),
     },
     ...commands.map((source): Item => ({
@@ -605,14 +611,14 @@ async function selectDistribution(distributions: Distributions): Promise<void> {
       apply: () => set(describeSource(source, folder?.uri.fsPath), undefined),
     })),
     {
-      label: '$(file) Choose a tessere command…',
+      label: "$(file) Choose a distribution's command…",
       apply: async () => {
         const [uri] =
           (await vscode.window.showOpenDialog({
             canSelectFiles: true,
             canSelectFolders: false,
             canSelectMany: false,
-            openLabel: 'Use this tessere',
+            openLabel: 'Use this command',
             ...(folder === undefined ? {} : { defaultUri: folder.uri }),
           })) ?? [];
         if (uri !== undefined) {

@@ -213,6 +213,9 @@ describe('warningsOf', () => {
     expect(warningsOf(summary, '0.4.0')).toEqual([
       '@acme/tessere 1.4.0 checks scripts with version 0.3.1 of the DSL, and the editor with version 0.4.0, so they may disagree: tessere validate decides',
     ]);
+    expect(warningsOf(summary, '0.4.0', 'acme')).toEqual([
+      expect.stringMatching(/so they may disagree: acme validate decides$/),
+    ]);
   });
 
   it('warns about engines whose expressions are not checked in the editor', () => {
@@ -222,6 +225,9 @@ describe('warningsOf', () => {
     });
     expect(warningsOf(custom, '1.4.0')).toEqual([
       "Expressions of the engine 'xq', @acme/xquery, aren't checked in the editor, which doesn't have it: tessere validate checks them",
+    ]);
+    expect(warningsOf(custom, '1.4.0', 'acme')).toEqual([
+      expect.stringMatching(/which doesn't have it: acme validate checks them$/),
     ]);
   });
 });

@@ -296,15 +296,38 @@ types:
     schema:
       type: object
       properties:
-        description: { type: string }
+        description: { type: string, description: 'A note on what it is for, for those who read the script.' }
         Config:
           type: object
+          description: The SMS API it calls.
           properties:
-            apiUrl: { type: string, format: uri, x-tessere: { expression: instantiation } }
-            apiKey: { type: string, x-tessere: { expression: instantiation } }
+            apiUrl:
+              type: string
+              format: uri
+              description: The API's URL, such as `https://sms.example.com/v1`.
+              x-tessere: { expression: instantiation }
+            apiKey:
+              type: string
+              description: The key the API wants.
+              x-tessere: { expression: instantiation }
           required: [apiUrl, apiKey]
           additionalProperties: false
       required: [Config]
+      additionalProperties: false
+    # What a ConnectorStep gives the connector, in its options.
+    request:
+      type: object
+      properties:
+        to: { type: string, description: The phone number to send to., x-tessere: { expression: runtime } }
+        text: { type: string, description: The text of the message., x-tessere: { expression: runtime } }
+      required: [to, text]
+      additionalProperties: false
+    # What the connector gives the step, which stores it.
+    response:
+      type: object
+      properties:
+        id: { type: string, description: The id the API gave the message. }
+      required: [id]
       additionalProperties: false
     events:
       message.sent:
@@ -318,16 +341,18 @@ types:
       args: [$id, Config, $events, { description }]
 ```
 
-| Key           | What it says                                                                                       |
-| ------------- | -------------------------------------------------------------------------------------------------- |
-| `kind`        | The kind of component, which decides where a block of this type can go (CORE-019)                  |
-| `export`      | The name of the package export that implements the type                                            |
-| `description` | One sentence, which tools show                                                                     |
-| `id`          | Whether a block of this type takes an id: `required`, `optional` or `none`                         |
-| `schema`      | A JSON Schema for the block, in the profile of CORE-029                                            |
-| `events`      | The events its instances emit (CORE-039)                                                           |
-| `construct`   | The constructor's arguments, `args`, and methods to call after it, `calls` (CORE-020)              |
-| `types`       | Nested types, visible only inside blocks of this type, such as `HttpListener`'s `Route` (CORE-021) |
+| Key           | What it says                                                                                                           |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `kind`        | The kind of component, which decides where a block of this type can go (CORE-019)                                      |
+| `export`      | The name of the package export that implements the type                                                                |
+| `description` | One sentence, which tools show. Give each entry of the block one too, in its schema                                    |
+| `id`          | Whether a block of this type takes an id: `required`, `optional` or `none`                                             |
+| `schema`      | A JSON Schema for the block, in the profile of CORE-029                                                                |
+| `request`     | For a connector, which must have it: a JSON Schema for a `ConnectorStep`'s `options` ([Connectors](#connectors))       |
+| `response`    | For a connector: a JSON Schema for what `do` gives, which a test's mock is checked against ([Connectors](#connectors)) |
+| `events`      | The events its instances emit (CORE-039)                                                                               |
+| `construct`   | The constructor's arguments, `args`, and methods to call after it, `calls` (CORE-020)                                  |
+| `types`       | Nested types, visible only inside blocks of this type, such as `HttpListener`'s `Route` (CORE-021)                     |
 
 The kinds are `service`, `config`, `connector`, `listener`, `route`, `handler`, `call`, `validator`, `responder`, `workflow`, `step`, `sink`, `logger`, `model` and `agent`. Core defines them, so a new kind is a change to Core.
 

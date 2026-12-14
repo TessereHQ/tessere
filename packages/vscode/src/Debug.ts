@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { basename, dirname, isAbsolute, resolve } from 'node:path';
 import { parseEnv } from 'node:util';
 import { LOG_LEVEL_NAMES } from '@tessere/core';
-import { isInside } from './Distribution';
+import { commandName, isInside } from './Distribution';
 import type { Source } from './Distribution';
 import { lineOf } from './Exporter';
 
@@ -57,9 +57,7 @@ export type LaunchPlan = {
   readonly root?: string | undefined;
   /** The directory whose distribution runs the launch: the script's, or the tests'. */
   readonly directory: string;
-  /** The command, as what the launch says names it: `tessere debug` or `tessere test`. */
-  readonly title: string;
-  /** The arguments of the `tessere` command. */
+  /** The arguments of the distribution's command, such as `tessere`. */
   readonly args: readonly string[];
   /** Its working folder. */
   readonly cwd: string;
@@ -238,7 +236,6 @@ export async function planLaunch(config: Configuration, options: LaunchOptions):
     test,
     root,
     directory,
-    title: test === undefined ? 'tessere debug' : 'tessere test',
     args,
     cwd,
     env,
@@ -269,6 +266,8 @@ export type LaunchRun = {
    * whose port accepts connections before the session listens.
    */
   readonly published: boolean;
+  /** The command, as what the launch says names it, such as `tessere debug` or `tessere-cli test`. */
+  readonly title: string;
 };
 
 export type RunOptions = {
@@ -338,10 +337,10 @@ function isHostVariable(name: string): boolean {
  * loopback only, and the session listens on the container's addresses,
  * unless the configuration's args say where.
  */
-function imageRun(plan: LaunchPlan, image: string, options: RunOptions): LaunchRun {
+function imageRun(plan: LaunchPlan, image: string, options: RunOptions): Omit<LaunchRun, 'title'> {
   if (options.platform !== 'linux' && options.platform !== 'darwin') {
     throw new Error(
-      `Launching on a Docker image, ${image}, works on Linux and macOS, as the Docker script does: on Windows, open the folder in WSL, or choose a tessere command with Tessere: Select Distribution`,
+      `Launching on a Docker image, ${image}, works on Linux and macOS, as the Docker script does: on Windows, open the folder in WSL, or choose a command with Tessere: Select Distribution`,
     );
   }
   const network = plan.env.TESSERE_NETWORK?.trim() ?? '';
@@ -382,7 +381,10 @@ function imageRun(plan: LaunchPlan, image: string, options: RunOptions): LaunchR
   }
   args.push(...(plan.env.TESSERE_DOCKER_OPTS ?? '').split(/\s+/).filter((option) => option !== ''));
 
-  const command = [...plan.args];
+  // An app's own command line follows the first --, and stays the last.
+  const end = plan.args.indexOf('--');
+  const command = end === -1 ? [...plan.args] : plan.args.slice(0, end);
+  const line = end === -1 ? [] : plan.args.slice(end);
   const published = chosen !== 'host';
   if (published) {
     args.push('--publish', `127.0.0.1:${String(plan.port)}:${String(plan.port)}`);
@@ -390,24 +392,25 @@ function imageRun(plan: LaunchPlan, image: string, options: RunOptions): LaunchR
       command.push('--debug-host', '0.0.0.0');
     }
   }
-  return { command: options.docker, args: [...args, image, ...command], env: plan.env, published };
+  return { command: options.docker, args: [...args, image, ...command, ...line], env: plan.env, published };
 }
 
 /**
- * What runs a launch: the `tessere` command whose distribution checks the
+ * What runs a launch: the command of the distribution that checks the
  * script or the tests, or its image, which runs as the Docker script runs
  * it. The Standard Distribution built into the extension is an export,
  * which can't run anything.
  */
 export function launchRun(plan: LaunchPlan, source: Source, options: RunOptions): LaunchRun {
+  const title = `${commandName(source)} ${plan.test === undefined ? 'debug' : 'test'}`;
   switch (source.kind) {
     case 'command':
-      return { command: source.command, args: plan.args, env: plan.env, published: false };
+      return { command: source.command, args: plan.args, env: plan.env, published: false, title };
     case 'image':
-      return imageRun(plan, source.image, options);
+      return { ...imageRun(plan, source.image, options), title };
     case 'builtin':
       throw new Error(
-        `Debugging runs a tessere command, and there is none for ${plan.test === undefined ? 'this script' : 'these tests'}: choose one with Tessere: Select Distribution, or install @tessere/tessere in the project`,
+        `Debugging runs a distribution's command, such as tessere, and there is none for ${plan.test === undefined ? 'this script' : 'these tests'}: choose one with Tessere: Select Distribution, or install a distribution in the project, such as @tessere/tessere, or @tessere/tessere-cli for a command-line app`,
       );
   }
 }

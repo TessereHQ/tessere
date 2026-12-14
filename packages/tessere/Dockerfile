@@ -10,6 +10,7 @@
 # `npm pack` wrote: the distribution's, and those of any package it depends on
 # that isn't on a registry the build can reach:
 #
+#   mkdir -p image/packages
 #   npm pack --pack-destination image/packages
 #   docker build --file Dockerfile --tag acme/tessere:1.0.0 image
 #

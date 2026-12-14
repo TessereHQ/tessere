@@ -2,6 +2,7 @@ import { Interpreter, ParameterType } from '@tessere/cli';
 import type { Option, Program } from '@tessere/cli';
 import Console from '@tessere/console';
 import { check, init, ownVersion, update } from './Distro';
+import type { InitResult } from './Distro';
 
 // The `tessere-distro` command: the tool of a distribution's maintainer,
 // apart from the distribution's own `tessere` command, which its users run.
@@ -60,7 +61,7 @@ function programOf(version: string): Program {
       {
         name: 'init',
         description:
-          'Sets up a distribution in a package: the bare minimum of dependencies, a tessere bin, services.yaml and a Dockerfile, keeping what is there',
+          'Sets up a distribution in a package: the bare minimum of dependencies, a bin named tessere, or the one that the package names, services.yaml and a Dockerfile, keeping what is there',
       },
       {
         name: 'update',
@@ -81,15 +82,21 @@ function messageOf(error: unknown): string {
 }
 
 // What a distribution's maintainer does after init.
-const NEXT_STEPS = [
-  '',
-  'Next:',
-  '  npm install                     Installs the packages it depends on',
-  '  npx tessere-distro check        Checks that services.yaml loads',
-  "  node bin/tessere.js --version   Runs the distribution's tessere command",
-  '',
-  'To offer a component, install it with npm install <package>, then run npx tessere-distro update.',
-];
+function nextSteps({ command, bin }: InitResult): string[] {
+  const steps = [
+    ['npm install', 'Installs the packages it depends on'],
+    ['npx tessere-distro check', 'Checks that services.yaml loads'],
+    [`node ${bin} --version`, `Runs the distribution's ${command} command`],
+  ] as const;
+  const width = Math.max(...steps.map(([step]) => step.length));
+  return [
+    '',
+    'Next:',
+    ...steps.map(([step, what]) => `  ${step.padEnd(width)}   ${what}`),
+    '',
+    'To offer a component, install it with npm install <package>, then run npx tessere-distro update.',
+  ];
+}
 
 /**
  * Runs the `tessere-distro` command with the arguments that follow its name,
@@ -128,14 +135,17 @@ export async function main(args: readonly string[] = process.argv.slice(2)): Pro
 
   try {
     if (command.name === 'init') {
-      const { written, kept } = await init(folder);
-      for (const path of written) {
+      const result = await init(folder);
+      for (const path of result.written) {
         output.write(`Wrote ${path}`);
       }
-      for (const path of kept) {
+      if (result.typeChanged) {
+        output.write(`Changed "type" in package.json from commonjs to module, since ${result.bin} is an ES module`);
+      }
+      for (const path of result.kept) {
         output.writeLog(`Kept ${path}, which was there already`);
       }
-      for (const line of NEXT_STEPS) {
+      for (const line of nextSteps(result)) {
         output.write(line);
       }
       return 0;

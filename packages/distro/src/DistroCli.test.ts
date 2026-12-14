@@ -90,6 +90,23 @@ describe('the tessere-distro command', () => {
     expect(output.logs.join('')).toContain('Kept services.yaml, which was there already');
   });
 
+  it("says that it changed the package's type, and names the distribution's own command in what comes next", async () => {
+    const dir = await folder();
+    await writeFile(
+      join(dir, 'package.json'),
+      JSON.stringify({ name: '@acme/tessere', version: '1.0.0', type: 'commonjs', bin: { acme: 'bin/acme.js' } }),
+    );
+    expect(await main(['init', '--dir', dir])).toBe(0);
+    expect(output.results).toContain(
+      'Changed "type" in package.json from commonjs to module, since bin/acme.js is an ES module',
+    );
+    expect(output.results).toContain("  node bin/acme.js --version   Runs the distribution's acme command");
+
+    output.results = [];
+    expect(await main(['init', '--dir', dir])).toBe(0);
+    expect(output.results.join('\n')).not.toContain('Changed');
+  });
+
   it('updates services.yaml, and says what changed or that nothing had to', async () => {
     const dir = await folder();
     await main(['init', '--dir', dir]);

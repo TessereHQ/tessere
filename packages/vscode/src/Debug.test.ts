@@ -73,7 +73,6 @@ describe('a launch', () => {
     expect(plan.args).toEqual(['debug', '--script', resolve(folder, 'index.tess'), '--debug-port', '51234']);
     expect(plan.cwd).toBe(folder);
     expect(plan.directory).toBe(folder);
-    expect(plan.title).toBe('tessere debug');
     expect(plan.port).toBe(51234);
   });
 
@@ -85,14 +84,30 @@ describe('a launch', () => {
         { kind: 'command', command: '/work/shop/tessere', origin: 'project' },
         { docker: 'docker', platform: 'linux' },
       ),
-    ).toEqual({ command: '/work/shop/tessere', args: plan.args, env: plan.env, published: false });
+    ).toEqual({
+      command: '/work/shop/tessere',
+      args: plan.args,
+      env: plan.env,
+      published: false,
+      title: 'tessere debug',
+    });
+  });
+
+  it("runs a distribution's command of another name, and calls it by that name (DIST-014)", async () => {
+    const command = '/work/shop/node_modules/.bin/tessere-cli';
+    const source = { kind: 'command', command, origin: 'project' } as const;
+    const options: RunOptions = { docker: 'docker', platform: 'linux' };
+    const script = launchRun(await launch({ script: 'index.tess', args: ['--', 'hello'] }), source, options);
+    expect(script).toMatchObject({ command, title: 'tessere-cli debug' });
+    expect(script.args.slice(-2)).toEqual(['--', 'hello']);
+    expect(launchRun(await launch({ test: '.' }), source, options).title).toBe('tessere-cli test');
   });
 
   it("runs nothing for the export built into the extension, which can't run a script", async () => {
     const options: RunOptions = { docker: 'docker', platform: 'linux' };
     const script = await launch({ script: 'index.tess' });
     expect(() => launchRun(script, { kind: 'builtin' }, options)).toThrow(
-      'Debugging runs a tessere command, and there is none for this script: choose one with Tessere: Select Distribution',
+      "Debugging runs a distribution's command, such as tessere, and there is none for this script: choose one with Tessere: Select Distribution, or install a distribution in the project, such as @tessere/tessere, or @tessere/tessere-cli for a command-line app",
     );
     const tests = await launch({ test: '.' });
     expect(() => launchRun(tests, { kind: 'builtin' }, options)).toThrow('there is none for these tests');
@@ -203,7 +218,6 @@ describe('a launch of tests', () => {
     expect(file.script).toBeUndefined();
     expect(file.directory).toBe(resolve(folder, 'quotes'));
     expect(file.cwd).toBe(folder);
-    expect(file.title).toBe('tessere test');
     expect((await launch({ test: '.' })).directory).toBe(folder);
   });
 
@@ -277,6 +291,7 @@ describe('a launch on an image', () => {
     expect(run.command).toBe('/usr/bin/docker');
     expect(run.env).toBe(launched.env);
     expect(run.published).toBe(false);
+    expect(run.title).toBe('tessere debug');
     expect(run.args).toEqual([
       'run',
       '--rm',
@@ -319,6 +334,17 @@ describe('a launch on an image', () => {
     expect(launchRun(placed, image, { docker: 'docker', platform: 'darwin', home }).args.slice(-2)).toEqual([
       '--debug-host',
       '10.0.0.5',
+    ]);
+    // An app's command line, after --, stays the last.
+    const app = await plan({ script: 'index.tess', args: ['--no-wait', '--', 'connect', '--debug-host', 'db'] });
+    expect(launchRun(app, image, { docker: 'docker', platform: 'darwin', home }).args.slice(-7)).toEqual([
+      '--no-wait',
+      '--debug-host',
+      '0.0.0.0',
+      '--',
+      'connect',
+      '--debug-host',
+      'db',
     ]);
   });
 
