@@ -25,48 +25,71 @@ Build your own to offer other components, such as a connector to a system only y
 
 A distribution is an npm package of four files:
 
-| File                   | What it holds                                                                                                                                                                          |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `package.json`         | The name and version the distribution reports (DIST-004), a `bin` named `tessere`, and as dependencies `@tessere/distro` and every component the distribution offers, and nothing else |
-| `services.yaml`        | Its **service definition**: the components scripts can use, and the shared services, such as the logger, that are injected into them                                                   |
-| `bin/tessere.js`       | Runs the `tessere` command of `@tessere/distro` with the distribution                                                                                                                  |
-| `Dockerfile`, optional | Builds the distribution's image from its package                                                                                                                                       |
+| File                   | What it holds                                                                                                                                                                                                                                                                                                   |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `package.json`         | The name and version the distribution reports (DIST-004); its `bin`, whose name is that of its command, `tessere` unless you [name another](#naming-its-command); and as dependencies `@tessere/distro`, every component the distribution offers and the libraries of its [helpers](#helpers), and nothing else |
+| `services.yaml`        | Its **service definition**: the components scripts can use, and the shared services, such as the logger, that are injected into them                                                                                                                                                                            |
+| `bin/tessere.js`       | The file of its `bin`, which runs the `tessere` command of `@tessere/distro` with the distribution                                                                                                                                                                                                              |
+| `Dockerfile`, optional | Builds the distribution's image from its package                                                                                                                                                                                                                                                                |
 
 The components are listed twice, as dependencies in `package.json`, which decide what is installed, and in `services.yaml`, which decides what scripts can use, and the two must agree. Each package `services.yaml` names is loaded from the distribution's own folder, as Node.js finds packages for a file there, so it must be a dependency of the distribution, even one that another dependency also brings. You don't keep the two in step by hand: [`tessere-distro`](../packages/distro) does, from `package.json`.
 
 ## Setting one up
 
-`tessere-distro` comes in `@tessere/distro`, the package the distribution's `tessere` command comes from too. Install it as a dependency of the distribution, not as a devDependency, since the bin needs it whenever it runs and the distribution's image installs no devDependencies, and set the distribution up:
+`tessere-distro` comes in `@tessere/distro`, the package the distribution's command comes from too. Install it as a dependency of the distribution, not as a devDependency, since the bin needs it whenever it runs and the distribution's image installs no devDependencies. Create the package, give it the name that the distribution reports, and set the distribution up:
 
 ```bash
 mkdir acme-tessere && cd acme-tessere
 npm init -y
+npm pkg set "name=@acme/tessere"
 npm install @tessere/distro
 npx tessere-distro init
 npm install
 ```
 
+The distribution's command is then `tessere`. To give it another name, [name it](#naming-its-command) before you run `init`.
+
 `init` adds to the package:
 
 - **The bare minimum, as dependencies:** `@tessere/distro`, and the components every script needs: `service`, `config`, `workflow`, `logger`, `sink-console`, `expression-javascript` and `test`. Each is at the range of the tool's major, `^0` before 1.0. Each Tessere package has a version of its own, and the range admits every release of the major, so npm installs the latest of each. The lockfile then keeps the versions installed, until `npm update` moves them.
-- **Ranges that admit the major.** Within major 0, `npm install @tessere/distro` saves the range `^0.1.0`, which npm reads as 0.1.x only, so the distribution would never get `0.2.0`. `init` widens it to `>=0.1.0 <1.0.0`, as it does any such range of a Tessere package.
-- **The fields of a distribution:** `"type": "module"`, a `bin` named `tessere`, `files` and `engines`.
+- **Ranges that admit the major.** Within major 0, `npm install @tessere/distro` saves a range such as `^0.6.0`, which npm reads as 0.6.x only, so the distribution would never get `0.7.0`. `init` widens it to `>=0.6.0 <1.0.0`, as it does any such range of a Tessere package.
+- **The fields of a distribution:** `"type": "module"`, in place of the `commonjs` that `npm init` writes, since the bin is an ES module; a `bin` named `tessere`, unless the package [names another](#naming-its-command); `files` and `engines`.
 - **The files:** `bin/tessere.js`, a `services.yaml` that wires the bare minimum, with comments that say what each part is for, and mounts one [helper](#helpers), `util.uuid()`, from Node.js, on the JavaScript engine, and a `Dockerfile`.
 
-It never changes what is there already: a dependency, a field or a file that exists is kept. The exceptions are `@tessere/distro` as a devDependency, which it moves to the dependencies, and the ranges it widens. Once `npm install` has installed the packages, `node bin/tessere.js --version` runs the distribution's command, and prints its name and version. Run `npx tessere-distro check` to see that `services.yaml` loads.
+It never changes what is there already: a dependency, a field or a file that exists is kept. The exceptions are the type `commonjs`, `@tessere/distro` as a devDependency, which it moves to the dependencies, and the ranges it widens. It refuses a package of type `commonjs` that has `.js` files of its own, and names the first: the type decides how Node.js runs them, so make them ES modules, or rename them to `.cjs`, and set `"type": "module"` yourself.
+
+Once `npm install` has installed the packages, `node bin/tessere.js --version` runs the distribution's command, and prints its name and version, `@acme/tessere 1.0.0`. Run `npx tessere-distro check` to see that `services.yaml` loads: it prints `services.yaml is up to date`.
 
 The bare minimum runs no script yet, because a script's `Service` needs at least one listener, which is the first component to choose.
+
+### Naming its command
+
+The distribution's command is named after its package's `bin` (DIST-014): `tessere`, unless you name another. With the name `tessere`, scripts, documentation and Dockerfiles written for one distribution work on any other, but two distributions with the same command can't both be installed globally on one machine. Give yours a name of its own if your users also have the Standard Distribution, as the CLI Distribution does, whose command is `tessere-cli`.
+
+Name it in `package.json` before you run `init`:
+
+```bash
+npm pkg set "bin.acme=bin/acme.js"
+npx tessere-distro init
+```
+
+`init` then writes `bin/acme.js` rather than `bin/tessere.js`, and a `Dockerfile` whose entrypoint is `acme`, and adds no `tessere`. It takes a `bin` for the distribution's command if its file isn't there yet, or imports `@tessere/distro`. A `bin` that does something else, such as a tool of your own, is kept, and a `tessere` added beside it. But a command of another name that isn't the only `bin` of its package still calls itself `tessere` in its help, and the [VS Code extension](#the-tessere-command) doesn't find it by itself, so leave other tools out of the package.
+
+The file is an ES module, so its name ends in `.js` or `.mjs`. To rename the command of a distribution that is set up, change the name of its `bin` in `package.json`, and the entrypoint in its `Dockerfile`. This guide calls the command `tessere` whatever its name.
 
 ## Choosing its components
 
 Choose the components as the dependencies of the package: install those the distribution offers, uninstall those it doesn't, then bring `services.yaml` in step:
 
 ```bash
-npm install @tessere/listener-http @tessere/connector-http @tessere/connector-postgres @acme/connector-mainframe
+npm install @tessere/listener-http @tessere/connector-http @tessere/connector-postgres
 npx tessere-distro update
+npm install
 ```
 
-`update` prints each change it made, such as `+ component @tessere/connector-postgres`, or that `services.yaml` was up to date. It also widens, in `package.json`, the range `npm install` gives a Tessere package within major 0, such as `^0.3.1`, which admits 0.3.x only, to `>=0.3.1 <1.0.0`, which admits every later release of the major, and says to run `npm install` again, so that `package-lock.json` has the new range. In `services.yaml`, it changes only the parts that follow from the dependencies:
+A component of your own, such as Acme's `@acme/connector-mainframe`, is installed the same way, from the registry you publish it to ([Writing a component](internals.md#writing-a-component)).
+
+`update` prints each change it made, such as `+ component @tessere/connector-postgres`, or that `services.yaml` was up to date. It also widens, in `package.json`, the range `npm install` gives a Tessere package within major 0, such as `^0.2.1`, which admits 0.2.x only, to `>=0.2.1 <1.0.0`, which admits every later release of the major. The last `npm install` brings `package-lock.json` in step with the new range, as `update` says. In `services.yaml`, `update` changes only the parts that follow from the dependencies:
 
 - **Components.** `components` lists every Tessere package among the dependencies whose manifest declares types. An entry that is there keeps its place and form, a new one is appended, and one whose package is no longer a dependency is removed.
 - **Root types.** `root` and `testRoot` follow the types the components provide: without `@tessere/test`, there is no `testRoot`, and no `tessere test`.
@@ -89,40 +112,38 @@ npx tessere-distro check
 
 It exits with 1, listing what `update` would change, if they aren't, or if the definition doesn't load. It does the same for a range that `update` would widen. Both commands also warn about a component whose manifest leaves a type or an entry without a `description`, naming the first few: editors show what a manifest describes, in hovers and completion, and so does `tessere components --type`. The warning doesn't change the exit code.
 
-For example, `@acme/tessere` offers HTTP services that use PostgreSQL and Acme's mainframe, and nothing else: no agents, no MCP, no filesystem. After the commands above, its `package.json`, without the fields `npm init` writes, is:
+For example, `@acme/tessere` offers HTTP services that use PostgreSQL and Acme's mainframe, and nothing else: no agents, no MCP, no filesystem. After the commands above, and `npm install @acme/connector-mainframe` before `update`, its `package.json`, without the other fields that `npm init` writes, is:
 
 ```json
 {
   "name": "@acme/tessere",
   "version": "1.0.0",
   "type": "module",
-  "bin": { "tessere": "./bin/tessere.js" },
-  "files": ["bin", "services.yaml"],
-  "engines": { "node": ">=24" },
   "dependencies": {
     "@acme/connector-mainframe": "^2.0.0",
     "@tessere/config": "^0",
-    "@tessere/connector-http": "^0.1.0",
-    "@tessere/connector-postgres": "^0.1.0",
-    "@tessere/distro": "^0",
+    "@tessere/connector-http": ">=0.2.1 <1.0.0",
+    "@tessere/connector-postgres": ">=0.2.1 <1.0.0",
+    "@tessere/distro": ">=0.6.0 <1.0.0",
     "@tessere/expression-javascript": "^0",
-    "@tessere/listener-http": "^0.1.0",
+    "@tessere/listener-http": ">=0.2.1 <1.0.0",
     "@tessere/logger": "^0",
     "@tessere/service": "^0",
     "@tessere/sink-console": "^0",
     "@tessere/test": "^0",
     "@tessere/workflow": "^0"
+  },
+  "bin": {
+    "tessere": "./bin/tessere.js"
+  },
+  "files": ["bin", "services.yaml"],
+  "engines": {
+    "node": ">=24"
   }
 }
 ```
 
-The packages `init` added are at `^0`. Those that `npm install` added are at npm's own range, such as `^0.1.0`, even when the command names `@tessere/listener-http@0`. Before 1.0, npm reads that range as `0.1.x` only, so such a package stays on its minor until you raise its range. To have it follow the major, as `init`'s packages do, set its range:
-
-```bash
-npm pkg set "dependencies.@tessere/listener-http=^0"
-```
-
-Before 1.0, a new minor release of a package may break something, so read its changelog before `npm update` takes it.
+The packages that `init` added are at `^0`, and those that `npm install` added at the range that `update` widened. Both admit every later release of major 0, so `npm update` takes the latest of each. The range of a package that isn't Tessere's, such as Acme's connector, stays as npm wrote it. Before 1.0, a new minor release of a package may break something, so read its changelog before `npm update` takes it.
 
 And its `services.yaml`, without the comments `init` writes in it:
 
@@ -328,7 +349,7 @@ Every distribution declares a shared service named `Logger`, and it must be `@te
 
 ## The tessere command
 
-The bin that `init` writes reads the distribution from its own package, with `readDistribution`, and hands it to `main`, the `tessere` command of `@tessere/distro`, whose exit code becomes the process's:
+The bin that `init` writes, `bin/tessere.js` or the file that your `bin` names, reads the distribution from its own package, with `readDistribution`, and hands it to `main`, the `tessere` command of `@tessere/distro`, whose exit code becomes the process's:
 
 ```js
 #!/usr/bin/env node
@@ -339,15 +360,26 @@ import { main, readDistribution } from '@tessere/distro';
 process.exitCode = await main(readDistribution(fileURLToPath(new URL('..', import.meta.url))));
 ```
 
-`readDistribution` takes the name and version from `package.json`, and the `services.yaml` beside it. So `tessere --version` prints `@acme/tessere 1.0.0`, and the system log names it when a service starts. To show people another name, give one in `services.yaml`:
+`readDistribution` takes the name, the version and the command's name from `package.json`, and the `services.yaml` beside it. So `tessere --version` prints `@acme/tessere 1.0.0`, and the system log names it when a service starts. To show people another name, give one in `services.yaml`:
 
 ```yaml
 name: Acme Distribution
 ```
 
-`tessere --version` then prints `Acme Distribution 1.0.0`, and the help and `tessere components` use that name too. The system log, telemetry and the distribution's export still name the package, `@acme/tessere`, which is what identifies the distribution (DIST-004, DIST-011). Every distribution's command is named `tessere`, so scripts, documentation and Dockerfiles work on any of them. Two distributions can't both be installed globally on one machine: install each in a project of its own, and run it with `npx tessere`, or use its image.
+`tessere --version` then prints `Acme Distribution 1.0.0`, and the help and `tessere components` use that name too. The system log, telemetry and the distribution's export still name the package, `@acme/tessere`, which is what identifies the distribution (DIST-004, DIST-011).
 
-Editor support comes with every distribution too. The VS Code extension checks a project's scripts against the distribution that the project uses, by running its `tessere components --json`, which prints the distribution's export: the manifests of its components and the rest of what checking a script needs. Your own components are then checked as the standard ones are, with nothing more to do. The extension looks for the project's own `tessere` first: a project that commits a copy of the Docker script with your image as its default, as `./tessere`, gets your distribution in the editor and in a terminal alike.
+The command is named after the package's `bin` (DIST-014), and its help and usage lines call it by that name: `tessere`, or [the name you gave it](#naming-its-command), as `acme validate --script index.tess`. Two distributions whose commands have the same name can't both be installed globally on one machine: install each in a project of its own, and run it with `npx tessere`, or use its image.
+
+Editor support comes with every distribution too. The VS Code extension checks a project's scripts against the distribution that the project uses, by running its `tessere components --json`, which prints the distribution's export: the manifests of its components and the rest of what checking a script needs. Your own components are then checked as the standard ones are, with nothing more to do. The extension looks for the project's own distribution first, in each folder from the script's up to the workspace folder, in this order:
+
+1. **`./tessere`:** a project that commits a copy of the Docker script with your image as its default gets your distribution in the editor and in a terminal alike.
+2. **`node_modules/.bin/tessere`:** a distribution that the project installs, whose command is `tessere`.
+3. **A distribution that the folder's `package.json` names, whatever its command is called,** in its `dependencies`, `devDependencies` or `optionalDependencies`: a package that has a `services.yaml` beside its `package.json` and depends on `@tessere/distro`. So keep the two files together in yours, as `init` writes them.
+
+A project that has several can choose another with **Tessere: Select Distribution**. After the project's own, the extension looks for a `tessere` on the `PATH`. Elsewhere, the `tessere.path` setting names the command:
+
+- **A command of another name that is installed globally,** since nothing on the `PATH` says what it is: `"tessere.path": "/usr/local/bin/acme"`.
+- **In the distribution's own repository,** such as for the scripts you try your components with, since npm doesn't install a package's own command in its `node_modules`: `"tessere.path": "./bin/tessere.js"`, or the file of your `bin`, in `.vscode/settings.json`.
 
 ## Giving the skill chapters
 
@@ -400,12 +432,13 @@ The skill then lists it first, tells the agent to read it before it writes a scr
 
 ## Publishing it
 
-As an npm package, publish it as any other: `npm publish`. Its users install it with `npm install -g @acme/tessere`, and get its `tessere` command.
+As an npm package, publish it as any other: `npm publish`. Its users install it with `npm install -g @acme/tessere`, and get its command, `tessere` or the name you gave it.
 
 As a Docker image, build it from the package with the `Dockerfile` that `init` wrote. It installs the package as npm would, so the image holds the distribution's dependencies and nothing else. Either pack the package, and any dependency that isn't on a registry the build can reach, into the `packages/` folder of the build context, or name the package on the registry:
 
 ```bash
 # From the package, without publishing it:
+mkdir -p image/packages
 npm pack --pack-destination image/packages
 docker build --file Dockerfile --tag acme/tessere:1.0.0 image
 
@@ -415,7 +448,7 @@ docker build --file Dockerfile --build-arg DISTRIBUTION=@acme/tessere@1.0.0 --ta
 
 The `Dockerfile` installs the packages without running their install scripts, but for those a component names in its `package.json`, as `@tessere/kafka` names Kafka's client: `"tessere": { "installScripts": ["@confluentinc/kafka-javascript"] }`. So a distribution with the Kafka components gets the client's native binary in its image with nothing to do, and a component of your own that needs a package's install script names it in the same way ([Install scripts](../packages/components/SPEC.md#install-scripts)). Installed with npm, such a distribution needs the script allowed, as the Standard Distribution does: `npm install -g @acme/tessere --allow-scripts=@confluentinc/kafka-javascript`.
 
-So a distribution can be published as an npm package, as an image, or as both. On GitHub, a workflow can push the image to GitHub's container registry with its own token, as the [`publish-image` job](../.github/workflows/ci.yml) of Tessere's repository does for the Standard Distribution. For users who have Docker but not Node.js, the Standard Distribution's [`tessere` script](../packages/tessere/docker/tessere) runs an image as the `tessere` command, from a project's folder. It runs any distribution's image: set `TESSERE_IMAGE=acme/tessere:1.0.0`, or ship a copy of the script whose default image is yours. The image runs `tessere` as the entrypoint, as a user that isn't root, in the working folder `/work`, and by default validates and runs the script a service image copies to `/app/script` ([packages/tessere/SPEC.md](../packages/tessere/SPEC.md#4-docker-image)). A service image needs only:
+So a distribution can be published as an npm package, as an image, or as both. On GitHub, a workflow can push the image to GitHub's container registry with its own token, as the [`publish-image` job](../.github/workflows/ci.yml) of Tessere's repository does for the Standard Distribution. For users who have Docker but not Node.js, the Standard Distribution's [`tessere` script](../packages/tessere/docker/tessere) runs an image as the `tessere` command, from a project's folder. It runs any distribution's image: set `TESSERE_IMAGE=acme/tessere:1.0.0`, or ship a copy of the script whose default image is yours. The image runs the distribution's command as the entrypoint, as a user that isn't root, in the working folder `/work`, and by default validates and runs the script a service image copies to `/app/script` ([packages/tessere/SPEC.md](../packages/tessere/SPEC.md#4-docker-image)). A service image needs only:
 
 ```dockerfile
 FROM acme/tessere:1.0.0
@@ -445,4 +478,4 @@ The Standard Distribution's tests, in [packages/tessere/src](../packages/tessere
 
 The Standard Distribution, [`@tessere/tessere`](../packages/tessere), is the distribution the Tessere project publishes, with the standard components. It is built as yours is: a `services.yaml`, `@tessere/distro` and the components it wires as dependencies, and a bin that runs the `tessere` command of `@tessere/distro`. The `distributions` step of the repository's `npm run lint` runs `tessere-distro check` on it. It differs from what `init` writes only in how it fits the repository: its bin is TypeScript, built into `dist/`, it exports its `distribution` for the repository's scripts and tests, and it has tests of its own.
 
-> **Not available yet.** Building on another distribution's wiring, such as adding to the Standard Distribution's without depending on all of its packages ([OQ-5](../SPEC.md#oq-5-distribution-build-tooling)); declarations of the system log's sinks and the logger, so that `update` wires them as it wires expression engines; and published images. Outside this repository, a distribution needs the `@tessere/*` packages from a registry.
+> **Not available yet.** Building on another distribution's wiring, such as adding to the Standard Distribution's without depending on all of its packages ([OQ-5](../SPEC.md#oq-5-distribution-build-tooling)); and declarations of the system log's sinks and the logger, so that `update` wires them as it wires expression engines.

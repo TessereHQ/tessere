@@ -12,12 +12,12 @@ The extension checks a script as you type, as `tessere validate` does, and under
 
 It checks a script against the distribution of its project, so that an organization's own components are checked as the standard ones are. To find it, it takes the first of:
 
-1. **The `tessere.path` setting:** the `tessere` command to use, as an absolute path or one relative to the workspace folder, such as `./tessere`. Or else **`tessere.image`:** a distribution's Docker image, such as `ghcr.io/acme/tessere:1.4`, which the extension runs itself.
-2. **The project's own `tessere`,** from the script's folder up to the workspace folder: `./tessere`, such as a copy of the Docker script with the project's image as its default, then `node_modules/.bin/tessere`, a distribution installed in the project with npm.
-3. **The `tessere` on the `PATH`,** a distribution installed with `npm install -g`, or the Docker script.
+1. **The `tessere.path` setting:** the distribution's command to use, as an absolute path or one relative to the workspace folder, such as `./tessere`. Or else **`tessere.image`:** a distribution's Docker image, such as `ghcr.io/acme/tessere:1.4`, which the extension runs itself.
+2. **The project's own distribution,** from the script's folder up to the workspace folder: `./tessere`, such as a copy of the Docker script with the project's image as its default, then a distribution installed in the project with npm, as a dependency of its `package.json`. Its command may have any name: `@tessere/tessere-cli`, for command-line apps, whose command is `tessere-cli`, is found too, and so is your organization's own. When a project has several, the one whose command is `tessere` comes first.
+3. **The `tessere` on the `PATH`,** a distribution installed with `npm install -g`, or the Docker script. For one installed there whose command has another name, set `tessere.path`.
 4. **The Standard Distribution,** which the extension has built in, so that it works with nothing else installed.
 
-It runs that `tessere` once, as `tessere components --json`, which prints the distribution's export, and keeps it. An image is run with nothing mounted and no network, and the extension asks before it pulls one. The status bar shows the distribution of the script you're editing; click it, or run **Tessere: Select Distribution**, to choose another. It exports it again by itself when a `manifest.yaml` or a `services.yaml` in the workspace changes, as while you write a component or a distribution, when npm installs something, and when a setting changes. **Tessere: Reload Distribution** exports it again at once, and **Tessere: Show Output** shows what the extension ran.
+It runs that command once, as `tessere components --json`, which prints the distribution's export, and keeps it. An image is run with nothing mounted and no network, and the extension asks before it pulls one. The status bar shows the distribution of the script you're editing; click it, or run **Tessere: Select Distribution**, to choose another. It exports it again by itself when a `manifest.yaml` or a `services.yaml` in the workspace changes, as while you write a component or a distribution, when npm installs something, and when a setting changes, and it looks for the project's distribution again when a `package.json` changes. **Tessere: Reload Distribution** exports it again at once, and **Tessere: Show Output** shows what the extension ran.
 
 A team can commit its choice in `.vscode/settings.json`:
 
@@ -29,7 +29,7 @@ A team can commit its choice in `.vscode/settings.json`:
 
 Other settings: `tessere.root`, a project root relative to the folder, as `--root` gives one to `tessere validate`; `tessere.docker.command`, the Docker command; and `tessere.trace.server`.
 
-In a workspace you haven't trusted, the extension runs nothing that the workspace provides or names: it uses your own `tessere`, or the Standard Distribution built in.
+In a workspace you haven't trusted, the extension runs nothing that the workspace provides or names: it uses the `tessere` on your `PATH`, or the Standard Distribution built in.
 
 ### Completion
 
@@ -100,7 +100,7 @@ Set breakpoints on a script's routes, the calls of its handlers, its responders,
 
 To debug tests, press F5 with a test file open, or run **Tessere: Debug Tests**, from the Command Palette, the editor's Run menu, or the menu of a test file or a folder in the Explorer: the extension runs them with `tessere test --debug`, one at a time, and pauses at the breakpoints of the tests, their mocks and the script. **Tessere: Debug Script** debugs the script open in the same way.
 
-It runs the `tessere` command that checks the script: the one `tessere.path` names, or the project's own, or the one on your `PATH`, or the image `tessere.image` names, as [the Docker script](../tessere/docker/tessere) runs it, on Linux and macOS. To configure the launch, or to attach to a service that runs with `tessere debug` elsewhere, such as in a container, add a configuration of type `tessere` to `launch.json`:
+It runs the command of the distribution that checks the script: the one `tessere.path` names, or the project's own, or the `tessere` on your `PATH`, or the image `tessere.image` names, as [the Docker script](../tessere/docker/tessere) runs it, on Linux and macOS. An app runs once, with the command line that the configuration's `args` give it after `--`, such as `"args": ["--", "hello", "--name", "Ada"]`. To configure the launch, or to attach to a service that runs with `tessere debug` elsewhere, such as in a container, add a configuration of type `tessere` to `launch.json`:
 
 ```json
 {
@@ -160,7 +160,7 @@ The colours come from a TextMate grammar, which reads one line at a time without
 - **An upper-case name alone on its line** is coloured as a block, even inside an object value, where it is a key.
 - **A quoted string alone after `- `** is coloured as a string, even when the lines below make it the first key of an object, as in `- "$match"`.
 
-Until the DSL can read a script that is still being written, a syntax error, or an expression that doesn't parse, hides the script's other problems until it is fixed, and each problem covers only the word where it starts. Expressions of an engine that the extension doesn't have, such as an organization's own, aren't checked in the editor; `tessere validate` checks them. Formatting is planned. Debugging doesn't launch on a `tessere.image` yet, or debug tests, or show the app log in the Debug Console. See [SPEC.md](SPEC.md) and [the proposal](../../docs/proposals/language-server.md).
+Expressions of an engine that the extension doesn't have, such as an organization's own, aren't checked in the editor; `tessere validate` checks them. Formatting is planned. See [SPEC.md](SPEC.md).
 
 ## License
 

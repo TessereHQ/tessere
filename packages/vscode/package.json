@@ -40,7 +40,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "In Restricted Mode, the extension runs no tessere command that the workspace provides or names, and checks scripts against the user's own tessere or the Standard Distribution built into it.",
+      "description": "In Restricted Mode, the extension runs no command that the workspace provides or names, and checks scripts against the user's own tessere or the Standard Distribution built into it.",
       "restrictedConfigurations": [
         "tessere.path",
         "tessere.image",
@@ -98,7 +98,7 @@
           "type": "string",
           "default": "",
           "scope": "resource",
-          "markdownDescription": "The `tessere` command whose distribution scripts are checked against, as an absolute path or one relative to the workspace folder, such as `./tessere`, `./node_modules/.bin/tessere` or `/usr/local/bin/tessere`. When empty, the extension uses the project's own `tessere`, then the one on the `PATH`, then the Standard Distribution built into it."
+          "markdownDescription": "The command of the distribution that scripts are checked against, as an absolute path or one relative to the workspace folder, such as `./tessere`, `./node_modules/.bin/tessere-cli` or `/usr/local/bin/tessere`. When empty, the extension uses the project's own distribution, its `./tessere` or one that its `package.json` depends on, whatever the name of its command, then the `tessere` on the `PATH`, then the Standard Distribution built into it. Set it for a distribution installed globally whose command has another name."
         },
         "tessere.image": {
           "type": "string",
@@ -253,7 +253,7 @@
                 "items": {
                   "type": "string"
                 },
-                "markdownDescription": "More arguments for `tessere debug`, such as `[\"--no-wait\"]`, which starts the listeners without waiting for the breakpoints, or for `tessere test`."
+                "markdownDescription": "More arguments for `tessere debug`, such as `[\"--no-wait\"]`, which starts the listeners without waiting for the breakpoints, or for `tessere test`. An app's command line goes last, after `--`, such as `[\"--\", \"hello\", \"--name\", \"Ada\"]`."
               },
               "logLevel": {
                 "type": "string",

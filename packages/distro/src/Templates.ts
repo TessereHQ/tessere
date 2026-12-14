@@ -1,7 +1,10 @@
+import { posix } from 'node:path';
+
 // The files `tessere-distro init` writes into a new distribution. They are
 // strings, rather than files in the package, so that they are part of its
-// build. The Dockerfile is the Standard Distribution's, which has nothing
-// particular to it.
+// build. The bin and the Dockerfile name the distribution's command, its
+// bin's name; for `tessere`, the Dockerfile is the Standard Distribution's,
+// which has nothing else particular to it.
 
 // The packages a new distribution starts with: this one, whose tessere command
 // it runs, and what a script needs at least, which services.yaml wires.
@@ -17,16 +20,17 @@ export const BARE_MINIMUM = [
 ];
 
 // The bin, which runs the tessere command of @tessere/distro with the
-// distribution.
-export const BIN =
+// distribution, under the name of its command. Its path, such as
+// `bin/tessere.js`, says where the package's folder is from it.
+export const binSource = (command: string, path: string): string =>
   [
     '#!/usr/bin/env node',
-    "// The tessere command of this distribution: @tessere/distro's, given this",
+    `// The ${command} command of this distribution: @tessere/distro's, given this`,
     '// package, its name and version, and the services.yaml beside it.',
     "import { fileURLToPath } from 'node:url';",
     "import { main, readDistribution } from '@tessere/distro';",
     '',
-    "process.exitCode = await main(readDistribution(fileURLToPath(new URL('..', import.meta.url))));",
+    `process.exitCode = await main(readDistribution(fileURLToPath(new URL('${posix.relative(posix.dirname(path), '.') || '.'}', import.meta.url))));`,
   ].join('\n') + '\n';
 
 // The service definition of the bare minimum.
@@ -41,8 +45,8 @@ export const SERVICES =
     "# The type of a script's root block.",
     'root: Service',
     '',
-    "# The type of a test file's root block, which tessere test checks as part of",
-    '# the script it tests.',
+    "# The type of a test file's root block, which the test command checks as part",
+    '# of the script it tests.',
     'testRoot: TestSuite',
     '',
     'components:',
@@ -104,21 +108,30 @@ export const SERVICES =
     "process: '@Process'",
   ].join('\n') + '\n';
 
-// The image of the distribution, built from its npm package (RT-001).
-export const DOCKERFILE =
+// The image of the distribution, built from its npm package (RT-001), with its
+// command as the entrypoint.
+export const dockerfile = (command: string): string =>
   [
     '# syntax=docker/dockerfile:1',
     '',
     "# The image of a Tessere distribution (RT-001): Node.js and the distribution's",
-    '# npm package, with its `tessere` command as the entrypoint. It is built from',
+    `# npm package, with its \`${command}\` command as the entrypoint. It is built from`,
     '# the package as npm installs it, so a distribution can be published as an npm',
-    '# package, as an image, or as both. Nothing in this file is particular to the',
-    '# Standard Distribution: a custom distribution can use it as it is.',
+    ...(command === 'tessere'
+      ? [
+          '# package, as an image, or as both. Nothing in this file is particular to the',
+          '# Standard Distribution: a custom distribution can use it as it is.',
+        ]
+      : [
+          '# package, as an image, or as both. But for the name of the command, here and',
+          "# in the entrypoint below, it is the Standard Distribution's Dockerfile.",
+        ]),
     '#',
     '# Build it from a context whose packages/ directory holds the tarballs that',
     "# `npm pack` wrote: the distribution's, and those of any package it depends on",
     "# that isn't on a registry the build can reach:",
     '#',
+    '#   mkdir -p image/packages',
     '#   npm pack --pack-destination image/packages',
     '#   docker build --file Dockerfile --tag acme/tessere:1.0.0 image',
     '#',
@@ -192,7 +205,7 @@ export const DOCKERFILE =
     '# Where `docker run -v "$PWD:/work"` puts the host\'s files (RT-013), and the',
     '# working folder a .env file is read from.',
     'WORKDIR /work',
-    'ENTRYPOINT ["/usr/bin/tini", "--", "tessere"]',
+    `ENTRYPOINT ["/usr/bin/tini", "--", ${JSON.stringify(command)}]`,
     '# A service image copies its script to /app/script (RT-002). `run` validates',
     '# it first, and stops with its errors if it has any (RT-003).',
     'CMD ["run", "--script", "/app/script/index.tess"]',

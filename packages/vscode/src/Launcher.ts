@@ -3,10 +3,10 @@ import { connect } from 'node:net';
 import { start } from './Process';
 import type { Started } from './Process';
 
-// Launching a script for debugging: the `tessere debug` command runs, what it
-// writes goes to a terminal of its own, and the launch goes on once its
-// debug session listens. Nothing here uses VS Code, so that it can be tested
-// with a command of the test's own.
+// Launching a script for debugging: the distribution's command runs, such as
+// `tessere debug`, what it writes goes to a terminal of its own, and the
+// launch goes on once its debug session listens. Nothing here uses VS Code,
+// so that it can be tested with a command of the test's own.
 
 /** How long the command may take to build the service and listen. */
 export const LISTEN_TIMEOUT = 120_000;
