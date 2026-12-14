@@ -1,4 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
+import type { AddressInfo, Server, Socket } from 'node:net';
+import { createConnection, createServer } from 'node:net';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { IEventEmitter, ILogger } from '@tessere/core';
 import { RecordingTelemetry } from '@tessere/core';
 import type { ServerAnswer, ServerCall, ServerTlsSettings } from '@tessere/grpc';
@@ -117,6 +119,7 @@ function logger(records: [string, string, unknown][] = []): ILogger {
 let emitted: Emitted;
 let telemetry: RecordingTelemetry;
 let server: GrpcServer | undefined;
+let gate: Server | undefined;
 let made: GrpcConnector[];
 let calls: ServerCall[];
 
@@ -131,8 +134,11 @@ afterEach(async () => {
   for (const connector of made) {
     await connector.close();
   }
+  gate?.close();
+  gate = undefined;
   await server?.shutdown(100);
   server = undefined;
+  jest.restoreAllMocks();
 });
 
 // A server of the test's own, whose calls the handler answers.
@@ -143,6 +149,44 @@ async function serve(handler: Handler, tls?: ServerTlsSettings): Promise<number>
     return handler(call);
   });
   return server.listen('127.0.0.1', 0);
+}
+
+// The way to a server that goes away and comes back. The gate keeps the port
+// meanwhile, so that no other test takes it, and closes the connections that a
+// server that is down refuses. `goAway` drops the open ones, and refuses the
+// next `count`.
+async function serveBehindGate(handler: Handler): Promise<{ port: number; goAway: (count: number) => void }> {
+  const serverPort = await serve(handler);
+  const open = new Set<Socket>();
+  let refusals = 0;
+  const created = createServer((socket) => {
+    socket.on('error', () => undefined);
+    if (refusals > 0) {
+      refusals -= 1;
+      socket.destroy();
+      return;
+    }
+    const onward = createConnection(serverPort, '127.0.0.1');
+    onward.on('error', () => undefined);
+    onward.on('close', () => socket.destroy());
+    socket.on('close', () => {
+      open.delete(socket);
+      onward.destroy();
+    });
+    open.add(socket);
+    socket.pipe(onward).pipe(socket);
+  });
+  gate = created;
+  await new Promise<void>((resolve) => created.listen(0, '127.0.0.1', resolve));
+  return {
+    port: (created.address() as AddressInfo).port,
+    goAway: (count) => {
+      refusals = count;
+      for (const socket of open) {
+        socket.destroy();
+      }
+    },
+  };
 }
 
 function connector(config: Partial<Config> = {}, records?: [string, string, unknown][]): GrpcConnector {
@@ -379,6 +423,34 @@ describe('GrpcConnector', () => {
     calls = [];
     await expect(made_.do({ method: 'Reserve' })).rejects.toMatchObject({ code: 'GRPC_UNAVAILABLE' });
     expect(calls).toHaveLength(1);
+  });
+
+  it('reaches a server that went away, and is back before the last retry', async () => {
+    const { port, goAway } = await serveBehindGate(() => reservation('r-6'));
+    const made_ = connector({ address: `127.0.0.1:${String(port)}` });
+    await made_.do({ method: 'Lookup' });
+    goAway(1);
+    expect(await made_.do({ method: 'Lookup' })).toMatchObject({ body: { reservationId: 'r-6' } });
+  });
+
+  it('waits for the connection before the last retry, when the server refused several in a row', async () => {
+    // The longest waits between connections: it makes them after 0, 150, 438
+    // and 991 ms, and the last retry comes after 600.
+    jest.spyOn(Math, 'random').mockReturnValue(0.999);
+    const { port, goAway } = await serveBehindGate(() => reservation('r-7'));
+    goAway(3);
+    const made_ = connector({ address: `127.0.0.1:${String(port)}` });
+    expect(await made_.do({ method: 'Lookup' })).toMatchObject({ body: { reservationId: 'r-7' } });
+    expect(emitted).toEqual([['call.completed', expect.objectContaining({ attempts: 3 })]]);
+  });
+
+  it('fails with GRPC_UNAVAILABLE when the server stays away', async () => {
+    const { port, goAway } = await serveBehindGate(() => reservation('never'));
+    goAway(Infinity);
+    const made_ = connector({ address: `127.0.0.1:${String(port)}`, retryDelay: 1 });
+    await expect(made_.do({ method: 'Lookup' })).rejects.toMatchObject({ code: 'GRPC_UNAVAILABLE' });
+    expect(telemetry.spans).toHaveLength(3);
+    expect(calls).toEqual([]);
   });
 
   it.each([
