@@ -1,0 +1,159 @@
+// The script that the code of chapter.markdown is taken from: a port's
+// customs office, to which shipping agents declare the goods of a container
+// and report their ships, as customs.wsdl says.
+Service
+  name = "Customs office"
+
+  Config
+    port = %env(PORT, "8080")%
+    agents
+      - name = "harbour-freight"
+        password = %secret(HARBOUR_FREIGHT_PASSWORD)%
+      - name = "north-sea-lines"
+        password = %secret(NORTH_SEA_LINES_PASSWORD)%
+    tariff
+      - commodity = "coffee"
+        percent = 7.5
+      - commodity = "furniture"
+        percent = 0
+
+  SoapListener(customs)
+    Config
+      port = {{ Number(config.port) }}
+      // If it imports others, a list: the WSDL first, then each of them.
+      wsdl = %file("customs.wsdl")%
+    // Run only where a route names them, as Handler(@known-agent).
+    Handlers
+      Handler(known-agent)
+        store
+          agent = {{ security.usernameToken?.username }}
+        Responders
+          Responder(refused)
+            condition = {{
+              const token = security.usernameToken
+              return !config.agents.some(({ name, password }) =>
+                token?.username === name && token.password === password
+              )
+            }}
+            fault
+              code = "Sender"
+              reason = "Send the username token of a known agent"
+    // In place of the faults that the listener gives itself.
+    Responders
+      Responder(sender)
+        fault
+          reason = {{ `The call was refused: ${problems.join("; ")}` }}
+      Responder(receiver)
+        fault
+          reason = {{ `Something went wrong. Give us this reference: ${session.id}` }}
+    Routes
+      Route(declare)
+        operation = "DeclareGoods"
+        Handlers
+          Handler(@known-agent)
+          Handler(declare)
+            Workflow(@declare-goods)
+              params
+                agent = {{ vars.agent }}
+                container = {{ request.container }}
+                arrival = {{ request.arrival }}
+                // The item elements, always as a list.
+                items = {{ request.item }}
+            Responders
+              Responder(not-in-tariff)
+                condition = {{ workflow.outcome === "unknown-commodity" }}
+                fault
+                  // As the wsdl:fault of the operation is called.
+                  name = "UnknownCommodity"
+                  code = "Sender"
+                  reason = "The tariff doesn't have all of the goods"
+                  // What is in the fault's element.
+                  detail
+                    commodity = {{ workflow.unknown }}
+              Responder(declared)
+                body
+                  declaration = {{ workflow.declaration }}
+                  duty = {{ workflow.duty }}
+      Route(arrival)
+        operation = "ReportArrival"
+        Handlers
+          Handler(@known-agent)
+          Handler(arrival)
+            Workflow(@note-ship)
+              params
+                ship = {{ request.name }}
+                event = "arrival"
+            Responders
+              Responder(noted)
+                // Alone on its line, for a response element without content.
+                body
+      Route(departure)
+        operation = "ReportDeparture"
+        Handlers
+          Handler(@known-agent)
+          Handler(departure)
+            Workflow(@note-ship)
+              params
+                ship = {{ request.name }}
+                event = "departure"
+            Responders
+              // One-way, so without a body.
+              Responder(noted)
+
+  Workflow(declare-goods)
+    description = "Takes the declaration of a container's goods, and gives the duty to pay."
+    Params
+      agent: string
+      container: string
+      // An xs:date may end in a time zone, which the type date refuses.
+      arrival: string
+      items:
+        - commodity: string
+          // An xs:decimal is text.
+          value: string
+          packages: integer
+          origin?: string
+    Result
+      outcome: "declared" | "unknown-commodity"
+      declaration?: string
+      duty?: string
+      unknown?: [string]
+    Steps
+      DataStep(unknown)
+        resolver = {{
+          params.items
+            .map(({ commodity }) => commodity)
+            .filter((commodity) => !config.tariff.some((entry) => entry.commodity === commodity))
+        }}
+
+      HaltStep(refused)
+        condition = {{ state.unknown.length > 0 }}
+        resolver
+          outcome = "unknown-commodity"
+          unknown = {{ state.unknown }}
+
+      DataStep(duty)
+        resolver = {{
+          params.items.reduce((duty, { commodity, value }) => {
+            const { percent } = config.tariff.find((entry) => entry.commodity === commodity)
+            return duty + Number(value) * percent / 100
+          }, 0)
+        }}
+
+      DataStep(declared)
+        resolver
+          outcome = "declared"
+          declaration = "{{ params.agent }}/{{ params.container }}"
+          duty = {{ state.duty.toFixed(2) }}
+
+  Workflow(note-ship)
+    description = "Notes that a ship has arrived or left."
+    Params
+      ship: string
+      event: "arrival" | "departure"
+    Result
+      noted: string
+    Steps
+      DataStep(noted)
+        resolver
+          noted = "{{ params.event }} of {{ params.ship }}"

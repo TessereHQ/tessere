@@ -1,0 +1,209 @@
+// Tests of index.tess: tessere test --path packages/components/connector-soap/skill
+TestSuite
+  description = "Inspections, with a mock of the terminal"
+
+  env
+    TERMINAL_PASSWORD = "unused"
+
+  Mocks
+    Connector(@terminal)
+      Call(found)
+        request
+          operation = "FindContainer"
+        response
+          // What is in the FindContainerResponse element.
+          body
+            stack = "B-12"
+            // Text, as the connector gives an xs:decimal.
+            tonnes = "24.50"
+            seal = []
+      Call(booked)
+        request
+          operation = "BookInspection"
+        response
+          body
+            booking = "9007199254740993"
+            fee = "120.00"
+
+  TestSuite(booking)
+    Test(a-heavy-container)
+      Mocks
+        Connector(@terminal)
+          Call(find)
+            times = 1
+            request
+              operation = "FindContainer"
+              body
+                number = "MSKU1234567"
+            response
+              body
+                stack = "B-12"
+                tonnes = "24.50"
+                seal = []
+          Call(book)
+            times = 1
+            request
+              operation = "BookInspection"
+              body
+                reference = "r-1"
+                number = "MSKU1234567"
+                day = "2026-12-15"
+                check
+                  - kind = "scan"
+                    minutes = 60
+                note = "Mind the paint"
+            response
+              body
+                booking = "9007199254740993"
+                fee = "120.00"
+      Workflow(@book-inspection)
+        params
+          reference = "r-1"
+          container = "MSKU1234567"
+          day = "2026-12-15"
+          note = "Mind the paint"
+      Expect
+        result
+          outcome = "booked"
+          booking = "9007199254740993"
+          fee = 120
+
+    Test(a-light-container)
+      Mocks
+        Connector(@terminal)
+          Call(find)
+            request
+              operation = "FindContainer"
+            response
+              body
+                stack = "B-12"
+                tonnes = "9.5"
+                seal = ["S-1"]
+          Call(book)
+            times = 1
+            request
+              operation = "BookInspection"
+              body
+                check
+                  - kind = "scan"
+                    minutes = 30
+            response
+              body
+                booking = "12"
+                fee = "60.00"
+      Workflow(@book-inspection)
+        params
+          reference = "r-2"
+          container = "MSKU1234567"
+          day = "2026-12-15"
+      Expect
+        result
+          outcome = "booked"
+          fee = 60
+
+  TestSuite(refusals)
+    Test(a-container-that-isnt-there)
+      Mocks
+        Connector(@terminal)
+          Call
+            request
+              operation = "FindContainer"
+            response
+              status = 400
+              fault
+                name = "ContainerNotFound"
+                code = "Sender"
+                reason = "No such container"
+                detail
+                  number = "MSKU1234567"
+      Workflow(@book-inspection)
+        params
+          reference = "r-3"
+          container = "MSKU1234567"
+          day = "2026-12-15"
+      Expect
+        result
+          outcome = "unknown-container"
+        Check(not-booked)
+          value = {{ state.booked }}
+          defined = false
+
+    Test(a-day-that-is-full)
+      Mocks
+        Connector(@terminal)
+          Call
+            request
+              operation = "BookInspection"
+            response
+              status = 500
+              fault
+                name = "DayIsFull"
+                code = "Receiver"
+                reason = "The day is full"
+                detail
+                  nextDay = "2026-12-16"
+      Workflow(@book-inspection)
+        params
+          reference = "r-4"
+          container = "MSKU1234567"
+          day = "2026-12-15"
+      Expect
+        result
+          outcome = "day-is-full"
+          nextDay = "2026-12-16"
+
+    Test(a-fault-that-the-wsdl-lacks)
+      Mocks
+        Connector(@terminal)
+          Call
+            request
+              operation = "BookInspection"
+            response
+              status = 500
+              fault
+                code = "Receiver"
+                reason = "The request could not be processed"
+      Workflow(@book-inspection)
+        params
+          reference = "r-5"
+          container = "MSKU1234567"
+          day = "2026-12-15"
+      Expect
+        result
+          outcome = "unavailable"
+
+    // No envelope: neither a body nor a fault.
+    Test(a-401-of-a-gateway)
+      Mocks
+        Connector(@terminal)
+          Call
+            request
+              operation = "FindContainer"
+            response
+              status = 401
+      Workflow(@book-inspection)
+        params
+          reference = "r-6"
+          container = "MSKU1234567"
+          day = "2026-12-15"
+      Expect
+        result
+          outcome = "unavailable"
+
+  Test(the-terminal-is-down)
+    description = "No answer fails the step, and the workflow with it."
+    Mocks
+      Connector(@terminal)
+        Call
+          error
+            message = "The terminal can't be reached"
+            code = "SOAP_UNAVAILABLE"
+    Workflow(@book-inspection)
+      params
+        reference = "r-7"
+        container = "MSKU1234567"
+        day = "2026-12-15"
+    Expect
+      outcome = "failed"
+      error
+        code = "SOAP_UNAVAILABLE"

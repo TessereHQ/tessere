@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The container terminal of a port, TerminalService, which the customs office calls. Its messages are in terminal.xsd. -->
+<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"
+    xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"
+    xmlns:soap12="http://schemas.xmlsoap.org/wsdl/soap12/"
+    xmlns:xs="http://www.w3.org/2001/XMLSchema"
+    xmlns:t="urn:example:port:terminal"
+    targetNamespace="urn:example:port:terminal">
+
+  <wsdl:types>
+    <xs:schema>
+      <xs:import namespace="urn:example:port:terminal" schemaLocation="terminal.xsd"/>
+    </xs:schema>
+  </wsdl:types>
+
+  <wsdl:message name="FindContainerIn"><wsdl:part name="parameters" element="t:FindContainer"/></wsdl:message>
+  <wsdl:message name="FindContainerOut"><wsdl:part name="parameters" element="t:FindContainerResponse"/></wsdl:message>
+  <wsdl:message name="ContainerNotFoundFault"><wsdl:part name="detail" element="t:ContainerNotFound"/></wsdl:message>
+  <wsdl:message name="BookInspectionIn"><wsdl:part name="parameters" element="t:BookInspection"/></wsdl:message>
+  <wsdl:message name="BookInspectionOut"><wsdl:part name="parameters" element="t:BookInspectionResponse"/></wsdl:message>
+  <wsdl:message name="DayIsFullFault"><wsdl:part name="detail" element="t:DayIsFull"/></wsdl:message>
+
+  <wsdl:portType name="Terminal">
+    <wsdl:operation name="FindContainer">
+      <wsdl:input message="t:FindContainerIn"/>
+      <wsdl:output message="t:FindContainerOut"/>
+      <wsdl:fault name="ContainerNotFound" message="t:ContainerNotFoundFault"/>
+    </wsdl:operation>
+    <wsdl:operation name="BookInspection">
+      <wsdl:input message="t:BookInspectionIn"/>
+      <wsdl:output message="t:BookInspectionOut"/>
+      <wsdl:fault name="DayIsFull" message="t:DayIsFullFault"/>
+    </wsdl:operation>
+  </wsdl:portType>
+
+  <wsdl:binding name="TerminalSoap11" type="t:Terminal">
+    <soap:binding transport="http://schemas.xmlsoap.org/soap/http"/>
+    <wsdl:operation name="FindContainer">
+      <soap:operation soapAction="urn:example:port:terminal/FindContainer"/>
+      <wsdl:input><soap:body use="literal"/></wsdl:input>
+      <wsdl:output><soap:body use="literal"/></wsdl:output>
+      <wsdl:fault name="ContainerNotFound"><soap:fault name="ContainerNotFound" use="literal"/></wsdl:fault>
+    </wsdl:operation>
+    <wsdl:operation name="BookInspection">
+      <soap:operation soapAction="urn:example:port:terminal/BookInspection"/>
+      <wsdl:input><soap:body use="literal"/></wsdl:input>
+      <wsdl:output><soap:body use="literal"/></wsdl:output>
+      <wsdl:fault name="DayIsFull"><soap:fault name="DayIsFull" use="literal"/></wsdl:fault>
+    </wsdl:operation>
+  </wsdl:binding>
+  <wsdl:binding name="TerminalSoap12" type="t:Terminal">
+    <soap12:binding transport="http://schemas.xmlsoap.org/soap/http"/>
+    <wsdl:operation name="FindContainer">
+      <soap12:operation soapAction="urn:example:port:terminal/FindContainer"/>
+      <wsdl:input><soap12:body use="literal"/></wsdl:input>
+      <wsdl:output><soap12:body use="literal"/></wsdl:output>
+      <wsdl:fault name="ContainerNotFound"><soap12:fault name="ContainerNotFound" use="literal"/></wsdl:fault>
+    </wsdl:operation>
+    <wsdl:operation name="BookInspection">
+      <soap12:operation soapAction="urn:example:port:terminal/BookInspection"/>
+      <wsdl:input><soap12:body use="literal"/></wsdl:input>
+      <wsdl:output><soap12:body use="literal"/></wsdl:output>
+      <wsdl:fault name="DayIsFull"><soap12:fault name="DayIsFull" use="literal"/></wsdl:fault>
+    </wsdl:operation>
+  </wsdl:binding>
+
+  <wsdl:service name="TerminalService">
+    <wsdl:port name="TerminalSoap11" binding="t:TerminalSoap11">
+      <soap:address location="http://terminal.example/soap"/>
+    </wsdl:port>
+    <wsdl:port name="TerminalSoap12" binding="t:TerminalSoap12">
+      <soap12:address location="http://terminal.example/soap"/>
+    </wsdl:port>
+  </wsdl:service>
+</wsdl:definitions>

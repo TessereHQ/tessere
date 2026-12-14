@@ -1,0 +1,35 @@
+# The catalogue of a public library, which the GraphqlListener of index.tess
+# serves.
+
+type Query {
+  book(isbn: ID!): Book
+  books(search: String, kind: Kind, first: Int! = 20): [Book!]!
+}
+
+"Each needs a library card, in the x-library-card header."
+type Mutation {
+  reserve(isbn: ID!): Reservation
+}
+
+type Book {
+  isbn: ID!
+  title: String!
+  kind: Kind!
+  year: Int
+  "How many copies are on the shelf now."
+  available: Int
+  "The names of the readers who wait for it. Only for the staff."
+  waiting: [String!]
+}
+
+enum Kind {
+  PRINT
+  LARGE_PRINT
+  AUDIO
+}
+
+type Reservation {
+  "1 is the next reader who gets it."
+  place: Int!
+  book: Book!
+}

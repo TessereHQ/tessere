@@ -1,0 +1,32 @@
+# The part of the union catalogue's schema that index.tess uses.
+
+type Query {
+  title(isbn: ID!): Title
+}
+
+type Mutation {
+  "Asked again with the same reference, it gives the loan there is."
+  requestLoan(input: LoanInput!): Loan
+}
+
+type Title {
+  name: String!
+  holdings(first: Int! = 10): [Holding!]!
+}
+
+type Holding {
+  library: String!
+  available: Int!
+}
+
+input LoanInput {
+  reference: ID!
+  isbn: ID!
+  library: String!
+  weeks: Int = 4
+  note: String
+}
+
+type Loan {
+  number: ID!
+}

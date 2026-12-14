@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The customs office of a port, CustomsService, in SOAP 1.1 and 1.2 at /customs. -->
+<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"
+    xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"
+    xmlns:soap12="http://schemas.xmlsoap.org/wsdl/soap12/"
+    xmlns:xs="http://www.w3.org/2001/XMLSchema"
+    xmlns:c="urn:example:port:customs"
+    targetNamespace="urn:example:port:customs">
+
+  <wsdl:types>
+    <xs:schema targetNamespace="urn:example:port:customs" elementFormDefault="qualified">
+      <xs:element name="DeclareGoods">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="container" type="c:Container"/>
+            <xs:element name="arrival" type="xs:date"/>
+            <xs:element name="item" type="c:Item" maxOccurs="unbounded"/>
+          </xs:sequence>
+        </xs:complexType>
+      </xs:element>
+      <xs:complexType name="Item">
+        <xs:sequence>
+          <xs:element name="commodity" type="xs:string"/>
+          <xs:element name="value" type="xs:decimal"/>
+          <xs:element name="packages" type="xs:int"/>
+          <xs:element name="origin" type="xs:string" minOccurs="0"/>
+        </xs:sequence>
+      </xs:complexType>
+      <xs:simpleType name="Container">
+        <xs:restriction base="xs:string"><xs:pattern value="[A-Z]{4}\d{7}"/></xs:restriction>
+      </xs:simpleType>
+      <xs:element name="DeclareGoodsResponse">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="declaration" type="xs:string"/>
+            <xs:element name="duty" type="xs:decimal"/>
+          </xs:sequence>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="UnknownCommodity">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="commodity" type="xs:string" maxOccurs="unbounded"/>
+          </xs:sequence>
+        </xs:complexType>
+      </xs:element>
+
+      <xs:element name="ReportArrival" type="c:Ship"/>
+      <xs:element name="ReportArrivalResponse"><xs:complexType/></xs:element>
+      <xs:element name="ReportDeparture" type="c:Ship"/>
+      <xs:complexType name="Ship">
+        <xs:sequence>
+          <xs:element name="name" type="xs:string"/>
+        </xs:sequence>
+      </xs:complexType>
+    </xs:schema>
+  </wsdl:types>
+
+  <wsdl:message name="DeclareGoodsIn"><wsdl:part name="parameters" element="c:DeclareGoods"/></wsdl:message>
+  <wsdl:message name="DeclareGoodsOut"><wsdl:part name="parameters" element="c:DeclareGoodsResponse"/></wsdl:message>
+  <wsdl:message name="UnknownCommodityFault"><wsdl:part name="detail" element="c:UnknownCommodity"/></wsdl:message>
+  <wsdl:message name="ReportArrivalIn"><wsdl:part name="parameters" element="c:ReportArrival"/></wsdl:message>
+  <wsdl:message name="ReportArrivalOut"><wsdl:part name="parameters" element="c:ReportArrivalResponse"/></wsdl:message>
+  <wsdl:message name="ReportDepartureIn"><wsdl:part name="parameters" element="c:ReportDeparture"/></wsdl:message>
+
+  <wsdl:portType name="Customs">
+    <wsdl:operation name="DeclareGoods">
+      <wsdl:input message="c:DeclareGoodsIn"/>
+      <wsdl:output message="c:DeclareGoodsOut"/>
+      <wsdl:fault name="UnknownCommodity" message="c:UnknownCommodityFault"/>
+    </wsdl:operation>
+    <wsdl:operation name="ReportArrival">
+      <wsdl:input message="c:ReportArrivalIn"/>
+      <wsdl:output message="c:ReportArrivalOut"/>
+    </wsdl:operation>
+    <!-- One-way: it has no output. -->
+    <wsdl:operation name="ReportDeparture">
+      <wsdl:input message="c:ReportDepartureIn"/>
+    </wsdl:operation>
+  </wsdl:portType>
+
+  <wsdl:binding name="CustomsSoap11" type="c:Customs">
+    <soap:binding transport="http://schemas.xmlsoap.org/soap/http"/>
+    <wsdl:operation name="DeclareGoods">
+      <soap:operation soapAction="urn:example:port:customs/DeclareGoods"/>
+      <wsdl:input><soap:body use="literal"/></wsdl:input>
+      <wsdl:output><soap:body use="literal"/></wsdl:output>
+      <wsdl:fault name="UnknownCommodity"><soap:fault name="UnknownCommodity" use="literal"/></wsdl:fault>
+    </wsdl:operation>
+    <wsdl:operation name="ReportArrival">
+      <soap:operation soapAction="urn:example:port:customs/ReportArrival"/>
+      <wsdl:input><soap:body use="literal"/></wsdl:input>
+      <wsdl:output><soap:body use="literal"/></wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="ReportDeparture">
+      <soap:operation soapAction="urn:example:port:customs/ReportDeparture"/>
+      <wsdl:input><soap:body use="literal"/></wsdl:input>
+    </wsdl:operation>
+  </wsdl:binding>
+
+  <wsdl:binding name="CustomsSoap12" type="c:Customs">
+    <soap12:binding transport="http://schemas.xmlsoap.org/soap/http"/>
+    <wsdl:operation name="DeclareGoods">
+      <soap12:operation soapAction="urn:example:port:customs/DeclareGoods"/>
+      <wsdl:input><soap12:body use="literal"/></wsdl:input>
+      <wsdl:output><soap12:body use="literal"/></wsdl:output>
+      <wsdl:fault name="UnknownCommodity"><soap12:fault name="UnknownCommodity" use="literal"/></wsdl:fault>
+    </wsdl:operation>
+    <wsdl:operation name="ReportArrival">
+      <soap12:operation soapAction="urn:example:port:customs/ReportArrival"/>
+      <wsdl:input><soap12:body use="literal"/></wsdl:input>
+      <wsdl:output><soap12:body use="literal"/></wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="ReportDeparture">
+      <soap12:operation soapAction="urn:example:port:customs/ReportDeparture"/>
+      <wsdl:input><soap12:body use="literal"/></wsdl:input>
+    </wsdl:operation>
+  </wsdl:binding>
+
+  <wsdl:service name="CustomsService">
+    <wsdl:port name="CustomsSoap11" binding="c:CustomsSoap11">
+      <soap:address location="http://localhost:8080/customs"/>
+    </wsdl:port>
+    <wsdl:port name="CustomsSoap12" binding="c:CustomsSoap12">
+      <soap12:address location="http://localhost:8080/customs"/>
+    </wsdl:port>
+  </wsdl:service>
+</wsdl:definitions>

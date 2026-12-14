@@ -1,0 +1,350 @@
+// The tests of index.tess: what a client gets for each request. No port is
+// opened.
+TestSuite
+  description = "Library catalogue"
+
+  // One query that reads each field there is.
+  Test(a-book)
+    Listener(@catalogue)
+      event
+        query = "query Book($isbn: ID!) { book(isbn: $isbn) { isbn title kind year available } }"
+        variables
+          isbn = "9780141439587"
+    Expect
+      reply
+        status = 200
+        data
+          book
+            isbn = "9780141439587"
+            title = "Emma"
+            kind = "PRINT"
+            year = 1815
+            available = 2
+
+  // A property that the book lacks is null, and nothing says so.
+  Test(no-year)
+    Listener(@catalogue)
+      event
+        query = "{ book(isbn: \"9780008320249\") { title year } }"
+    Expect
+      reply
+        status = 200
+        data
+          book
+            title = "Emma, read aloud"
+            year = null
+
+  // An ID is text, also when the client writes a number.
+  Test(isbn-as-a-number)
+    Listener(@catalogue)
+      event
+        query = "{ book(isbn: 9780141439587) { title } }"
+    Expect
+      reply
+        data
+          book
+            title = "Emma"
+
+  Test(no-such-book)
+    Listener(@catalogue)
+      event
+        query = "{ book(isbn: \"1\") { title } }"
+    Expect
+      reply
+        status = 200
+        data
+          book = null
+
+  TestSuite(lists)
+    fixtures
+      query = "query Books($search: String, $kind: Kind, $first: Int! = 20) { books(search: $search, kind: $kind, first: $first) { title } }"
+
+    // Two items run the workflow at once, which a test can only do with a
+    // mock of it.
+    Test(all-books)
+      Mocks
+        Workflow(@count-available)
+          Call
+            params
+              isbn = "9780141439587"
+            result = 2
+          Call
+            result = 0
+      Listener(@catalogue)
+        event
+          query = "{ books { title available } }"
+      Expect
+        reply
+          status = 200
+        Check
+          value = {{ reply.data.books.map((book) => `${book.title}: ${book.available}`) }}
+          equals = ["Emma: 2", "Emma, read aloud: 0", "Jane Eyre: 0"]
+
+    Test(a-search)
+      Listener(@catalogue)
+        event
+          query = {{ fixtures.query }}
+          variables
+            search = "emma"
+            kind = "AUDIO"
+      Expect
+        reply
+          data
+            books
+              - title = "Emma, read aloud"
+
+    // As a client sends what its user left empty.
+    Test(null-for-nothing)
+      Listener(@catalogue)
+        event
+          query = {{ fixtures.query }}
+          variables = {{ ({ search: null, kind: null }) }}
+      Expect
+        reply
+          status = 200
+        Check
+          value = {{ reply.data.books }}
+          length = 3
+
+    // books can't be null, so its error takes all of data with it.
+    Test(too-many)
+      Listener(@catalogue)
+        event
+          query = "{ books(first: 1000) { title } book(isbn: \"9780141439587\") { title } }"
+      Expect
+        reply
+          status = 294
+          data = null
+          errors
+            - message = "first is from 1 to 100"
+              path = ["books"]
+              extensions
+                code = "BAD_USER_INPUT"
+
+    // The schema's own checks come before any resolver, so there is no data.
+    Test(a-kind-that-does-not-exist)
+      Listener(@catalogue)
+        event
+          query = {{ fixtures.query }}
+          variables
+            kind = "PAPER"
+      Expect
+        reply
+          status = 422
+        Check
+          value = {{ reply.data }}
+          defined = false
+
+  TestSuite(reserving)
+    fixtures
+      query = "mutation Reserve($isbn: ID!) { reserve(isbn: $isbn) { place book { title available } } }"
+
+    Test(reserves)
+      Listener(@catalogue)
+        event
+          query = {{ fixtures.query }}
+          variables
+            isbn = "9780141441146"
+          headers
+            x-library-card = "S-1"
+      Expect
+        reply
+          status = 200
+          data
+            reserve
+              place = 2
+              // The resolver of available runs here too.
+              book
+                title = "Jane Eyre"
+                available = 0
+
+    // It is the field that fails: the rest of the answer stands.
+    Test(needs-a-card)
+      Listener(@catalogue)
+        event
+          query = "mutation { reserve(isbn: \"9780141441146\") { place } }"
+      Expect
+        reply
+          status = 294
+          data
+            reserve = null
+          errors
+            - message = "Send a valid card in x-library-card"
+              extensions
+                code = "UNAUTHENTICATED"
+
+    Test(reserved-before)
+      Listener(@catalogue)
+        event
+          query = {{ fixtures.query }}
+          variables
+            isbn = "9780141441146"
+          headers
+            x-library-card = "R-1"
+      Expect
+        reply
+          status = 294
+          errors
+            - extensions
+                code = "RESERVED_BEFORE"
+
+    Test(unknown-book)
+      Listener(@catalogue)
+        event
+          query = {{ fixtures.query }}
+          variables
+            isbn = "1"
+          headers
+            x-library-card = "S-1"
+      Expect
+        reply
+          data
+            reserve = null
+          errors
+            - message = "The library has no book 1"
+              extensions
+                code = "NOT_FOUND"
+
+  TestSuite(waiting)
+    fixtures
+      query = "{ book(isbn: \"9780008320249\") { title waiting } }"
+
+    Test(for-the-staff)
+      Listener(@catalogue)
+        event
+          query = {{ fixtures.query }}
+          headers
+            x-library-card = "S-1"
+      Expect
+        reply
+          status = 200
+          data
+            book
+              waiting = ["Ada", "Ben"]
+
+    // The book is for everybody, and its field isn't.
+    Test(not-for-readers)
+      Listener(@catalogue)
+        event
+          query = {{ fixtures.query }}
+          headers
+            x-library-card = "R-1"
+      Expect
+        reply
+          status = 294
+          data
+            book
+              title = "Emma, read aloud"
+              waiting = null
+          errors
+            - path = ["book", "waiting"]
+              extensions
+                code = "FORBIDDEN"
+
+  // For a client that doesn't name GraphQL's own media type, the status is
+  // 200 with errors too.
+  Test(a-client-that-takes-json)
+    Listener(@catalogue)
+      event
+        query = "mutation { reserve(isbn: \"1\") { place } }"
+        headers
+          accept = "application/json"
+    Expect
+      reply
+        status = 200
+        errors
+          - extensions
+              code = "UNAUTHENTICATED"
+
+  // Nothing converts what a workflow gives, and the schema has no such kind.
+  Test(a-value-that-does-not-fit)
+    Mocks
+      Workflow(@find-book)
+        Call
+          result
+            isbn = "1"
+            title = "Emma"
+            kind = "Audio"
+            copies = 1
+            lent = 0
+            readers = []
+    Listener(@catalogue)
+      event
+        query = "{ book(isbn: \"1\") { title kind } }"
+    Expect
+      reply
+        status = 294
+        // kind can't be null, so the book is.
+        data
+          book = null
+        errors
+          - path = ["book", "kind"]
+            extensions
+              code = "INTERNAL_SERVER_ERROR"
+
+  Test(a-workflow-fails)
+    Mocks
+      Workflow(@count-available)
+        Call
+          error
+            message = "The shelf can't be read"
+    Listener(@catalogue)
+      event
+        query = "{ book(isbn: \"9780141439587\") { title available } }"
+    Expect
+      reply
+        status = 294
+        data
+          book
+            title = "Emma"
+            available = null
+        errors
+          - message = "Something went wrong. Give us this reference"
+            path = ["book", "available"]
+            extensions
+              code = "INTERNAL_SERVER_ERROR"
+      // What went wrong is only in the log.
+      Check
+        value = {{ JSON.stringify(reply) }}
+        not
+          contains = "shelf"
+      Check
+        value = {{ reply.errors[0].extensions.reference }}
+        type = "string"
+
+  Test(no-introspection)
+    Listener(@catalogue)
+      event
+        query = "{ __schema { types { name } } }"
+    Expect
+      reply
+        status = 422
+
+  Test(introspection)
+    env
+      INTROSPECTION = "true"
+    Listener(@catalogue)
+      event
+        query = "{ __schema { queryType { name } } }"
+    Expect
+      reply
+        status = 200
+
+  Test(no-subscriptions)
+    Listener(@catalogue)
+      event
+        query = "subscription { book(isbn: \"1\") { title } }"
+    Expect
+      reply
+        status = 422
+
+  // Enough to see that the service answers.
+  Test(is-it-up)
+    Listener(@catalogue)
+      event
+        query = "{ __typename }"
+    Expect
+      reply
+        status = 200
+        data
+          __typename = "Query"

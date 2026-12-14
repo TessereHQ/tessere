@@ -1,0 +1,168 @@
+// The cable cars of a mountain railway, for its ticket offices: the lines,
+// and what a group pays. cable-cars.proto beside it is the contract. The lines
+// are in Config, so that the service needs no database.
+Service
+  name = "Cable cars"
+
+  Config
+    port = %env(GRPC_PORT, "50051")%
+    office_key = %secret(OFFICE_KEY)%
+    // As the contract's int64 reads: text.
+    partners = ["9007199254740993", "42"]
+    lines
+      - id = "ridge"
+        name = "Ridge line"
+        running = true
+        stations = ["Valley", "Mid", "Ridge"]
+        up_cents = 1800
+        return_cents = 2900
+        seats = 8
+      - id = "glacier"
+        name = "Glacier line"
+        running = false
+        stations = ["Ridge", "Glacier"]
+        up_cents = 2400
+        return_cents = 3900
+        seats = 30
+
+  GrpcListener(cable-cars)
+    Config
+      port = {{ config.port }}
+      // The text of the file, and not its name.
+      proto = %file("cable-cars.proto")%
+
+    Routes
+      Route(quote-group)
+        method = "alpine.v1.CableCars/QuoteGroup"
+        Handlers
+          // The listener's handler, which answers only what it refuses.
+          Handler(@check-key)
+          // What a caller can get wrong. It calls no workflow.
+          Handler
+            Responders
+              Responder
+                // One that isn't set is 0, or undefined where the contract says optional.
+                condition = {{ request.people < 1 || request.people > 200 || request.children < 0 }}
+                code = "INVALID_ARGUMENT"
+                message = "people must be from 1 to 200, and children 0 or more"
+              Responder
+                // Not set, or a value that this contract doesn't have.
+                condition = {{ !["DIRECTION_UP", "DIRECTION_RETURN"].includes(request.direction) }}
+                code = "INVALID_ARGUMENT"
+                message = "direction must be up or return"
+              Responder
+                condition = {{ request.departure === null }}
+                code = "INVALID_ARGUMENT"
+                message = "departure is missing"
+          Handler
+            Workflow(@quote-group)
+              params
+                line = {{ request.lineId }}
+                both = {{ request.direction === "DIRECTION_RETURN" }}
+                people = {{ request.people }}
+                // Text, since it is an int64.
+                pass = {{ request.passNumber }}
+                // undefined unless the caller set it.
+                children = {{ request.children }}
+            Responders
+              Responder(unknown)
+                condition = {{ workflow.outcome === "unknown-line" }}
+                code = "NOT_FOUND"
+                message = "No line {{ request.lineId }}"
+              Responder(stopped)
+                condition = {{ workflow.outcome === "stopped" }}
+                code = "FAILED_PRECONDITION"
+                message = "The line isn't running"
+              Responder(quoted)
+                body
+                  priceCents = {{ workflow.cents }}
+                  cabins = {{ workflow.cabins }}
+                  departure = {{ request.departure }}
+
+      Route(get-line)
+        method = "alpine.v1.CableCars/GetLine"
+        Handlers
+          Handler
+            Workflow(@find-line)
+              params
+                line = {{ request.lineId }}
+            Responders
+              Responder(unknown)
+                condition = {{ workflow === null }}
+                code = "NOT_FOUND"
+                message = "No such line"
+              Responder(found)
+                body = {{ workflow }}
+
+    // Run only where a route names them, as Handler(@check-key).
+    Handlers
+      Handler(check-key)
+        Responders
+          Responder
+            condition = {{ metadata["x-office-key"] !== config.office_key }}
+            code = "UNAUTHENTICATED"
+            message = "Send a valid x-office-key"
+
+    // By this id, it replaces what the listener answers itself.
+    Responders
+      Responder(internal)
+        message = "Something went wrong. Give us this reference: {{ session.id }}"
+
+  Workflow(quote-group)
+    description = "What a group pays, and how many cabins it needs."
+    Params
+      line: string
+      both: boolean
+      people: integer
+      pass: string
+      children: integer = 0
+        minimum = 0
+    Result
+      outcome: "quoted" | "stopped" | "unknown-line"
+      cents?: integer
+      cabins?: integer
+    Steps
+      DataStep(line)
+        resolver = {{ config.lines.find((line) => line.id === params.line) }}
+
+      HaltStep(unknown)
+        condition = {{ state.line === null }}
+        resolver
+          outcome = "unknown-line"
+
+      HaltStep(stopped)
+        condition = {{ !state.line.running }}
+        resolver
+          outcome = "stopped"
+
+      // Children pay half, and partners a tenth less.
+      DataStep(quote)
+        resolver = {{
+          const each = params.both ? state.line.return_cents : state.line.up_cents
+          const full = each * (params.people - params.children / 2)
+          return {
+            outcome: "quoted",
+            cents: Math.round(config.partners.includes(params.pass) ? full * 0.9 : full),
+            cabins: Math.ceil(params.people / state.line.seats)
+          }
+        }}
+
+  Workflow(find-line)
+    description = "A line, as the contract has it. null for one that isn't there."
+    Params
+      line: string
+    Result
+      nullable = true
+      lineId: string
+      name: string
+      running: boolean
+      stations: [string]
+    Steps
+      DataStep(line)
+        resolver = {{
+          const line = config.lines.find(({ id }) => id === params.line)
+          if (line === undefined) {
+            return null
+          }
+          return { lineId: line.id, name: line.name, running: line.running, stations: line.stations }
+        }}

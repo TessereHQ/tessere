@@ -5896,11 +5896,11 @@ The answer to a call, given when its `condition` holds. In a [handler](#handlers
 
 A responder of the listener whose id is one of these replaces the answer the listener gives itself; a handler reuses any other, such as `unauthenticated` in the example above, as `Responder(@id)`:
 
-| Id                 | Replaces                                                                                                                      |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| `invalid-argument` | `INVALID_ARGUMENT`, `Invalid argument`: the request message can't be read, or the parameters can't be mapped, or are rejected |
-| `unimplemented`    | `UNIMPLEMENTED`, `Method not implemented`: no route serves the method                                                         |
-| `internal`         | `INTERNAL`, `Internal error`: a run or a store failed, no handler answered, or something failed that the script didn't cause  |
+| Id                 | Replaces                                                                                                                                                                      |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `invalid-argument` | `INVALID_ARGUMENT`, `Invalid argument`: the request message can't be read                                                                                                     |
+| `unimplemented`    | `UNIMPLEMENTED`, `Method not implemented`: no route serves the method                                                                                                         |
+| `internal`         | `INTERNAL`, `Internal error`: the parameters can't be mapped, or are rejected, a run or a store failed, no handler answered, or something failed that the script didn't cause |
 
 One answers when its `condition` holds, or it has none, with its own `code`, or the one it replaces; otherwise the listener's own answer stands. One that fails, or whose answer doesn't fit, leaves the plain `INTERNAL`, with `request.failed` and its id. It reads what a handler's responders read, but `workflow`, `agent` and `vars` only once the handlers gave them.
 

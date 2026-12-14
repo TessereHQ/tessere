@@ -1,0 +1,41 @@
+syntax = "proto3";
+
+package alpine.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// The passes of a mountain railway, which its office keeps.
+service Passes {
+  rpc FindPass(FindPassRequest) returns (Pass) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc ChargeRide(ChargeRideRequest) returns (Charge);
+}
+
+message FindPassRequest {
+  string pass_id = 1;
+}
+
+message Pass {
+  string pass_id = 1;
+  PassKind kind = 2;
+  int64 balance_cents = 3;
+}
+
+enum PassKind {
+  PASS_KIND_UNSPECIFIED = 0;
+  PASS_KIND_POINTS = 1;
+  PASS_KIND_SEASON = 2;
+}
+
+message ChargeRideRequest {
+  string pass_id = 1;
+  int64 amount_cents = 2;
+  // The same id charges a ride only once.
+  string ride_id = 3;
+}
+
+message Charge {
+  int64 balance_cents = 1;
+  google.protobuf.Timestamp charged_at = 2;
+}

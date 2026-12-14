@@ -246,13 +246,13 @@ Use `dependencies`, not `devDependencies`, for other `@tessere` packages, includ
 To write or change a chapter, or the base, write the script first, then the fence:
 
 1. **Write the script and its tests.** The code of a chapter is taken from `skill/index.tess`, and its tests are `skill/index.test.tess`, both beside the chapter, outside `files`. Run `./tessere validate --script packages/<package>/skill/index.tess` and `./tessere test --path packages/<package>/skill`. A script may use blocks that its chapter doesn't name, such as a `Service` that needs a listener to validate.
-2. **Then the chapter.** Each fence labelled `tess` is an excerpt of one of the `.tess` files beside it, with a line `// ...` for the lines left out. Never change code in a fence: change the script, and copy the excerpt. Fences are labelled `tess`, `bash`, `json`, `yaml` or `console`.
+2. **Then the chapter.** Each fence labelled `tess` is an excerpt of one of the `.tess` files beside it, with a line `// ...` for the lines left out. Never change code in a fence: change the script, and copy the excerpt. A contract that the script reads, a `.proto`, `.graphql`, `.wsdl` or `.xsd` file beside it, is excerpted the same way, in a fence labelled `proto`, `graphql` or `xml`, with `# ...` for the lines left out of GraphQL and `<!-- ... -->` for those of XML. Other fences are labelled `bash`, `json`, `yaml` or `console`.
 3. **Read the result.** `./tessere skill --target .tmp/skill/tessere` writes the skill as an agent reads it.
 
 What the checks refuse, in the `skills` step of `npm run lint` ([scripts/check-skills.mjs](scripts/check-skills.mjs)):
 
 - a chapter that is missing, that `files` doesn't publish, or whose frontmatter is more than a `description` of at most 300 characters, or that doesn't start with its title, its only `#` heading;
-- a code fence that isn't closed, that has no label, or a `tess` fence that isn't an excerpt of a script beside it, which the `examples` step has validated and tested;
+- a code fence that isn't closed, that has no label, a `tess` fence that isn't an excerpt of a script beside it, which the `examples` step has validated and tested, or a `proto`, `graphql` or `xml` fence that isn't one of a contract beside it;
 - a block, in a fence or in inline code, that no manifest has, or that a distribution with the chapter may not have: only the chapter's own package's and those of `@tessere/config`, `@tessere/workflow`, `@tessere/logger`, `@tessere/sink-console` and `@tessere/test` (SKILL-004), and never `util` in a `tess` fence, whose helpers a distribution chooses. A distribution's own chapter may name whatever its `services.yaml` wires, and `util`;
 - a link that isn't absolute, since a chapter is exported without the files around it, and a link to this repository whose file or heading doesn't exist;
 - a skill that `tessere skill` writes in the wrong format, that doesn't name every block of the distribution, whose links break, or that differs when it is exported again.

@@ -1,0 +1,272 @@
+// Tests of index.tess: tessere test --path packages/components/listener-soap/skill
+TestSuite
+  description = "The customs office of a port"
+
+  env
+    HARBOUR_FREIGHT_PASSWORD = "quay-7"
+    NORTH_SEA_LINES_PASSWORD = "unused"
+
+  fixtures
+    known
+      usernameToken
+        username = "harbour-freight"
+        password = "quay-7"
+
+  TestSuite(declaring)
+    Test(goods-of-the-tariff)
+      Listener(@customs)
+        event
+          operation = "DeclareGoods"
+          // What is in the DeclareGoods element.
+          body
+            container = "MSKU1234567"
+            arrival = "2026-12-14"
+            item
+              - commodity = "coffee"
+                value = "1200.00"
+                packages = 4
+              - commodity = "furniture"
+                value = "350.50"
+                packages = 1
+                origin = "DK"
+          security
+            usernameToken
+              username = "harbour-freight"
+              password = "quay-7"
+      Expect
+        reply
+          status = 200
+          fault = null
+          body
+            declaration = "harbour-freight/MSKU1234567"
+            duty = "90.00"
+
+    Test(a-commodity-that-the-tariff-lacks)
+      Listener(@customs)
+        event
+          operation = "DeclareGoods"
+          // Without it, the version of the WSDL's first port.
+          version = "1.2"
+          body
+            container = "MSKU1234567"
+            arrival = "2026-12-14"
+            item
+              - commodity = "ivory"
+                value = "1"
+                packages = 1
+          security
+            usernameToken
+              username = "harbour-freight"
+              password = "quay-7"
+      Expect
+        reply
+          status = 400
+          fault
+            name = "UnknownCommodity"
+            code = "Sender"
+            detail
+              commodity = ["ivory"]
+
+    Test(the-same-in-soap-11)
+      Listener(@customs)
+        event
+          operation = "DeclareGoods"
+          body
+            container = "MSKU1234567"
+            arrival = "2026-12-14"
+            item
+              - commodity = "ivory"
+                value = "1"
+                packages = 1
+          security = {{ fixtures.known }}
+      Expect
+        reply
+          status = 500
+          body = null
+          fault
+            name = "UnknownCommodity"
+            code = "Sender"
+            reason = "The tariff doesn't have all of the goods"
+
+    Test(a-date-with-a-time-zone)
+      Listener(@customs)
+        event
+          operation = "DeclareGoods"
+          body
+            container = "MSKU1234567"
+            arrival = "2026-12-14+01:00"
+            item
+              - commodity = "coffee"
+                value = "10"
+                packages = 1
+          security = {{ fixtures.known }}
+      Expect
+        reply
+          status = 200
+
+    Test(a-workflow-that-fails)
+      description = "The caller gets a reference, and not what failed."
+      Mocks
+        Workflow(@declare-goods)
+          Call
+            error
+              message = "The database can't be reached"
+      Listener(@customs)
+        event
+          operation = "DeclareGoods"
+          version = "1.2"
+          body
+            container = "MSKU1234567"
+            arrival = "2026-12-14"
+            item
+              - commodity = "coffee"
+                value = "10"
+                packages = 1
+          security = {{ fixtures.known }}
+      Expect
+        reply
+          status = 500
+          fault
+            name = null
+            code = "Receiver"
+        Check(reason)
+          value = {{ reply.fault.reason }}
+          matches = "Something went wrong\\. Give us this reference: [0-9a-f-]{36}"
+
+  TestSuite(reporting-ships)
+    Test(an-arrival)
+      Listener(@customs)
+        event
+          operation = "ReportArrival"
+          body
+            name = "Aurora"
+          security = {{ fixtures.known }}
+      Expect
+        reply
+          status = 200
+          fault = null
+        // The response element has no content, which isn't the same as no body.
+        Check(empty)
+          value = {{ reply.body }}
+          equals = {{ ({}) }}
+
+    Test(a-departure)
+      description = "One-way: the workflow has run when the answer comes."
+      Mocks
+        Workflow(@note-ship)
+          Call
+            times = 1
+            params
+              ship = "Aurora"
+              event = "departure"
+            result
+              noted = "departure of Aurora"
+      Listener(@customs)
+        event
+          operation = "ReportDeparture"
+          body
+            name = "Aurora"
+          security = {{ fixtures.known }}
+      Expect
+        reply
+          status = 202
+          body = null
+          fault = null
+
+  TestSuite(unknown-agents)
+    description = "Each route asks for the username token."
+
+    Test(declares-without-a-token)
+      Listener(@customs)
+        event
+          operation = "DeclareGoods"
+          version = "1.2"
+          body
+            container = "MSKU1234567"
+            arrival = "2026-12-14"
+            item
+              - commodity = "coffee"
+                value = "10"
+                packages = 1
+      Expect
+        reply
+          status = 400
+          fault
+            name = null
+            code = "Sender"
+            reason = "Send the username token of a known agent"
+
+    Test(declares-with-a-wrong-password)
+      Listener(@customs)
+        event
+          operation = "DeclareGoods"
+          body
+            container = "MSKU1234567"
+            arrival = "2026-12-14"
+            item
+              - commodity = "coffee"
+                value = "10"
+                packages = 1
+          security
+            usernameToken
+              username = "harbour-freight"
+              password = "quay-8"
+      Expect
+        reply
+          status = 500
+          fault
+            code = "Sender"
+
+    Test(sends-a-digest)
+      description = "No password equals it, so it is refused."
+      Listener(@customs)
+        event
+          operation = "ReportArrival"
+          body
+            name = "Aurora"
+          security
+            usernameToken
+              username = "harbour-freight"
+              password = "quay-7"
+              passwordType = "digest"
+      Expect
+        reply
+          fault
+            code = "Sender"
+
+    Test(reports-an-arrival)
+      Listener(@customs)
+        event
+          operation = "ReportArrival"
+          body
+            name = "Aurora"
+      Expect
+        reply
+          fault
+            code = "Sender"
+
+    Test(reports-a-departure)
+      Listener(@customs)
+        event
+          operation = "ReportDeparture"
+          body
+            name = "Aurora"
+      Expect
+        reply
+          fault
+            code = "Sender"
+
+  Test(a-header-that-must-be-understood)
+    description = "Neither the WSDL nor the listener knows it, so no handler runs."
+    Listener(@customs)
+      event
+        operation = "ReportArrival"
+        body
+          name = "Aurora"
+        headers
+          Priority = "<p:Priority xmlns:p='urn:example:priority' xmlns:s='http://schemas.xmlsoap.org/soap/envelope/' s:mustUnderstand='1'>high</p:Priority>"
+    Expect
+      reply
+        status = 500
+        fault
+          code = "MustUnderstand"

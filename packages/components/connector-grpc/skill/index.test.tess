@@ -1,0 +1,165 @@
+// The tests of index.tess. Mocks answer in place of the service that keeps the
+// passes.
+TestSuite
+  description = "Gates"
+
+  // Only the connector reads it, and that is mocked.
+  env
+    PASSES_TOKEN = "unused"
+
+  fixtures
+    ride
+      ride = "7f0c5a52-7c1e-4d64-9d2c-0b1a5a1f3c11"
+      pass = "p-12"
+      cents = 1800
+
+  Mocks
+    Connector(@passes)
+      Call(pass)
+        request
+          method = "FindPass"
+          body
+            passId = "p-12"
+        response
+          // Each field, as the connector gives it.
+          body
+            passId = "p-12"
+            kind = "PASS_KIND_POINTS"
+            balanceCents = "5000"
+
+  Test(charges)
+    Mocks
+      Connector(@passes)
+        Call(charge)
+          times = 1
+          // As the step writes it, without the connector's own metadata.
+          request
+            method = "ChargeRide"
+            body
+              passId = "p-12"
+              amountCents = 1800
+              rideId = "7f0c5a52-7c1e-4d64-9d2c-0b1a5a1f3c11"
+          response
+            body
+              // Text, as an int64 comes.
+              balanceCents = "3200"
+              chargedAt = "2026-12-14T08:30:00Z"
+    Workflow(@charge-ride)
+      params = {{ fixtures.ride }}
+    Expect
+      result
+        outcome = "charged"
+        left = 3200
+        at = "2026-12-14T08:30:00Z"
+
+  // A code other than OK is an answer, whose body is null.
+  Test(too-little)
+    Mocks
+      Connector(@passes)
+        Call
+          request
+            method = "ChargeRide"
+          response
+            code = "FAILED_PRECONDITION"
+            message = "The pass has 5 left"
+    Workflow(@charge-ride)
+      params = {{ fixtures.ride }}
+    Expect
+      result
+        outcome = "too-little"
+
+  Test(charge-refused)
+    Mocks
+      Connector(@passes)
+        Call
+          request
+            method = "ChargeRide"
+          response
+            code = "INTERNAL"
+    Workflow(@charge-ride)
+      params = {{ fixtures.ride }}
+    Expect
+      result
+        outcome = "unavailable"
+
+  Test(season-pass)
+    Mocks
+      Connector(@passes)
+        Call
+          request
+            method = "FindPass"
+          response
+            body
+              passId = "p-12"
+              kind = "PASS_KIND_SEASON"
+              balanceCents = "0"
+    Workflow(@charge-ride)
+      params = {{ fixtures.ride }}
+    Expect
+      result
+        outcome = "free"
+
+  Test(unknown-pass)
+    Mocks
+      Connector(@passes)
+        Call
+          response
+            code = "NOT_FOUND"
+            message = "No such pass"
+    Listener(@gates)
+      event
+        method = "POST"
+        path = "/rides"
+        body = {{ fixtures.ride }}
+    Expect
+      reply
+        statusCode = 422
+        body
+          outcome = "unknown-pass"
+
+  // The service has no such method: an answer too.
+  Test(an-older-service)
+    Mocks
+      Connector(@passes)
+        Call
+          response
+            code = "UNIMPLEMENTED"
+    Listener(@gates)
+      event
+        method = "POST"
+        path = "/rides"
+        body = {{ fixtures.ride }}
+    Expect
+      reply
+        statusCode = 502
+
+  // No answer at all fails the step, and the workflow with it.
+  Test(no-answer)
+    Mocks
+      Connector(@passes)
+        Call
+          error
+            message = "No connection established"
+            code = "GRPC_UNAVAILABLE"
+    Workflow(@charge-ride)
+      params = {{ fixtures.ride }}
+    Expect
+      outcome = "failed"
+      error
+        code = "GRPC_UNAVAILABLE"
+
+  Test(no-answer-for-the-client)
+    Mocks
+      Connector(@passes)
+        Call
+          error
+            message = "No connection established"
+            code = "GRPC_UNAVAILABLE"
+    Listener(@gates)
+      event
+        method = "POST"
+        path = "/rides"
+        body = {{ fixtures.ride }}
+    Expect
+      reply
+        statusCode = 500

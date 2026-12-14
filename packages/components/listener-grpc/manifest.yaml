@@ -373,7 +373,8 @@ types:
                     The parameters to pass the workflow, from `request`, `metadata`, `session`, `config` and what the
                     handlers before it kept, such as `orderId = {{ request.orderId }}` below it. Their names are
                     checked against the workflow's `Params` when the script is validated. A call whose parameters
-                    can't be mapped, or aren't valid, is answered INVALID_ARGUMENT.
+                    can't be mapped, or aren't valid, is answered INTERNAL, as a mistake in the script: refuse what a
+                    caller can get wrong in a handler before this one.
                   x-tessere:
                     expression: runtime
                     keysOf: { reference: $id, schema: Params }
@@ -394,7 +395,8 @@ types:
                     The parameters to pass the agent, from `request`, `metadata`, `session`, `config` and what the
                     handlers before it kept, such as `question = {{ request.question }}` below it. Their names are
                     checked against the agent's `Params` when the script is validated. A call whose parameters can't
-                    be mapped, or aren't valid, is answered INVALID_ARGUMENT.
+                    be mapped, or aren't valid, is answered INTERNAL, as a mistake in the script: refuse what a caller
+                    can get wrong in a handler before this one.
                   x-tessere:
                     expression: runtime
                     keysOf: { reference: $id, schema: Params }

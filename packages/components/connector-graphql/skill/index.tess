@@ -1,0 +1,136 @@
+// Borrows a book for a reader of a public library from another one. The
+// union catalogue, which has a GraphQL API, knows which libraries have it,
+// and takes the request.
+Service
+  name = "Loans between libraries"
+
+  Config
+    port = %env(PORT, "8080")%
+    union_url = %env(UNION_URL, "https://union.example.com/graphql")%
+    union_token = %secret(UNION_TOKEN)%
+
+  GraphqlConnector(union)
+    Config
+      endpoint = {{ config.union_url }}
+      // The API's schema, against which documents and variables are checked.
+      schema = %file("union.graphql")%
+      // For each attempt, and only a query gets a second one.
+      timeout = 5_000
+      retryCount = 1
+      // Sent with each call.
+      headers
+        authorization = "Bearer {{ config.union_token }}"
+    Queries
+      Query(find-title)
+        document = "query FindTitle($isbn: ID!) { title(isbn: $isbn) { name holdings { library available } } }"
+      Query(request-loan)
+        document = "mutation RequestLoan($input: LoanInput!) { requestLoan(input: $input) { number } }"
+
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+    Routes
+      Route(borrow)
+        method = "POST"
+        path = "/loans"
+        Handlers
+          Handler
+            Validators
+              Validator
+                Body
+                  id: uuid
+                  isbn: string
+                    pattern = "\\d{13}"
+                  weeks?: integer
+                    minimum = 1
+                  note?: string
+                Responder
+                  body
+                    errors = {{ errors }}
+            Workflow(@borrow)
+              params
+                id = {{ request.body.id }}
+                isbn = {{ request.body.isbn }}
+                weeks = {{ request.body.weeks }}
+                note = {{ request.body.note }}
+            Responders
+              Responder(requested)
+                condition = {{ workflow.outcome === "requested" }}
+                statusCode = 201
+                body = {{ workflow }}
+              Responder(unavailable)
+                condition = {{ workflow.outcome === "unavailable" }}
+                statusCode = 502
+              Responder(not-possible)
+                statusCode = 409
+                body = {{ workflow }}
+
+  Workflow(borrow)
+    Params
+      // From the client, so that it stays the same when the client tries again.
+      id: uuid
+      isbn: string
+      weeks?: integer
+      note?: string
+    Result
+      outcome: "requested" | "unknown-title" | "none-available" | "refused" | "unavailable"
+      number?: string
+      library?: string
+    Steps
+      ConnectorStep(found)
+        connector = @union
+        options
+          query = @find-title
+          variables
+            isbn = {{ params.isbn }}
+
+      // An answer with errors is stored like any other. The log shows them
+      // only at debug.
+      LogStep(errors)
+        condition = {{ state.found.errors.length > 0 }}
+        level = "warn"
+        message = "The union catalogue answered with errors"
+        data
+          errors = {{ state.found.errors }}
+
+      HaltStep(unavailable)
+        condition = {{ state.found.errors.length > 0 }}
+        resolver
+          outcome = "unavailable"
+
+      HaltStep(unknown)
+        condition = {{ state.found.data.title === null }}
+        resolver
+          outcome = "unknown-title"
+
+      DataStep(holding)
+        resolver = {{ state.found.data.title.holdings.find((holding) => holding.available > 0) }}
+
+      HaltStep(none)
+        condition = {{ state.holding === null }}
+        resolver
+          outcome = "none-available"
+
+      ConnectorStep(loan)
+        connector = @union
+        options
+          query = @request-loan
+          variables
+            input
+              reference = {{ params.id }}
+              isbn = {{ params.isbn }}
+              library = {{ state.holding.library }}
+              // Left out when undefined: the API's default holds then.
+              weeks = {{ params.weeks }}
+              note = {{ params.note }}
+
+      DataStep(result)
+        resolver = {{
+          const { data, errors } = state.loan
+          if (errors.length > 0) {
+            // The codes are the API's own.
+            const refused = errors[0].extensions?.code === "LOAN_REFUSED"
+            return { outcome: refused ? "refused" : "unavailable" }
+          }
+          return { outcome: "requested", number: data.requestLoan.number, library: state.holding.library }
+        }}
