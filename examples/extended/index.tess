@@ -255,6 +255,8 @@ Service
       database = "loyalty"
       user = {{ config.mysql.user }}
       password = {{ config.mysql.pass }}
+      // Encrypted, since MySQL 8 refuses a user's first sign-in without TLS.
+      ssl = "require"
       // A connector that only reads: MySQL refuses its writes, as
       // MYSQL_READ_ONLY.
       readOnly = true

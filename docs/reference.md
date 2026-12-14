@@ -2910,6 +2910,8 @@ Runs SQL against a MySQL database, 8.0 or later, whose tables exist, for the [Co
 
 Its `Config` is the PostgresConnector's, with these differences: `port` is `3306` by default; a `connectionString` is written `mysql://user:password@host:3306/database`, and one with settings after `?` stops the service from starting, since they could change how the driver behaves; and `applicationName` is the connections' `program_name`.
 
+Set `ssl`, also for a local server: it is `disable` by default, as the PostgresConnector's. Without it, MySQL 8, whose default sign-in is `caching_sha2_password`, refuses a user who hasn't signed in over TLS since the server started. So a service can work in development, and fail with `MYSQL_CONNECTION` after the server restarts. `require` works with the certificate MySQL makes when it first starts; `verify` checks the certificate too.
+
 A [ConnectorStep](#connectorstep)'s `options` are the PostgresConnector's: `query` or `sql`, neither an expression, and `params`. The step stores:
 
 | Field      | What it holds                                                                                                |
@@ -2954,7 +2956,7 @@ A step that fails has one of these error codes, which follow MySQL's error numbe
 | `MYSQL_CONFLICT`        | A deadlock, or a lock not granted in time, and retries didn't help                                                                                |
 | `MYSQL_READ_ONLY`       | A write on a `readOnly` connector, or on a server that is read-only                                                                               |
 | `MYSQL_PERMISSION`      | The user may not do it                                                                                                                            |
-| `MYSQL_CONNECTION`      | The database can't be reached, refused the credentials, or the connection was lost                                                                |
+| `MYSQL_CONNECTION`      | The database can't be reached, refused the credentials, or takes them only over TLS; or the connection was lost                                   |
 | `MYSQL_TIMEOUT`         | The attempt took longer than `timeout`                                                                                                            |
 | `MYSQL_TOO_MANY_ROWS`   | The statement gave more than `maxRows` rows                                                                                                       |
 | `MYSQL_UNSAFE_NUMBER`   | A `BIGINT`, `DECIMAL` or `BIT` value can't be a number exactly                                                                                    |

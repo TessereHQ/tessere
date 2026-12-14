@@ -67,6 +67,10 @@ Service
       database = {{ config.mysql.database }}
       user = {{ config.mysql.user }}
       password = {{ config.mysql.password }}
+      // Encrypted, since MySQL 8 refuses a user's first sign-in without TLS.
+      // "require" doesn't check the server's certificate, which MySQL made
+      // for itself here: use "verify" where an authority issued it.
+      ssl = "require"
 
     Queries
       Query(customers-all)

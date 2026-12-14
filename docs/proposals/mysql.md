@@ -1,6 +1,6 @@
 # Proposal: the MySQL connector
 
-Status: draft, 2026-11-23. Implemented, and unit tested without a database: around a stand-in for the driver, and with the real driver against a stand-in for MySQL's server that speaks its client/server protocol. It has not run against MySQL itself, which is for end-to-end tests. The specification's requirements wait for the proposal to be accepted (section 9).
+Status: draft, 2026-11-23. Implemented, and unit tested without a database: around a stand-in for the driver, and with the real driver against a stand-in for MySQL's server that speaks its client/server protocol. By hand, it ran against MySQL 8.4 on 2026-12-15; automated runs against MySQL are for end-to-end tests. The specification's requirements wait for the proposal to be accepted (section 9).
 
 This proposal adds `@tessere/connector-mysql`, which provides `MysqlConnector`: the [Postgres connector](postgres.md) for MySQL. It follows the same principles, and reuses what that proposal adds to the platform, declared requests and references into a connector, without changing either. This proposal describes only where MySQL makes the connector differ, and why.
 

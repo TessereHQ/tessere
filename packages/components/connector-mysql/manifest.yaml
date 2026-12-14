@@ -51,7 +51,8 @@ types:
               enum: [disable, require, verify]
               description: >-
                 disable, the default; require, encrypted without checking the server's certificate; or verify, which
-                checks it and its host name.
+                checks it and its host name. With disable, MySQL 8 refuses a user who hasn't signed in over TLS since
+                the server started.
               x-tessere: { expression: instantiation }
             sslCa:
               type: string

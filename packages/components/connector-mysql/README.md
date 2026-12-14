@@ -23,6 +23,7 @@ MysqlConnector(shop)
     database = "shop"
     user = {{ config.mysql.user }}
     password = {{ config.mysql.password }}
+    ssl = "require"
 
   Queries
     Query(order-by-id)
@@ -70,21 +71,23 @@ What a statement may do is up to the script and the database user. Give the user
 
 ## Config
 
-| Setting                                        | Default   | Meaning                                                                                      |
-| ---------------------------------------------- | --------- | -------------------------------------------------------------------------------------------- |
-| `connectionString`                             |           | Where the database is, as `mysql://user:password@host:3306/database`, without `?`            |
-| `host`, `port`, `database`, `user`, `password` | port 3306 | Or the parts of one                                                                          |
-| `ssl`                                          | `disable` | `require`, encrypted without checking the server's certificate; or `verify`, which checks it |
-| `sslCa`                                        |           | The certificate of the authority to trust for `verify`, in PEM                               |
-| `readOnly`                                     | `false`   | Whether the database refuses every write of the connector                                    |
-| `poolSize`                                     | `10`      | How many connections it keeps at most                                                        |
-| `timeout`                                      | `30000`   | Milliseconds an attempt may take: waiting for a connection, and running its statements       |
-| `maxRows`                                      | `1000`    | Rows a step may get; a statement that gives more fails, and its connection is dropped        |
-| `retryCount`, `retryDelay`                     | `0`, `0`  | Retries, only of what can't have changed anything                                            |
-| `verify`                                       | `true`    | Whether MySQL checks every query when the service starts                                     |
-| `applicationName`                              | `tessere` | The connections' `program_name`                                                              |
+| Setting                                        | Default   | Meaning                                                                                                                           |
+| ---------------------------------------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `connectionString`                             |           | Where the database is, as `mysql://user:password@host:3306/database`, without `?`                                                 |
+| `host`, `port`, `database`, `user`, `password` | port 3306 | Or the parts of one                                                                                                               |
+| `ssl`                                          | `disable` | `require`, encrypted without checking the server's certificate; or `verify`, which checks it. MySQL 8 needs one of them, as below |
+| `sslCa`                                        |           | The certificate of the authority to trust for `verify`, in PEM                                                                    |
+| `readOnly`                                     | `false`   | Whether the database refuses every write of the connector                                                                         |
+| `poolSize`                                     | `10`      | How many connections it keeps at most                                                                                             |
+| `timeout`                                      | `30000`   | Milliseconds an attempt may take: waiting for a connection, and running its statements                                            |
+| `maxRows`                                      | `1000`    | Rows a step may get; a statement that gives more fails, and its connection is dropped                                             |
+| `retryCount`, `retryDelay`                     | `0`, `0`  | Retries, only of what can't have changed anything                                                                                 |
+| `verify`                                       | `true`    | Whether MySQL checks every query when the service starts                                                                          |
+| `applicationName`                              | `tessere` | The connections' `program_name`                                                                                                   |
 
-An operation is tried again only when a connection couldn't be had or was lost before the commit, or after a deadlock (`1213`) or a lock not granted in time (`1205`), whose transaction is rolled back. An operation that timed out is not tried again. Without `ssl`, MySQL 8's default sign-in sends the password encrypted with the server's key, which the driver asks the server for: on a network you don't control, use `ssl = "verify"`.
+An operation is tried again only when a connection couldn't be had or was lost before the commit, or after a deadlock (`1213`) or a lock not granted in time (`1205`), whose transaction is rolled back. An operation that timed out is not tried again.
+
+Set `ssl`, also for a local server. Without it, MySQL 8, whose default sign-in is `caching_sha2_password`, refuses a user who hasn't signed in over TLS since the server started. So a service can work in development, and fail with `MYSQL_CONNECTION` after the server restarts. `require` works with the certificate MySQL makes when it first starts. On a network you don't control, use `verify`.
 
 ## Failures
 

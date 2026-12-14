@@ -1931,6 +1931,7 @@ MysqlConnector(loyalty)
     database = "loyalty"
     user = {{ config.mysql.user }}
     password = {{ config.mysql.password }}
+    ssl = "require"
 
   Queries
     Query(add-account)
@@ -1939,6 +1940,7 @@ MysqlConnector(loyalty)
 
 Where MySQL differs:
 
+- **It needs TLS.** Set `ssl = "require"`, also for a local server, or `ssl = "verify"` to check the server's certificate too. Without it, MySQL 8 refuses a user who hasn't signed in over TLS since the server started, so a service can work in development and fail after the server restarts.
 - **No `RETURNING`.** A step stores `insertId` beside its rows, the id the statement gave a row it inserted. To read the row back, a second statement selects it by `LAST_INSERT_ID()`, as above: both run in one transaction, and the step stores the last one's rows. For a write, `rowCount` counts the rows it matched.
 - **Only statements that read and write rows.** MySQL commits a statement that changes a table on its own, so the connector runs only `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `REPLACE`, `WITH`, `VALUES` and `TABLE`, and refuses anything else before it is sent.
 - **No arrays.** A list is sent as JSON, so to match one of a list, write `id MEMBER OF (CAST(:ids AS JSON))`.

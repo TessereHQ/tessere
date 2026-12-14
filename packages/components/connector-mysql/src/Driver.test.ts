@@ -45,6 +45,11 @@ const CAPABILITY = {
 } as const;
 const OFFERED = Object.values(CAPABILITY).reduce<number>((all, bit) => all | bit, 0);
 
+// What caching_sha2_password answers a hash of the password with: that it
+// is right, or that the server needs the password itself.
+const FAST_AUTH_SUCCESS = [0x01, 0x03];
+const PERFORM_FULL_AUTHENTICATION = [0x01, 0x04];
+
 // The flag of an execution that says how many parameters it sends.
 const PARAMETER_COUNT_AVAILABLE = 0x08;
 const SERVER_STATUS_AUTOCOMMIT = 0x02;
@@ -353,6 +358,11 @@ class FakeMysql {
   // What a statement gives when it is executed. The server answers the
   // queries a client runs itself, such as SET and COMMIT.
   answer: (execution: Execution, session: Session) => Reply = () => ok();
+  // How it signs users in: with a hash of the password alone, or, as MySQL 8
+  // does, with caching_sha2_password. That takes the hash of a user whose
+  // password it has in its cache, from an earlier sign-in, and asks for the
+  // password itself when it doesn't.
+  signIn: 'native' | 'cached' | 'uncached' = 'native';
   private readonly server = createServer((socket) => {
     this.serve(socket);
   });
@@ -427,11 +437,12 @@ class FakeMysql {
         .raw(Buffer.alloc(10))
         .raw(scramble.subarray(8))
         .int(0, 1)
-        .nul('mysql_native_password'),
+        .nul(this.signIn === 'native' ? 'mysql_native_password' : 'caching_sha2_password'),
     );
   }
 
-  // The client's reply to the greeting, which the server accepts.
+  // The client's reply to the greeting, which the server accepts, unless it
+  // needs the password itself: then it asks for it, and waits.
   private welcome(session: Session, reader: Reader): void {
     const flags = reader.int(4);
     reader.int(4);
@@ -451,6 +462,13 @@ class FakeMysql {
       }
     }
     session.client = { user, database, flags, charset, attributes };
+    if (this.signIn === 'uncached') {
+      session.send(new Writer().raw(PERFORM_FULL_AUTHENTICATION));
+      return;
+    }
+    if (this.signIn === 'cached') {
+      session.send(new Writer().raw(FAST_AUTH_SUCCESS));
+    }
     session.ok();
   }
 
@@ -1005,6 +1023,36 @@ describe('MysqlConnector with the driver', () => {
       code: 'MYSQL_CONNECTION',
       message: containing("can't check its queries, since the database can't be reached: connect ECONNREFUSED"),
     });
+  });
+
+  it('says to set ssl, when the service starts, if MySQL takes the password only over TLS', async () => {
+    fake.signIn = 'uncached';
+    const { connector } = connectorOf({}, [new MysqlQuery('one', undefined, 'SELECT 1')]);
+    await expect(connector.checkQueries()).rejects.toMatchObject({
+      code: 'MYSQL_CONNECTION',
+      message:
+        "MysqlConnector 'shop' can't check its queries: MySQL takes this user's password only over TLS, so set ssl = \"require\", or \"verify\", in the connector's Config",
+      // The driver's own error, which the connector tells by its code.
+      cause: { code: 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED' },
+    });
+  });
+
+  it('says to set ssl, in a step, if MySQL takes the password only over TLS', async () => {
+    fake.signIn = 'uncached';
+    const { connector } = connectorOf();
+    await expect(failure(connector, { sql: 'SELECT 1' })).resolves.toMatchObject({
+      code: 'MYSQL_CONNECTION',
+      message:
+        'The SQL of the step failed: MySQL takes this user\'s password only over TLS, so set ssl = "require", or "verify", in the connector\'s Config',
+      cause: { code: 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED' },
+    });
+  });
+
+  it('signs in without TLS a user whose password MySQL has in its cache', async () => {
+    fake.signIn = 'cached';
+    const { connector } = connectorOf();
+    await connector.do({ sql: 'SELECT 1' });
+    expect(fake.session(1).log).toEqual([SET_UP, 'START TRANSACTION', 'SELECT 1', 'COMMIT']);
   });
 
   it('stops a statement that takes too long, from a connection of its own, and drops its connection, committing nothing', async () => {

@@ -1,5 +1,10 @@
 -- Rows to read and change. Orders 1 to 3 are the ones index.http and the
 -- script's comment use: order 1 is open, so it can be cancelled once.
+
+-- This file is UTF-8. The client that MySQL's image runs it with would read
+-- it as latin1.
+SET NAMES utf8mb4;
+
 INSERT INTO customers (name, email) VALUES
   ('Ann Jansen', 'ann@example.com'),
   ('Bob de Vries', 'bob@example.com'),
