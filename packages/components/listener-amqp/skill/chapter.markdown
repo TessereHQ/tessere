@@ -104,7 +104,7 @@ AssertStep(accepted)
 - `concurrency` is how many messages of all its addresses the listener handles at once, and `prefetch` how many of each address it holds, with those that wait. Both are 10 by default, so `concurrency = 20` alone still handles 10 of one queue. They hold for each instance and each worker of the service, so two of them give the press four jobs at once.
 - **A message that waits for its next attempt keeps its place.** When every place is taken that way, nothing else runs, of any address. Give a queue that can't wait for another a listener of its own.
 - Messages finish in any order. One after another, retries included, takes `concurrency = 1`, `prefetch = 1`, any `onFailure` but `requeue`, and a queue that has one consumer at a time, as RabbitMQ's `x-single-active-consumer` gives.
-- On SIGTERM, the listener gives back the messages that wait, and the runs in progress get 10 seconds, or `drainTimeout`, to finish. Expect their messages to come again all the same.
+- On SIGTERM, the listener gives back the messages that wait, and the runs in progress get 10 seconds, or `drainTimeout`, to finish. A run that ends by then settles its message. The message of one that needs longer comes again.
 
 **Nothing answers the publisher.** `replyTo` and `correlationId` do nothing by themselves: pass them to the workflow if it must send an answer.
 

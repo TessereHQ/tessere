@@ -65,9 +65,9 @@ export type Settlement = 'accept' | 'reject' | 'release' | 'requeue';
 export type AmqpDelivery = {
   readonly message: ConsumedMessage;
   /**
-   * Aborted once the delivery can't be settled: its connection was lost, or
-   * the broker settled it itself, as RabbitMQ does after its consumer
-   * timeout. The broker delivers it again.
+   * Aborted once the delivery can't be settled: its connection was lost, its
+   * consumer stopped, or the broker settled it itself, as RabbitMQ does
+   * after its consumer timeout. The broker delivers it again.
    */
   readonly signal: AbortSignal;
   /**
@@ -110,6 +110,18 @@ export class Settler {
   settle(accept: boolean, apply: () => void): void {
     this.queue.push({ accept, apply });
     this.schedule();
+  }
+
+  /** Whether settlements wait for their turn. */
+  get waiting(): boolean {
+    return this.scheduled;
+  }
+
+  /** Resolves after the next turn, once the client has written what it settled. */
+  turn(): Promise<void> {
+    return new Promise((resolve) => {
+      setImmediate(resolve);
+    });
   }
 
   private schedule(): void {
@@ -284,18 +296,20 @@ class ReceiverLink {
     return attached;
   }
 
-  /** Every delivery in flight is gone with its connection. */
+  /** Every delivery in flight is gone, with its connection or its link. */
   lost(): void {
     for (const [delivery, inFlight] of this.inFlight) {
       this.forget(delivery, inFlight);
     }
   }
 
+  /** Detaches the link, which gives the broker back the deliveries in flight. */
   close(): void {
     clearTimeout(this.timer);
     this.timer = undefined;
     this.receiver?.close();
     this.receiver = undefined;
+    this.lost();
   }
 
   // The credit the broker should have: what the subscription allows, less
@@ -318,7 +332,9 @@ class ReceiverLink {
 
   private received(context: Rhea.EventContext): void {
     const delivery = context.delivery;
-    if (delivery === undefined) {
+    // What still comes after the link's close goes back with the link: an
+    // outcome would reach the broker too late to count.
+    if (delivery === undefined || this.receiver === undefined) {
       return;
     }
     const inFlight: InFlight = { controller: new AbortController(), settled: false };
@@ -474,13 +490,20 @@ export class AmqpConsumer {
   }
 
   /**
-   * Closes the links, which gives the broker back what wasn't settled, and
-   * the connection.
+   * Sends the outcomes that wait, and closes the links, which gives the
+   * broker back what wasn't settled, and the connection.
    */
   async stop(): Promise<void> {
     this.stopping = true;
     this.started = false;
     this.paused = true;
+    // The broker doesn't count an outcome that comes after its link's close.
+    // This ends, since a turn waits for nothing from the broker, and what
+    // still comes, and is released, is at most the credit that it has. The
+    // links stay meanwhile, to drop their outcomes if the connection is lost.
+    while (this.host.settler.waiting) {
+      await this.host.settler.turn();
+    }
     for (const link of this.links.splice(0)) {
       link.close();
     }
