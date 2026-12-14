@@ -1,8 +1,15 @@
 import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
-import type { ILogger } from '@tessere/core';
+import type * as Confluent from '@confluentinc/kafka-javascript';
+import type { ILogger, LogInput } from '@tessere/core';
 import { loadClient } from './Client';
 import { KafkaConsumer } from './Consumer';
-import type { ConsumedMessage, ConsumerHandlers, KafkaConsumerOptions, TopicPartition } from './Consumer';
+import type {
+  AssignedPartition,
+  ConsumedMessage,
+  ConsumerHandlers,
+  KafkaConsumerOptions,
+  TopicPartition,
+} from './Consumer';
 import { kafkaConnection } from './Settings';
 
 // The consumer with the real client, against a Kafka that runs in the test:
@@ -70,10 +77,59 @@ const logger: ILogger = {
   fatal: () => undefined,
 };
 
+// A system log that keeps its warnings and errors, without the client's own.
+function keeping(): { logger: ILogger; entries: { level: string; message: string; details: unknown }[] } {
+  const entries: { level: string; message: string; details: unknown }[] = [];
+  const keep = (level: string) => (message: string, details?: LogInput) => {
+    if (!message.startsWith('The Kafka client')) {
+      entries.push({ level, message, details });
+    }
+  };
+  return { logger: { ...logger, warn: keep('warn'), error: keep('error') }, entries };
+}
+
+// What goes wrong between a group's client and Kafka, by the group's id: the
+// mock cluster can't be told to fail. It changes the client the consumer makes.
+const faults = new Map<string, (client: Confluent.KafkaJS.Consumer) => void>();
+type Make = {
+  consumer: (this: unknown, config: Confluent.KafkaJS.ConsumerConstructorConfig) => Confluent.KafkaJS.Consumer;
+};
+
+function injectFaults(): void {
+  const { KafkaJS } = loadClient();
+  const prototype: Make = KafkaJS.Kafka.prototype;
+  const { consumer: make } = prototype;
+  prototype.consumer = function (config) {
+    const client = make.call(this, config);
+    faults.get(config.kafkaJS?.groupId ?? '')?.(client);
+    return client;
+  };
+}
+
+// Makes the first times a client asks for its group's offsets fail.
+function deaf(times: number): { asked: number; fault: (client: Confluent.KafkaJS.Consumer) => void } {
+  const state = {
+    asked: 0,
+    fault: (client: Confluent.KafkaJS.Consumer) => {
+      const admins = client.dependentAdmin.bind(client);
+      client.dependentAdmin = () => {
+        const admin = admins();
+        const fetchOffsets = admin.fetchOffsets.bind(admin);
+        admin.fetchOffsets = (options) => {
+          state.asked += 1;
+          return state.asked <= times ? Promise.reject(new Error('Local: Timed out')) : fetchOffsets(options);
+        };
+        return admin;
+      };
+    },
+  };
+  return state;
+}
+
 // What a consumer told the test.
 type Seen = {
   messages: ConsumedMessage[];
-  assigned: TopicPartition[][];
+  assigned: AssignedPartition[][];
   revoked: { partitions: TopicPartition[]; lost: boolean }[];
 };
 
@@ -95,6 +151,23 @@ function handlers(seen: Seen, onMessage?: (message: ConsumedMessage) => void): C
 
 function seen(): Seen {
   return { messages: [], assigned: [], revoked: [] };
+}
+
+// Each message as its partition and its value, such as `0 after`.
+function values({ messages }: Seen): string[] {
+  return messages.map(({ partition, value }) => `${String(partition)} ${Buffer.from(value ?? []).toString()}`);
+}
+
+// Where it starts in each partition, by number, of those it was first given.
+function startsOf({ assigned }: Seen): (number | undefined)[] {
+  return [...(assigned[0] ?? [])].sort((a, b) => a.partition - b.partition).map(({ start }) => start);
+}
+
+// What it has to commit to keep its group's place.
+function placesOf({ assigned }: Seen) {
+  return (assigned[0] ?? []).flatMap(({ topic, partition, start }) =>
+    start === undefined ? [] : [{ topic, partition, offset: start }],
+  );
 }
 
 async function until(condition: () => boolean, timeout = 20_000): Promise<void> {
@@ -129,6 +202,7 @@ function consumer(options: Partial<KafkaConsumerOptions> = {}): KafkaConsumer {
 }
 
 beforeAll(async () => {
+  injectFaults();
   mock = await mockCluster();
 }, 60_000);
 
@@ -150,6 +224,8 @@ describe('KafkaConsumer', () => {
       const told = seen();
       await consumer({ groupId: 'reads' }).start(['reads'], handlers(told));
       expect(told.assigned[0]?.map(({ partition }) => partition).sort()).toEqual([0, 1, 2, 3]);
+      // With `earliest`, its group starts at the same message each time.
+      expect(placesOf(told)).toEqual([]);
       await until(() => told.messages.length === 3);
       const ofOne = told.messages.filter(({ partition }) => partition === 1);
       expect(ofOne.map(({ offset }) => offset)).toEqual([0, 1]);
@@ -231,12 +307,171 @@ describe('KafkaConsumer', () => {
       await mock.send('latest', [{ key: 'k', value: 'before', partition: 0 }]);
       const told = seen();
       await consumer({ groupId: 'latest', startFrom: undefined }).start(['latest'], handlers(told));
-      // Where "latest" is, the consumer learns when it first fetches, a moment
-      // after it got its partitions: a message sent before then is before it.
-      await new Promise((resolve) => setTimeout(resolve, 2_000));
       await mock.send('latest', [{ key: 'k', value: 'after', partition: 0 }]);
       await until(() => told.messages.length === 1);
-      expect(Buffer.from(told.messages[0]?.value ?? new Uint8Array()).toString()).toBe('after');
+      expect(values(told)).toEqual(['0 after']);
+    },
+    60_000,
+  );
+
+  it.concurrent.each(['classic', 'consumer'] as const)(
+    'says where it starts in the partitions that are new to its group, which goes on from there after a restart, with the protocol %s',
+    async (groupProtocol) => {
+      const topic = `places-${groupProtocol}`;
+      const options = {
+        groupId: topic,
+        startFrom: undefined,
+        groupProtocol,
+        sessionTimeout: groupProtocol === 'classic' ? 6_000 : undefined,
+      };
+      await mock.send(topic, [{ key: 'k', value: 'before', partition: 0 }]);
+      const first = seen();
+      const member = consumer(options);
+      await member.start([topic], handlers(first));
+      // The end of each partition, which is 0 in those without a message.
+      expect(startsOf(first)).toEqual([1, 0, 0, 0]);
+      await member.commit(placesOf(first));
+      await member.stop();
+
+      // Sent while no member runs, before the group has handled anything.
+      await mock.send(topic, [
+        { key: 'k', value: 'between', partition: 0 },
+        { key: 'k', value: 'between', partition: 1 },
+      ]);
+      const second = seen();
+      await consumer(options).start([topic], handlers(second));
+      await until(() => second.messages.length >= 2);
+      expect(values(second).sort()).toEqual(['0 between', '1 between']);
+      expect(startsOf(second)).toEqual([undefined, undefined, undefined, undefined]);
+    },
+    90_000,
+  );
+
+  it.concurrent(
+    'asks again where it starts until Kafka says it for each partition, and stays in its group meanwhile',
+    async () => {
+      // It takes longer than the session timeout, 6 seconds.
+      const { fault } = deaf(7);
+      faults.set('asks', fault);
+      // Once Kafka answers, it leaves out the end of one partition at first.
+      const { AdminClient } = loadClient();
+      const create = AdminClient.create.bind(AdminClient);
+      let left = 1;
+      AdminClient.create = (config, events) => {
+        const admin = create(config, events);
+        if (config['client.id'] === 'asks' && left > 0) {
+          left -= 1;
+          const listOffsets = admin.listOffsets.bind(admin) as (...args: unknown[]) => void;
+          admin.listOffsets = (partitions: unknown, options: unknown, done: unknown) => {
+            listOffsets(partitions, options, (error: unknown, ends: { partition: number }[]) => {
+              (done as (error: unknown, ends: unknown) => void)(
+                error,
+                ends.map((end) =>
+                  end.partition === 1 ? { ...end, offset: -1, error: { message: 'No leader', code: 5 } } : end,
+                ),
+              );
+              // After the end of the others is known.
+              void mock.send('asks', [{ key: 'k', value: 'meanwhile', partition: 0 }]);
+            });
+          };
+        }
+        return admin;
+      };
+      await mock.send('asks', [{ key: 'k', value: 'before', partition: 0 }]);
+      const told = seen();
+      const { logger: log, entries } = keeping();
+      await consumer({ groupId: 'asks', clientId: 'asks', startFrom: 'latest', logger: log }).start(
+        ['asks'],
+        handlers(told),
+      );
+      expect(startsOf(told)).toEqual([1, 0, 0, 0]);
+      expect(entries).toEqual([
+        {
+          level: 'warn',
+          message: 'The Kafka listener could not find out where it starts, and tries again',
+          details: {
+            listener: 'orders',
+            group: 'asks',
+            partitions: expect.arrayContaining(['asks/0', 'asks/1', 'asks/2', 'asks/3']) as unknown,
+            error: "KafkaListener 'orders' could not ask Kafka for offsets: Local: Timed out",
+          },
+        },
+      ]);
+      await until(() => told.messages.length >= 1);
+      expect(values(told)).toEqual(['0 meanwhile']);
+      expect(told.revoked).toEqual([]);
+    },
+    60_000,
+  );
+
+  it.concurrent(
+    'reads on, and says so, when Kafka does not say in time where it starts',
+    async () => {
+      faults.set('unanswered', deaf(Infinity).fault);
+      await mock.send('unanswered', [{ key: 'k', value: 'before', partition: 0 }]);
+      const told = seen();
+      const { logger: log, entries } = keeping();
+      await consumer({ groupId: 'unanswered', startFrom: 'latest', lookupTimeout: 1_500, logger: log }).start(
+        ['unanswered'],
+        handlers(told),
+      );
+      expect(startsOf(told)).toEqual([undefined, undefined, undefined, undefined]);
+      expect(entries.map(({ level, message }) => [level, message])).toEqual([
+        ['warn', 'The Kafka listener could not find out where it starts, and tries again'],
+        ['error', 'The Kafka listener could not find out where it starts, so its group may miss messages'],
+      ]);
+      // Where the client starts by itself, it learns when it first fetches.
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
+      await mock.send('unanswered', [{ key: 'k', value: 'after', partition: 0 }]);
+      await until(() => told.messages.length >= 1);
+      expect(values(told)).toEqual(['0 after']);
+    },
+    60_000,
+  );
+
+  it.concurrent(
+    'stops at once while it waits to ask again, and says that it does not know where it starts',
+    async () => {
+      const state = deaf(Infinity);
+      faults.set('stopped', state.fault);
+      await mock.send('stopped', [{ key: 'k', value: 'before', partition: 0 }]);
+      const { logger: log, entries } = keeping();
+      const told = seen();
+      const member = consumer({ groupId: 'stopped', startFrom: 'latest', logger: log });
+      const started = member.start(['stopped'], handlers(told));
+      await until(() => state.asked === 2);
+      await member.stop();
+      await started;
+      expect(state.asked).toBeLessThan(5);
+      expect(placesOf(told)).toEqual([]);
+      expect(entries.map(({ level }) => level)).toEqual(['warn', 'error']);
+    },
+    60_000,
+  );
+
+  it.concurrent(
+    'fails a commit after which its group still has no offset for a partition, which the client does not tell',
+    async () => {
+      let refuse = true;
+      faults.set('refused', (client) => {
+        const commitOffsets = client.commitOffsets.bind(client);
+        // As the client does when Kafka refuses a commit: it says nothing.
+        client.commitOffsets = (offsets) => (refuse ? Promise.resolve() : commitOffsets(offsets));
+      });
+      await mock.send('refused', [{ key: 'k', value: 'before', partition: 0 }]);
+      const told = seen();
+      const member = consumer({ groupId: 'refused', startFrom: 'latest' });
+      await member.start(['refused'], handlers(told));
+      const place = { topic: 'refused', partition: 0, offset: 1 };
+      await expect(member.commit([place])).rejects.toMatchObject({
+        code: 'KAFKA_TIMEOUT',
+        message: "KafkaListener 'orders' could not commit its offsets: its group still has none for refused/0",
+      });
+      refuse = false;
+      await member.commit([place]);
+      // Once its group has an offset, one that is refused only has messages read twice.
+      refuse = true;
+      await member.commit([{ ...place, offset: 2 }]);
     },
     60_000,
   );

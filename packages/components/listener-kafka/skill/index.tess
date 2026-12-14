@@ -14,7 +14,7 @@ Service
     Config
       brokers = {{ config.brokers }}
       groupId = {{ config.group }}
-      // Not the default, with which a new group misses messages.
+      // Also what was sent before the service first ran.
       startFrom = "earliest"
     Routes
       Route(ended)
