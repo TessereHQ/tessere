@@ -1,0 +1,95 @@
+// The dispatch desk of a print shop: announces a finished order on a message
+// broker, with a label to print for each of its parcels.
+Service
+  name = "Print dispatch"
+
+  Config
+    port = %env(PORT, "8080")%
+    amqp
+      brokers = %env(AMQP_BROKERS, "localhost:5672")%
+      user = %env(AMQP_USER, "dispatch")%
+      password = %secret(AMQP_PASSWORD)%
+      labels = %env(AMQP_LABELS, "/queues/print.labels")%
+      finished = %env(AMQP_FINISHED, "/exchanges/print/order.finished")%
+
+  AmqpConnector(broker)
+    Config
+      brokers = {{ config.amqp.brokers }}
+      user = {{ config.amqp.user }}
+      password = {{ config.amqp.password }}
+      // For each step. It is 30 seconds by default, which a client won't wait.
+      timeout = 5_000
+
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+    Routes
+      Route(finish)
+        method = "POST"
+        path = "/orders/finished"
+        Handlers
+          Handler
+            Validators
+              Validator
+                Body
+                  order: string
+                    pattern = "[A-Z0-9-]+"
+                  customer: string
+                  note?: string
+                  parcels:
+                    minItems = 1
+                    maxItems = 50
+                    - grams: integer
+                        minimum = 1
+                Responder
+                  body
+                    errors = {{ errors }}
+            Workflow(@finish-order)
+              params = {{ request.body }}
+            Responders
+              Responder
+                statusCode = 202
+                body = {{ workflow }}
+
+  Workflow(finish-order)
+    description = "Has the labels of an order printed, and tells who wants to know that it is finished."
+    Params
+      order: string
+      customer: string
+      note?: string
+      parcels:
+        - grams: integer
+    Result
+      message: string
+      labels: integer
+    Steps
+      // One message for each parcel, in one step.
+      ConnectorStep(labels)
+        connector = @broker
+        options
+          address = {{ config.amqp.labels }}
+          messages = {{ params.parcels.map((parcel, index) => ({
+            messageId: `${params.order}-label-${index + 1}`,
+            value: { order: params.order, grams: parcel.grams }
+          })) }}
+
+      ConnectorStep(finished)
+        connector = @broker
+        options
+          address = {{ config.amqp.finished }}
+          // The same when the order is sent again, so that a reader can tell.
+          messageId = "{{ params.order }}-finished"
+          subject = "order.finished"
+          // Texts, numbers and booleans, to choose messages by.
+          properties
+            parcels = {{ params.parcels.length }}
+          // Sent as JSON, without the note if there is none.
+          value
+            order = {{ params.order }}
+            customer = {{ params.customer }}
+            note = {{ params.note }}
+
+      DataStep(result)
+        resolver
+          message = {{ state.finished.messageId }}
+          labels = {{ state.labels.messages.length }}

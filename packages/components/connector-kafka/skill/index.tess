@@ -1,0 +1,116 @@
+// The front desk of a city's bicycle rental: it reports a defect of a bike,
+// says where a van left bikes, and takes a bike out of use. Other services
+// read the messages.
+Service
+  name = "Rental desk"
+
+  Config
+    port = %env(PORT, "8080")%
+    kafka
+      brokers = %env(KAFKA_BROKERS, "localhost:9092")%
+
+  HttpListener(desk)
+    Config
+      port = {{ config.port }}
+    Routes
+      Route(report)
+        method = "POST"
+        path = "/defects"
+        Handlers
+          Handler
+            Validators
+              Validator
+                Body
+                  // The client's own, so that it can send a report again.
+                  id: uuid
+                  bike: integer
+                  part: "brake" | "chain" | "light"
+                  note?: string
+                Responder
+                  body
+                    errors = {{ errors }}
+            Workflow(@report-defect)
+              params
+                id = {{ request.body.id }}
+                bike = {{ request.body.bike }}
+                part = {{ request.body.part }}
+                note = {{ request.body.note }}
+            Responders
+              Responder
+                statusCode = 202
+
+  KafkaConnector(rental)
+    Config
+      // A list, or a text with commas between them, each as host:port.
+      brokers = {{ config.kafka.brokers }}
+      // Somebody waits for the answer. It is 30 seconds without this.
+      timeout = 5_000
+
+  Workflow(report-defect)
+    Params
+      id: string
+      bike: integer
+      part: string
+      note?: string
+    Result
+      partition: integer
+      offset: integer
+    Steps
+      ConnectorStep(sent)
+        connector = @rental
+        options
+          topic = "rental.defects"
+          // A text: the number itself fails the step.
+          key = "{{ params.bike }}"
+          // Sent as JSON, without the note if there is none.
+          value
+            id = {{ params.id }}
+            part = {{ params.part }}
+            note = {{ params.note }}
+          headers
+            type = "DefectReported"
+
+      DataStep(result)
+        resolver
+          partition = {{ state.sent.partition }}
+          offset = {{ state.sent.offset }}
+
+  Workflow(park-bikes)
+    description = "Says where a van left its bikes, with a message for each."
+    Params
+      station: string
+      bikes: [integer]
+    Result: integer
+    Steps
+      // An empty list fails the step.
+      HaltStep(nothing)
+        condition = {{ params.bikes.length === 0 }}
+        resolver = 0
+
+      ConnectorStep(sent)
+        connector = @rental
+        options
+          topic = "rental.bikes"
+          messages = {{
+            params.bikes.map((bike) => ({
+              key: String(bike),
+              value: { station: params.station },
+              headers: { type: "BikeParked" }
+            }))
+          }}
+
+      DataStep(count)
+        resolver = {{ state.sent.messages.length }}
+
+  Workflow(retire-bike)
+    Params
+      bike: integer
+    Result: any
+    Steps
+      // A message without a value: a tombstone.
+      ConnectorStep(sent)
+        connector = @rental
+        options
+          topic = "rental.bikes"
+          key = "{{ params.bike }}"
+          value = null

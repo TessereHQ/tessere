@@ -1,0 +1,120 @@
+// The billing of a city's bicycle rental. It charges each ride that ended,
+// and keeps where each bike is. Other services send the messages.
+Service
+  name = "Ride billing"
+
+  Config
+    brokers = %env(KAFKA_BROKERS, "localhost:9092")%
+    group = %env(KAFKA_GROUP, "ride-billing")%
+    database_url = %secret(DATABASE_URL)%
+    free_minutes = 5
+    cents_per_minute = 12
+
+  KafkaListener(rental)
+    Config
+      brokers = {{ config.brokers }}
+      groupId = {{ config.group }}
+      // Not the default, with which a new group misses messages.
+      startFrom = "earliest"
+    Routes
+      Route(ended)
+        topic = "rental.rides"
+        condition = {{ message.headers.type === "RideEnded" }}
+        // After retries in 1, 2 and 4 seconds, it goes to this topic.
+        onFailure = "dead-letter"
+        deadLetter = "rental.rides.dead"
+        Workflow(@charge-ride)
+          params
+            ride = {{ message.value.ride }}
+            member = {{ message.value.member }}
+            minutes = {{ message.value.minutes }}
+            ended = {{ message.timestamp }}
+
+      // By default, a message that fails is tried until it succeeds, and
+      // those after it wait: the last one says where the bike is.
+      Route(withdrawn)
+        topic = "rental.bikes"
+        // No value: a tombstone.
+        condition = {{ message.value === null }}
+        Workflow(@remove-bike)
+          params
+            bike = {{ message.key }}
+      Route(moved)
+        topic = "rental.bikes"
+        Workflow(@move-bike)
+          params
+            bike = {{ message.key }}
+            station = {{ message.value.station }}
+
+  Workflow(charge-ride)
+    description = "Charges a ride once, however often it is asked to."
+    Params
+      ride: string
+      member: string
+      minutes: integer
+        minimum = 0
+      ended: date-time
+    Result
+      outcome: "charged" | "charged-before" | "free"
+      cents?: integer
+    Steps
+      HaltStep(free)
+        condition = {{ params.minutes <= config.free_minutes }}
+        resolver
+          outcome = "free"
+
+      DataStep(cents)
+        resolver = {{ params.minutes * config.cents_per_minute }}
+
+      // Changes nothing for a ride that the table has.
+      ConnectorStep(charge)
+        connector = @billing
+        options
+          query = @add-charge
+          params
+            ride = {{ params.ride }}
+            member = {{ params.member }}
+            cents = {{ state.cents }}
+            ended = {{ params.ended }}
+
+      DataStep(result)
+        resolver
+          outcome = {{ state.charge.rowCount === 1 ? "charged" : "charged-before" }}
+          cents = {{ state.cents }}
+
+  Workflow(move-bike)
+    Params
+      bike: string
+      station: string
+    Result: any
+    Steps
+      ConnectorStep(saved)
+        connector = @billing
+        options
+          query = @save-bike
+          params
+            bike = {{ params.bike }}
+            station = {{ params.station }}
+
+  Workflow(remove-bike)
+    Params
+      bike: string
+    Result: any
+    Steps
+      ConnectorStep(removed)
+        connector = @billing
+        options
+          query = @delete-bike
+          params
+            bike = {{ params.bike }}
+
+  PostgresConnector(billing)
+    Config
+      connectionString = {{ config.database_url }}
+    Queries
+      Query(add-charge)
+        sql = "INSERT INTO charges (ride, member, cents, ended) VALUES (:ride, :member, :cents, :ended) ON CONFLICT (ride) DO NOTHING"
+      Query(save-bike)
+        sql = "INSERT INTO bikes (id, station) VALUES (:bike, :station) ON CONFLICT (id) DO UPDATE SET station = excluded.station"
+      Query(delete-bike)
+        sql = "DELETE FROM bikes WHERE id = :bike"

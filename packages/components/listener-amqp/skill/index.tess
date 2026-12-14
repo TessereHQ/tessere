@@ -1,0 +1,109 @@
+// The print room of a print shop: hands the jobs that wait in a queue of a
+// message broker to the press, which has an HTTP API.
+Service
+  name = "Print room"
+
+  Config
+    press_url = %env(PRESS_URL, "http://localhost:9100")%
+    amqp
+      brokers = %env(AMQP_BROKERS, "localhost:5672")%
+      user = %env(AMQP_USER, "print")%
+      password = %secret(AMQP_PASSWORD)%
+      jobs = %env(AMQP_JOBS, "/queues/print.jobs")%
+
+  HttpConnector(press)
+    Config
+      baseUrl = {{ config.press_url }}
+      timeout = 5_000
+
+  AmqpListener(print-room)
+    Config
+      brokers = {{ config.amqp.brokers }}
+      user = {{ config.amqp.user }}
+      password = {{ config.amqp.password }}
+      // The press takes two jobs at once.
+      concurrency = 2
+    // In each log record of the message's run.
+    Session
+      job = {{ message.value?.job }}
+    Routes
+      Route(approved)
+        address = {{ config.amqp.jobs }}
+        condition = {{ message.subject === "job.approved" }}
+        // Runs a job that fails twice more, and then rejects its message.
+        onFailure = "reject"
+        retryCount = 2
+        Workflow(@print-job)
+          params
+            job = {{ message.value.job }}
+            copies = {{ message.value.copies }}
+            paper = {{ message.value.paper }}
+            // null if the publisher gives none, which a string refuses.
+            ticket = {{ message.correlationId ?? undefined }}
+      Route(cancelled)
+        address = {{ config.amqp.jobs }}
+        condition = {{ message.subject === "job.cancelled" }}
+        Workflow(@cancel-job)
+          params
+            job = {{ message.value.job }}
+
+  Workflow(print-job)
+    description = "Gives a job to the press, which knows it by its number, so that twice is as good as once."
+    // A message that they refuse is rejected at once, without a retry.
+    Params
+      job: string
+        pattern = "J-\\d+"
+      copies: integer
+        minimum = 1
+      paper: "matte" | "gloss" = "matte"
+      ticket?: string
+    Result
+      outcome: "printing" | "already-cancelled"
+    Steps
+      ConnectorStep(press)
+        connector = @press
+        options
+          method = "PUT"
+          path = "/jobs/{{ params.job }}"
+          body
+            copies = {{ params.copies }}
+            paper = {{ params.paper }}
+            ticket = {{ params.ticket }}
+
+      // Nothing is left to do, so the message may go.
+      HaltStep(cancelled)
+        condition = {{ state.press.status === 410 }}
+        resolver
+          outcome = "already-cancelled"
+
+      // Only a workflow that fails has its message run again.
+      AssertStep(accepted)
+        condition = {{ state.press.status < 300 }}
+        message = "The press takes the job"
+        data
+          status = {{ state.press.status }}
+
+      DataStep(result)
+        resolver
+          outcome = "printing"
+
+  Workflow(cancel-job)
+    Params
+      job: string
+        pattern = "J-\\d+"
+    Result
+      status: integer
+    Steps
+      ConnectorStep(press)
+        connector = @press
+        options
+          method = "DELETE"
+          path = "/jobs/{{ params.job }}"
+
+      AssertStep(answered)
+        condition = {{ state.press.status < 500 }}
+        message = "The press answers"
+
+      DataStep(result)
+        resolver
+          status = {{ state.press.status }}

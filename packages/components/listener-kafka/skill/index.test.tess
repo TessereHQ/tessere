@@ -1,0 +1,322 @@
+// The tests of index.tess: what the listener does with each message. No
+// Kafka is reached.
+TestSuite
+  description = "Ride billing"
+
+  env
+    DATABASE_URL = "unused"
+
+  Mocks
+    Connector(@billing)
+      Call(charge)
+        request
+          query = @add-charge
+        response
+          rows = []
+          rowCount = 1
+          row = null
+
+  Test(charges-a-ride)
+    Listener(@rental)
+      event
+        topic = "rental.rides"
+        key = "bike-81"
+        headers
+          type = "RideEnded"
+        value
+          ride = "r-1"
+          member = "m-7"
+          minutes = 30
+        timestamp = "2026-05-04T08:30:00Z"
+    Mocks
+      Connector(@billing)
+        Call
+          times = 1
+          request
+            query = @add-charge
+            params
+              ride = "r-1"
+              member = "m-7"
+              cents = 360
+              ended = "2026-05-04T08:30:00.000Z"
+          response
+            rows = []
+            rowCount = 1
+            row = null
+    Expect
+      reply
+        route = "ended"
+        outcome = "completed"
+        action = "commit"
+        result
+          outcome = "charged"
+          cents = 360
+
+  // What the workflow refuses with a result is handled, like any other.
+  Test(charges-a-ride-once)
+    Mocks
+      Connector(@billing)
+        Call
+          request
+            query = @add-charge
+          response
+            rows = []
+            rowCount = 0
+            row = null
+    Listener(@rental)
+      event
+        topic = "rental.rides"
+        headers
+          type = "RideEnded"
+        value
+          ride = "r-1"
+          member = "m-7"
+          minutes = 30
+          // Not read by the route, so no reason to refuse the message.
+          weather = "rain"
+    Expect
+      reply
+        action = "commit"
+        result
+          outcome = "charged-before"
+
+  Test(short-ride)
+    Listener(@rental)
+      event
+        topic = "rental.rides"
+        headers
+          type = "RideEnded"
+        value
+          ride = "r-2"
+          member = "m-7"
+          minutes = 5
+    Expect
+      reply
+        result
+          outcome = "free"
+
+  TestSuite(messages)
+    description = "Which route takes a message, and what can't be read"
+
+    Test(another-type)
+      Listener(@rental)
+        event
+          topic = "rental.rides"
+          headers
+            type = "RideStarted"
+          value
+            ride = "r-1"
+      Expect
+        reply
+          outcome = "skipped"
+          action = "commit"
+
+    Test(type-in-another-case)
+      Listener(@rental)
+        event
+          topic = "rental.rides"
+          headers
+            Type = "RideEnded"
+          value
+            ride = "r-1"
+      Expect
+        reply
+          outcome = "skipped"
+
+    // A header that is given twice is a list.
+    Test(type-given-twice)
+      Listener(@rental)
+        event
+          topic = "rental.rides"
+          headers
+            type = ["RideEnded", "RideEnded"]
+          value
+            ride = "r-1"
+      Expect
+        reply
+          outcome = "skipped"
+
+    // A text is sent as it is, so this isn't JSON.
+    Test(not-json)
+      Listener(@rental)
+        event
+          topic = "rental.rides"
+          headers
+            type = "RideEnded"
+          value = "ride r-1 ended"
+      Expect
+        reply
+          outcome = "rejected"
+          action = "dead-letter"
+          deadLetter = "rental.rides.dead"
+
+    // The first route of the topic decides, before any condition.
+    Test(not-json-of-another-type)
+      Listener(@rental)
+        event
+          topic = "rental.rides"
+          headers
+            type = "RideStarted"
+          value = "ride r-1 started"
+      Expect
+        reply
+          route = "ended"
+          outcome = "rejected"
+          action = "dead-letter"
+
+    // message.value is null, so message.value.ride fails.
+    Test(without-a-value)
+      Listener(@rental)
+        event
+          topic = "rental.rides"
+          headers
+            type = "RideEnded"
+      Expect
+        reply
+          outcome = "rejected"
+          action = "dead-letter"
+
+    Test(refused-by-params)
+      Listener(@rental)
+        event
+          topic = "rental.rides"
+          headers
+            type = "RideEnded"
+          value
+            ride = "r-1"
+            member = "m-7"
+            minutes = -3
+      Expect
+        reply
+          outcome = "rejected"
+          action = "dead-letter"
+
+  TestSuite(failures)
+    description = "With a database that is down"
+
+    Mocks
+      Connector(@billing)
+        Call(down)
+          error
+            message = "The database can't be reached"
+            code = "PG_CONNECTION"
+
+    Test(first-attempt)
+      Listener(@rental)
+        event
+          topic = "rental.rides"
+          headers
+            type = "RideEnded"
+          value
+            ride = "r-1"
+            member = "m-7"
+            minutes = 30
+      Expect
+        reply
+          outcome = "failed"
+          action = "retry"
+          delay = 1000
+
+    // The first run and three retries.
+    Test(last-attempt)
+      Mocks
+        Workflow(@charge-ride)
+          Call
+            error
+              message = "The database can't be reached"
+      Listener(@rental)
+        event
+          topic = "rental.rides"
+          headers
+            type = "RideEnded"
+          value
+            ride = "r-1"
+            member = "m-7"
+            minutes = 30
+          attempt = 4
+      Expect
+        reply
+          outcome = "failed"
+          action = "dead-letter"
+          deadLetter = "rental.rides.dead"
+
+    // Without onFailure there is no last one, and never more than a minute
+    // between two.
+    Test(hundredth-attempt)
+      Listener(@rental)
+        event
+          topic = "rental.bikes"
+          key = "bike-81"
+          value
+            station = "harbour"
+          attempt = 100
+      Expect
+        reply
+          route = "moved"
+          action = "retry"
+          delay = 60000
+
+  TestSuite(bikes)
+    description = "The topic with the last place of each bike"
+
+    Test(moved)
+      Mocks
+        Connector(@billing)
+          Call
+            times = 1
+            request
+              query = @save-bike
+              params
+                bike = "bike-81"
+                station = "harbour"
+            response
+              rows = []
+              rowCount = 1
+              row = null
+      Listener(@rental)
+        event
+          topic = "rental.bikes"
+          key = "bike-81"
+          value
+            station = "harbour"
+      Expect
+        reply
+          route = "moved"
+          outcome = "completed"
+
+    // Without a value: a tombstone.
+    Test(withdrawn)
+      Mocks
+        Connector(@billing)
+          Call
+            times = 1
+            request
+              query = @delete-bike
+              params
+                bike = "bike-81"
+            response
+              rows = []
+              rowCount = 1
+              row = null
+      Listener(@rental)
+        event
+          topic = "rental.bikes"
+          key = "bike-81"
+      Expect
+        reply
+          route = "withdrawn"
+          outcome = "completed"
+
+    // By default, the partition stops here.
+    Test(without-a-station)
+      Listener(@rental)
+        event
+          topic = "rental.bikes"
+          key = "bike-81"
+          value
+            dock = 4
+      Expect
+        reply
+          route = "moved"
+          outcome = "rejected"
+          action = "stop"
