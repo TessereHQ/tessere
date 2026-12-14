@@ -1,6 +1,6 @@
 # Proposal: the MongoDB connector
 
-Status: draft, 2026-11-23. Implemented, and unit tested without a database: around a stand-in for the driver's client, and with the real driver against a stand-in for MongoDB's server that speaks its wire protocol. It has not run against MongoDB itself, which is for end-to-end tests. The specification's requirements wait for the proposal to be accepted (section 13).
+Status: draft, 2026-11-23. Implemented, and unit tested without a database: around a stand-in for the driver's client, and with the real driver against a stand-in for MongoDB's server that speaks its wire protocol. By hand, it first ran against MongoDB 8.0 on 2026-12-15; `npm run test:systems mongodb` tests it against MongoDB end to end (NFR-024). The specification's requirements wait for the proposal to be accepted (section 13).
 
 This proposal adds `@tessere/connector-mongodb`, which provides `MongodbConnector`: a connector that reads and writes the documents of a MongoDB database. It follows the principles of [the Postgres connector](postgres.md), and reuses what that proposal adds to the platform, declared requests and references into a connector, without changing either. Where the SQL connectors fix the text of a statement in the script, this one fixes the documents of an operation: its filter, its update or its pipeline. The design of those documents, and of where a value a run gives may go in them, is most of what is new here.
 
@@ -272,7 +272,7 @@ Nothing changes in the platform. The declared request of [the Postgres proposal]
 
 - **Transactions.** On a replica set, an option could run each write, and several operations of one step, in a transaction committed once their results are read, as the SQL connectors do, so that a step that fails has changed nothing.
 - **Stages the connector doesn't know yet.** A stage whose argument holds values that MongoDB doesn't read as expressions, such as `$bucket`'s `boundaries`, `$densify`'s `range` or a stage of Atlas other than `$search`, `$searchMeta` and `$vectorSearch`, takes no parameter yet: the connector sends one inside `$literal`, which MongoDB refuses (section 5). Each could be added to the connector's table of stages.
-- **End-to-end tests against MongoDB itself.** The unit tests need no database: they stand in for the driver, and for MongoDB's server. What only MongoDB can show, such as how it evaluates a filter, belongs in end-to-end tests, which could run `examples/hello-mongodb` with its Compose file.
+- **End-to-end tests against MongoDB itself.** The unit tests need no database: they stand in for the driver, and for MongoDB's server. What only MongoDB can show, such as how it evaluates a filter, belongs in end-to-end tests. Answered: `npm run test:systems mongodb` runs them, with scripts of their own (NFR-018, NFR-024).
 - **The MongoDB listener.** `@tessere/listener-mongodb`, a scaffold, is meant to start workflows on a collection's changes, through change streams, which need a replica set. It could take its client from a `MongodbConnector`.
 - **Aggregations of a database**, such as `$documents` or `$currentOp`, which need no collection.
 - **Options of an operation**: `collation`, `hint`, a read preference or a write concern of its own, and `arrayFilters` for an update.

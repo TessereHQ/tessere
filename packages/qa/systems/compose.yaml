@@ -1,0 +1,91 @@
+# The real systems that the tests in this folder run against (NFR-024). `npm
+# run test:systems` starts them, as a project of its own, runs the tests and
+# deletes them again, with what they hold. Each start begins with empty
+# systems and the files beside this one that set them up.
+#
+# Docker picks the ports, on the host's loopback only, so that they never
+# clash with those of another system: the tests get them from
+# scripts/test-systems.mjs. The passwords are in Systems.ts too.
+services:
+  mysql:
+    image: mysql:8.4
+    # Not UTC, so that the tests see that the connector sets its session's.
+    command: ['--default-time-zone=+05:00']
+    environment:
+      MYSQL_ROOT_PASSWORD: systems-root
+    ports: ['127.0.0.1::3306']
+    volumes: ['./mysql.sql:/docker-entrypoint-initdb.d/mysql.sql:ro']
+    tmpfs: ['/var/lib/mysql']
+    # Over TCP, which the server that only runs mysql.sql doesn't take.
+    healthcheck:
+      test: ['CMD-SHELL', 'mysqladmin ping -h 127.0.0.1 -u root -psystems-root --silent']
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: systems-root
+      TZ: Asia/Karachi
+      PGTZ: Asia/Karachi
+    ports: ['127.0.0.1::5432']
+    volumes: ['./postgres.sql:/docker-entrypoint-initdb.d/postgres.sql:ro']
+    tmpfs: ['/var/lib/postgresql/data']
+    # Over TCP, which the server that only runs postgres.sql doesn't take.
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U postgres']
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  mongodb:
+    image: mongo:8.0
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: systems-root
+    ports: ['127.0.0.1::27017']
+    volumes: ['./mongodb.js:/docker-entrypoint-initdb.d/mongodb.js:ro']
+    tmpfs: ['/data/db', '/data/configdb']
+    # Signed in as the user that mongodb.js makes, and at the container's own
+    # address: the server that only runs mongodb.js listens on loopback alone.
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          mongosh --quiet --host "$$(hostname)" -u tester -p systems-test --authenticationDatabase systems systems
+          --eval 'db.runCommand({ ping: 1 }).ok'
+      interval: 2s
+      timeout: 10s
+      retries: 60
+
+  neo4j:
+    image: neo4j:5-community
+    environment:
+      # Community Edition has one user, whose password is at least 8
+      # characters.
+      NEO4J_AUTH: neo4j/systems-test
+    ports: ['127.0.0.1::7687']
+    volumes: ['./neo4j.cypher:/neo4j.cypher:ro']
+    tmpfs: ['/data']
+    # Ready once it answers, and has run neo4j.cypher, which the check runs
+    # the first time Neo4j answers, and only then.
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          cypher-shell -u neo4j -p systems-test 'RETURN 1' && (test -f /tmp/ready || (cypher-shell -u neo4j -p
+          systems-test -f /neo4j.cypher && touch /tmp/ready))
+      interval: 2s
+      timeout: 30s
+      retries: 60
+
+  redis:
+    image: redis:8
+    command: ['redis-server', '--requirepass', 'systems-test', '--save', '']
+    ports: ['127.0.0.1::6379']
+    healthcheck:
+      test: ['CMD-SHELL', 'redis-cli -a systems-test --no-auth-warning ping | grep -q PONG']
+      interval: 2s
+      timeout: 5s
+      retries: 60

@@ -74,7 +74,7 @@ Tessere is a TypeScript monorepo of independently published npm packages under t
 
 Dependencies flow one way: the system packages in `packages/system`, `core`, `dsl`, `manifest`, `schema`, `cli` and `console`, are what Tessere is built from, and every other package may depend on them; components, which a distribution chooses, may depend on them, and on other components only [for the reasons the specification gives](SPEC.md#each-component-stands-on-its-own); the runtime depends on system packages and components, `framework` depends on the runtime and the components it chooses, the logger and the console sink, `distro` depends on the runtime, system packages and components, and a distribution, such as the Standard Distribution, depends on `distro` and the components it includes, and nothing else. A system package depends only on other system packages (SYS-001), `core` on none, and components never depend on the runtime, `framework` or `distro`. Nothing depends on `framework`. Each component stands on its own: code that looks alike in two of them, such as two listeners' handlers or two databases' connectors, stays in each (COMP-001). What components may share belongs in `core`, another system package or the library of their protocol or product, such as `kafka` (COMP-002), not in the runtime. `qa`, the end-to-end tests, depends on the runtime and the components its tests use, and nothing depends on it.
 
-A distribution's tests cover only what it adds: its name and version, its bin and its wiring. Tests that run scripts across components, end to end, go in [packages/qa](packages/qa), on its own distribution (NFR-019 in [SPEC.md](SPEC.md)).
+A distribution's tests cover only what it adds: its name and version, its bin and its wiring. Tests that run scripts across components, end to end, go in [packages/qa](packages/qa), on its own distribution (NFR-019 in [SPEC.md](SPEC.md)), and those against real systems, such as databases, in its [systems](packages/qa/systems) folder (NFR-024).
 
 The VS Code extension in [packages/vscode](packages/vscode) is not an npm package. It is a private workspace, built as a `.vsix` with `npm run vsix`, which highlights `.tess` scripts and checks them as they are typed, against the distribution of their project; [its README](packages/vscode/README.md) says how to install it.
 
@@ -94,6 +94,7 @@ tessere/
     ├── distro/             The base of every distribution: the tessere command and tessere-distro
     ├── tessere/            The Standard Distribution and its Dockerfile
     ├── qa/                 The components' end-to-end tests (private, never published)
+    │   └── systems/        Those against real systems, such as databases
     └── vscode/             The VS Code extension (not an npm package)
 ```
 
@@ -194,6 +195,7 @@ npm run build
 | `npm run release`          | Only in a release                   | Publishes to npm the versions that aren't published yet, tags them and creates the GitHub release (see [Releasing](#releasing)). CI runs it; `-- --dry-run` says what it would do, and `-- --deprecate` deprecates a faulty release. This is the only command in the table that changes an external system. |
 | `npm run image`            | To build a distribution's image     | Packs a distribution, by default `@tessere/tessere`, and the workspace packages it depends on, and builds its Docker image from them, as `ghcr.io/<owner>/<name>:<version>` and `:latest`, the name the image is published under. Options for `docker build` go after `--`. Needs Docker.                   |
 | `npm run test:image`       | After changing the image; in CI     | Builds the Standard Distribution's image and checks it: `--version`, commands on mounted files, its user, and a service image that starts and stops. Needs Docker.                                                                                                                                          |
+| `npm run test:systems`     | After changing a connector; in CI   | Starts real systems, such as MySQL, with Docker Compose, runs the end-to-end tests of `packages/qa/systems` against them, and deletes them again: all of them, or those named, as in `npm run test:systems mysql redis`. Options for Jest go after `--`. Needs Docker.                                      |
 | `npm run prepare`          | Normally run by `npm install`       | Configures Git to use `.githooks/`, and downloads the native binary of Kafka's client if it is missing; it rarely needs to be invoked directly.                                                                                                                                                             |
 
 ### Selecting packages and passing options
@@ -214,7 +216,7 @@ Options for TypeScript, Jest or npm pack go after `--`, as shown above. `npm run
 
 The scripts live in [scripts/](scripts) and find the packages through the `references` in the root `tsconfig.json`, so package manifests need no scripts of their own.
 
-The pre-commit hook runs the last three verification commands (`lint`, `test:cov`, and `test:packages`) in that order. It checks formatting but does not rewrite files, so run `npm run format` yourself first. `npm install` enables the hook by setting `core.hooksPath`. The [CI workflow](.github/workflows/ci.yml) uses the same order on every push to `main` and every pull request, runs `npm run changeset:check` first on a pull request, which the hook leaves out so that the first commits of a piece of work aren't held up, and also runs `npm run test:image` in a job of its own, which the hook leaves out because it needs a Docker daemon and network access. On a push to `main` whose checks pass, a third job publishes the image (see [Publishing](#publishing)).
+The pre-commit hook runs the last three verification commands (`lint`, `test:cov`, and `test:packages`) in that order. It checks formatting but does not rewrite files, so run `npm run format` yourself first. `npm install` enables the hook by setting `core.hooksPath`. The [CI workflow](.github/workflows/ci.yml) uses the same order on every push to `main` and every pull request, runs `npm run changeset:check` first on a pull request, which the hook leaves out so that the first commits of a piece of work aren't held up, and also runs `npm run test:image` in a job of its own, which the hook leaves out because it needs a Docker daemon and network access. For the same reason the hook leaves out `npm run test:systems`, which a job of its own runs before each release, on the Version Packages pull request, and on a pull request that changes those tests, `scripts/test-systems.mjs` or the workflow. On a push to `main` whose checks pass, a further job publishes the image (see [Publishing](#publishing)).
 
 ## TypeScript setup
 
@@ -346,7 +348,7 @@ Every package is published to the public npm registry, under the `@tessere` scop
 
 ### Releasing
 
-1. **The Version Packages pull request.** On each push to `main` whose checks pass and that leaves changesets pending, CI's `versions` job opens a pull request titled "chore(release): version packages", or updates the one that is open, with the release bot's token, so that CI checks it. It runs `npm run version:packages` (see [Versioning](#versioning)), so its diff is the whole release: the new versions, the changelogs and the lockfile.
+1. **The Version Packages pull request.** On each push to `main` whose checks pass and that leaves changesets pending, CI's `versions` job opens a pull request titled "chore(release): version packages", or updates the one that is open, with the release bot's token, so that CI checks it, against real systems too (`npm run test:systems`). It runs `npm run version:packages` (see [Versioning](#versioning)), so its diff is the whole release: the new versions, the changelogs and the lockfile.
 2. **Merging it releases.** A maintainer chooses when to release by choosing when to merge it. CI's checks run on the merge, and then its `release` job runs `npm run release`, in the environment `npm`, which the packages' trusted publishers name, and only while the repository variable `NPM_PUBLISH` is `true`.
 3. **The images.** The `publish-image` job then publishes the images of the Standard Distribution and the CLI Distribution, each with the tags of its release.
 
