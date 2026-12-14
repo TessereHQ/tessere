@@ -1,0 +1,130 @@
+// The script that the code of chapter.markdown is taken from: a port's
+// customs office, which books the inspection of a container at the terminal.
+Service
+  name = "Inspections of the customs office"
+
+  Config
+    port = %env(PORT, "8080")%
+    terminal_url = %env(TERMINAL_URL, "http://localhost:9080/soap")%
+    terminal_password = %secret(TERMINAL_PASSWORD)%
+
+  SoapConnector(terminal)
+    Config
+      // The WSDL first, then each file that it imports, and that those do.
+      wsdl = [%file("terminal.wsdl")%, %file("terminal.xsd")%]
+      // The name of a wsdl:port, if the service has more than one.
+      endpoint = "TerminalSoap12"
+      // In place of the address in the WSDL.
+      address = {{ config.terminal_url }}
+      // For each attempt. It is 30 seconds without this.
+      timeout = 5_000
+      // Does no harm twice, so it may be tried again when its answer is lost.
+      idempotent = ["FindContainer"]
+      security
+        usernameToken
+          username = "customs"
+          password = {{ config.terminal_password }}
+
+  // A listener that the script needs to be a service. The chapter doesn't show it.
+  HttpListener(api)
+    Config
+      port = {{ Number(config.port) }}
+    Routes
+      Route(book)
+        method = "POST"
+        path = "/inspections"
+        Handlers
+          Handler(book)
+            Validators
+              Validator
+                Body
+                  reference: string
+                  container: string
+                    pattern = "[A-Z]{4}\\d{7}"
+                  day: date
+                  note?: string
+                Responder
+            Workflow(@book-inspection)
+              params
+                reference = {{ request.body.reference }}
+                container = {{ request.body.container }}
+                day = {{ request.body.day }}
+                note = {{ request.body.note }}
+            Responders
+              Responder(unknown)
+                condition = {{ workflow.outcome === "unknown-container" }}
+                statusCode = 404
+              Responder(full)
+                condition = {{ workflow.outcome === "day-is-full" }}
+                statusCode = 409
+                body
+                  nextDay = {{ workflow.nextDay }}
+              Responder(unavailable)
+                condition = {{ workflow.outcome === "unavailable" }}
+                statusCode = 502
+              Responder(booked)
+                statusCode = 201
+                body
+                  booking = {{ workflow.booking }}
+                  fee = {{ workflow.fee }}
+
+  Workflow(book-inspection)
+    description = "Books the inspection of a container, which takes longer the heavier it is."
+    Params
+      reference: string
+      container: string
+      day: date
+      note?: string
+    Result
+      outcome: "booked" | "unknown-container" | "day-is-full" | "unavailable"
+      booking?: string
+      fee?: number
+      nextDay?: string
+    Steps
+      ConnectorStep(found)
+        connector = @terminal
+        options
+          operation = "FindContainer"
+          // What is in the FindContainer element.
+          body
+            number = {{ params.container }}
+
+      // A fault is an answer, so the step didn't fail.
+      HaltStep(unknown)
+        condition = {{ state.found.fault?.name === "ContainerNotFound" }}
+        resolver
+          outcome = "unknown-container"
+
+      // Any other fault, or an answer that isn't SOAP, such as a 401.
+      HaltStep(unavailable)
+        condition = {{ state.found.body === null }}
+        resolver
+          outcome = "unavailable"
+
+      ConnectorStep(booked)
+        connector = @terminal
+        options
+          operation = "BookInspection"
+          body
+            reference = {{ params.reference }}
+            number = {{ params.container }}
+            day = {{ params.day }}
+            // An element that may repeat: a list, even of one.
+            check
+              - kind = "scan"
+                // tonnes is an xs:decimal, and so a text.
+                minutes = {{ Number(state.found.body.tonnes) > 20 ? 60 : 30 }}
+            // Left out if there is none.
+            note = {{ params.note }}
+
+      DataStep(result)
+        resolver = {{
+          const { body, fault } = state.booked
+          if (fault?.name === "DayIsFull") {
+            return { outcome: "day-is-full", nextDay: fault.detail.nextDay }
+          }
+          if (body === null) {
+            return { outcome: "unavailable" }
+          }
+          return { outcome: "booked", booking: body.booking, fee: Number(body.fee) }
+        }}

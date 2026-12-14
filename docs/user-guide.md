@@ -2608,9 +2608,9 @@ A `body` must fit the method's response type, and gRPC sends one only with `OK`.
 
 The listener answers some calls itself, with a message that names only the status:
 
-- **`INVALID_ARGUMENT`**, `Invalid argument`, to a call whose request message can't be read, or whose parameters can't be mapped, or don't fit the workflow's `Params`. Nothing runs.
+- **`INVALID_ARGUMENT`**, `Invalid argument`, to a call whose request message can't be read. Nothing runs.
 - **`UNIMPLEMENTED`**, `Method not implemented`, to a call of a method that no route serves.
-- **`INTERNAL`**, `Internal error`, to a call whose workflow or `store` failed, that the handler that called its workflow didn't answer, that no handler answered, or whose responder gave a body that doesn't fit.
+- **`INTERNAL`**, `Internal error`, to a call whose parameters can't be mapped, or don't fit the workflow's `Params`, which is a mistake in the script, whose workflow or `store` failed, that the handler that called its workflow didn't answer, that no handler answered, or whose responder gave a body that doesn't fit.
 
 What went wrong is in the app log, never in the answer. A responder of the listener, in its own `Responders`, replaces one of these answers, named by its id: `invalid-argument`, `unimplemented` or `internal`. It keeps the status unless it gives a `code`:
 

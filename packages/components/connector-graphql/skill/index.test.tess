@@ -1,0 +1,204 @@
+// The tests of index.tess. Mocks answer in place of the union catalogue.
+TestSuite
+  description = "Loans between libraries"
+
+  // Only the connector reads it, and that is mocked.
+  env
+    UNION_TOKEN = "unused"
+
+  fixtures
+    loan
+      id = "7f0c5a52-7c1e-4d64-9d2c-0b1a5a1f3c11"
+      isbn = "9780141439587"
+
+  Mocks
+    Connector(@union)
+      Call(title)
+        request
+          query = @find-title
+          variables
+            isbn = "9780141439587"
+        // Without a status, it is 200, and without errors, [].
+        response
+          data
+            title
+              name = "Emma"
+              holdings
+                - library = "Harbour"
+                  available = 0
+                - library = "Hill"
+                  available = 2
+
+  Test(requests)
+    Mocks
+      Connector(@union)
+        Call(loan)
+          times = 1
+          request
+            query = @request-loan
+            variables
+              input
+                reference = "7f0c5a52-7c1e-4d64-9d2c-0b1a5a1f3c11"
+                isbn = "9780141439587"
+                library = "Hill"
+                weeks = 6
+          response
+            data
+              requestLoan
+                number = "L-1"
+    Workflow(@borrow)
+      params
+        id = "7f0c5a52-7c1e-4d64-9d2c-0b1a5a1f3c11"
+        isbn = "9780141439587"
+        weeks = 6
+    Expect
+      result
+        outcome = "requested"
+        number = "L-1"
+        library = "Hill"
+
+  // undefined, which isn't sent, and not null, which is.
+  Test(leaves-out-what-is-not-given)
+    Mocks
+      Connector(@union)
+        Call
+          condition = {{ request.variables.input.weeks === undefined && request.variables.input.note === undefined }}
+          times = 1
+          request
+            query = @request-loan
+          response
+            data
+              requestLoan
+                number = "L-1"
+    Workflow(@borrow)
+      params = {{ fixtures.loan }}
+    Expect
+      result
+        outcome = "requested"
+
+  // The answer has the status 200, and errors.
+  Test(refused)
+    Mocks
+      Connector(@union)
+        Call
+          request
+            query = @request-loan
+          response
+            data
+              requestLoan = null
+            errors
+              - message = "This reader has too many loans"
+                path = ["requestLoan"]
+                extensions
+                  code = "LOAN_REFUSED"
+    Workflow(@borrow)
+      params = {{ fixtures.loan }}
+    Expect
+      result
+        outcome = "refused"
+
+  Test(unknown-title)
+    Mocks
+      Connector(@union)
+        Call
+          request
+            query = @find-title
+          response
+            data
+              title = null
+    Workflow(@borrow)
+      params = {{ fixtures.loan }}
+    Expect
+      result
+        outcome = "unknown-title"
+
+  Test(none-available)
+    Mocks
+      Connector(@union)
+        Call
+          request
+            query = @find-title
+          response
+            data
+              title
+                name = "Emma"
+                holdings = []
+    Workflow(@borrow)
+      params = {{ fixtures.loan }}
+    Expect
+      result
+        outcome = "none-available"
+
+  // What a server answers to a document it refuses: errors, and no data.
+  Test(no-data)
+    Mocks
+      Connector(@union)
+        Call
+          request
+            query = @find-title
+          response
+            status = 400
+            errors
+              - message = "Cannot query field \"name\" on type \"Title\"."
+    Workflow(@borrow)
+      params = {{ fixtures.loan }}
+    Expect
+      result
+        outcome = "unavailable"
+
+  // Nothing in the workflow can catch it.
+  Test(no-answer)
+    Mocks
+      Connector(@union)
+        Call
+          request
+            query = @find-title
+          error
+            message = "The call got no response"
+            code = "GRAPHQL_CALL_FAILED"
+    Workflow(@borrow)
+      params = {{ fixtures.loan }}
+    Expect
+      outcome = "failed"
+      error
+        code = "GRAPHQL_CALL_FAILED"
+
+  Test(over-http)
+    Mocks
+      Connector(@union)
+        Call
+          request
+            query = @request-loan
+          response
+            data
+              requestLoan
+                number = "L-1"
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/loans"
+        body = {{ fixtures.loan }}
+    Expect
+      reply
+        statusCode = 201
+        body
+          number = "L-1"
+
+  Test(unavailable-over-http)
+    Mocks
+      Connector(@union)
+        Call
+          request
+            query = @find-title
+          response
+            status = 503
+            errors
+              - message = "Try again later"
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/loans"
+        body = {{ fixtures.loan }}
+    Expect
+      reply
+        statusCode = 502

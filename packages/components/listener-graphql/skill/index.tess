@@ -1,0 +1,215 @@
+// The catalogue of a public library over GraphQL, which catalogue.graphql
+// declares: its books, and reserving one with a library card. The books and
+// the cards are in Config, so that the service needs no database.
+Service
+  name = "Library catalogue"
+
+  Config
+    port = %env(PORT, "4000")%
+    introspection = %env(INTROSPECTION, "false")%
+    books
+      - isbn = "9780141439587"
+        title = "Emma"
+        kind = "PRINT"
+        year = 1815
+        copies = 3
+        lent = 1
+        readers = []
+      - isbn = "9780008320249"
+        title = "Emma, read aloud"
+        kind = "AUDIO"
+        copies = 1
+        lent = 1
+        readers = ["Ada", "Ben"]
+      - isbn = "9780141441146"
+        title = "Jane Eyre"
+        kind = "PRINT"
+        year = 1847
+        copies = 2
+        lent = 2
+        readers = ["Ada"]
+    cards
+      - number = "R-1"
+        name = "Ada"
+        staff = false
+      - number = "S-1"
+        name = "Cleo"
+        staff = true
+
+  GraphqlListener(catalogue)
+    Config
+      port = {{ config.port }}
+      schema = %file("catalogue.graphql")%
+      introspection = {{ config.introspection === "true" }}
+
+    Queries
+      // Without a value, the field gets the workflow's result.
+      Query(book)
+        Workflow(@find-book)
+          params
+            isbn = {{ args.isbn }}
+      Query(books)
+        Handlers
+          Handler
+            Errors
+              Error
+                condition = {{ args.first < 1 || args.first > 100 }}
+                message = "first is from 1 to 100"
+                code = "BAD_USER_INPUT"
+        Workflow(@list-books)
+          params
+            // Clients send null for what they leave empty.
+            search = {{ args.search ?? undefined }}
+            kind = {{ args.kind ?? undefined }}
+            first = {{ args.first }}
+
+    Mutations
+      Mutation(reserve)
+        Handlers
+          Handler(@reader)
+        Workflow(@reserve-book)
+          params
+            isbn = {{ args.isbn }}
+            reader = {{ vars.reader.name }}
+        // The first whose condition holds answers instead of the value.
+        Errors
+          Error
+            condition = {{ workflow.outcome === "unknown-book" }}
+            message = "The library has no book {{ args.isbn }}"
+            code = "NOT_FOUND"
+          Error
+            condition = {{ workflow.outcome === "reserved-before" }}
+            message = "You wait for this book already"
+            code = "RESERVED_BEFORE"
+        value = {{ workflow.reservation }}
+
+    Resolvers
+      Type(Book)
+        Field(available)
+          Workflow(@count-available)
+            params
+              isbn = {{ parent.isbn }}
+        Field(waiting)
+          Handlers
+            Handler(@reader)
+            Handler
+              Errors
+                Error
+                  condition = {{ !vars.reader.staff }}
+                  message = "Only the staff sees who waits"
+                  code = "FORBIDDEN"
+          value = {{ parent.readers }}
+
+    Handlers
+      Handler(reader)
+        Workflow(@find-reader)
+          params
+            card = {{ request.headers["x-library-card"] }}
+        store
+          reader = {{ workflow.reader }}
+        Errors
+          Error
+            condition = {{ workflow.reader === null }}
+            message = "Send a valid card in x-library-card"
+            code = "UNAUTHENTICATED"
+
+    // By this id, it replaces the listener's own for a field that fails.
+    Errors
+      Error(internal)
+        message = "Something went wrong. Give us this reference"
+        extensions
+          reference = {{ session.id }}
+
+  Workflow(find-book)
+    description = "A book by its ISBN. null for one that the library doesn't have."
+    Params
+      isbn: string
+    Result: @book
+      nullable = true
+    Steps
+      DataStep(book)
+        resolver = {{ config.books.find((book) => book.isbn === params.isbn) }}
+
+  Workflow(list-books)
+    Params
+      search?: string
+      kind?: string
+      first: integer
+    Result: [@book]
+    Steps
+      DataStep(books)
+        resolver = {{
+          const search = (params.search ?? "").toLowerCase()
+          return config.books
+            .filter((book) => book.title.toLowerCase().includes(search))
+            .filter((book) => params.kind === undefined || book.kind === params.kind)
+            .slice(0, params.first)
+        }}
+
+  Workflow(count-available)
+    Params
+      isbn: string
+    Result: integer
+    Steps
+      DataStep(available)
+        resolver = {{
+          const book = config.books.find((book) => book.isbn === params.isbn)
+          return book.copies - book.lent
+        }}
+
+  Workflow(find-reader)
+    Params
+      card?: string
+    Result
+      reader: @reader
+        nullable = true
+    Steps
+      DataStep(found)
+        resolver
+          reader = {{ config.cards.find((card) => card.number === params.card) ?? null }}
+
+  Workflow(reserve-book)
+    description = "A reader's place among those who wait for a book."
+    Params
+      isbn: string
+      reader: string
+    Result
+      outcome: "reserved" | "reserved-before" | "unknown-book"
+      reservation?:
+        place: integer
+        book: @book
+    Steps
+      DataStep(book)
+        resolver = {{ config.books.find((book) => book.isbn === params.isbn) }}
+
+      HaltStep(unknown)
+        condition = {{ state.book === null }}
+        resolver
+          outcome = "unknown-book"
+
+      HaltStep(before)
+        condition = {{ state.book.readers.includes(params.reader) }}
+        resolver
+          outcome = "reserved-before"
+
+      DataStep(reserved)
+        resolver
+          outcome = "reserved"
+          reservation
+            place = {{ state.book.readers.length + 1 }}
+            book = {{ state.book }}
+
+  // More than the GraphQL type has: a client never gets copies or lent.
+  Schema(book)
+    isbn: string
+    title: string
+    kind: string
+    year?: integer
+    copies: integer
+    lent: integer
+    readers: [string]
+
+  Schema(reader)
+    number: string
+    name: string
+    staff: boolean

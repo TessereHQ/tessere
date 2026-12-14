@@ -1,0 +1,220 @@
+// The tests of index.tess: what a caller gets for each request. No port is
+// opened.
+TestSuite
+  description = "Cable cars"
+
+  env
+    OFFICE_KEY = "test-key"
+
+  fixtures
+    metadata
+      // Names in any case, as from a client. The script reads them in lower case.
+      X-Office-Key = "test-key"
+
+  Test(quotes)
+    Listener(@cable-cars)
+      event
+        method = "alpine.v1.CableCars/QuoteGroup"
+        metadata = {{ fixtures.metadata }}
+        // The caller's message: what it leaves out, the script reads as unset.
+        body
+          lineId = "ridge"
+          direction = "DIRECTION_RETURN"
+          people = 12
+          passNumber = "9007199254740993"
+          departure = "2026-12-14T09:30:00+01:00"
+    Expect
+      reply
+        code = "OK"
+        body
+          // Text, since it is an int64.
+          priceCents = "31320"
+          cabins = 2
+          departure = "2026-12-14T08:30:00Z"
+
+  Test(children-pay-half)
+    Listener(@cable-cars)
+      event
+        method = "alpine.v1.CableCars/QuoteGroup"
+        metadata = {{ fixtures.metadata }}
+        body
+          // The contract's own names are taken too.
+          line_id = "ridge"
+          direction = "DIRECTION_UP"
+          people = 2
+          children = 2
+          departure = "2026-12-14T08:30:00Z"
+    Expect
+      reply
+        code = "OK"
+        body
+          priceCents = "1800"
+
+  Test(unknown-line)
+    Listener(@cable-cars)
+      event
+        method = "alpine.v1.CableCars/QuoteGroup"
+        metadata = {{ fixtures.metadata }}
+        body
+          lineId = "moon"
+          direction = "DIRECTION_UP"
+          people = 2
+          departure = "2026-12-14T08:30:00Z"
+    Expect
+      reply
+        code = "NOT_FOUND"
+        message = "No line moon"
+
+  Test(stopped-line)
+    Listener(@cable-cars)
+      event
+        method = "alpine.v1.CableCars/QuoteGroup"
+        metadata = {{ fixtures.metadata }}
+        body
+          lineId = "glacier"
+          direction = "DIRECTION_UP"
+          people = 2
+          departure = "2026-12-14T08:30:00Z"
+    Expect
+      reply
+        code = "FAILED_PRECONDITION"
+
+  // Without a body, each field is unset, so people is 0.
+  Test(an-empty-message)
+    Listener(@cable-cars)
+      event
+        method = "alpine.v1.CableCars/QuoteGroup"
+        metadata = {{ fixtures.metadata }}
+    Expect
+      reply
+        code = "INVALID_ARGUMENT"
+        message = "people must be from 1 to 200, and children 0 or more"
+
+  Test(negative-children)
+    Listener(@cable-cars)
+      event
+        method = "alpine.v1.CableCars/QuoteGroup"
+        metadata = {{ fixtures.metadata }}
+        body
+          lineId = "ridge"
+          direction = "DIRECTION_UP"
+          people = 2
+          children = -1
+          departure = "2026-12-14T08:30:00Z"
+    Expect
+      reply
+        code = "INVALID_ARGUMENT"
+
+  Test(no-direction)
+    Listener(@cable-cars)
+      event
+        method = "alpine.v1.CableCars/QuoteGroup"
+        metadata = {{ fixtures.metadata }}
+        body
+          lineId = "ridge"
+          people = 2
+    Expect
+      reply
+        code = "INVALID_ARGUMENT"
+        message = "direction must be up or return"
+
+  // A caller with a newer contract may send a value that this one lacks, which
+  // is read as its number.
+  Test(a-direction-of-a-newer-contract)
+    Listener(@cable-cars)
+      event
+        method = "alpine.v1.CableCars/QuoteGroup"
+        metadata = {{ fixtures.metadata }}
+        body
+          lineId = "ridge"
+          direction = 7
+          people = 2
+    Expect
+      reply
+        code = "INVALID_ARGUMENT"
+        message = "direction must be up or return"
+
+  Test(no-departure)
+    Listener(@cable-cars)
+      event
+        method = "alpine.v1.CableCars/QuoteGroup"
+        metadata = {{ fixtures.metadata }}
+        body
+          lineId = "ridge"
+          direction = "DIRECTION_UP"
+          people = 2
+    Expect
+      reply
+        code = "INVALID_ARGUMENT"
+        message = "departure is missing"
+
+  // The handler for the key runs first, so nobody checks the message.
+  Test(needs-a-key)
+    Listener(@cable-cars)
+      event
+        method = "alpine.v1.CableCars/QuoteGroup"
+        body
+          people = 0
+    Expect
+      reply
+        code = "UNAUTHENTICATED"
+        message = "Send a valid x-office-key"
+
+  Test(a-line)
+    Listener(@cable-cars)
+      event
+        method = "alpine.v1.CableCars/GetLine"
+        body
+          lineId = "glacier"
+    Expect
+      reply
+        code = "OK"
+        body
+          name = "Glacier line"
+          // Unset or false, it reads the same.
+          running = false
+          stations = ["Ridge", "Glacier"]
+
+  Test(no-line)
+    Listener(@cable-cars)
+      event
+        method = "alpine.v1.CableCars/GetLine"
+        body
+          lineId = "moon"
+    Expect
+      reply
+        code = "NOT_FOUND"
+        message = "No such line"
+
+  // A method of the service that no route serves.
+  Test(not-served)
+    Listener(@cable-cars)
+      event
+        method = "alpine.v1.CableCars/WatchLine"
+    Expect
+      reply
+        code = "UNIMPLEMENTED"
+        message = "Method not implemented"
+
+  // What fails is in the log, not in the answer.
+  Test(a-workflow-fails)
+    Mocks
+      Workflow(@find-line)
+        Call
+          error
+            message = "The list of lines is gone"
+    Listener(@cable-cars)
+      event
+        method = "alpine.v1.CableCars/GetLine"
+        body
+          lineId = "ridge"
+    Expect
+      reply
+        code = "INTERNAL"
+      Check
+        value = {{ reply.message }}
+        startsWith = "Something went wrong. Give us this reference: "
+      Check
+        value = {{ JSON.stringify(reply) }}
+        not
+          contains = "gone"

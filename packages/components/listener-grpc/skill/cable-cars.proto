@@ -1,0 +1,45 @@
+syntax = "proto3";
+
+package alpine.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// The cable cars of a mountain railway.
+service CableCars {
+  rpc GetLine(GetLineRequest) returns (Line);
+  rpc QuoteGroup(QuoteGroupRequest) returns (GroupQuote);
+  // No route serves it, and none could, since it answers with a stream.
+  rpc WatchLine(GetLineRequest) returns (stream Line);
+}
+
+enum Direction {
+  DIRECTION_UNSPECIFIED = 0;
+  DIRECTION_UP = 1;
+  DIRECTION_RETURN = 2;
+}
+
+message QuoteGroupRequest {
+  string line_id = 1;
+  Direction direction = 2;
+  int32 people = 3;
+  int64 pass_number = 4;
+  google.protobuf.Timestamp departure = 5;
+  optional int32 children = 6;
+}
+
+message GroupQuote {
+  int64 price_cents = 1;
+  int32 cabins = 2;
+  google.protobuf.Timestamp departure = 3;
+}
+
+message GetLineRequest {
+  string line_id = 1;
+}
+
+message Line {
+  string line_id = 1;
+  string name = 2;
+  bool running = 3;
+  repeated string stations = 4;
+}

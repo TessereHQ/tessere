@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The messages of terminal.wsdl. -->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+    xmlns:t="urn:example:port:terminal"
+    targetNamespace="urn:example:port:terminal"
+    elementFormDefault="qualified">
+
+  <xs:element name="FindContainer">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="number" type="xs:string"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+  <xs:element name="FindContainerResponse">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="stack" type="xs:string"/>
+        <xs:element name="tonnes" type="xs:decimal"/>
+        <xs:element name="seal" type="xs:string" minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+  <xs:element name="ContainerNotFound">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="number" type="xs:string"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="BookInspection">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="reference" type="xs:string"/>
+        <xs:element name="number" type="xs:string"/>
+        <xs:element name="day" type="xs:date"/>
+        <xs:element name="check" type="t:Check" maxOccurs="unbounded"/>
+        <xs:element name="note" type="xs:string" minOccurs="0"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+  <xs:complexType name="Check">
+    <xs:sequence>
+      <xs:element name="kind" type="xs:string"/>
+      <xs:element name="minutes" type="xs:int"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="BookInspectionResponse">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="booking" type="xs:long"/>
+        <xs:element name="fee" type="xs:decimal"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+  <xs:element name="DayIsFull">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="nextDay" type="xs:date"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+</xs:schema>

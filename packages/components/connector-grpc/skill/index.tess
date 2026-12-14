@@ -1,0 +1,112 @@
+// The gates of a mountain railway: a ride is charged to the passenger's pass,
+// which another service keeps. passes.proto beside it is that service's
+// contract.
+Service
+  name = "Gates"
+
+  Config
+    port = %env(PORT, "8080")%
+    passes_address = %env(PASSES_ADDRESS, "localhost:50051")%
+    passes_tls = %env(PASSES_TLS, "true")%
+    passes_token = %secret(PASSES_TOKEN)%
+
+  GrpcConnector(passes)
+    Config
+      // A host and a port, without a scheme.
+      address = {{ config.passes_address }}
+      // TLS is on unless this is false, as for a server on your own machine.
+      tls = {{ config.passes_tls !== "false" }}
+      proto = %file("passes.proto")%
+      service = "alpine.v1.Passes"
+      timeout = 5_000
+      // Longer than the second before a refused connection is tried again.
+      retryDelay = 1_500
+      retryCount = 1
+      metadata
+        authorization = "Bearer {{ config.passes_token }}"
+
+  HttpListener(gates)
+    Config
+      port = {{ config.port }}
+    Routes
+      Route(ride)
+        method = "POST"
+        path = "/rides"
+        Handlers
+          Handler
+            Validators
+              Validator
+                Body
+                  ride: uuid
+                  pass: string
+                  cents: integer
+                    minimum = 1
+                Responder
+                  body
+                    errors = {{ errors }}
+            Workflow(@charge-ride)
+              params = {{ request.body }}
+            Responders
+              Responder(unavailable)
+                condition = {{ workflow.outcome === "unavailable" }}
+                statusCode = 502
+              Responder(refused)
+                condition = {{ ["unknown-pass", "too-little"].includes(workflow.outcome) }}
+                statusCode = 422
+                body = {{ workflow }}
+              Responder(open)
+                statusCode = 201
+                body = {{ workflow }}
+
+  Workflow(charge-ride)
+    description = "Charges a ride to a pass."
+    Params
+      ride: uuid
+      pass: string
+      cents: integer
+    Result
+      outcome: "charged" | "free" | "unknown-pass" | "too-little" | "unavailable"
+      left?: integer
+      at?: date-time
+    Steps
+      ConnectorStep(pass)
+        connector = @passes
+        options
+          method = "FindPass"
+          body
+            passId = {{ params.pass }}
+
+      HaltStep(unknown)
+        condition = {{ state.pass.code === "NOT_FOUND" }}
+        resolver
+          outcome = "unknown-pass"
+
+      // Any code but OK says nothing about the pass, and body is null.
+      HaltStep(unavailable)
+        condition = {{ state.pass.code !== "OK" }}
+        resolver
+          outcome = "unavailable"
+
+      HaltStep(season)
+        condition = {{ state.pass.body.kind === "PASS_KIND_SEASON" }}
+        resolver
+          outcome = "free"
+
+      ConnectorStep(charge)
+        connector = @passes
+        options
+          method = "ChargeRide"
+          body
+            passId = {{ params.pass }}
+            amountCents = {{ params.cents }}
+            rideId = {{ params.ride }}
+
+      DataStep(result)
+        resolver = {{
+          const { code, body } = state.charge
+          if (code === "OK") {
+            // An int64 is text.
+            return { outcome: "charged", left: Number(body.balanceCents), at: body.chargedAt }
+          }
+          return { outcome: code === "FAILED_PRECONDITION" ? "too-little" : "unavailable" }
+        }}

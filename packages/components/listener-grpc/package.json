@@ -32,11 +32,13 @@
     }
   },
   "tessere": {
-    "manifest": "manifest.yaml"
+    "manifest": "manifest.yaml",
+    "skill": "skill/chapter.markdown"
   },
   "files": [
     "dist",
     "manifest.yaml",
+    "skill/chapter.markdown",
     "NOTICE",
     "!dist/**/*.map",
     "!dist/**/*.test.*"

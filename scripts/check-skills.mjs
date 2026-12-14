@@ -20,7 +20,8 @@
  *   doesn't start with its title, its only `# ` heading. The base has neither, and starts with a
  *   `## ` heading, since it becomes a part of SKILL.md;
  * - for a code fence that isn't closed or has none of `LABELS`, and for a `tess` fence that isn't an
- *   excerpt of one of the `.tess` files beside it, which the `examples` step validates and tests;
+ *   excerpt of one of the `.tess` files beside it, which the `examples` step validates and tests, or
+ *   one of a contract, such as `proto`, that isn't an excerpt of such a file, which a script reads;
  * - for a block, in a fence or in inline code, that no manifest has, or that a distribution with the
  *   chapter may not have: one of another package than the chapter's own and `ALWAYS`. A
  *   distribution's own chapter may name each block that it wires. And for `util` in a `tess` fence
@@ -55,8 +56,16 @@ const BASE_PACKAGE = '@tessere/distro';
 // The packages whose blocks every distribution starts with, as `tessere-distro init` makes it.
 const ALWAYS = ['config', 'workflow', 'logger', 'sink-console', 'test'].map((name) => `@tessere/${name}`);
 
-// Tessere code is `tess`: under another label, it wouldn't be checked.
-const LABELS = ['tess', 'bash', 'json', 'yaml', 'console'];
+// The fences that are excerpts of the files beside the chapter, each with the files' extensions and
+// the line that stands for lines left out.
+const EXCERPTS = {
+  tess: { extensions: ['tess'], gap: '// ...' },
+  proto: { extensions: ['proto'], gap: '// ...' },
+  graphql: { extensions: ['graphql'], gap: '# ...' },
+  xml: { extensions: ['wsdl', 'xsd'], gap: '<!-- ... -->' },
+};
+// Tessere code is `tess`: under a label that isn't of `EXCERPTS`, it wouldn't be checked.
+const LABELS = [...Object.keys(EXCERPTS), 'bash', 'json', 'yaml', 'console'];
 
 const MAX_CHAPTER_DESCRIPTION = 300;
 // The format's own limit.
@@ -215,7 +224,7 @@ function checkLinks(file, prose) {
   }
 }
 
-// A line of Tessere code, with its indentation apart from its text.
+// A line of code, with its indentation apart from its text.
 function codeLine(line) {
   const text = line.trim();
   return { text, indent: text === '' ? 0 : line.indexOf(text) };
@@ -243,27 +252,32 @@ function holds(script, excerpts) {
   });
 }
 
-function checkExcerpt(where, lines, scripts) {
-  // A line `// ...` stands for lines left out, and parts two excerpts.
+function checkExcerpt(where, label, lines, dir) {
+  const { extensions, gap } = EXCERPTS[label];
+  const scripts = globSync(
+    extensions.map((extension) => `**/*.${extension}`),
+    { cwd: dir },
+  ).map((path) => read(join(dir, path)).split('\n').map(codeLine));
+  // The line for lines left out parts two excerpts.
   const excerpts = lines
-    .map(({ text }) => text)
+    .map(({ text }) => (text.trim() === gap ? gap : text))
     .join('\n')
-    .split(/^ *\/\/ \.\.\. *$/m)
+    .split(new RegExp(`^${RegExp.escape(gap)}$`, 'm'))
     .map((excerpt) => excerpt.replace(/^(?: *\n)+/, '').trimEnd())
     .filter((excerpt) => excerpt !== '')
     .map((excerpt) => excerpt.split('\n').map(codeLine));
   if (excerpts.length > 0 && scripts.some((script) => holds(script, excerpts))) {
     return;
   }
-  const known = new Set(['', '// ...', ...scripts.flat().map(({ text }) => text)]);
+  const known = new Set(['', gap, ...scripts.flat().map(({ text }) => text)]);
   const unknown = lines.find(({ text }) => !known.has(text.trim()));
   const reason =
     unknown === undefined
-      ? 'The scripts have its lines, but none has them in this order and with this indentation.'
+      ? 'They have its lines, but none has them in this order and with this indentation.'
       : `None has its line ${unknown.number}: ${unknown.text.trim()}`;
   report(
     where,
-    `the tess fence isn't an excerpt of one of the .tess files beside it: copy the code from the script, with a line "// ..." in place of lines left out. ${reason}`,
+    `the ${label} fence isn't an excerpt of one of the ${extensions.map((extension) => `.${extension}`).join(' or ')} files beside it: copy the code from the file, with a line "${gap}" in place of lines left out. ${reason}`,
   );
 }
 
@@ -310,8 +324,12 @@ function namesInProse(prose) {
 }
 
 // The names of blocks in a fence, each with its line. In Tessere code, a block starts its line, and
-// nothing follows but its id, a type or a comment. Other code, such as a command, may name a type.
+// nothing follows but its id, a type or a comment. Other code, such as a command, may name a type,
+// but a contract's names are its own.
 function namesInFence({ label, lines }, types) {
+  if (label !== 'tess' && label in EXCERPTS) {
+    return [];
+  }
   return lines.flatMap(({ number, text }) => {
     const names =
       label === 'tess'
@@ -326,11 +344,6 @@ function namesInFence({ label, lines }, types) {
 function checkText(file, { fences, prose, frontmatter = [] }, { allowed, scope, util }, { owners, types }) {
   const where = relative(root, file);
   checkLinks(file, [...frontmatter, ...prose]);
-  const scripts = globSync('**/*.tess', { cwd: dirname(file) }).map((path) =>
-    read(join(dirname(file), path))
-      .split('\n')
-      .map(codeLine),
-  );
   for (const fence of fences) {
     const { number, label, lines, closed } = fence;
     if (!closed) {
@@ -340,10 +353,10 @@ function checkText(file, { fences, prose, frontmatter = [] }, { allowed, scope, 
         `${where}:${number}`,
         `the code fence ${label === '' ? 'has no label' : `has the label "${label}"`}: give it one of ${LABELS.join(', ')}. Tessere code is tess.`,
       );
-    } else if (label === 'tess') {
-      checkExcerpt(`${where}:${number}`, lines, scripts);
+    } else if (label in EXCERPTS) {
+      checkExcerpt(`${where}:${number}`, label, lines, dirname(file));
       const helper = lines.find(({ text }) => /(?<![\w.$-])util\b/.test(text.replace(/(?:^|\s)\/\/.*$/, '')));
-      if (!util && helper !== undefined) {
+      if (label === 'tess' && !util && helper !== undefined) {
         report(
           `${where}:${helper.number}`,
           'the code uses util, whose helpers are the choice of each distribution: write it without them, or leave the line out with "// ...".',
