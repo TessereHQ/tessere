@@ -201,6 +201,15 @@ function fieldsOf(error: ServerError): MysqlErrorFields {
   };
 }
 
+// Whether the driver gave up signing in because MySQL asked for the password
+// itself, rather than a hash of it, on a connection without TLS. MySQL 8 does
+// so unless the user has signed in over TLS since the server started. The
+// driver could encrypt the password with a key it asks the server for, but
+// refuses to, since anyone on the network could answer with theirs.
+function needsTls(error: unknown): boolean {
+  return isRecord(error) && error.code === 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED';
+}
+
 function isConnectionErrno(errno: number): boolean {
   return CONNECTION.has(errno);
 }
@@ -387,8 +396,10 @@ export class MysqlConnector implements IConnector<MysqlConnectorRequest, MysqlCo
         false,
       );
       const about = 'query' in label ? `the query '${label.query}'` : 'its queries';
-      const message =
-        failure.code === 'MYSQL_CONNECTION' || failure.code === 'MYSQL_TIMEOUT'
+      // Without the check, a user that needs TLS would fail each step instead.
+      const message = needsTls(error)
+        ? `MysqlConnector '${this.id}' can't check ${about}: ${failure.message}`
+        : failure.code === 'MYSQL_CONNECTION' || failure.code === 'MYSQL_TIMEOUT'
           ? `MysqlConnector '${this.id}' can't check ${about}, since the database can't be reached: ${failure.message}. With verify = false, the service starts without checking them`
           : `MysqlConnector '${this.id}': ${about} is not valid: ${failure.message}`;
       throw new MysqlConnectorError(
@@ -1077,6 +1088,13 @@ export class MysqlConnector implements IConnector<MysqlConnectorRequest, MysqlCo
     }
     if (cause instanceof UnsafeNumberError) {
       return { code: 'MYSQL_UNSAFE_NUMBER', message: cause.message, fields: { column: cause.column } };
+    }
+    if (needsTls(cause)) {
+      return {
+        code: 'MYSQL_CONNECTION',
+        message: `MySQL takes this user's password only over TLS, so set ssl = "require", or "verify", in the connector's Config`,
+        fields: {},
+      };
     }
     const server = serverError(cause);
     if (server !== undefined) {
