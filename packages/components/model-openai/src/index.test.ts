@@ -6,10 +6,19 @@ import type { IEventEmitter, LogInput } from '@tessere/core';
 import type { ModelEvent, ModelRequest } from '@tessere/agent';
 import { OpenAIModel, PROVIDER } from '.';
 
-type Answer = { status?: number; output?: unknown[]; incomplete?: string; usage?: boolean };
+type Answer = {
+  status?: number;
+  output?: unknown[];
+  incomplete?: string;
+  usage?: boolean;
+  /** A response that ends as failed or cancelled, with the error's message, if any. */
+  ended?: 'failed' | 'cancelled';
+  error?: string;
+};
 
 // Sends a response as the Responses API streams it: its output items one by
-// one, the text of each message in two parts, then the response itself.
+// one, the text of each message in two parts, then the response itself, in
+// the event of its status.
 function streamResponse(
   res: ServerResponse,
   response: { status: string; output: unknown[] } & Record<string, unknown>,
@@ -44,7 +53,14 @@ function streamResponse(
     });
     send('response.output_item.done', { output_index: index, item });
   });
-  send(response.status === 'incomplete' ? 'response.incomplete' : 'response.completed', { response });
+  // The API has no event of its own for a cancelled response, so the SDK
+  // gives it as it gives a failed one.
+  const ending: Record<string, string> = {
+    incomplete: 'response.incomplete',
+    failed: 'response.failed',
+    cancelled: 'response.failed',
+  };
+  send(ending[response.status] ?? 'response.completed', { response });
   res.end();
 }
 
@@ -89,8 +105,9 @@ beforeAll(async () => {
         object: 'response',
         created_at: 0,
         model: 'gpt-test',
-        status: answer.incomplete === undefined ? 'completed' : 'incomplete',
+        status: answer.ended ?? (answer.incomplete === undefined ? 'completed' : 'incomplete'),
         incomplete_details: answer.incomplete === undefined ? null : { reason: answer.incomplete },
+        error: answer.error === undefined ? null : { code: 'server_error', message: answer.error },
         output: answer.output ?? [],
         ...(answer.usage === false
           ? {}
@@ -254,6 +271,60 @@ describe('OpenAIModel', () => {
     expect(truncated.usage).toEqual({ input: 0, output: 0, cached: 0 });
     answers.push({ output: [{ type: 'function_call', id: 'f', call_id: 'c', name: 't', arguments: 'nope' }] });
     expect((await ask()).message.calls).toEqual([{ id: 'c', name: 't', input: {} }]);
+  });
+
+  it("fails a call whose response fails, before any text or after part of it, with the provider's message", async () => {
+    for (const output of [[], [message('Your order is')]]) {
+      answers.push({ output, ended: 'failed', error: 'The server had an error while processing your request.' });
+      const events = new Events();
+      const deltas: string[] = [];
+      await expect(
+        model({}, events).generate({
+          instructions: '',
+          messages: [{ role: 'user', text: 'Where is my order?' }],
+          tools: [],
+          onText: (delta) => deltas.push(delta),
+        }),
+      ).rejects.toMatchObject({
+        code: 'MODEL_CALL_FAILED',
+        message: expect.stringContaining('The server had an error while processing your request.'),
+      });
+      expect(events.emitted).toEqual([
+        { name: 'call.failed', data: expect.objectContaining({ model: 'gpt-test', error: expect.any(String) }) },
+      ]);
+      expect(deltas.join('')).toBe(output.length === 0 ? '' : 'Your order is');
+    }
+  });
+
+  it('fails a call whose response is cancelled, or stopped for a reason that is not its length or the filter', async () => {
+    const ask = (events: Events) =>
+      model({}, events).generate({ instructions: '', messages: [{ role: 'user', text: 'Hi' }], tools: [] });
+    for (const [answer, reason] of [
+      [{ output: [message('Your order is')], ended: 'cancelled' }, 'The response ended as cancelled'],
+      [{ output: [message('Your order is')], incomplete: 'max_messages' }, 'The response is incomplete: max_messages'],
+      [{ output: [message('Your order is')], incomplete: 'steered' }, 'The response is incomplete: steered'],
+    ] satisfies [Answer, string][]) {
+      answers.push(answer);
+      const events = new Events();
+      await expect(ask(events)).rejects.toMatchObject({
+        code: 'MODEL_CALL_FAILED',
+        message: expect.stringContaining(reason),
+      });
+      expect(events.emitted).toMatchObject([{ name: 'call.failed' }]);
+    }
+  });
+
+  it('reads a reply the content filter stopped as a refusal', async () => {
+    answers.push({ output: [message('Your order is')], incomplete: 'content_filter' });
+    const events = new Events();
+    const reply = await model({}, events).generate({
+      instructions: '',
+      messages: [{ role: 'user', text: 'Hi' }],
+      tools: [],
+    });
+    expect(reply.stop).toBe('refusal');
+    expect(reply.message.text).toBe('Your order is');
+    expect(events.emitted).toMatchObject([{ name: 'call.completed', data: { stop: 'refusal' } }]);
   });
 
   it('sends no instructions when there are none, and reports a call the API rejects', async () => {
