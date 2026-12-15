@@ -28,13 +28,15 @@ types:
               x-tessere: { expression: instantiation }
             accessKeyId:
               type: string
-              description: With secretAccessKey, the credentials that sign the calls. Without them, the default AWS credentials, such as an IAM role.
+              description: >-
+                With secretAccessKey, the credentials that sign the calls, also when the machine has
+                AWS_BEARER_TOKEN_BEDROCK. Without them, the default AWS credentials, such as an IAM role.
               x-tessere: { expression: instantiation }
             secretAccessKey:
               type: string
               description: >-
-                The secret access key that goes with `accessKeyId`. Give both or neither: half a pair doesn't fall back
-                to other credentials.
+                The secret access key that goes with `accessKeyId`. Give both or neither: with half a pair, the service
+                doesn't start.
               x-tessere: { expression: instantiation }
             sessionToken:
               type: string

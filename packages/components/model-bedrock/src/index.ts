@@ -29,7 +29,11 @@ export type BedrockModelConfig = Config & {
   model: string;
   /** A Bedrock API key. Without it, AWS credentials sign the calls. */
   apiKey?: string;
-  /** With `secretAccessKey`, the credentials that sign the calls. Without them, the default AWS credentials. */
+  /**
+   * With `secretAccessKey`, the credentials that sign the calls, before the
+   * environment's `AWS_BEARER_TOKEN_BEDROCK`. Without them, the default AWS
+   * credentials. Half a pair is refused.
+   */
   accessKeyId?: string;
   secretAccessKey?: string;
   sessionToken?: string;
@@ -162,18 +166,19 @@ export class BedrockModel extends AbstractModel {
   ) {
     super(id, description, events, telemetry);
     const { apiKey, accessKeyId, secretAccessKey, sessionToken } = config;
+    if ((accessKeyId === undefined) !== (secretAccessKey === undefined)) {
+      throw new Error(`The model '${id}' needs both accessKeyId and secretAccessKey, or neither`);
+    }
     let auth: Partial<BedrockRuntimeClientConfig> = {};
     if (apiKey !== undefined) {
       auth = { token: { token: apiKey }, authSchemePreference: ['httpBearerAuth'] };
-    } else if (accessKeyId !== undefined || secretAccessKey !== undefined) {
-      // Half a key pair fails when the call is signed, rather than falling
-      // back to other credentials.
+    } else if (accessKeyId !== undefined && secretAccessKey !== undefined) {
+      // SigV4 goes first, since the SDK otherwise prefers the bearer token
+      // that AWS_BEARER_TOKEN_BEDROCK gives. The SDK matches the part of a
+      // scheme's id after '#', so 'sigv4' rather than 'aws.auth#sigv4'.
       auth = {
-        credentials: {
-          accessKeyId: accessKeyId ?? '',
-          secretAccessKey: secretAccessKey ?? '',
-          ...(sessionToken === undefined ? {} : { sessionToken }),
-        },
+        credentials: { accessKeyId, secretAccessKey, ...(sessionToken === undefined ? {} : { sessionToken }) },
+        authSchemePreference: ['sigv4'],
       };
     }
     this.client = new BedrockRuntimeClient({

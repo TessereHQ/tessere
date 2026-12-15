@@ -28,8 +28,8 @@ BedrockModel(claude)
 **Signing in.** The first of these that is there is used:
 
 1. `apiKey`, a Bedrock API key, which is not one of Anthropic.
-2. The variable `AWS_BEARER_TOKEN_BEDROCK` of the machine, also when the script gives an access key.
-3. `accessKeyId` with `secretAccessKey`, and `sessionToken` for temporary ones. With only one of the two, every call is signed wrongly.
+2. `accessKeyId` with `secretAccessKey`, and `sessionToken` for temporary ones. Give both or neither: with only one of the two, the service doesn't start.
+3. The variable `AWS_BEARER_TOKEN_BEDROCK` of the machine.
 4. The default credentials of AWS. If there are none, the service starts, and the first call fails.
 
 The role needs the permission `"bedrock:InvokeModelWithResponseStream"` for the model.
