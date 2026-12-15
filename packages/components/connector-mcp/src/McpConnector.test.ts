@@ -1,9 +1,10 @@
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server as HttpServer, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it } from '@jest/globals';
+import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import type { IEventEmitter } from '@tessere/core';
 import { isToolProvider, RecordingTelemetry } from '@tessere/core';
+import { Client } from '@modelcontextprotocol/client';
 import { createMcpHandler, ProtocolError, ProtocolErrorCode, Server } from '@modelcontextprotocol/server';
 import { toNodeHandler } from '@modelcontextprotocol/node';
 import type { NodeIncomingMessageLike } from '@modelcontextprotocol/node';
@@ -355,6 +356,26 @@ describe('McpConnector', () => {
       await expect(mcp.do({ tool: 'slow' })).rejects.toThrow(McpConnectorRequestError);
       expect(events.named('call.failed')).toHaveLength(1);
       await mcp.close();
+    });
+
+    it("gives its timeout to the SDK's requests, so that one above the SDK's 60 seconds applies", async () => {
+      const server = await serve();
+      const { connector: mcp } = connector({ url: server.url, timeout: 90000 });
+      const connect = jest.spyOn(Client.prototype, 'connect');
+      const listTools = jest.spyOn(Client.prototype, 'listTools');
+      const callTool = jest.spyOn(Client.prototype, 'callTool');
+      try {
+        await mcp.listTools();
+        await mcp.callTool('echo', { text: 'hi' });
+        expect(connect).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ timeout: 90000 }));
+        expect(listTools).toHaveBeenCalledWith(undefined, expect.objectContaining({ timeout: 90000 }));
+        expect(callTool).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ timeout: 90000 }));
+      } finally {
+        connect.mockRestore();
+        listTools.mockRestore();
+        callTool.mockRestore();
+        await mcp.close();
+      }
     });
 
     it('tries a listing that gets no answer again, after retryDelay', async () => {
