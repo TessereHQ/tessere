@@ -1,0 +1,118 @@
+openapi: 3.0.3
+info:
+  title: Parcel carrier
+  version: 2.4.0
+# Not read: the connector's baseUrl replaces it, with the /v2.
+servers:
+  - url: https://api.carrier.example.com/v2
+paths:
+  /shipments:
+    post:
+      operationId: bookShipment
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShipmentRequest'
+      responses:
+        '201':
+          description: The shipment is booked
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Shipment'
+        '422':
+          description: The carrier can't take the shipment
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /shipments/{shipmentId}:
+    get:
+      operationId: getShipment
+      parameters:
+        - name: shipmentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The shipment
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Shipment'
+components:
+  securitySchemes:
+    token:
+      type: http
+      scheme: bearer
+  schemas:
+    ShipmentRequest:
+      type: object
+      required: [reference, recipient, parcels]
+      properties:
+        reference:
+          type: string
+          maxLength: 40
+        service:
+          type: string
+          enum: [standard, express]
+          default: standard
+        recipient:
+          type: object
+          required: [name, street, postcode, city, country]
+          properties:
+            name:
+              type: string
+            street:
+              type: string
+            postcode:
+              type: string
+            city:
+              type: string
+            country:
+              type: string
+              pattern: '^[A-Z]{2}$'
+        parcels:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [weightGrams]
+            properties:
+              weightGrams:
+                type: integer
+                minimum: 1
+                maximum: 30000
+    Shipment:
+      type: object
+      required: [id, trackingNumber]
+      properties:
+        id:
+          type: string
+        trackingNumber:
+          type: string
+        label:
+          type: string
+          format: uri
+    Problem:
+      type: object
+      required: [code, detail]
+      properties:
+        code:
+          type: string
+          enum: [ADDRESS_UNKNOWN, NOT_SERVED, TOO_HEAVY]
+        detail:
+          type: string
+security:
+  - token: []

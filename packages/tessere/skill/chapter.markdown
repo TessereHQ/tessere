@@ -74,13 +74,4 @@ headers
 
 ## HTML, and the other engines
 
-`(mus){{ }}` is a Mustache template, for HTML and other documents:
-
-```tess
-html = (mus){{
-  <p>Dear {{item.customer}}, you owe us {{item.total}} euros, since {{item.since}}:</p>
-  <ul>{{#item.invoices}}<li>{{.}}</li>{{/item.invoices}}</ul>
-}}
-```
-
-It escapes what `{{x}}` gives, and not `{{{x}}}`. It can't compute and has no `util`, so compute in a step before it. A misspelt path in it leaves a gap, which nothing reports. `(pour){{ }}` is CoffeeScript, with the same helpers: use it only where the user does.
+`(mus){{ }}` is a Mustache template, for HTML and other documents. `(pour){{ }}` is CoffeeScript, with the same helpers as JavaScript: use it only where the user does.

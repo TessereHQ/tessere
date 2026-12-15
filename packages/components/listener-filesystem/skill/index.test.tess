@@ -1,0 +1,136 @@
+TestSuite
+  description = "Partner orders"
+
+  Mocks
+    Connector(@orders)
+      Call(read)
+        request
+          operation = "read"
+        response = {{ ({ path: request.path, content: "order,customer,amount\r\nA1,acme,10.5\r\nA2,bolt,4\r\n", size: 47, modified: "2026-12-14T07:59:58.000Z" }) }}
+      Call(write)
+        request
+          operation = "write"
+        response = {{ ({ path: request.path, size: 90, created: true }) }}
+      Call(move)
+        request
+          operation = "move"
+        response = {{ ({ from: request.from, to: request.to }) }}
+
+  Test(sums-up-a-new-file)
+    Mocks
+      Connector(@orders)
+        Call(summary)
+          times = 1
+          request
+            operation = "write"
+            path = "outbox/monday.csv.json"
+            content
+              file = "monday.csv"
+              received = "2026-12-14T08:00:00.000Z"
+              orders = 2
+              total = 14.5
+          response
+            path = "outbox/monday.csv.json"
+            size = 90
+            created = true
+        Call(to-done)
+          times = 1
+          request
+            operation = "move"
+            from = "inbox/monday.csv"
+            to = "done/monday.csv"
+            overwrite = true
+          response
+            from = "inbox/monday.csv"
+            to = "done/monday.csv"
+    Listener(@partner)
+      event
+        event = "created"
+        path = "inbox/monday.csv"
+        size = 47
+        modified = "2026-12-14T07:59:58.000Z"
+        // When the listener saw it, which the workflow gets as received.
+        time = "2026-12-14T08:00:00.000Z"
+    Expect
+      reply
+        watcher = "orders"
+        outcome = "completed"
+        result
+          file = "monday.csv"
+          orders = 2
+          total = 14.5
+
+  Test(capitals)
+    Listener(@partner)
+      event
+        event = "created"
+        path = "inbox/TUESDAY.CSV"
+    Expect
+      reply
+        watcher = "orders"
+        outcome = "completed"
+
+  // No watcher takes these, so nothing runs.
+  Test(in-a-folder)
+    Listener(@partner)
+      event
+        event = "created"
+        path = "inbox/2026/monday.csv"
+    Expect
+      Check(no-watcher)
+        value = {{ reply.watcher }}
+        defined = false
+
+  Test(still-uploading)
+    Listener(@partner)
+      event
+        event = "created"
+        path = "inbox/monday.csv.part"
+    Expect
+      Check(no-watcher)
+        value = {{ reply.watcher }}
+        defined = false
+
+  Test(moved-to-done)
+    Listener(@partner)
+      event
+        event = "created"
+        path = "done/monday.csv"
+    Expect
+      Check(no-watcher)
+        value = {{ reply.watcher }}
+        defined = false
+
+  // Sent again, renamed over a file whose run failed.
+  Test(sent-again)
+    Listener(@partner)
+      event
+        event = "changed"
+        path = "inbox/monday.csv"
+    Expect
+      reply
+        watcher = "orders"
+        outcome = "completed"
+
+  // The run fails, and the file stays in the inbox.
+  Test(gone-before-it-was-read)
+    Mocks
+      Connector(@orders)
+        Call
+          request
+            operation = "read"
+          error
+            message = "The read of 'inbox/monday.csv' failed: it does not exist"
+            code = "FS_NOT_FOUND"
+    Workflow(@import-orders)
+      params
+        path = "inbox/monday.csv"
+        name = "monday.csv"
+        received = "2026-12-14T08:00:00.000Z"
+    Expect
+      outcome = "failed"
+      error
+        code = "FS_NOT_FOUND"
+      Check(not-moved)
+        value = {{ state.done }}
+        defined = false

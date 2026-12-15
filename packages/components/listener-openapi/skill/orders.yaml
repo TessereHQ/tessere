@@ -1,0 +1,157 @@
+openapi: 3.1.0
+info:
+  title: Bakery orders
+  version: 1.0.0
+# Not read: the listener serves the paths below its basePath.
+servers:
+  - url: https://bakery.example.com/v1
+# Not applied: a handler of the script checks the key.
+security:
+  - key: []
+paths:
+  /orders:
+    post:
+      operationId: createOrder
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewOrder'
+      responses:
+        '201':
+          description: The order, as it was placed
+          headers:
+            Location:
+              required: true
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '400':
+          $ref: '#/components/responses/Invalid'
+        '401':
+          $ref: '#/components/responses/NoKey'
+        '422':
+          description: A product that the bakery doesn't bake
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /orders/{orderId}:
+    get:
+      operationId: getOrder
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: The order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '400':
+          $ref: '#/components/responses/Invalid'
+        '401':
+          $ref: '#/components/responses/NoKey'
+        '404':
+          description: No such order
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    delete:
+      operationId: cancelOrder
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '204':
+          description: The order is cancelled
+components:
+  securitySchemes:
+    key:
+      type: apiKey
+      in: header
+      name: x-api-key
+  parameters:
+    OrderId:
+      name: orderId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  responses:
+    Invalid:
+      description: The request doesn't match this document
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NoKey:
+      description: No valid x-api-key
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    NewOrder:
+      type: object
+      additionalProperties: false
+      required: [customer, lines]
+      properties:
+        customer:
+          type: string
+          format: email
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/Line'
+    Line:
+      type: object
+      additionalProperties: false
+      required: [product]
+      properties:
+        product:
+          type: string
+          pattern: '^[a-z-]+$'
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 50
+          default: 1
+    Order:
+      type: object
+      required: [id, customer, lines, total]
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        customer:
+          type: string
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/Line'
+        total:
+          type: number
+    Problem:
+      type: object
+      required: [title]
+      properties:
+        title:
+          type: string
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              pointer:
+                type: string
+              detail:
+                type: string

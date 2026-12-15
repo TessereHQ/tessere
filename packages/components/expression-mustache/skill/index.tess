@@ -1,0 +1,63 @@
+// The text of a hair salon's reminder of an appointment, for a message to the
+// customer: a Mustache template, with optional parts and a list.
+Service
+  name = "Reminders"
+
+  Config
+    salon = "Hair & Co"
+    port = %env(PORT, "8080")%
+
+  // A tool of the salon's booking assistant.
+  McpListener(assistant)
+    Config
+      port = {{ Number(config.port) }}
+    Tools
+      Workflow(@write-reminder)
+
+  Workflow(write-reminder)
+    description = "The text of a reminder of an appointment."
+    Params
+      appointment:
+        client: string
+        day: date
+        time: string
+        stylist?: string
+        note?: string
+        services:
+          - name: string
+            minutes: integer
+            note?: string
+          minItems = 1
+    Result: string
+      // The lines keep the indentation that they have in the script.
+      resolver = {{ state.text.split("\n").map((line) => line.trim()).join("\n") }}
+    Steps
+      // Mustache can't compute: JavaScript gives it what it shows.
+      DataStep(appointment)
+        resolver = {{
+          const { services } = params.appointment
+          return {
+            ...params.appointment,
+            minutes: services.reduce((sum, service) => sum + service.minutes, 0),
+            // Each service has a note, or it would show the appointment's.
+            services: services.map((service) => ({ ...service, note: service.note ?? "" }))
+          }
+        }}
+
+      DataStep(text)
+        resolver = (mus){{
+          {{#state.appointment}}
+          Dear {{{client}}},
+
+          See you on {{day}} at {{time}}{{#stylist}}, with {{{stylist}}}{{/stylist}}, for {{minutes}} minutes:
+          {{#services}}
+          - {{{name}}}{{#note}} ({{{note}}}){{/note}}
+          {{/services}}
+          {{#note}}
+
+          {{{note}}}
+          {{/note}}
+          {{/state.appointment}}
+
+          {{{config.salon}}}
+        }}
