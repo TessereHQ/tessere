@@ -172,6 +172,19 @@ export class OpenAIModel extends AbstractModel {
   }
 
   private replyOf(response: OpenAI.Responses.Response): ModelReply {
+    // The SDK gives a response that failed, or was cancelled, as it gives one
+    // that completed, with whatever output had arrived: it is no answer, so
+    // the call fails (MDL-005).
+    if (response.status === 'failed' || response.status === 'cancelled') {
+      throw new Error(response.error?.message ?? `The response ended as ${response.status}`);
+    }
+    const incomplete =
+      response.status === 'incomplete' ? (response.incomplete_details?.reason ?? 'unknown') : undefined;
+    // Only a reply cut off by its length or by the content filter is a
+    // reply; one stopped for another reason is not an answer either.
+    if (incomplete !== undefined && incomplete !== 'max_output_tokens' && incomplete !== 'content_filter') {
+      throw new Error(`The response is incomplete: ${incomplete}`);
+    }
     let text = '';
     let refused = false;
     const calls: AssistantMessage['calls'][number][] = [];
@@ -189,9 +202,9 @@ export class OpenAIModel extends AbstractModel {
       }
     }
     let stop: ModelStop = calls.length > 0 ? 'tool_calls' : 'end';
-    if (refused && calls.length === 0 && text === '') {
+    if (incomplete === 'content_filter' || (refused && calls.length === 0 && text === '')) {
       stop = 'refusal';
-    } else if (response.status === 'incomplete' && response.incomplete_details?.reason === 'max_output_tokens') {
+    } else if (incomplete === 'max_output_tokens') {
       stop = 'max_tokens';
     }
     const usage = response.usage;
