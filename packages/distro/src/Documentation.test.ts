@@ -24,6 +24,30 @@ describe('a type’s documentation in a terminal', () => {
     );
   });
 
+  it('keeps the `**` of its code as text, apart from its bold words', () => {
+    const markdown = [
+      '**FilesystemListener.Watcher** · type',
+      'The paths, such as `inbox/*.json`. `*` stands for any characters in a name, `**` for any number of directories, as in `inbox/**/*.csv`.',
+      '| Fields | Description |\n| :--- | :--- |\n| **`paths!`** | as `**/*.json` or `a/**`, by **glob** `x` |',
+    ].join('\n\n---\n\n&nbsp;\n\n');
+    expect(terminalText(markdown)).toBe(
+      [
+        '<highlight>FilesystemListener.Watcher</highlight> · type',
+        '',
+        'The paths, such as inbox/*.json. * stands for any characters in a name, ** for any number of directories, as in inbox/**/*.csv.',
+        '',
+        '<highlight>Fields  Description</highlight>',
+        '  paths!  as **/*.json or a/**, by glob x',
+      ].join('\n'),
+    );
+  });
+
+  it('highlights a bold word next to code that holds `**`', () => {
+    expect(terminalText('**Glob** `src/**` and **more**')).toBe(
+      '<highlight>Glob</highlight> src/** and <highlight>more</highlight>',
+    );
+  });
+
   it('writes a table below its title, and the text between them', () => {
     const markdown = [
       '**PostgresConnector** · connector',
