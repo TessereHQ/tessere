@@ -7,7 +7,7 @@ description: >-
 
 # Reading and writing files
 
-The connector stands directly in the root block, and any `ConnectorStep` may call it. `tessere components --type FilesystemConnector` lists its settings, every option and everything that a step may store, but not which operation takes which.
+The connector stands directly in the root block, and any `ConnectorStep` may call it. `tessere export components --type FilesystemConnector` lists its settings, every option and everything that a step may store, but not which operation takes which.
 
 ```tess
 FilesystemConnector(orders)

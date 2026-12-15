@@ -627,7 +627,7 @@ Tests are Jest files next to the code, `src/**/*.test.ts`, run by `npm test`. ES
 
 ### Writing a chapter
 
-A component can have a chapter in the skill that `tessere skill` exports. Most don't need one: the manifest already says which blocks the component has and what each takes. Write one for what it can't say, such as how the blocks behave together, a mistake that `tessere validate` accepts without a word, or how to mock the component in a test. [The components SPEC](../packages/components/SPEC.md#a-chapter-for-the-agent-skill) says when one is worth it, and [CORE-016](../packages/system/manifest/SPEC.md#1-component-manifests) what it must be like.
+A component can have a chapter in the skill that `tessere export skills` exports. Most don't need one: the manifest already says which blocks the component has and what each takes. Write one for what it can't say, such as how the blocks behave together, a mistake that `tessere validate` accepts without a word, or how to mock the component in a test. [The components SPEC](../packages/components/SPEC.md#a-chapter-for-the-agent-skill) says when one is worth it, and [CORE-016](../packages/system/manifest/SPEC.md#1-component-manifests) what it must be like.
 
 A package holds the chapter and, beside it, the scripts its code comes from:
 
@@ -781,9 +781,9 @@ A distribution is the runtime wired with a chosen set of components, with the `t
 
 ## The skill for coding agents
 
-`tessere skill --target <folder>` ([packages/distro/src/Skill.ts](../packages/distro/src/Skill.ts), [its SPEC](../packages/distro/SPEC.md#5-the-skill)) writes what a coding agent needs to write scripts for a distribution, in the [Agent Skills](https://agentskills.io) format. It is composed from three sources, and it loads no component's code and reads no `.env`:
+`tessere export skills --target <folder>` ([packages/distro/src/Skill.ts](../packages/distro/src/Skill.ts), [its SPEC](../packages/distro/SPEC.md#5-the-skill)) writes what a coding agent needs to write scripts for a distribution, in the [Agent Skills](https://agentskills.io) format. It is composed from three sources, and it loads no component's code and reads no `.env`:
 
-- **The export.** The distribution's blocks, expression engines and helpers, as `tessere components --json` prints them (DIST-005). The skill names the blocks that the distribution has, and none that it excludes, and lists those whose package has no chapter with the command that describes them.
+- **The export.** The distribution's blocks, expression engines and helpers, as `tessere export components --json` prints them (DIST-005). The skill names the blocks that the distribution has, and none that it excludes, and lists those whose package has no chapter with the command that describes them.
 - **The base.** [packages/distro/skill/base.markdown](../packages/distro/skill/base.markdown), published with `@tessere/distro`: the loop of looking up, writing, validating and testing, the language, and the mistakes that `validate` doesn't report. It is the same for every distribution, so it names only the blocks that every distribution starts with, and refers to the chapters only as "the chapters listed at the end".
 - **The chapters.** One for each package that names one under `tessere.skill` in its `package.json`: the distribution's own, then the component packages in the order of `services.yaml`, then the expression engines. Each becomes a file in `references/`, and a line in the skill's index.
 

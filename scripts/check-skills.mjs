@@ -1,6 +1,6 @@
 /**
  * Checks the chapters that packages give the agent skill of a distribution, the skill's base, and
- * the skills that `tessere skill` makes of them.
+ * the skills that `tessere export skills` makes of them.
  *
  * Usage:
  *   npm run lint [skills]
@@ -29,10 +29,10 @@
  * - for a link that isn't absolute, since a chapter is exported without the files around it, and for
  *   one to this repository whose file or heading doesn't exist.
  *
- * Then it runs `skill` of each distribution's command, into a folder under `.tmp/` that it removes
- * again, and fails for a skill that doesn't have the Agent Skills format (https://agentskills.io),
- * whose SKILL.md is longer than `MAX_LINES` or names not every type of the distribution, whose
- * relative links break, or that isn't the same when it is exported again.
+ * Then it runs `export skills` of each distribution's command, into a folder under `.tmp/` that it
+ * removes again, and fails for a skill that doesn't have the Agent Skills format
+ * (https://agentskills.io), whose SKILL.md is longer than `MAX_LINES` or names not every type of
+ * the distribution, whose relative links break, or that isn't the same when it is exported again.
  *
  * A renamed attribute in inline code is left to review. Markdown is read as Prettier writes it.
  */
@@ -502,11 +502,11 @@ function checkSkill(distribution, types, target) {
   const { path } = distribution;
   const where = `The skill of ${path}`;
   const run = () => {
-    const { status, stdout, stderr } = command(distribution, ['skill', '--target', target]);
+    const { status, stdout, stderr } = command(distribution, ['export', 'skills', '--target', target]);
     if (status !== 0 || !existsSync(join(target, 'SKILL.md'))) {
       report(
         where,
-        `the skill command exited with ${status}, and wrote ${status === 0 ? 'no SKILL.md' : 'this'}:\n${stdout}${stderr}`.trimEnd(),
+        `export skills exited with ${status}, and wrote ${status === 0 ? 'no SKILL.md' : 'this'}:\n${stdout}${stderr}`.trimEnd(),
       );
       return undefined;
     }
@@ -550,7 +550,7 @@ function checkSkill(distribution, types, target) {
   if (missing.length > 0) {
     report(
       `${where}, SKILL.md`,
-      `it doesn't name ${listOf(missing)}, which the distribution's components command lists: the skill command must list every type.`,
+      `it doesn't name ${listOf(missing)}, which the distribution's export components lists: export skills must list every type.`,
     );
   }
   for (const file of files.keys()) {
@@ -594,11 +594,11 @@ function checkSkill(distribution, types, target) {
 
 const workspace = packages.map((pkg) => ({ ...pkg, metadata: JSON.parse(read(join(root, pkg.path, 'package.json'))) }));
 
-// Each distribution with a command, and what `components --json` says that it has.
+// Each distribution with a command, and what `export components --json` says that it has.
 const distributions = workspace
   .filter(({ path, bins }) => bins.length > 0 && existsSync(join(root, path, 'services.yaml')))
   .map((distribution) => {
-    const { status, stdout, stderr } = command(distribution, ['components', '--json']);
+    const { status, stdout, stderr } = command(distribution, ['export', 'components', '--json']);
     if (status !== 0) {
       console.error(`The command of ${distribution.path} can't list its components:\n${stderr}`);
       process.exit(1);

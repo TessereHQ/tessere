@@ -203,7 +203,7 @@ Expressions are protected against mistakes in scripts and against data from outs
 
 ## 8. The editor
 
-The VS Code extension checks expressions with its own copies of the standard engines (`packages/vscode/src/Engines.ts`), and reads the distribution only through its export, `tessere components --json`. The export gains each engine's `util`: what is mounted, by name, with each member's kind, `description` and `varies`, but no code. The extension gives its copies stand-ins built from it, which throw if they are called, since the editor checks expressions and doesn't evaluate them. So the editor reports a helper that isn't mounted, and one that varies in a workflow's steps, as `tessere validate` does.
+The VS Code extension checks expressions with its own copies of the standard engines (`packages/vscode/src/Engines.ts`), and reads the distribution only through its export, `tessere export components --json`. The export gains each engine's `util`: what is mounted, by name, with each member's kind, `description` and `varies`, but no code. The extension gives its copies stand-ins built from it, which throw if they are called, since the editor checks expressions and doesn't evaluate them. So the editor reports a helper that isn't mounted, and one that varies in a workflow's steps, as `tessere validate` does.
 
 The export's format stays 1: a reader that doesn't know `util` leaves it out (`readExport`). An export without it, for a JavaScript engine, comes from a distribution of before this proposal, whose engine had the standard helpers built in: the extension then gives its copy those, as that engine had.
 

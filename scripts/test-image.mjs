@@ -11,8 +11,8 @@
  * - `--version` names the distribution and its version;
  * - `validate` works on files mounted at the working folder, `/work`, and fails for a script
  *   with errors;
- * - `skill` writes the distribution's agent skill into a mounted folder, with the chapters of its
- *   packages, which the image must keep although it leaves out their other Markdown;
+ * - `export skills` writes the distribution's agent skill into a mounted folder, with the chapters
+ *   of its packages, which the image must keep although it leaves out their other Markdown;
  * - the image doesn't run as root;
  * - it holds no type declarations or source maps, which Node doesn't load, but the licences of
  *   its packages;
@@ -262,7 +262,7 @@ try {
   assert.equal(invalid.status, 1, `validate of a broken script exited with ${String(invalid.status)}`);
   assert.match(invalid.stderr, /Nonsense/);
 
-  step('components --json exports the distribution, as the VS Code extension runs it (DIST-005)');
+  step('export components --json exports the distribution, as the VS Code extension runs it (DIST-005)');
   const exported = JSON.parse(
     dockerOk([
       'run',
@@ -277,6 +277,7 @@ try {
       '--cap-drop',
       'ALL',
       image,
+      'export',
       'components',
       '--json',
     ]),
@@ -284,10 +285,10 @@ try {
   assert.deepEqual(exported.distribution, { name, version });
   assert.equal(exported.format, 1);
 
-  step("skill writes the agent skill into a mounted folder, with its packages' chapters");
+  step("export skills writes the agent skill into a mounted folder, with its packages' chapters");
   // As this user, as docker/tessere runs it, so that the files can be written here, and removed.
   const user = ['--user', `${process.getuid()}:${process.getgid()}`];
-  dockerOk(['run', '--rm', ...user, ...mount, image, 'skill', '--target', 'skills/tessere']);
+  dockerOk(['run', '--rm', ...user, ...mount, image, 'export', 'skills', '--target', 'skills/tessere']);
   const chapter = 'references/tessere/workflow.md';
   assert.ok(
     existsSync(join(dir, 'skills/tessere', chapter)),

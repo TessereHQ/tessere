@@ -14,7 +14,7 @@ export type Distribution = {
   /**
    * The name the `tessere` command shows for the distribution, such as
    * `Tessere Standard Distribution`: in its help, with `--version` and in
-   * `tessere components` (DIST-011). Undefined for a distribution that gives
+   * `tessere export components` (DIST-011). Undefined for a distribution that gives
    * none, which the command shows by its package's `name`.
    */
   title?: string;

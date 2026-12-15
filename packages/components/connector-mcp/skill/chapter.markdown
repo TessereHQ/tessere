@@ -7,7 +7,7 @@ description: >-
 
 # Calling the tools of an MCP server
 
-`tessere components --type McpConnector` lists its settings, what a step's `options` take, and what the step stores. Here, a sailing club asks a harbour's server for the tides:
+`tessere export components --type McpConnector` lists its settings, what a step's `options` take, and what the step stores. Here, a sailing club asks a harbour's server for the tides:
 
 ```tess
 McpConnector(harbour)

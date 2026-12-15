@@ -1,7 +1,7 @@
 // A type's documentation in a terminal: the Markdown that the DSL's language
-// service writes, as `tessere components --type` prints it (CLI-003), with its
-// bold words highlighted, its code as it is written, and its tables as aligned
-// columns.
+// service writes, as `tessere export components --type` prints it (CLI-003),
+// with its bold words highlighted, its code as it is written, and its tables
+// as aligned columns.
 
 // What separates the summary of a type's documentation from its tables, and
 // its tables from each other, each of which may have a title and text above

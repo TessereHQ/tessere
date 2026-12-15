@@ -7,7 +7,7 @@ description: >-
 
 # Services
 
-A service waits for events, such as requests, messages or times, and answers each by running a workflow. `tessere components --type Service` lists what it takes.
+A service waits for events, such as requests, messages or times, and answers each by running a workflow. `tessere export components --type Service` lists what it takes.
 
 ```tess
 Service
@@ -24,7 +24,7 @@ Service
 ## What it holds
 
 - **Everything is directly in it**, in any order: its `Config`, connectors, listeners, workflows and each `Schema(id)`. No collection holds them, as `Steps` does in a workflow.
-- **It needs a listener.** Without one, `validate` fails, also for a script that so far has only workflows. Choose the listener first: `tessere components` lists them, and `--type <Listener>` shows what each takes.
+- **It needs a listener.** Without one, `validate` fails, also for a script that so far has only workflows. Choose the listener first: `tessere export components` lists them, and `--type <Listener>` shows what each takes.
 - **One id, one definition.** `Workflow(orders)` and `Schema(orders)` can't be in one service, though their kinds differ. The errors that this gives are mostly about what refers to them, so look for a duplicate id first.
 - **Only `Config` reads the environment.** Another block's own `Config`, such as a listener's, reads `config`: `port = {{ config.port }}`. A block that expects a number takes the text `"8080"` there.
 
@@ -38,7 +38,7 @@ Workflow(@plan-visit)
     visitors = {{ request.body.visitors }}
 ```
 
-- **Each listener has its own blocks for this,** with the names that it puts in scope, such as `request`. Look them up by their path, as `tessere components --type <Listener>.Handler`: without the path, `--type Handler` shows another block.
+- **Each listener has its own blocks for this,** with the names that it puts in scope, such as `request`. Look them up by their path, as `tessere export components --type <Listener>.Handler`: without the path, `--type Handler` shows another block.
 - **A workflow doesn't see the event.** Pass all it needs in `params`.
 - **Check what comes from outside in the listener.** What a workflow's `Params` refuse is the script's mistake, which the caller gets as an internal error, not as an error of its own.
 - **Let the workflow say what happened,** in a property such as `outcome`, and let the listener turn that into a status. Then another listener, a step and a test can call it too:

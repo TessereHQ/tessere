@@ -7,7 +7,7 @@ description: >-
 
 # Calling a GraphQL API
 
-The connector stands directly in the root block, and any `ConnectorStep` may call it. `tessere components --type GraphqlConnector` lists its settings, what a step's `options` take, and what the step stores. This one borrows books from other libraries:
+The connector stands directly in the root block, and any `ConnectorStep` may call it. `tessere export components --type GraphqlConnector` lists its settings, what a step's `options` take, and what the step stores. This one borrows books from other libraries:
 
 ```tess
 GraphqlConnector(union)

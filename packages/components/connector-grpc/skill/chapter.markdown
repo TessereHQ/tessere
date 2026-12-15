@@ -7,7 +7,7 @@ description: >-
 
 # Calling a gRPC service
 
-The connector stands directly in the root block, calls one service of a server, and any `ConnectorStep` may use it. `tessere components --type GrpcConnector` lists its settings, what a step's `options` take, and what the step stores. The other system's `.proto` file lies beside the script. This is from that of an office that keeps the passes of a mountain railway:
+The connector stands directly in the root block, calls one service of a server, and any `ConnectorStep` may use it. `tessere export components --type GrpcConnector` lists its settings, what a step's `options` take, and what the step stores. The other system's `.proto` file lies beside the script. This is from that of an office that keeps the passes of a mountain railway:
 
 ```proto
 service Passes {

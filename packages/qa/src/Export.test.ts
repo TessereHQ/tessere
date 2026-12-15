@@ -133,7 +133,8 @@ beforeAll(async () => {
     await writeFile(join(dir, name), source);
   }
   runtime = await Runtime.create(distribution, { env });
-  // Through JSON, as the extension reads what tessere components --json prints.
+  // Through JSON, as the extension reads what tessere export components --json
+  // prints.
   const exported = readExport(JSON.parse(JSON.stringify(await Runtime.export(distribution, { env }))));
   const engines = Object.fromEntries(
     Object.entries(exported.expressions.engines).map(([selector, engine]) => {

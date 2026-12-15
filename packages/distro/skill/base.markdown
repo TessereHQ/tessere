@@ -1,8 +1,8 @@
 ## Work in this loop
 
 ```bash
-tessere components                        # the blocks this installation has
-tessere components --type DataStep        # what one takes, also by path, as TestSuite.Test
+tessere export components                 # the blocks this installation has
+tessere export components --type DataStep # what one takes, also by path, as TestSuite.Test
 tessere validate --script src/index.tess  # the main file, which covers its imports
 tessere test --path .                     # every *.test.tess file below a folder
 ```
@@ -128,4 +128,4 @@ Nothing reports most of these when they run either: only a test that expects the
 
 ## The installed command wins
 
-The user may have another version, or a distribution of their organization's own with other blocks. Where `components`, `validate` or a test run disagrees with this skill, follow the command.
+The user may have another version, or a distribution of their organization's own with other blocks. Where `export components`, `validate` or a test run disagrees with this skill, follow the command.

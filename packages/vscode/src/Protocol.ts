@@ -4,7 +4,7 @@
 /**
  * The server asks the client which distribution checks the scripts of a
  * directory: the client finds its `tessere` command or image, and gets its
- * export (`tessere components --json`).
+ * export (`tessere export components --json`).
  */
 export const DISTRIBUTION_REQUEST = 'tessere/distribution';
 
@@ -14,7 +14,7 @@ export type DistributionParams = {
 };
 
 export type DistributionResult = {
-  /** The file that holds the distribution's export, as `tessere components --json` wrote it. */
+  /** The file that holds the distribution's export, as `tessere export components --json` wrote it. */
   readonly file: string;
   /** Changes whenever the export does, so that the server keeps what it builds from one export. */
   readonly key: string;

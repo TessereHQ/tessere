@@ -7,7 +7,7 @@ description: >-
 
 # GraphQL services
 
-`tessere components --type GraphqlListener` lists what the listener takes, and `--type GraphqlListener.Query`, `.Type.Field`, `.Handler` and `.Error` its parts. The schema is a file beside the script, which you write. This is from a public library's catalogue:
+`tessere export components --type GraphqlListener` lists what the listener takes, and `--type GraphqlListener.Query`, `.Type.Field`, `.Handler` and `.Error` its parts. The schema is a file beside the script, which you write. This is from a public library's catalogue:
 
 ```graphql
 type Query {

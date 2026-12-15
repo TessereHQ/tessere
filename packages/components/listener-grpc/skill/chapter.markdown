@@ -7,7 +7,7 @@ description: >-
 
 # gRPC services
 
-`tessere components --type GrpcListener` lists what the listener takes, and `--type GrpcListener.Route`, `.Handler` and `.Responder` its parts. The contract is a `.proto` file beside the script. This one is of a mountain railway's cable cars:
+`tessere export components --type GrpcListener` lists what the listener takes, and `--type GrpcListener.Route`, `.Handler` and `.Responder` its parts. The contract is a `.proto` file beside the script. This one is of a mountain railway's cable cars:
 
 ```proto
 message QuoteGroupRequest {

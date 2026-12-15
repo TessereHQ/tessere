@@ -30,7 +30,7 @@ DataStep(projects)
 - A path without a `return`, such as an `if` that doesn't hold, gives `undefined`. `validate` warns only when there is no `return` at all.
 - An object needs parentheses only in an arrow function, `(x) => ({ id: x.id })`.
 - A variable can't have the name of something in scope, such as `state`, `params` or `config`.
-- `tessere components --type` says which attributes take an expression, and when it is evaluated. One evaluated at the start reads only `config`.
+- `tessere export components --type` says which attributes take an expression, and when it is evaluated. One evaluated at the start reads only `config`.
 
 ## What there is
 

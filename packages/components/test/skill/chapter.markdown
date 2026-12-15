@@ -6,7 +6,7 @@ description: >-
 
 # Tests
 
-A test makes one call and says what it must give. No listener starts, no other system is reached, and neither the environment nor `.env` is read. `tessere components --type TestSuite.Test` lists what a test takes, and each part has a path of its own, such as `TestSuite.Mocks.Connector.Call`.
+A test makes one call and says what it must give. No listener starts, no other system is reached, and neither the environment nor `.env` is read. `tessere export components --type TestSuite.Test` lists what a test takes, and each part has a path of its own, such as `TestSuite.Mocks.Connector.Call`.
 
 ```bash
 tessere test --path .                            # every test below this folder
@@ -68,7 +68,7 @@ TestSuite
 | `Agent(@id)`    | `params`, with a mock of its model                                                                                  | `result`, `outcome`, `error`            |
 | `Command(@id)`  | `args`, a list of text                                                                                              | `reply`: `exitCode`, `stdout`, `stderr` |
 
-`tessere components --type <Listener>` shows the `event` that a listener takes and the `reply` it gives. Test what a listener does through it, since `validate` can't see whether its routes, its checks and its choice of a reply are right. One step alone suits a calculation with many cases:
+`tessere export components --type <Listener>` shows the `event` that a listener takes and the `reply` it gives. Test what a listener does through it, since `validate` can't see whether its routes, its checks and its choice of a reply are right. One step alone suits a calculation with many cases:
 
 ```tess
 // One step, given what the steps before it would have stored.
@@ -128,7 +128,7 @@ Mocks
       result = {{ params.currency.length / 500 }}
 ```
 
-A connector's mock gives a `request` and a `response`, whose keys are its own. `tessere components --type <Connector>` shows them, as what a step's `options` take and what the step stores:
+A connector's mock gives a `request` and a `response`, whose keys are its own. `tessere export components --type <Connector>` shows them, as what a step's `options` take and what the step stores:
 
 ```tess
 Connector(@rates)

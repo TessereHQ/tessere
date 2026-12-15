@@ -7,7 +7,7 @@ description: >-
 
 # Tools for agents, over MCP
 
-`tessere components --type McpListener` lists what the listener takes, and `--type McpListener.Workflow` what a tool does. This one is an observatory's, which lends nights at its telescope:
+`tessere export components --type McpListener` lists what the listener takes, and `--type McpListener.Workflow` what a tool does. This one is an observatory's, which lends nights at its telescope:
 
 ```tess
 McpListener(telescope)

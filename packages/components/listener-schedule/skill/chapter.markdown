@@ -7,7 +7,7 @@ description: >-
 
 # Schedules
 
-`tessere components --type ScheduleListener` lists what the listener takes, and `--type ScheduleListener.Schedule` a schedule. These are a booking service's jobs:
+`tessere export components --type ScheduleListener` lists what the listener takes, and `--type ScheduleListener.Schedule` a schedule. These are a booking service's jobs:
 
 ```tess
 ScheduleListener(jobs)

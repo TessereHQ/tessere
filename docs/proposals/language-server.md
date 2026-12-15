@@ -1,9 +1,9 @@
 # Proposal: completion, hover and errors as you type, for any distribution
 
-Status: draft, 2026-12-02. All four phases are implemented: `tessere components --json`, the extension's language server with errors as you type, a DSL for editors, which recovers from syntax errors, gives ranges and shares its rules of what may go where, completion, hover and the documentation of the standard manifests, and navigation, quick fixes and semantic tokens. Implementing them changed the first draft in these ways:
+Status: draft, 2026-12-02. All four phases are implemented: `tessere export components --json`, the extension's language server with errors as you type, a DSL for editors, which recovers from syntax errors, gives ranges and shares its rules of what may go where, completion, hover and the documentation of the standard manifests, and navigation, quick fixes and semantic tokens. Implementing them changed the first draft in these ways:
 
 - The runtime loads the wiring with `loadWiring`, and `Runtime.export` writes the export, rather than one `Runtime.wiring`.
-- `tessere components` reads no `.env` file, so that the export depends on the distribution alone, wherever it is made.
+- `tessere export components` reads no `.env` file, so that the export depends on the distribution alone, wherever it is made.
 - Babel 8, under the JavaScript engine, needs Node.js 20.12 at least, for `util.styleText`, and declares 22.18, so the extension needs VS Code 1.105 or later.
 - The format is checked by `readExport`, without a JSON Schema of its own.
 - Hover documentation is implemented ahead of phase 3, as `LanguageService.hover` in `@tessere/dsl`. It finds the block under the pointer from indentation, and resolves names by the rules of `Context.ts`, as the validator does.
@@ -12,7 +12,8 @@ Status: draft, 2026-12-02. All four phases are implemented: `tessere components 
 - The DSL reports an import's problem where the import is written, so the extension takes every range from the DSL, and the range of the token at a position only for a point, such as where an engine finds an error.
 - An engine's `scan` that the extension doesn't know, from a newer distribution, is read as `code`.
 - The outline is `LanguageService.symbols`, in phase 2, as the phases say, rather than with navigation.
-- `tessere components --type HttpListener` shows one type, since the CLI's commands take named options, not positional arguments. It prints the hover's text, from `LanguageService.document`, as text for a terminal.
+- `tessere export components --type HttpListener` shows one type, since the CLI's commands take named options, not positional arguments. It prints the hover's text, from `LanguageService.document`, as text for a terminal.
+- The command moved from `tessere components` to `tessere export components`, in the group `export` beside `tessere export skills` (CLI-015).
 - Until manifests are verified (CORE-031), `undescribed` in `@tessere/manifest` finds the types and entries that have no description, and `tessere-distro update` and `check` warn about them. The `distributions` step of `npm run lint` fails on a warning, so every standard manifest describes all of them. A connector's `request` and `response`, and the data of events, aren't counted yet.
 - A hover over a reference shows the definition it refers to: one of the script's (`Dsl.definitions`), or else the block of the file with that id, as for an alias's handler. Completion offers the ids of the same definitions after `@`.
 - Completion offers `{{ }}`, `%env()%` and `%secret()%` only where the validator's scope allows them, since the places it finds carry that scope, as the validator's do.
@@ -20,7 +21,7 @@ Status: draft, 2026-12-02. All four phases are implemented: `tessere components 
 - File placeholders, such as `%json("rates.json")%`, are links too, beside imports, and lead to their files.
 - The semantic tokens are only those of the keys that the grammar reads wrong, and the extension turns semantic highlighting on for scripts, so that the correction doesn't depend on the theme.
 
-This proposal gives the VS Code extension completion, hover documentation and errors as you type, for scripts written against any distribution: the Standard Distribution, or one that an organization builds with components of its own. The extension checks scripts itself, in a language server of its own that bundles the DSL and the standard expression engines. A distribution provides only what the extension can't know: the types its scripts can use, and the few other facts the DSL needs about it. Every distribution exports them with `tessere components --json`, whether it is installed with npm or used as a Docker image. The Standard Distribution's export is built into the extension, so it works with nothing else installed.
+This proposal gives the VS Code extension completion, hover documentation and errors as you type, for scripts written against any distribution: the Standard Distribution, or one that an organization builds with components of its own. The extension checks scripts itself, in a language server of its own that bundles the DSL and the standard expression engines. A distribution provides only what the extension can't know: the types its scripts can use, and the few other facts the DSL needs about it. Every distribution exports them with `tessere export components --json`, whether it is installed with npm or used as a Docker image. The Standard Distribution's export is built into the extension, so it works with nothing else installed.
 
 It is written for the people who review changes to the [specification](../../SPEC.md): engineering, and the BA/EA product side. Nothing here is a requirement yet. Section 19 says what would change in the specification if the proposal is accepted.
 
@@ -50,7 +51,7 @@ It is written for the people who review changes to the [specification](../../SPE
 
 The specification already splits the work this way. The extension shows errors "using the target distribution's exported service wiring" (DBG-010), which a distribution exports as a file (DIST-005), and it warns when the two are of different versions (VER-007). Neither the export nor the extension's checks exist yet. The proposal fills them in:
 
-- **The export.** `tessere components --json` prints, as one JSON document, what the DSL needs to check a script against the distribution: the manifests of its components, its root types, its expression engines and the schema of `process`. Every distribution has the command, from `@tessere/distro`. Without `--json`, `tessere components` lists the same types for people (CLI-003).
+- **The export.** `tessere export components --json` prints, as one JSON document, what the DSL needs to check a script against the distribution: the manifests of its components, its root types, its expression engines and the schema of `process`. Every distribution has the command, from `@tessere/distro`. Without `--json`, `tessere export components` lists the same types for people (CLI-003).
 - **An extension that checks scripts itself.** It is installed once, and bundles `@tessere/dsl` and the standard expression engines in a language server of its own. Given a distribution's export, it checks scripts as `tessere validate` does, and offers completion and hover from the same rules.
 - **Finding the distribution.** The author can set where the `tessere` command is, with `tessere.path`, or name a Docker image. Without either, the extension uses the project's own `tessere` first, then the one installed on the system, and falls back to the Standard Distribution, which is built in. It runs the command once to export, and keeps the result.
 - **A DSL for editors.** `@tessere/dsl` gains ranges in its diagnostics, recovery from syntax errors, one module for what each block may contain, which the validator and completion share, and a language service for completion, hover and definitions.
@@ -61,7 +62,7 @@ Errors as you type come first, in phase 1, with no change to the DSL. Completion
 ## 2. Where things stand
 
 - **The extension** highlights scripts with a TextMate grammar, and sets up indentation and folding ([its SPEC](../../packages/vscode/SPEC.md)). It has no code. Its SPEC lists what a language server must decide ([section 2.3](../../packages/vscode/SPEC.md#23-language-server)): which types a script can use, where the server runs, which code it may load, how it completes a script that is incomplete, and how the repository builds it. This proposal answers each.
-- **The specification** asks for errors as editor diagnostics, and for completion and hover, "using the target distribution's exported service wiring" (DBG-010, [section 6.3](../../SPEC.md#63-editing)). That export, DIST-005, doesn't exist, and how it would be generated and published is open ([OQ-5](../../SPEC.md#oq-5-distribution-build-tooling)). `tessere components` (CLI-003), which lists the types a script can use, doesn't exist either.
+- **The specification** asks for errors as editor diagnostics, and for completion and hover, "using the target distribution's exported service wiring" (DBG-010, [section 6.3](../../SPEC.md#63-editing)). That export, DIST-005, doesn't exist, and how it would be generated and published is open ([OQ-5](../../SPEC.md#oq-5-distribution-build-tooling)). `tessere export components` (CLI-003), which lists the types a script can use, doesn't exist either.
 - **What the DSL needs is mostly data.** `Runtime.dsl()` builds the DSL from the service locator's wiring ([Runtime.ts](../../packages/runtime/src/Runtime.ts)):
   - **The manifests** are data, which tools can read without the component's code (CORE-017). The formats and the events that the DSL checks are in them.
   - **The root types** are named in the distribution's `services.yaml`, as `root` and `testRoot`.
@@ -154,7 +155,7 @@ Everything else that the DSL checks comes from the manifests, so a distribution'
 - **Static.** The extension is installed once, and needs no distribution running beside it. Docker users don't keep a container running for each folder, and nothing of theirs is mounted into one.
 - **Nothing else to install.** The Standard Distribution is built in, and is what the extension uses when it finds no other.
 - **Fast and offline.** A distribution runs once, to export, and its export is kept. Scripts are checked in the extension's own process, and a folder opened again needs neither Docker nor the network.
-- **The specification's own design.** DBG-010, DIST-005 and VER-007 describe it, and the export gives `tessere components` (CLI-003) its content too.
+- **The specification's own design.** DBG-010, DIST-005 and VER-007 describe it, and the export gives `tessere export components` (CLI-003) its content too.
 
 **What it costs,** and how the proposal deals with it:
 
@@ -166,7 +167,7 @@ Everything else that the DSL checks comes from the manifests, so a distribution'
 
 ### The command
 
-`tessere components` is the command of CLI-003: it lists the types a script can use in the distribution, by kind, with their descriptions. With `--json`, it prints instead the distribution's export, as one JSON document on stdout, for tools:
+`tessere export components` is the command of CLI-003: it lists the types a script can use in the distribution, by kind, with their descriptions. With `--json`, it prints instead the distribution's export, as one JSON document on stdout, for tools:
 
 ```json
 {
@@ -278,7 +279,7 @@ The search starts at each script's project root, so a workspace folder that hold
 
 The project's own command comes first. A project built on a custom distribution, checked against a Standard Distribution installed system-wide, would get confident and wrong errors: `DSL_UNKNOWN_TYPE` for every type of its own. For the same reason, the status bar says which `tessere` was found, and says so when none was and the built-in Standard Distribution is used.
 
-A `tessere` that is found, but can't export because it is older than this proposal, stops the search. The extension says that its distribution needs a newer `@tessere/distro`, and offers the built-in Standard Distribution, rather than silently check against another distribution.
+A `tessere` that is found, but can't export because it is older than `tessere export components`, such as one that answers `Unknown command: 'export'`, stops the search. The extension says that its distribution needs a newer `@tessere/distro`, and offers the built-in Standard Distribution, rather than silently check against another distribution.
 
 ### In the editor
 
@@ -305,12 +306,12 @@ The extension runs a distribution only to get its export, and keeps the export i
 
 ### From a `tessere` command
 
-The extension runs `tessere components --json`, with the `tessere` that the setting or the search gave:
+The extension runs `tessere export components --json`, with the `tessere` that the setting or the search gave:
 
-- **Outside the project.** It runs in a folder of the extension's own, not the project's, and `tessere components` reads no `.env` file anyway, so the export depends only on the distribution.
+- **Outside the project.** It runs in a folder of the extension's own, not the project's, and `tessere export components` reads no `.env` file anyway, so the export depends only on the distribution.
 - **Windows.** A `tessere.cmd` that npm installed is a shim, which Node.js runs only through a shell, so the extension runs the bin it stands for, with Node.js, instead.
 - **Node.js.** A distribution installed with npm runs on the Node.js that the `PATH` gives. VS Code started from a desktop may find an older one than a terminal does. So when the command fails, the extension compares that version with the distribution's `engines.node`, and says which version it found and which the distribution needs.
-- **The Docker script** works as any `tessere` does: it runs its image, its default or `TESSERE_IMAGE`, as it would in a terminal. `components --json` reads no input, so the script works as it is.
+- **The Docker script** works as any `tessere` does: it runs its image, its default or `TESSERE_IMAGE`, as it would in a terminal. `export components --json` reads no input, so the script works as it is.
 - **When it changes.** The extension exports again when the command changes; when a `manifest.yaml` or a `services.yaml` in the workspace changes, as while a component or a distribution is written; and, for a distribution installed with npm, when npm installs something, which it records in `node_modules/.package-lock.json`. Then it waits for the new export. It also exports again, in the background, each time VS Code starts, and keeps the export it has until the new one is ready, since a command such as the Docker script can start to use a newer image without changing itself.
 - **This repository** has its own `./tessere` at its root, which runs the build of `packages/tessere`. The search finds it, so the extension checks the repository's scripts against the checkout's distribution with nothing to configure.
 
@@ -320,7 +321,7 @@ With `tessere.image`, the extension runs the image itself:
 
 ```
 docker run --rm --pull never --network none --read-only --tmpfs /tmp \
-  --cap-drop ALL <image> components --json
+  --cap-drop ALL <image> export components --json
 ```
 
 - **Nothing is mounted,** since the export doesn't depend on the project. So the same command works on Linux, macOS and Windows, with rootless Docker and Podman, and with a Docker host on another machine.
@@ -406,7 +407,7 @@ Diagnostics need no change to the DSL. Completion and hover need it to read a sc
    - `definition`: where an id or an import leads;
    - `symbols`: the file's blocks, for an outline.
 
-   Its context is the innermost node at the position. On a line being typed, which may not be a node yet, it is the block of the nearest line above with less indentation. The text it renders for a type is also what `tessere components` prints.
+   Its context is the innermost node at the position. On a line being typed, which may not be a node yet, it is the block of the nearest line above with less indentation. The text it renders for a type is also what `tessere export components` prints.
 
 6. **Later:** completion inside expressions, through an optional method of the expression engines, `complete`, with the names in scope (DSL-097) and the shapes of what they hold (DSL-122). An optional method doesn't break an engine written before it ([the release proposal, section 5](release.md#5-which-number-to-bump)).
 
@@ -457,7 +458,7 @@ VS Code asks whether the authors of a folder are trusted. A folder that isn't tr
 
 **`@tessere/distro`**
 
-- `tessere components`, with `--json`, in `TessereCli.ts` (CLI-003).
+- `tessere export components`, with `--json`, in `TessereCli.ts` (CLI-003).
 
 **`@tessere/manifest`**
 
@@ -478,8 +479,8 @@ VS Code asks whether the authors of a folder are trusted. A folder that isn't tr
 **The docs**
 
 - The User Guide's "Editor support" describes the extension's features, and how to choose a distribution.
-- Building a distribution says that editor support comes with every distribution, through `tessere components --json`, and that a team can give its projects the Docker script with its image as `./tessere`, which the extension and its developers both use.
-- The Reference lists `tessere components`.
+- Building a distribution says that editor support comes with every distribution, through `tessere export components --json`, and that a team can give its projects the Docker script with its image as `./tessere`, which the extension and its developers both use.
+- The Reference lists `tessere export components`.
 
 ## 14. Changes to the repository
 
@@ -507,11 +508,11 @@ Following the rules for unit tests (NFR-017, NFR-018) and end-to-end tests (NFR-
 - **The language service,** in `@tessere/dsl`, with scripts and manifests of the tests' own, read from memory through a reader. A `|` in a test's script marks the position asked about. One test inserts each item that completion offers, and checks that it adds no `DSL_UNKNOWN_*` diagnostic, so that completion and validation agree.
 - **Recovery,** with scripts that have several errors, each of which must be reported where it is, with the rest of the script still validated.
 - **The export's format,** in `@tessere/dsl`: an export of the tests' own reads into the options that `Dsl` takes; an unknown field is ignored; a newer `format` is refused.
-- **The command.** `TessereCli.test.ts` runs `tessere components --json` on `test/services.yaml`, and checks that the export matches the format's schema, leaves out the types that `exclude` names, gives each engine's scan and the `process` schema, writes nothing else to stdout, and starts no service. It also checks `tessere components` without `--json`.
+- **The command.** `TessereCli.test.ts` runs `tessere export components --json` on `test/services.yaml`, and checks that the export matches the format's schema, leaves out the types that `exclude` names, gives each engine's scan and the `process` schema, writes nothing else to stdout, and starts no service. It also checks `tessere export components` without `--json`.
 - **Fidelity,** end to end in `packages/qa`: scripts that use the real components get the same diagnostics from `Runtime.validate` as from a DSL built from the QA distribution's export, through its JSON, with the standard engines. This is the test that the export holds everything the DSL needs.
 - **The extension's server** runs in the test's process over a pair of streams, with a client built on `vscode-languageserver-protocol`, so that the real library speaks the protocol on both sides. It is checked on an export of the tests' own: diagnostics as documents open, change and close; a file of several scripts; a test file; an engine that isn't standard; and later completion and hover.
 - **Finding and exporting a distribution.** `Distribution.ts` is tested with stand-ins for what it probes: for each setting, project, `PATH`, trust and platform, the `tessere` or image it chooses and the command it runs. The tests cover the order of section 6: a setting before the search; the project's `./tessere` before its `node_modules/.bin/tessere`; the directory nearest to the script first, and none above the workspace folder; the project before the `PATH`; the built-in Standard Distribution last; and the project skipped in Restricted Mode. Docker is replaced by a stand-in that records its calls, as `DockerWrapper.test.ts` does for the Docker script.
-- **The image,** in `npm run test:image`: `docker run --rm --network none --read-only <image> components --json` gives an export that names the image's distribution.
+- **The image,** in `npm run test:image`: `docker run --rm --network none --read-only <image> export components --json` gives an export that names the image's distribution.
 - **Node.js.** The server's tests also run on the Node.js of the extension's minimum version of VS Code.
 
 ## 16. Alternatives considered
@@ -538,13 +539,13 @@ Following the rules for unit tests (NFR-017, NFR-018) and end-to-end tests (NFR-
 
 ## 17. Phases
 
-| Phase                   | Contents                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1. Errors as you type   | `loadWiring` and `Runtime.export`; `tessere components --json` and the export's format; the search for a file's scripts in the DSL; the extension's language server with diagnostics, and the built-in Standard Distribution; `tessere.path`, `tessere.image` and the search for `tessere`; exports from commands and images, and keeping them; Workspace Trust; the status bar and the commands; the `.vsix` build; the fidelity and image checks |
-| 2. A DSL for editors    | Ranges; expression errors in the validator only; recovery; `Context.ts`; tolerance for unknown keywords; the outline                                                                                                                                                                                                                                                                                                                               |
-| 3. Completion and hover | The language service's completion and hover; `tessere components` for people; descriptions in the standard manifests, and the warning for one that is missing                                                                                                                                                                                                                                                                                      |
-| 4. Navigation           | Definitions and references of ids, imports as links, semantic tokens, code actions for the fixes the DSL suggests                                                                                                                                                                                                                                                                                                                                  |
-| Later                   | Completion inside expressions; formatting (DSL-096); diagnostics for files that aren't open; the extension's commands for `validate`, `run` and `test` (EXT-002) and debugging (DBG-001), which run the distribution itself, found with the same setting; a view of the distribution's components; the web                                                                                                                                         |
+| Phase                   | Contents                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. Errors as you type   | `loadWiring` and `Runtime.export`; `tessere export components --json` and the export's format; the search for a file's scripts in the DSL; the extension's language server with diagnostics, and the built-in Standard Distribution; `tessere.path`, `tessere.image` and the search for `tessere`; exports from commands and images, and keeping them; Workspace Trust; the status bar and the commands; the `.vsix` build; the fidelity and image checks |
+| 2. A DSL for editors    | Ranges; expression errors in the validator only; recovery; `Context.ts`; tolerance for unknown keywords; the outline                                                                                                                                                                                                                                                                                                                                      |
+| 3. Completion and hover | The language service's completion and hover; `tessere export components` for people; descriptions in the standard manifests, and the warning for one that is missing                                                                                                                                                                                                                                                                                      |
+| 4. Navigation           | Definitions and references of ids, imports as links, semantic tokens, code actions for the fixes the DSL suggests                                                                                                                                                                                                                                                                                                                                         |
+| Later                   | Completion inside expressions; formatting (DSL-096); diagnostics for files that aren't open; the extension's commands for `validate`, `run` and `test` (EXT-002) and debugging (DBG-001), which run the distribution itself, found with the same setting; a view of the distribution's components; the web                                                                                                                                                |
 
 Phase 1 doesn't change the DSL, so errors as you type come before the work that completion needs.
 
@@ -556,7 +557,7 @@ Phase 1 doesn't change the DSL, so errors as you type come before the work that 
 - **The minimum version of VS Code.** The extension asks for 1.105, taken to be the first whose Node.js is 22.18, which Babel 8 declares. Which release that is should be confirmed, and the server's tests run on that Node.js.
 - **The project root.** Should the editor default to the workspace folder, rather than to the directory of the main file? It would then accept files that `tessere validate` without `--root` rejects.
 - **Several distributions in one folder.** A workspace folder whose projects use different distributions works when each project has its own `tessere`. Without them, it needs a folder for each project in a multi-root workspace, since settings are per workspace folder, until a script says its distribution (DSL-007, OQ-9). The extension could then choose the distribution that a script names.
-- **An export file.** Should `tessere.path` also accept a file that `tessere components --json` wrote, for those who have neither Docker nor the distribution?
+- **An export file.** Should `tessere.path` also accept a file that `tessere export components --json` wrote, for those who have neither Docker nor the distribution?
 - **Describing an enum's values.** A keyword such as `x-tessere.enumDescriptions`, as VS Code's own JSON schemas have, or nothing?
 - **The web.** With the Standard Distribution built in, the server could run in a browser, on vscode.dev, if the DSL reads every file through its reader. Is that worth a build for the web?
 - **`tessere validate` on `loadWiring`.** Checking a script would be quicker, and would no longer fail for a component that can't load. But `validate` also proves that the distribution loads, which CI may rely on.
@@ -572,7 +573,7 @@ If the proposal is accepted:
   - that the extension runs a distribution only to export it;
   - and that in a workspace that isn't trusted, it runs nothing that the workspace provides.
 - **Section 5.3:** CLI-003 gains `--json`, the export, and says what it holds.
-- **Section 5.4:** DIST-005 says that every distribution exports its wiring with `tessere components --json`, in the format that `@tessere/dsl` defines. OQ-5's last point is resolved: each distribution makes its export itself, and none is published.
+- **Section 5.4:** DIST-005 says that every distribution exports its wiring with `tessere export components --json`, in the format that `@tessere/dsl` defines. OQ-5's last point is resolved: each distribution makes its export itself, and none is published.
 - **Section 4.2:** FW-004 adds giving the wiring to tools without starting any service.
 - **Section 1.7:** VER-007 compares the DSL version of the export with the extension's.
 - **The extension's SPEC:** section 2.3 specifies the language client and server, the setting, the search, getting exports from installations, images and files, Workspace Trust and the status bar. Section 3 and EXT-016 cover the extension's code, its dependencies and its bundles.
@@ -582,7 +583,7 @@ If the proposal is accepted:
   - New requirements cover the export's format, ignoring the manifest keywords that the DSL doesn't know, and completion following the validator's rules.
   - The status says what is implemented.
 - **The manifest SPEC:** CORE-016 and CORE-029 say that every type and entry SHOULD have a description in Markdown, and CORE-031 that verification warns about one that is missing.
-- **The distro and runtime SPECs** gain `tessere components`, and `loadWiring` and `Runtime.export` with the search for a file's scripts.
+- **The distro and runtime SPECs** gain `tessere export components`, and `loadWiring` and `Runtime.export` with the search for a file's scripts.
 - **AGENTS.md** gains the rule for what the extension depends on.
 - **Open questions:** the questions of section 18 become open questions of the specification.
 

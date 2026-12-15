@@ -7,7 +7,7 @@ description: >-
 
 # Reading messages from RabbitMQ or ActiveMQ
 
-`tessere components --type AmqpListener` lists what the listener takes, and `--type AmqpListener.Route` what a route does with its messages. This one hands the jobs of a print shop to its press:
+`tessere export components --type AmqpListener` lists what the listener takes, and `--type AmqpListener.Route` what a route does with its messages. This one hands the jobs of a print shop to its press:
 
 ```tess
 AmqpListener(print-room)

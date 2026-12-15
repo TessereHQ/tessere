@@ -58,11 +58,11 @@ afterEach(async () => {
 });
 
 describe('the export of a tessere command', () => {
-  it('runs tessere components --json in its own folder, once in a session, and keeps what it prints', async () => {
+  it('runs tessere export components --json in its own folder, once in a session, and keeps what it prints', async () => {
     results.push((command) => (command === '/work/shop/tessere' ? ok(TEXT) : undefined));
     const exports = exporter();
     const exported = await exports.exportOf({ kind: 'command', command: '/work/shop/tessere', origin: 'project' });
-    expect(calls).toEqual([{ command: '/work/shop/tessere', args: ['components', '--json'], cwd: storage }]);
+    expect(calls).toEqual([{ command: '/work/shop/tessere', args: ['export', 'components', '--json'], cwd: storage }]);
     expect(exported.summary).toEqual({
       distribution: { name: '@acme/tessere', version: '1.4.0' },
       dsl: '1.4.0',
@@ -112,15 +112,17 @@ describe('the export of a tessere command', () => {
   });
 
   it('says why a command cannot export, and that an older one needs a newer @tessere/distro', async () => {
+    // A distribution released before the export group answers as for any
+    // command it doesn't have, whether it has tessere components or not.
     results.push((command) =>
       command === '/old/tessere'
-        ? { code: 1, stdout: '', stderr: "\u001b[41mUnknown command: 'components'\u001b[0m\n" }
+        ? { code: 1, stdout: '', stderr: "\u001b[41mUnknown command: 'export'\u001b[0m\n" }
         : { code: null, stdout: '', stderr: 'spawn /missing/tessere ENOENT' },
     );
     const exports = exporter();
     await expect(exports.exportOf({ kind: 'command', command: '/old/tessere', origin: 'path' })).rejects.toThrow(
       new ExportFailure(
-        "/old/tessere can't export its distribution: it is older than tessere components, so its distribution needs a newer @tessere/distro",
+        "/old/tessere can't export its distribution: it is older than tessere export components, so its distribution needs a newer @tessere/distro",
       ),
     );
     await expect(exports.exportOf({ kind: 'command', command: '/missing/tessere', origin: 'setting' })).rejects.toThrow(
@@ -148,7 +150,7 @@ describe('the export of an image', () => {
     expect(exported.summary.distribution.name).toBe('@acme/tessere');
     expect(calls.map(({ command, args }) => [command, ...args])).toEqual([
       ['docker', 'image', 'inspect', '--format', '{{.Id}}', 'acme/tessere:1.4'],
-      ['docker', 'run', ...DOCKER_RUN_OPTIONS, 'acme/tessere:1.4', 'components', '--json'],
+      ['docker', 'run', ...DOCKER_RUN_OPTIONS, 'acme/tessere:1.4', 'export', 'components', '--json'],
     ]);
     // A later session finds it kept by the image's id.
     calls = [];
@@ -190,6 +192,18 @@ describe('the export of an image', () => {
     );
     await exports.pull('acme/missing');
     expect(calls.at(-1)?.args).toEqual(['pull', 'acme/missing']);
+  });
+
+  it('says that an image of an older distribution needs a newer @tessere/distro', async () => {
+    results.push((_, args) => (args[0] === 'image' ? ok('sha256:old\n') : undefined));
+    results.push((_, args) =>
+      args[0] === 'run' ? { code: 1, stdout: '', stderr: "\u001b[41mUnknown command: 'export'\u001b[0m\n" } : undefined,
+    );
+    await expect(exporter().exportOf({ kind: 'image', image: 'acme/tessere:1.0' })).rejects.toThrow(
+      new ExportFailure(
+        "The image acme/tessere:1.0 can't export its distribution: it is older than tessere export components, so its distribution needs a newer @tessere/distro",
+      ),
+    );
   });
 });
 

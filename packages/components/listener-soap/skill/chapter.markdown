@@ -6,7 +6,7 @@ description: >-
 
 # SOAP services
 
-`tessere components --type SoapListener` lists what the listener takes, and `--type SoapListener.Handler` and `.Responder` its parts. In this one, shipping agents declare goods to a port's customs office. In its WSDL, the element of the operation holds these:
+`tessere export components --type SoapListener` lists what the listener takes, and `--type SoapListener.Handler` and `.Responder` its parts. In this one, shipping agents declare goods to a port's customs office. In its WSDL, the element of the operation holds these:
 
 ```xml
 <xs:element name="container" type="c:Container"/>

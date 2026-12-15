@@ -496,7 +496,7 @@ describe('update and check', () => {
       all['@acme/listener-mainframe'] = '^1.0.0';
     });
     expect((await update(dir)).warnings).toEqual([
-      '@acme/listener-mainframe: 5 types and entries have no description, which editors and tessere components --type show: MainframeListener, MainframeListener.region, MainframeListener.Config.host, and 2 more',
+      '@acme/listener-mainframe: 5 types and entries have no description, which editors and tessere export components --type show: MainframeListener, MainframeListener.region, MainframeListener.Config.host, and 2 more',
     ]);
     expect((await check(dir)).warnings).toHaveLength(1);
 
@@ -506,7 +506,7 @@ describe('update and check', () => {
       JSON.stringify({ ...(await packageJson(dir)), bin: { acme: 'bin/tessere.js' } }),
     );
     expect((await check(dir)).warnings).toEqual([
-      expect.stringContaining('which editors and acme components --type show'),
+      expect.stringContaining('which editors and acme export components --type show'),
     ]);
   });
 

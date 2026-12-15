@@ -13,7 +13,7 @@
  * packages' declarations, and any error fails the check. A directory whose name starts with a dot,
  * such as `.vscode` or `.claude`, is an editor's or another tool's, not an example, and is left
  * out. The docs' script is `docs/index.tess`. The script of a chapter of the agent skill, which
- * `tessere skill` exports, is `skill/index.tess` in the chapter's package, or beside the skill's
+ * `tessere export skills` exports, is `skill/index.tess` in the chapter's package, or beside the skill's
  * base in `packages/distro`: the chapter's code is taken from it (see `check-skills.mjs`), so a
  * `skill/` folder must have one. A script runs on the distribution whose `services.yaml` is in its
  * example's directory, if there is one; on the CLI Distribution,

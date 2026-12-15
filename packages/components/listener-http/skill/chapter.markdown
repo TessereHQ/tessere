@@ -7,7 +7,7 @@ description: >-
 
 # HTTP services
 
-`tessere components --type HttpListener` lists what the listener takes, and `--type HttpListener.Handler`, `.Route`, `.Validator` and `.Responder` its parts. This route lends a tool to a shop's customer:
+`tessere export components --type HttpListener` lists what the listener takes, and `--type HttpListener.Handler`, `.Route`, `.Validator` and `.Responder` its parts. This route lends a tool to a shop's customer:
 
 ```tess
 Route(lend)

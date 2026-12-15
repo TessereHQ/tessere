@@ -7,7 +7,7 @@ description: >-
 
 # MySQL
 
-The connector stands directly in the root block, and any `ConnectorStep` may call it. `tessere components --type MysqlConnector` lists its settings, and what a step sends and stores.
+The connector stands directly in the root block, and any `ConnectorStep` may call it. `tessere export components --type MysqlConnector` lists its settings, and what a step sends and stores.
 
 ```tess
 MysqlConnector(campsite)

@@ -7,7 +7,7 @@ description: >-
 
 # Redis
 
-The connector stands directly in the root block, and any `ConnectorStep` may call it. `tessere components --type RedisConnector` lists its commands, and the options that they take.
+The connector stands directly in the root block, and any `ConnectorStep` may call it. `tessere export components --type RedisConnector` lists its commands, and the options that they take.
 
 ```tess
 RedisConnector(pool)

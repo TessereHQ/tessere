@@ -7,7 +7,7 @@ description: >-
 
 # Sending to Kafka
 
-The connector stands directly in the root block, and any `ConnectorStep` may call it. `tessere components --type KafkaConnector` names its settings, and lists what a step sends and stores.
+The connector stands directly in the root block, and any `ConnectorStep` may call it. `tessere export components --type KafkaConnector` names its settings, and lists what a step sends and stores.
 
 ```tess
 KafkaConnector(rental)
