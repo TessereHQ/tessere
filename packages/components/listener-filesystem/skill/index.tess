@@ -1,0 +1,97 @@
+// A wholesaler's import of a partner's orders. The partner drops a CSV file
+// of orders in the inbox. Each new file is summed up in the outbox, and then
+// moved to done, so that it is handled once.
+Service
+  name = "Partner orders"
+
+  Config
+    // Absolute in production, such as a mounted volume. A relative one is
+    // relative to the folder that the service runs in.
+    files = %env(ORDERS_DIR, "orders")%
+    // "false" on every instance of the service but one.
+    watch = %env(WATCH_INBOX, "true")%
+
+  FilesystemConnector(orders)
+    Config
+      root = {{ config.files }}
+
+  FilesystemListener(partner)
+    // Every instance of the service would handle every file.
+    enabled = {{ config.watch === "true" }}
+    // Each record of a run names its file.
+    Session
+      file = {{ file.path }}
+    Config
+      root = {{ config.files }}
+      // Handled once its size has stayed the same for 5 seconds.
+      settle = 5_000
+    Watchers
+      Watcher(orders)
+        // Directly in the inbox: not in a folder of it, and not a hidden
+        // file or order.csv.part.
+        paths = ["inbox/*.{csv,CSV}"]
+        // Each file comes once, and is moved away.
+        on = ["created"]
+        // Also those that came while the service was down.
+        existing = true
+        Workflow(@import-orders)
+          params
+            path = {{ file.path }}
+            name = {{ file.name }}
+            // The workflow has no clock.
+            received = {{ file.time }}
+
+  Workflow(import-orders)
+    description = "Sums up a file of orders in the outbox, and moves it to done."
+    Params
+      path: string
+      name: string
+      received: date-time
+    Result
+      file: string
+      orders: integer
+      total: number
+      resolver = {{ state.summary }}
+    Steps
+      ConnectorStep(csv)
+        connector = @orders
+        options
+          operation = "read"
+          path = {{ params.path }}
+
+      // Lines of order,customer,amount, after a header, without quotes.
+      DataStep(lines)
+        resolver = {{
+          const lines = state.csv.content.split("\n").map((line) => line.trim()).filter((line) => line !== "")
+          return lines.slice(1).map((line) => {
+            const [order, customer, amount] = line.split(",")
+            return { order, customer, amount: Number(amount) }
+          })
+        }}
+
+      DataStep(summary)
+        resolver
+          file = {{ params.name }}
+          orders = {{ state.lines.length }}
+          total = {{ state.lines.reduce((sum, line) => sum + line.amount, 0) }}
+
+      ConnectorStep(report)
+        connector = @orders
+        options
+          operation = "write"
+          path = "outbox/{{ params.name }}.json"
+          content
+            file = {{ params.name }}
+            received = {{ params.received }}
+            orders = {{ state.summary.orders }}
+            total = {{ state.summary.total }}
+
+      // Last, so that a run that fails leaves the file in the inbox. A file
+      // that the partner sends again replaces the one in done.
+      ConnectorStep(done)
+        connector = @orders
+        options
+          operation = "move"
+          from = {{ params.path }}
+          to = "done/{{ params.name }}"
+          overwrite = true

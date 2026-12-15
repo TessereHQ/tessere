@@ -1,0 +1,131 @@
+// Ships a shop's orders with a parcel carrier, through the carrier's API,
+// which its OpenAPI document, carrier.yaml, describes.
+Service
+  name = "Shipping"
+
+  Config
+    port = %env(PORT, "8080")%
+    carrier_url = %env(CARRIER_URL, "https://api.carrier.example.com/v2")%
+    carrier_token = %secret(CARRIER_TOKEN)%
+
+  OpenApiConnector(carrier)
+    Config
+      // Read when the service starts. Neither validate nor a mock reads it.
+      spec = %yaml("carrier.yaml")%
+      // With the /v2 of the document's server, which isn't read.
+      baseUrl = {{ config.carrier_url }}
+      timeout = 10_000
+      // The document's security isn't applied: send the token yourself.
+      headers
+        authorization = "Bearer {{ config.carrier_token }}"
+
+  // The carrier's limits, so that a client gets a 400 here rather than the
+  // 500 of a request that the document refuses.
+  Schema(recipient)
+    name: string
+    street: string
+    postcode: string
+    city: string
+    country: string
+      pattern = "[A-Z]{2}"
+
+  Schema(parcel)
+    weightGrams: integer
+      minimum = 1
+      maximum = 30000
+
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+    Routes
+      Route(ship)
+        method = "POST"
+        path = "/orders/{orderId}/shipment"
+        Handlers
+          Handler
+            Validators
+              Validator
+                Path
+                  orderId: uuid
+                Body
+                  service?: "standard" | "express"
+                  recipient: @recipient
+                  parcels: [@parcel]
+                    minItems = 1
+                Responder
+                  body
+                    errors = {{ errors }}
+            Workflow(@ship-order)
+              params
+                order = {{ request.params.orderId }}
+                service = {{ request.body.service }}
+                recipient = {{ request.body.recipient }}
+                parcels = {{ request.body.parcels }}
+            Responders
+              Responder(booked)
+                condition = {{ workflow.outcome === "booked" }}
+                statusCode = 201
+                body
+                  tracking = {{ workflow.tracking }}
+                  label = {{ workflow.label }}
+              Responder(refused)
+                condition = {{ workflow.outcome === "refused" }}
+                statusCode = 422
+                body
+                  message = {{ workflow.reason }}
+              Responder(unavailable)
+                statusCode = 502
+                body
+                  message = "The carrier can't take shipments now"
+
+  Workflow(ship-order)
+    description = "Books the shipment of an order with the carrier."
+    Params
+      order: uuid
+      service?: "standard" | "express"
+      recipient: @recipient
+      parcels: [@parcel]
+    Result
+      outcome: "booked" | "refused" | "unavailable"
+      tracking?: string
+      label?: uri
+      reason?: string
+    Steps
+      ConnectorStep(booking)
+        connector = @carrier
+        options
+          // Looked up when the step runs.
+          operationId = "bookShipment"
+          // A parameter of the document, so checked: a UUID.
+          headers
+            idempotency-key = {{ params.order }}
+          // Checked against the document, then sent as JSON.
+          body
+            reference = {{ params.order }}
+            // Left out when it is undefined, and the carrier's default applies.
+            service = {{ params.service }}
+            recipient = {{ params.recipient }}
+            parcels = {{ params.parcels }}
+
+      // The carrier's refusal is a response: the step didn't fail.
+      HaltStep(refused)
+        condition = {{ state.booking.status === 422 }}
+        resolver
+          outcome = "refused"
+          reason = {{ state.booking.data.detail }}
+
+      HaltStep(unavailable)
+        condition = {{ state.booking.status !== 201 }}
+        resolver
+          outcome = "unavailable"
+
+      // Nothing checks a response against the document.
+      AssertStep(tracked)
+        condition = {{ typeof state.booking.data.trackingNumber === "string" }}
+        message = "A booked shipment has a trackingNumber"
+
+      DataStep(booked)
+        resolver
+          outcome = "booked"
+          tracking = {{ state.booking.data.trackingNumber }}
+          label = {{ state.booking.data.label }}

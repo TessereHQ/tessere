@@ -1,0 +1,180 @@
+// The tests of index.tess. Each request goes through the listener's check
+// against orders.yaml, and each response too.
+TestSuite
+  description = "Bakery orders"
+
+  env
+    API_KEY = "test-key"
+
+  fixtures
+    order_id = "0b9f3c1e-5d2a-4f6b-9c8e-7a1d2e3f4a5b"
+
+  Test(places-an-order)
+    Listener(@api)
+      event
+        method = "POST"
+        // With the basePath.
+        path = "/v1/orders"
+        headers
+          x-api-key = "test-key"
+        // An object is sent as JSON.
+        body
+          customer = "ben@example.com"
+          lines
+            - product = "rye"
+            - product = "croissant"
+              quantity = 3
+    Expect
+      reply
+        statusCode = 201
+        body
+          customer = "ben@example.com"
+          // The document's default is filled in before the workflow runs.
+          lines
+            - product = "rye"
+              quantity = 1
+            - product = "croissant"
+              quantity = 3
+          total = 9.9
+      Check(location)
+        value = {{ reply.headers.location }}
+        startsWith = "/v1/orders/"
+
+  Test(unknown-product)
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/v1/orders"
+        headers
+          x-api-key = "test-key"
+        body
+          customer = "ben@example.com"
+          lines
+            - product = "bagel"
+    Expect
+      reply
+        statusCode = 422
+        body
+          title = "We don't bake bagel"
+
+  // No handler runs: the listener's bad-request responder answers.
+  Test(refuses-what-the-document-refuses)
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/v1/orders"
+        headers
+          x-api-key = "test-key"
+        body
+          customer = "ben"
+          coupon = "FREE"
+          lines
+            - product = "rye"
+              quantity = 0
+    Expect
+      reply
+        statusCode = 400
+        headers
+          content-type = "application/problem+json; charset=utf-8"
+        body
+          errors
+            - pointer = "/customer"
+              detail = "customer must be an email address"
+            - pointer = "/lines/0/quantity"
+              detail = "lines[0].quantity must be at least 1"
+            - pointer = "/coupon"
+              detail = "coupon is not a property. Available: customer, lines"
+
+  // The check comes before every handler, the key's too.
+  Test(refuses-an-id-that-is-not-a-uuid)
+    Listener(@api)
+      event
+        method = "GET"
+        path = "/v1/orders/42"
+    Expect
+      reply
+        statusCode = 400
+        body
+          errors
+            - pointer = "/orderId"
+              detail = "orderId must be a UUID"
+
+  Test(refuses-text)
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/v1/orders"
+        headers
+          x-api-key = "test-key"
+        body = "two rye"
+    Expect
+      reply
+        statusCode = 415
+
+  Test(needs-the-key)
+    Listener(@api)
+      event
+        method = "GET"
+        path = "/v1/orders/{{ fixtures.order_id }}"
+    Expect
+      reply
+        statusCode = 401
+
+  Test(finds-an-order)
+    Listener(@api)
+      event
+        method = "GET"
+        path = "/v1/orders/{{ fixtures.order_id }}"
+        headers
+          x-api-key = "test-key"
+    Expect
+      reply
+        statusCode = 200
+        body
+          total = 9
+
+  Test(no-such-order)
+    Listener(@api)
+      event
+        method = "GET"
+        path = "/v1/orders/0b9f3c1e-5d2a-4f6b-9c8e-7a1d2e3f4a5c"
+        headers
+          x-api-key = "test-key"
+    Expect
+      reply
+        statusCode = 404
+
+  // An operation of the document without a route.
+  Test(cancelling-is-not-offered)
+    Listener(@api)
+      event
+        method = "DELETE"
+        path = "/v1/orders/{{ fixtures.order_id }}"
+        headers
+          x-api-key = "test-key"
+    Expect
+      reply
+        statusCode = 501
+
+  // The response is checked too. This order fits the workflow's Result, and
+  // not the document, whose products are in lower case.
+  Test(a-response-that-the-document-refuses)
+    Mocks
+      Workflow(@find-order)
+        Call
+          result
+            id = "0b9f3c1e-5d2a-4f6b-9c8e-7a1d2e3f4a5b"
+            customer = "ada@example.com"
+            lines
+              - product = "Rye"
+                quantity = 2
+            total = 9
+    Listener(@api)
+      event
+        method = "GET"
+        path = "/v1/orders/{{ fixtures.order_id }}"
+        headers
+          x-api-key = "test-key"
+    Expect
+      reply
+        statusCode = 500

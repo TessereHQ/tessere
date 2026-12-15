@@ -60,4 +60,4 @@ DataStep(until)
 
 ## The other engines
 
-`(mus){{ }}` is a Mustache template, for an HTML file or mail. It isn't for a terminal: it writes `&` as `&amp;`, unless the name is in three braces, and keeps the indentation of the script. It can't compute and has no `util`, so compute in a step before it. `(pour){{ }}` is CoffeeScript, with the same helpers: use it only where the user does.
+`(mus){{ }}` is a Mustache template, for an HTML file or mail rather than a terminal. `(pour){{ }}` is CoffeeScript, with the same helpers as JavaScript: use it only where the user does.

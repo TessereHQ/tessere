@@ -1,0 +1,124 @@
+// The tests of index.tess: each gives one time that a schedule is due.
+TestSuite
+  description = "Booking jobs"
+
+  env
+    DATABASE_URL = "unused"
+
+  fixtures
+    appointments
+      - id = 41
+        client = "Ada"
+        service = "Cut"
+        time = "09:30"
+      - id = 42
+        client = "Grace"
+        service = "Colour"
+        time = "11:00"
+
+  Test(reminds-at-eight-in-winter)
+    Mocks
+      Connector(@bookings)
+        Call
+          times = 1
+          request
+            query = @appointments-on
+            params
+              day = "2026-12-15"
+          response
+            rows = {{ fixtures.appointments }}
+            rowCount = 2
+            row = {{ fixtures.appointments[0] }}
+    // The time in UTC: one that the cron expression doesn't give fails.
+    Listener(@jobs)
+      event
+        schedule = "reminders"
+        time = "2026-12-15T07:00:00Z"
+    Expect
+      reply
+        outcome = "completed"
+        result
+          reminded = 2
+
+  Test(reminds-at-eight-in-summer)
+    Mocks
+      Connector(@bookings)
+        Call
+          times = 1
+          request
+            params
+              day = "2026-07-01"
+          response
+            rows = []
+            rowCount = 0
+            row = null
+    Listener(@jobs)
+      event
+        schedule = "reminders"
+        time = "2026-07-01T06:00:00Z"
+    Expect
+      reply
+        outcome = "completed"
+        result
+          reminded = 0
+
+  Test(releases-expired-holds)
+    Mocks
+      Connector(@bookings)
+        Call
+          times = 1
+          request
+            query = @release-expired
+            // With milliseconds, however the test writes it.
+            params
+              now = "2026-12-15T09:10:00.000Z"
+          response
+            rows = []
+            rowCount = 3
+            row = null
+    Listener(@jobs)
+      event
+        schedule = "release-holds"
+        time = "2026-12-15T09:10:00Z"
+    Expect
+      reply
+        outcome = "completed"
+        result
+          released = 3
+
+  // The run fails, and nothing tries it again.
+  Test(fails-without-the-database)
+    Mocks
+      Connector(@bookings)
+        Call
+          error
+            message = "Connection terminated unexpectedly"
+    Listener(@jobs)
+      event
+        schedule = "release-holds"
+        time = "2026-12-15T09:20:00Z"
+    Expect
+      reply
+        outcome = "failed"
+      Check(no-result)
+        value = {{ reply.result }}
+        defined = false
+
+  // A test runs a schedule that is turned off too.
+  Test(runs-when-turned-off)
+    env
+      RUN_SCHEDULES = "false"
+    Mocks
+      Connector(@bookings)
+        Call
+          response
+            rows = []
+            rowCount = 0
+            row = null
+    Listener(@jobs)
+      event
+        schedule = "release-holds"
+        time = "2026-12-15T09:30:00Z"
+    Expect
+      reply
+        outcome = "completed"

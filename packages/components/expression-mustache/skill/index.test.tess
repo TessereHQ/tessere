@@ -1,0 +1,84 @@
+// The tests of index.tess, and of what a Mustache template does.
+TestSuite
+  description = "Reminders"
+
+  fixtures
+    list = [1, 2]
+    object
+      a = 1
+    no = false
+    link = "https://example.com/?a=1"
+    zero = 0
+    none = []
+    appointment
+      client = "Siobhan O'Brien"
+      day = "2026-12-15"
+      time = "09:30"
+      stylist = "Mia"
+      note = "Parking is free after 10:00."
+      services
+        - name = "Cut & dry"
+          minutes = 45
+        - name = "Colour"
+          minutes = 60
+          note = "bring the shade card"
+
+  Test(every-part)
+    Workflow(@write-reminder)
+      params
+        appointment = {{ fixtures.appointment }}
+    Expect
+      Check(text)
+        value = {{ result }}
+        equals = "Dear Siobhan O'Brien,\n\nSee you on 2026-12-15 at 09:30, with Mia, for 105 minutes:\n- Cut & dry\n- Colour (bring the shade card)\n\nParking is free after 10:00.\n\nHair & Co"
+
+  Test(without-the-optional-parts)
+    Workflow(@write-reminder)
+      params
+        appointment
+          client = "Ada"
+          day = "2026-12-16"
+          time = "14:00"
+          services
+            - name = "Cut"
+              minutes = 30
+    Expect
+      result = "Dear Ada,\n\nSee you on 2026-12-16 at 14:00, for 30 minutes:\n- Cut\n\nHair & Co"
+
+  Test(what-a-template-does)
+    Workflow(@write-reminder)
+      params
+        appointment = {{ fixtures.appointment }}
+    Expect
+      Check(escaped)
+        value = (mus){{ {{fixtures.appointment.client}} / {{{fixtures.appointment.client}}} }}
+        equals = "Siobhan O&#39;Brien / Siobhan O'Brien"
+      Check(not-only-html)
+        value = (mus){{ {{config.salon}}, {{fixtures.link}} }}
+        equals = "Hair &amp; Co, https:&#x2F;&#x2F;example.com&#x2F;?a&#x3D;1"
+      Check(missing-is-empty)
+        value = (mus){{ [{{fixtures.typo}}] [{{fixtures.appointment.services.length}}] }}
+        equals = "[] [2]"
+      Check(always-text)
+        value = (mus){{ {{fixtures.appointment.services.length}} }}
+        equals = "2"
+      Check(written-as-text)
+        value = (mus){{ {{fixtures.list}} {{fixtures.object}} {{fixtures.no}} }}
+        equals = "1,2 [object Object] false"
+      Check(empty-sections)
+        value = (mus){{ [{{#fixtures.zero}}zero{{/fixtures.zero}}] [{{^fixtures.none}}none{{/fixtures.none}}] }}
+        equals = "[] [none]"
+      // An item without the key gets the one of the section around it.
+      Check(taken-from-around)
+        value = (mus){{ {{#fixtures.appointment}}{{#services}}{{name}}: {{note}}; {{/services}}{{/fixtures.appointment}} }}
+        equals = "Cut &amp; dry: Parking is free after 10:00.; Colour: bring the shade card; "
+      Check(indented)
+        value = (mus){{
+          a
+            b
+        }}
+        equals = "a\n            b"
+      // In quotes, it is a template of JavaScript.
+      Check(in-a-string)
+        value = "(mus){{ fixtures.appointment.time }}"
+        equals = "(mus)09:30"

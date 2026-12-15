@@ -1,0 +1,142 @@
+// The tests of index.tess. Mocks answer in place of the carrier, so nothing
+// here reads carrier.yaml: no test sees a request that it refuses.
+TestSuite
+  description = "Shipping"
+
+  // Only the connector reads it, and that is mocked.
+  env
+    CARRIER_TOKEN = "unused"
+
+  fixtures
+    shipment
+      order = "0b9f3c1e-5d2a-4f6b-9c8e-7a1d2e3f4a5b"
+      recipient
+        name = "Ada Lovelace"
+        street = "Oudegracht 1"
+        postcode = "3511 AA"
+        city = "Utrecht"
+        country = "NL"
+      parcels
+        - weightGrams = 800
+
+  Test(books)
+    Mocks
+      Connector(@carrier)
+        Call
+          times = 1
+          // What the step's options write: the operation, and no
+          // authorization, which is the connector's own.
+          request
+            operationId = "bookShipment"
+            headers
+              idempotency-key = "0b9f3c1e-5d2a-4f6b-9c8e-7a1d2e3f4a5b"
+            body
+              reference = "0b9f3c1e-5d2a-4f6b-9c8e-7a1d2e3f4a5b"
+              parcels
+                - weightGrams = 800
+          response
+            status = 201
+            data
+              id = "S-1"
+              trackingNumber = "3SABC0001"
+              label = "https://labels.carrier.example.com/S-1.pdf"
+    Workflow(@ship-order)
+      params = {{ fixtures.shipment }}
+    Expect
+      result
+        outcome = "booked"
+        tracking = "3SABC0001"
+
+  Test(refused)
+    Mocks
+      Connector(@carrier)
+        Call
+          response
+            status = 422
+            data
+              code = "ADDRESS_UNKNOWN"
+              detail = "The carrier has no postcode 3511 AA"
+    Workflow(@ship-order)
+      params = {{ fixtures.shipment }}
+    Expect
+      result
+        outcome = "refused"
+        reason = "The carrier has no postcode 3511 AA"
+
+  Test(unavailable)
+    Mocks
+      Connector(@carrier)
+        Call
+          response
+            status = 503
+            data = "Try again later"
+    Workflow(@ship-order)
+      params = {{ fixtures.shipment }}
+    Expect
+      result
+        outcome = "unavailable"
+
+  // A response without what the script reads of it.
+  Test(answer-changed)
+    Mocks
+      Connector(@carrier)
+        Call
+          response
+            status = 201
+            data
+              id = "S-1"
+              tracking = "3SABC0001"
+    Workflow(@ship-order)
+      params = {{ fixtures.shipment }}
+    Expect
+      outcome = "failed"
+      error
+        code = "WORKFLOW_ASSERTION_FAILED"
+
+  // What a request that the document refuses does: nothing was sent.
+  Test(refused-by-the-document)
+    Mocks
+      Connector(@carrier)
+        Call
+          error
+            message = "The request for bookShipment doesn't match the document, and wasn't sent"
+            code = "OPENAPI_INVALID_REQUEST"
+    Workflow(@ship-order)
+      params = {{ fixtures.shipment }}
+    Expect
+      outcome = "failed"
+      error
+        code = "OPENAPI_INVALID_REQUEST"
+
+  // No answer fails the workflow, and its client gets a 500.
+  Test(no-answer)
+    Mocks
+      Connector(@carrier)
+        Call
+          error
+            message = "The call of bookShipment failed"
+            code = "OPENAPI_CALL_FAILED"
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/orders/0b9f3c1e-5d2a-4f6b-9c8e-7a1d2e3f4a5b/shipment"
+        body
+          recipient = {{ fixtures.shipment.recipient }}
+          parcels = {{ fixtures.shipment.parcels }}
+    Expect
+      reply
+        statusCode = 500
+
+  // The carrier's limits, checked where the request comes in.
+  Test(too-heavy)
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/orders/0b9f3c1e-5d2a-4f6b-9c8e-7a1d2e3f4a5b/shipment"
+        body
+          recipient = {{ fixtures.shipment.recipient }}
+          parcels
+            - weightGrams = 40000
+    Expect
+      reply
+        statusCode = 400

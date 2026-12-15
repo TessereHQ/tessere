@@ -1,0 +1,108 @@
+// The tests of index.tess, and of what CoffeeScript does here.
+TestSuite
+  description = "Prices"
+
+  fixtures
+    services
+      - name = "Cut"
+        price = 45
+      - name = "Colour"
+        price = 35.5
+    prices
+      cut = 45
+
+  Test(a-member-in-the-evening)
+    Workflow(@price-booking)
+      params
+        services = {{ fixtures.services }}
+        time = "18:30"
+        member = true
+        visits = 3
+    Expect
+      result
+        subtotal = 80.5
+        discount = 8.05
+        surcharge = 10.87
+        total = 83.32
+
+  Test(the-tenth-visit)
+    Workflow(@price-booking)
+      params
+        services = {{ fixtures.services }}
+        time = "10:00"
+        member = true
+        visits = 9
+    Expect
+      result
+        discount = 16.1
+        surcharge = 0
+        total = 64.4
+
+  Test(not-a-member)
+    env
+      EVENING_SURCHARGE = "0.2"
+    Workflow(@price-booking)
+      params
+        services = {{ fixtures.services }}
+        time = "19:00"
+    Expect
+      Check(price)
+        value = {{ result }}
+        equals
+          subtotal = 80.5
+          discount = 0
+          surcharge = 16.1
+          total = 96.6
+
+  Test(what-coffeescript-does)
+    Workflow(@price-booking)
+      params
+        services = {{ fixtures.services }}
+        time = "10:00"
+    Expect
+      Check(strict-equality)
+        value = (pour){{ [fixtures.none == null, fixtures.none?, fixtures.none ? "none"] }}
+        equals = [false, false, "none"]
+      Check(a-call-takes-all-after-it)
+        value = (pour){{ Math.round 2.345 * 100 / 100 }}
+        equals = 2
+      Check(a-loop-at-the-end-gives-a-list)
+        value = (pour){{
+          total = 0
+          total += service.price for service in fixtures.services
+        }}
+        equals = [45, 80.5]
+      Check(in-and-of)
+        value = (pour){{ ["Cut" in (service.name for service in fixtures.services), "cut" of fixtures.prices, "constructor" of fixtures.prices] }}
+        equals = [true, true, true]
+      Check(own)
+        value = (pour){{ (name for own name of fixtures.prices) }}
+        equals = ["cut"]
+      Check(if-without-else)
+        value = (pour){{ "evening" if result.surcharge > 0 }}
+        defined = false
+      Check(text-from-the-environment)
+        value = (pour){{ config.evening_surcharge + 1 }}
+        equals = "0.151"
+      Check(read-only)
+        value = (pour){{
+          try
+            fixtures.services.sort()
+          catch problem
+            problem.message
+        }}
+        startsWith = "Cannot assign to read only property"
+      Check(operators)
+        value = (pour){{ [-7 %% 3, -7 % 3, 7 // 2, 2 ** 3, 1 < 2 < 3] }}
+        equals = [2, -1, 3, 8, true]
+      Check(return-ends-early)
+        value = (pour){{
+          return 0 if fixtures.services.length is 2
+          1
+        }}
+        equals = 0
+      Check(braces-apart)
+        value = (pour){{ { a: { b: 1 } } }}
+        equals
+          a
+            b = 1

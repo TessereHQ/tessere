@@ -1,0 +1,85 @@
+// The jobs of a hair salon's booking service: a reminder each morning for the
+// day's appointments, and every ten minutes the release of holds on slots that
+// customers didn't book in time.
+Service
+  name = "Booking jobs"
+
+  Config
+    database_url = %secret(DATABASE_URL)%
+    // Each instance of the service runs every schedule.
+    run_schedules = %env(RUN_SCHEDULES, "true")%
+
+  ScheduleListener(jobs)
+    // Turned off on all instances but one.
+    enabled = {{ config.run_schedules === "true" }}
+    Config
+      // For the schedules that name none. Without it, UTC.
+      timezone = "Europe/Amsterdam"
+    Schedules
+      // 08:00 in Amsterdam: 07:00 UTC in winter, 06:00 in summer.
+      Schedule(reminders)
+        cron = "0 8 * * *"
+        Workflow(@remind-customers)
+          params
+            // The day in the schedule's time zone.
+            day = {{ schedule.date }}
+
+      Schedule(release-holds)
+        cron = "*/10 * * * *"
+        Workflow(@release-holds)
+          params
+            // When the run was due, in UTC: a workflow has no clock.
+            now = {{ schedule.time }}
+
+  Workflow(remind-customers)
+    description = "Logs a reminder for each appointment of a day."
+    Params
+      day: date
+    Result
+      reminded: integer
+    Steps
+      ConnectorStep(appointments)
+        connector = @bookings
+        options
+          query = @appointments-on
+          params
+            day = {{ params.day }}
+
+      ForEachStep(reminders)
+        collection = {{ state.appointments.rows }}
+        LogStep
+          level = "info"
+          message = "Reminder for {{ item.client }}: {{ item.service }} at {{ item.time }}"
+          data
+            appointment = {{ item.id }}
+
+      DataStep(result)
+        resolver
+          reminded = {{ state.appointments.rowCount }}
+
+  Workflow(release-holds)
+    description = "Frees the slots whose holds expired."
+    Params
+      now: date-time
+    Result
+      released: integer
+    Steps
+      ConnectorStep(released)
+        connector = @bookings
+        options
+          query = @release-expired
+          params
+            now = {{ params.now }}
+
+      DataStep(result)
+        resolver
+          released = {{ state.released.rowCount }}
+
+  PostgresConnector(bookings)
+    Config
+      connectionString = {{ config.database_url }}
+    Queries
+      Query(appointments-on)
+        sql = "SELECT id, client, service, to_char(starts_at, 'HH24:MI') AS time FROM appointments WHERE day = :day ORDER BY starts_at"
+      Query(release-expired)
+        sql = "DELETE FROM holds WHERE expires_at <= :now"

@@ -1,0 +1,114 @@
+// A wholesaler's import of a partner's orders. The partner drops CSV files
+// of orders in the inbox. Each new one is summed up in the outbox, and moved
+// to done. One whose name was handled before is set aside in rejected.
+Service
+  name = "Partner orders"
+
+  Config
+    // Absolute: a relative root is relative to the folder that the service
+    // runs in, not to this file.
+    files = %env(ORDERS_DIR, "/srv/partner")%
+
+  FilesystemConnector(orders)
+    Config
+      root = {{ config.files }}
+      // A file of orders is small: a larger one is a mistake.
+      maxReadSize = 1_000_000
+      timeout = 10_000
+
+  FilesystemListener(partner)
+    Config
+      root = {{ config.files }}
+    Watchers
+      Watcher(orders)
+        paths = ["inbox/*.csv"]
+        on = ["created"]
+        existing = true
+        Workflow(@import-orders)
+          params
+            name = {{ file.name }}
+            received = {{ file.time }}
+
+  Workflow(import-orders)
+    description = "Sums up a file of orders in the outbox, and moves it to done."
+    Params
+      name: string
+      received: date-time
+    Result
+      outcome: "imported" | "duplicate"
+      orders?: integer
+      total?: number
+    Steps
+      // An answer, not a failure: exists is false for a file that isn't there.
+      ConnectorStep(handled)
+        connector = @orders
+        options
+          operation = "stat"
+          path = "done/{{ params.name }}"
+
+      // to is the file's new path, not a folder.
+      ConnectorStep(set_aside)
+        condition = {{ state.handled.exists }}
+        connector = @orders
+        options
+          operation = "move"
+          from = "inbox/{{ params.name }}"
+          to = "rejected/{{ params.name }}"
+          overwrite = true
+
+      HaltStep(duplicate)
+        condition = {{ state.handled.exists }}
+        resolver
+          outcome = "duplicate"
+
+      // Text, as UTF-8.
+      ConnectorStep(csv)
+        connector = @orders
+        options
+          operation = "read"
+          path = "inbox/{{ params.name }}"
+
+      // Lines of order,customer,amount after a header, without quotes. The
+      // text keeps the byte order mark that Excel writes before the header,
+      // and Windows' \r: trim takes both off.
+      DataStep(lines)
+        resolver = {{
+          const lines = state.csv.content.split("\n").map((line) => line.trim())
+          const [header, ...rows] = lines.filter((line) => line !== "")
+          const columns = header.split(",")
+          return rows.map((row) => {
+            const values = row.split(",")
+            const line = Object.fromEntries(columns.map((column, index) => [column, values[index]]))
+            return { order: line.order, amount: Number(line.amount) }
+          })
+        }}
+
+      DataStep(total)
+        resolver = {{ state.lines.reduce((sum, line) => sum + line.amount, 0) }}
+
+      // An object is written as JSON. Written under a hidden name, then
+      // renamed: whoever reads the outbox sees the whole file or none.
+      ConnectorStep(summary)
+        connector = @orders
+        options
+          operation = "write"
+          path = "outbox/{{ params.name }}.json"
+          content
+            file = {{ params.name }}
+            received = {{ params.received }}
+            orders = {{ state.lines.map((line) => line.order) }}
+            total = {{ state.total }}
+
+      // Without overwrite, it fails rather than replace a file in done.
+      ConnectorStep(done)
+        connector = @orders
+        options
+          operation = "move"
+          from = "inbox/{{ params.name }}"
+          to = "done/{{ params.name }}"
+
+      DataStep(result)
+        resolver
+          outcome = "imported"
+          orders = {{ state.lines.length }}
+          total = {{ state.total }}

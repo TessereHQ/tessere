@@ -1,0 +1,60 @@
+// The price of a booking at a hair salon: its services, less a discount for
+// members, and a surcharge in the evening, in expressions of CoffeeScript.
+Service
+  name = "Prices"
+
+  Config
+    // Text, as everything from the environment.
+    evening_surcharge = %env(EVENING_SURCHARGE, "0.15")%
+    port = %env(PORT, "8080")%
+
+  // A tool of the salon's booking assistant.
+  McpListener(assistant)
+    Config
+      port = {{ Number(config.port) }}
+    Tools
+      Workflow(@price-booking)
+
+  Workflow(price-booking)
+    description = "What a booking costs."
+    Params
+      services:
+        - name: string
+          price: number
+        minItems = 1
+      time: string
+        pattern = "\\d{2}:\\d{2}"
+      member?: boolean
+      // The visits before this one.
+      visits: integer = 0
+    Result
+      subtotal: number
+      discount: number
+      surcharge: number
+      total: number
+      resolver = (pour){{
+        { subtotal, discount, surcharge } = state.price
+        round = (amount) -> Math.round(amount * 100) / 100
+        # Without parentheses, a call takes all after it.
+        subtotal: subtotal
+        discount: round discount
+        surcharge: round surcharge
+        total: round subtotal - discount + surcharge
+      }}
+    Steps
+      DataStep(price)
+        resolver = (pour){{
+          subtotal = 0
+          subtotal += service.price for service in params.services
+          rate = switch
+            when not params.member then 0
+            # From the tenth visit on.
+            when params.visits >= 9 then 0.2
+            else 0.1
+          discount = subtotal * rate
+          surcharge = if params.time >= "18:00" then (subtotal - discount) * Number(config.evening_surcharge) else 0
+          # The last expression is the value: an object, without braces.
+          subtotal: subtotal
+          discount: discount
+          surcharge: surcharge
+        }}

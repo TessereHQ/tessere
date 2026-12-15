@@ -1,0 +1,133 @@
+TestSuite
+  description = "Partner orders"
+
+  Test(imports-a-file)
+    Mocks
+      Connector(@orders)
+        // stat answers, also for a path that isn't there.
+        Call(not-handled)
+          times = 1
+          request
+            operation = "stat"
+            path = "done/monday.csv"
+          response
+            path = "done/monday.csv"
+            exists = false
+        // With the byte order mark that Excel writes, and Windows' line ends.
+        Call(read)
+          times = 1
+          request
+            operation = "read"
+            path = "inbox/monday.csv"
+          response
+            path = "inbox/monday.csv"
+            content = "\uFEFForder,customer,amount\r\nA1,acme,10.5\r\nA2,bolt,4\r\n"
+            size = 50
+            modified = "2026-12-14T07:59:58.000Z"
+        // The request as the step's options write it: content is the value,
+        // not the text of the file.
+        Call(summary)
+          times = 1
+          request
+            operation = "write"
+            path = "outbox/monday.csv.json"
+            content
+              file = "monday.csv"
+              received = "2026-12-14T08:00:00.000Z"
+              orders = ["A1", "A2"]
+              total = 14.5
+          response
+            path = "outbox/monday.csv.json"
+            size = 112
+            created = true
+        Call(done)
+          times = 1
+          request
+            operation = "move"
+            from = "inbox/monday.csv"
+            to = "done/monday.csv"
+          response
+            from = "inbox/monday.csv"
+            to = "done/monday.csv"
+    Workflow(@import-orders)
+      params
+        name = "monday.csv"
+        received = "2026-12-14T08:00:00.000Z"
+    Expect
+      result
+        outcome = "imported"
+        orders = 2
+        total = 14.5
+
+  // Nothing is read or written: a connector without a mock refuses calls.
+  Test(sent-again)
+    Mocks
+      Connector(@orders)
+        Call(handled)
+          times = 1
+          request
+            operation = "stat"
+            path = "done/monday.csv"
+          response
+            path = "done/monday.csv"
+            exists = true
+            type = "file"
+            size = 50
+            modified = "2026-12-14T08:00:00.000Z"
+        Call(set-aside)
+          times = 1
+          request
+            operation = "move"
+            from = "inbox/monday.csv"
+            to = "rejected/monday.csv"
+            overwrite = true
+          response
+            from = "inbox/monday.csv"
+            to = "rejected/monday.csv"
+    Workflow(@import-orders)
+      params
+        name = "monday.csv"
+        received = "2026-12-15T08:00:00.000Z"
+    Expect
+      result
+        outcome = "duplicate"
+
+  // A failure, such as a file in done after all, fails the workflow.
+  Test(done-meanwhile)
+    Mocks
+      Connector(@orders)
+        Call(not-handled)
+          request
+            operation = "stat"
+          response
+            path = "done/monday.csv"
+            exists = false
+        Call(read)
+          request
+            operation = "read"
+          response
+            path = "inbox/monday.csv"
+            content = "order,customer,amount\nA1,acme,10.5\n"
+            size = 34
+            modified = "2026-12-14T07:59:58.000Z"
+        Call(summary)
+          request
+            operation = "write"
+          response
+            path = "outbox/monday.csv.json"
+            size = 100
+            created = false
+        Call(exists)
+          request
+            operation = "move"
+          error
+            message = "The move of 'inbox/monday.csv' failed: 'done/monday.csv' exists"
+            code = "FS_EXISTS"
+    Workflow(@import-orders)
+      params
+        name = "monday.csv"
+        received = "2026-12-14T08:00:00.000Z"
+    Expect
+      outcome = "failed"
+      error
+        code = "FS_EXISTS"

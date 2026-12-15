@@ -1,0 +1,155 @@
+// A bakery's orders API, served from its OpenAPI document, orders.yaml:
+// placing an order, and finding one by its id. The products and the orders
+// are in Config, so that the service needs no database.
+Service
+  name = "Bakery orders"
+
+  Config
+    port = %env(PORT, "8080")%
+    api_key = %secret(API_KEY)%
+    products
+      - id = "rye"
+        price = 4.5
+      - id = "croissant"
+        price = 1.8
+    orders
+      - id = "0b9f3c1e-5d2a-4f6b-9c8e-7a1d2e3f4a5b"
+        customer = "ada@example.com"
+        lines
+          - product = "rye"
+            quantity = 2
+        total = 9
+
+  OpenApiListener(api)
+    Config
+      port = {{ config.port }}
+      // Read when the service starts, and by a test of the listener.
+      spec = %yaml("orders.yaml")%
+      // The document's servers aren't read.
+      basePath = "/v1"
+
+    // The document's security isn't applied: a handler checks the key.
+    Handlers
+      Handler(check-key)
+        Responders
+          Responder
+            condition = {{ request.headers["x-api-key"] !== config.api_key }}
+            // Each operation whose route runs it documents 401.
+            statusCode = 401
+            headers
+              content-type = "application/problem+json"
+            body
+              title = "Send a valid x-api-key"
+
+    Responders
+      // A request that the document refuses, in the form that it gives a 400.
+      Responder(bad-request)
+        headers
+          content-type = "application/problem+json"
+        body
+          title = "The request doesn't match the API's document"
+          errors = {{ (errors ?? []).map((error) => ({ pointer: error.pointer, detail: error.problems.map((problem) => problem.message).join("; ") })) }}
+
+    Routes
+      // The operation whose operationId is createOrder: POST /v1/orders.
+      Route(createOrder)
+        Handlers
+          Handler(@check-key)
+          Handler
+            Workflow(@place-order)
+              params
+                // Each request's own id, a UUID, which each record of its log has.
+                id = {{ session.id }}
+                customer = {{ request.body.customer }}
+                // Each with its quantity: the document's default is filled in.
+                lines = {{ request.body.lines }}
+            Responders
+              Responder(unknown-product)
+                condition = {{ workflow.outcome === "unknown-product" }}
+                statusCode = 422
+                headers
+                  content-type = "application/problem+json"
+                body
+                  title = "We don't bake {{ workflow.product }}"
+              Responder(placed)
+                statusCode = 201
+                headers
+                  location = "/v1/orders/{{ workflow.order.id }}"
+                body = {{ workflow.order }}
+
+      Route(getOrder)
+        Handlers
+          Handler(@check-key)
+          Handler
+            Workflow(@find-order)
+              params
+                // A UUID: the document refuses anything else.
+                id = {{ request.params.orderId }}
+            Responders
+              Responder(missing)
+                condition = {{ workflow === null }}
+                statusCode = 404
+                headers
+                  content-type = "application/problem+json"
+                body
+                  title = "There is no order {{ request.params.orderId }}"
+              Responder(found)
+                body = {{ workflow }}
+
+  Schema(line)
+    product: string
+    quantity: integer
+
+  Schema(order)
+    id: uuid
+    customer: email
+    lines: [@line]
+    total: number
+
+  Workflow(place-order)
+    description = "Prices an order of the bakery's products."
+    Params
+      id: uuid
+      customer: email
+      lines: [@line]
+    Result
+      outcome: "placed" | "unknown-product"
+      order?: @order
+      product?: string
+    Steps
+      DataStep(unknown)
+        resolver = {{ params.lines.find((line) => !config.products.some((product) => product.id === line.product)) }}
+
+      HaltStep(unknown_product)
+        condition = {{ state.unknown !== null }}
+        resolver
+          outcome = "unknown-product"
+          product = {{ state.unknown.product }}
+
+      DataStep(total)
+        resolver = {{
+          const cents = params.lines.reduce((sum, line) => {
+            const product = config.products.find((candidate) => candidate.id === line.product)
+            return sum + Math.round(product.price * 100) * line.quantity
+          }, 0)
+          return cents / 100
+        }}
+
+      DataStep(placed)
+        resolver
+          outcome = "placed"
+          order
+            id = {{ params.id }}
+            customer = {{ params.customer }}
+            lines = {{ params.lines }}
+            total = {{ state.total }}
+
+  Workflow(find-order)
+    description = "An order by its id, or null."
+    Params
+      id: uuid
+    Result: @order
+      nullable = true
+    Steps
+      DataStep(order)
+        resolver = {{ config.orders.find((order) => order.id === params.id) ?? null }}
