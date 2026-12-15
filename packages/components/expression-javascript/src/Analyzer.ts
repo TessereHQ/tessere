@@ -121,7 +121,13 @@ export type Analysis = {
   file: t.File;
   /** True for a single expression, false for a body of statements. */
   isExpression: boolean;
+  /** True when a body of statements has a `return` outside its functions. */
   hasReturn: boolean;
+  /**
+   * False when a body of statements can't run past its last statement,
+   * because each of its paths ends in a `return` or a `throw`.
+   */
+  endReachable: boolean;
   /** The context names the expression uses, with where each is first used. */
   names: Map<string, Position>;
   reads: Set<string>;
@@ -327,6 +333,32 @@ function checkIdentifier(
 }
 
 /**
+ * Whether running a statement can go on to the statement after it: false for
+ * a `return` or a `throw`, and for a block, an `if` or a `try` whose every
+ * path ends in one. Loops and `switch` count as going on.
+ */
+function canComplete(statement: t.Statement): boolean {
+  if (t.isReturnStatement(statement) || t.isThrowStatement(statement)) {
+    return false;
+  }
+  if (t.isBlockStatement(statement)) {
+    return statement.body.every(canComplete);
+  }
+  if (t.isIfStatement(statement)) {
+    const { consequent, alternate } = statement;
+    return !alternate || canComplete(consequent) || canComplete(alternate);
+  }
+  if (t.isTryStatement(statement)) {
+    const { block, handler, finalizer } = statement;
+    if (finalizer && !canComplete(finalizer)) {
+      return false;
+    }
+    return canComplete(block) || (handler ? canComplete(handler.body) : false);
+  }
+  return true;
+}
+
+/**
  * Parses an expression and checks it against what expressions may do.
  *
  * @throws Rejection if the expression is invalid or not allowed.
@@ -338,6 +370,7 @@ export function analyze(source: string, options: AnalyzeOptions = {}): Analysis 
     file,
     isExpression,
     hasReturn: false,
+    endReachable: file.program.body.every(canComplete),
     names: new Map(),
     reads: new Set(),
     deterministic: true,

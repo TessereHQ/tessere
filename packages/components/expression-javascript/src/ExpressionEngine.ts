@@ -157,7 +157,8 @@ export class ExpressionEngine implements IExpressionEngine {
       return {
         errors,
         warnings:
-          analysis.isExpression || analysis.hasReturn
+          // A body whose every path throws gives no value, but needs no return.
+          analysis.isExpression || analysis.hasReturn || !analysis.endReachable
             ? []
             : [
                 {
