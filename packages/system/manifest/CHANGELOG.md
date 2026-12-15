@@ -1,5 +1,11 @@
 # @tessere/manifest
 
+## 0.3.0
+
+### Minor Changes
+
+- [#379](https://github.com/TessereHQ/tessere/pull/379) [`7bca3b4`](https://github.com/TessereHQ/tessere/commit/7bca3b454c802921fc6c69f49e51328802d5d704) Thanks [@northern](https://github.com/northern)! - A package can have a chapter for coding agents, a Markdown file that its `package.json` names as `"tessere": { "skill": "skill/chapter.markdown" }`, which `tessere export skills` puts in a distribution's skill. `readChapter` reads it.
+
 ## 0.2.1
 
 ### Patch Changes

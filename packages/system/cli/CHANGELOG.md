@@ -1,5 +1,13 @@
 # @tessere/cli
 
+## 0.4.0
+
+### Minor Changes
+
+- [#397](https://github.com/TessereHQ/tessere/pull/397) [`7afe52f`](https://github.com/TessereHQ/tessere/commit/7afe52ff51e972d035eba1b0fd3a5475d8ac1c76) Thanks [@northern](https://github.com/northern)! - `--help` after the name of a command shows that command's help, with its description and its options, such as `tessere run --help`, where it showed the general help. After a group, it shows the group's help.
+
+- [#397](https://github.com/TessereHQ/tessere/pull/397) [`7afe52f`](https://github.com/TessereHQ/tessere/commit/7afe52ff51e972d035eba1b0fd3a5475d8ac1c76) Thanks [@northern](https://github.com/northern)! - **Breaking:** A command can sit in a group, as `export skills`: a `CommandGroup` has a `name`, a `description` and its own `commands`, and `runProgram` follows the line through the groups, shows the help of a group that a line ends at, and gives `run` the command's `path`, such as `['export', 'skills']`. `Interpreter` gains `getSelection()`. A `Program`'s `commands` are now `(Command | CommandGroup)[]`, so code that reads `program.commands` as `Command[]` no longer compiles: it must allow for a `CommandGroup`.
+
 ## 0.3.0
 
 ### Minor Changes

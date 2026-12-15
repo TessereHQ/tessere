@@ -1,5 +1,11 @@
 # @tessere/grpc
 
+## 0.2.1
+
+### Patch Changes
+
+- [#402](https://github.com/TessereHQ/tessere/pull/402) [`8774c94`](https://github.com/TessereHQ/tessere/commit/8774c94fb03aed01b09a0f7dacd344f8fe538131) Thanks [@northern](https://github.com/northern)! - With the default settings, a step that calls a method marked safe to repeat rides out an outage of its gRPC server of up to 600 milliseconds: its retries used to fail without reaching the server, even when it was back. After a longer outage, calls work again within about 2 seconds, where it could take two minutes. When the server stays down, such a step fails after about 1.2 seconds, not 0.6, since its last retry waits for the connection.
+
 ## 0.2.0
 
 ### Minor Changes

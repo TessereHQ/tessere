@@ -1,5 +1,11 @@
 # @tessere/connector-http
 
+## 0.3.0
+
+### Minor Changes
+
+- [#384](https://github.com/TessereHQ/tessere/pull/384) [`8d7d8e6`](https://github.com/TessereHQ/tessere/commit/8d7d8e65540779ac181f7726f0808095ce7f740d) Thanks [@northern](https://github.com/northern)! - The package ships a chapter for coding agents, which `tessere export skills` adds to the agent skill of each distribution that has it, so that an agent writes routes, checks of requests, calls of HTTP APIs and their tests that work.
+
 ## 0.2.1
 
 ### Patch Changes

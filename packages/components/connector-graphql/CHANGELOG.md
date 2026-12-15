@@ -1,5 +1,11 @@
 # @tessere/connector-graphql
 
+## 0.3.0
+
+### Minor Changes
+
+- [#400](https://github.com/TessereHQ/tessere/pull/400) [`d64823e`](https://github.com/TessereHQ/tessere/commit/d64823ed1484815aa0bbb287895d5febb6d1adc9) Thanks [@northern](https://github.com/northern)! - The package ships a chapter for coding agents, which `tessere export skills` adds to the agent skill of each distribution that has it, so that an agent writes GraphQL APIs, calls of other systems' GraphQL APIs and their tests that work.
+
 ## 0.2.1
 
 ### Patch Changes
