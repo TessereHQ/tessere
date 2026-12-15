@@ -388,50 +388,22 @@ function isSchemaBlock(property: ManifestSchema): boolean {
  * @param listed The most values of an `enum` that it names.
  */
 export function describeSchema(schema: ManifestSchema, listed = LISTED): string {
+  return describeWith(schema, listed, (items) => describeSchema(items, listed));
+}
+
+// What a schema says of a value, with `item` saying what each value of a list is.
+function describeWith(schema: ManifestSchema, listed: number, item: (items: ManifestSchema) => string): string {
   const parts: string[] = [];
   const options = schema['x-tessere'];
   if (options?.reference !== undefined) {
-    parts.push(`a reference to a ${options.reference}, as \`@id\``);
+    parts.push(`a reference to a ${options.reference}, as \`@id\``, ...limitsOf(schema));
   } else if (schema.enum !== undefined) {
     const values = schema.enum.slice(0, listed).map(literal).join(', ');
-    parts.push(`one of ${values}${schema.enum.length > listed ? ', …' : ''}`);
+    parts.push(`one of ${values}${schema.enum.length > listed ? ', …' : ''}`, ...limitsOf(schema));
   } else if (schema.const !== undefined) {
-    parts.push(literal(schema.const));
-  } else if (schema.type === 'array' || schema.items !== undefined) {
-    parts.push(schema.items === undefined ? 'a list' : `a list of ${describeSchema(schema.items)}`);
-  } else if (schema.type !== undefined) {
-    parts.push([schema.type].flat().join(' or '));
-  } else if (schema.properties !== undefined) {
-    parts.push('object');
-  }
-  if (schema.format !== undefined) {
-    parts.push(`format ${schema.format}`);
-  }
-  const { minimum, maximum, minLength, maxLength, minItems, maxItems } = schema;
-  if (minimum !== undefined && maximum !== undefined) {
-    parts.push(`${minimum} to ${maximum}`);
-  } else if (minimum !== undefined) {
-    parts.push(`from ${minimum}`);
-  } else if (maximum !== undefined) {
-    parts.push(`up to ${maximum}`);
-  }
-  if (minLength !== undefined || maxLength !== undefined) {
-    parts.push(
-      minLength !== undefined && maxLength !== undefined
-        ? `${minLength} to ${maxLength} characters`
-        : minLength !== undefined
-          ? `at least ${minLength} characters`
-          : `at most ${maxLength ?? 0} characters`,
-    );
-  }
-  if (minItems !== undefined && minItems > 0) {
-    parts.push(`at least ${minItems}`);
-  }
-  if (maxItems !== undefined) {
-    parts.push(`at most ${maxItems}`);
-  }
-  if (schema.pattern !== undefined) {
-    parts.push(`matching ${code(schema.pattern)}`);
+    parts.push(literal(schema.const), ...limitsOf(schema));
+  } else {
+    parts.push(...describeTypes(schema, item));
   }
   if (schema.default !== undefined) {
     parts.push(`default ${literal(schema.default)}`);
@@ -448,6 +420,76 @@ export function describeSchema(schema: ManifestSchema, listed = LISTED): string 
     parts.push('names events');
   }
   return parts.join(', ');
+}
+
+// What a schema's type says of a value, with its limits. A value of several
+// types has each type with the limits that apply to it, and a list last, as
+// `string, at least 1 characters, or a list of (string, at least 1 characters), at least 1`.
+function describeTypes(schema: ManifestSchema, item: (items: ManifestSchema) => string): string[] {
+  const types = [schema.type ?? (schema.items === undefined ? [] : 'array')].flat();
+  const name = (type: string): string => {
+    if (type !== 'array') {
+      return type;
+    }
+    if (schema.items === undefined) {
+      return 'a list';
+    }
+    const items = item(schema.items);
+    return `a list of ${items.includes(', ') ? `(${items})` : items}`;
+  };
+  if (types.length <= 1) {
+    const kinds = types.length === 1 ? types.map(name) : schema.properties === undefined ? [] : ['object'];
+    return [...kinds, ...limitsOf(schema)];
+  }
+  const ordered = [...types.filter((type) => type !== 'array'), ...types.filter((type) => type === 'array')];
+  let described = '';
+  let limited = false;
+  for (const type of ordered) {
+    const limits = limitsOf(schema, type);
+    described += `${described === '' ? '' : limited ? ', or ' : ' or '}${[name(type), ...limits].join(', ')}`;
+    limited = limits.length > 0;
+  }
+  return [described];
+}
+
+// The limits a schema sets on a value of the type given, or, without one, all of them.
+function limitsOf(schema: ManifestSchema, type?: string): string[] {
+  const text = type === undefined || type === 'string';
+  const number = type === undefined || type === 'number' || type === 'integer';
+  const list = type === undefined || type === 'array';
+  const { format, minimum, maximum, minLength, maxLength, minItems, maxItems, pattern } = schema;
+  const parts: string[] = [];
+  if (text && format !== undefined) {
+    parts.push(`format ${format}`);
+  }
+  if (number) {
+    if (minimum !== undefined && maximum !== undefined) {
+      parts.push(`${minimum} to ${maximum}`);
+    } else if (minimum !== undefined) {
+      parts.push(`from ${minimum}`);
+    } else if (maximum !== undefined) {
+      parts.push(`up to ${maximum}`);
+    }
+  }
+  if (text && (minLength !== undefined || maxLength !== undefined)) {
+    parts.push(
+      minLength !== undefined && maxLength !== undefined
+        ? `${minLength} to ${maxLength} characters`
+        : minLength !== undefined
+          ? `at least ${minLength} characters`
+          : `at most ${maxLength ?? 0} characters`,
+    );
+  }
+  if (list && minItems !== undefined && minItems > 0) {
+    parts.push(`at least ${minItems}`);
+  }
+  if (list && maxItems !== undefined) {
+    parts.push(`at most ${maxItems}`);
+  }
+  if (text && pattern !== undefined) {
+    parts.push(`matching ${code(pattern)}`);
+  }
+  return parts;
 }
 
 // The schemas a type declares besides its blocks' (CORE-016), each with what it
@@ -471,17 +513,12 @@ const LIST = new Intl.ListFormat('en-GB');
 
 // What a schema says of a value, as `describeSchema` says it of an attribute,
 // and more, which a hover doesn't: that a value without a type is any value,
-// every value of an enum, and, of a value that is a list or something else,
-// such as a text or a list of its parts, both.
+// and every value of an enum, its lists' values included.
 function describeValue(schema: ManifestSchema): string {
-  const { items, type = 'array', ...rest } = schema;
-  if (items !== undefined) {
-    const item = describeValue(items);
-    const list = `a list of ${item.includes(', ') ? `(${item})` : item}`;
-    return describeSchema({ ...rest, type: [type].flat().map((each) => (each === 'array' ? list : each)) }, Infinity);
-  }
-  const typed = typeOfSchema(schema) !== undefined || schema.const !== undefined;
-  return [typed ? '' : 'any value', describeSchema(schema, Infinity)].filter((part) => part !== '').join(', ');
+  const typed = typeOfSchema(schema) !== undefined || schema.const !== undefined || schema.items !== undefined;
+  return [typed ? '' : 'any value', describeWith(schema, Infinity, describeValue)]
+    .filter((part) => part !== '')
+    .join(', ');
 }
 
 // What a field of those schemas holds, and what the manifest says of it: its
