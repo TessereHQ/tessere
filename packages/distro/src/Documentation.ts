@@ -9,11 +9,14 @@
 const SECTION = /\n\n---\n\n(?:&nbsp;\n\n)?/;
 
 // Inline Markdown as text: bold, highlighted where it may be, and code
-// without its backticks.
+// without its backticks. Code spans are set aside before the bold is
+// replaced, so that a `**` in one, such as that of `inbox/**/*.csv`, is text.
 function inline(text: string, highlight: boolean): string {
+  const spans: string[] = [];
   return text
+    .replace(/`([^`]*)`/g, (_, code: string) => `\uE000${spans.push(code) - 1}\uE001`)
     .replace(/\*\*([^*]+)\*\*/g, highlight ? '<highlight>$1</highlight>' : '$1')
-    .replace(/`([^`]*)`/g, '$1')
+    .replace(/\uE000(\d+)\uE001/g, (_, index: string) => spans[Number(index)] ?? '')
     .replace(/\\\|/g, '|');
 }
 
