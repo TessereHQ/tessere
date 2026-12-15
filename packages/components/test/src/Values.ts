@@ -20,7 +20,25 @@ export function isPlainObject(value: unknown): value is Record<string, unknown> 
 
 const SHOWN = 120;
 
-/** A value as a report shows it: as JSON, shortened if long. */
+/**
+ * The id of an instance that has a `getId()` giving a string, such as a
+ * `GraphqlQuery`, or undefined for one that has none, or whose `getId()` throws.
+ */
+function idOf(value: object): string | undefined {
+  try {
+    const { getId } = value as { getId?: unknown };
+    const id: unknown = typeof getId === 'function' ? getId.call(value) : undefined;
+    return typeof id === 'string' ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * A value as a report shows it: as JSON, shortened if long. An instance of a
+ * class is shown by its class, and by its id if it has one, as `the
+ * GraphqlQuery 'product'`, so that two instances that differ show which each is.
+ */
 export function show(value: unknown): string {
   if (value === undefined) {
     return 'undefined';
@@ -32,7 +50,8 @@ export function show(value: unknown): string {
     return value.toString();
   }
   if (typeof value === 'object' && value !== null && !isPlainObject(value) && !Array.isArray(value)) {
-    return `a ${value.constructor.name}`;
+    const id = idOf(value);
+    return id === undefined ? `a ${value.constructor.name}` : `the ${value.constructor.name} '${id}'`;
   }
   let text: string;
   try {

@@ -2,8 +2,14 @@ import { describe, expect, it } from '@jest/globals';
 import { differences, errorValue, isEqual, isLike, isPlainObject, keyPath, plainData, show } from './Values';
 
 class Query {
-  constructor(readonly id: string) {}
+  constructor(private readonly id: string) {}
+
+  getId(): string {
+    return this.id;
+  }
 }
+
+class Plain {}
 
 describe('show', () => {
   it('shows a value as JSON, and what JSON can not hold by what it is', () => {
@@ -14,7 +20,28 @@ describe('show', () => {
     expect(show(() => 1)).toBe('a function');
     expect(show(Symbol('s'))).toBe('Symbol(s)');
     expect(show(10n)).toBe('10');
-    expect(show(new Query('q'))).toBe('a Query');
+    expect(show(new Plain())).toBe('a Plain');
+  });
+
+  it('names an instance by its id, if it has a getId() that gives one', () => {
+    expect(show(new Query('product'))).toBe("the Query 'product'");
+    expect(show({ getId: () => 'x' })).toBe('{}');
+    const numbered = new (class Numbered {
+      getId() {
+        return 7;
+      }
+    })();
+    expect(show(numbered)).toBe('a Numbered');
+    const failing = new (class Failing {
+      getId(): string {
+        throw new Error('no id');
+      }
+    })();
+    expect(show(failing)).toBe('a Failing');
+    const field = new (class Field {
+      readonly getId = 'not a function';
+    })();
+    expect(show(field)).toBe('a Field');
   });
 
   it('shortens a long value, and names one with a cycle', () => {
@@ -56,6 +83,9 @@ describe('differences', () => {
     const query = new Query('q');
     expect(differences({ query }, { query }, 'request')).toEqual([]);
     expect(differences({ query }, { query: new Query('q') }, 'request')).toHaveLength(1);
+    expect(differences({ query: new Query('product') }, { query: new Query('products') }, 'request')).toEqual([
+      { path: 'request.query', message: "expected the Query 'product', got the Query 'products'" },
+    ]);
     expect(differences(null, null, 'value')).toEqual([]);
     expect(differences(null, undefined, 'value')).toEqual([{ path: 'value', message: 'expected null, got undefined' }]);
     expect(differences(Number.NaN, Number.NaN, 'value')).toEqual([]);
