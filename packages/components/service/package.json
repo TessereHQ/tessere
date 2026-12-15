@@ -1,6 +1,6 @@
 {
   "name": "@tessere/service",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "The Tessere service: the root of a script, which instantiates and starts its components.",
   "keywords": [
     "tessere",

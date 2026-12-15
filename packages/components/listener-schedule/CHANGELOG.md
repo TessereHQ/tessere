@@ -1,5 +1,11 @@
 # @tessere/listener-schedule
 
+## 0.3.0
+
+### Minor Changes
+
+- [#410](https://github.com/TessereHQ/tessere/pull/410) [`6231e30`](https://github.com/TessereHQ/tessere/commit/6231e30a9037a4bb8619c65aa38625a851cd8831) Thanks [@northern](https://github.com/northern)! - The package ships a chapter for coding agents, which `tessere export skills` adds to the agent skill of each distribution that has it, so that an agent writes schedules and their tests that run when they should, in the time zone they should, and templates in Mustache and expressions in CoffeeScript that give what they should.
+
 ## 0.2.1
 
 ### Patch Changes

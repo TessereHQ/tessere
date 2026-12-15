@@ -1,5 +1,15 @@
 # @tessere/expression-javascript
 
+## 0.4.0
+
+### Minor Changes
+
+- [#379](https://github.com/TessereHQ/tessere/pull/379) [`7bca3b4`](https://github.com/TessereHQ/tessere/commit/7bca3b454c802921fc6c69f49e51328802d5d704) Thanks [@northern](https://github.com/northern)! - The package ships a chapter for coding agents, which `tessere export skills` adds to the agent skill of each distribution that has it, so that an agent writes services, workflows, expressions and tests that work.
+
+### Patch Changes
+
+- [#384](https://github.com/TessereHQ/tessere/pull/384) [`8d7d8e6`](https://github.com/TessereHQ/tessere/commit/8d7d8e65540779ac181f7726f0808095ce7f740d) Thanks [@northern](https://github.com/northern)! - The package's chapter for coding agents warns that `key in object` and `object[key]` also find inherited names such as `constructor`, and says how to look up a key that a client sent.
+
 ## 0.3.0
 
 ### Minor Changes

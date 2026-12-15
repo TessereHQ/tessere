@@ -1,6 +1,6 @@
 {
   "name": "@tessere/agent",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "Agents, prompt steps and the model contract for Tessere.",
   "keywords": [
     "tessere",

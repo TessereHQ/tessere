@@ -1,5 +1,19 @@
 # @tessere/dsl
 
+## 0.4.0
+
+### Minor Changes
+
+- [#377](https://github.com/TessereHQ/tessere/pull/377) [`fd6c006`](https://github.com/TessereHQ/tessere/commit/fd6c0066a98c42d03b916144a6311fb71101d5d0) Thanks [@northern](https://github.com/northern)! - `tessere export components --type` shows what a connector's `options` take and what its step stores, such as with `--type HttpConnector`, and the event a test gives a listener, or a command of an app, and its reply.
+
+- [#377](https://github.com/TessereHQ/tessere/pull/377) [`fd6c006`](https://github.com/TessereHQ/tessere/commit/fd6c0066a98c42d03b916144a6311fb71101d5d0) Thanks [@northern](https://github.com/northern)! - `tessere export components --type` shows a type nested in another by its path, such as `--type HttpListener.Handler`, and says which other types have the name it is given.
+
+### Patch Changes
+
+- [#470](https://github.com/TessereHQ/tessere/pull/470) [`06419cc`](https://github.com/TessereHQ/tessere/commit/06419cc030e78a96ff42a2c3d2bbf0b0467657bf) Thanks [@northern](https://github.com/northern)! - The errors of `readExport` for what isn't a distribution's export name the command that prints one, `tessere export components --json`.
+
+- [#348](https://github.com/TessereHQ/tessere/pull/348) [`80e6dcd`](https://github.com/TessereHQ/tessere/commit/80e6dcd48ad26d96ff052d70704ced2ac5d07302) Thanks [@northern](https://github.com/northern)! - A script whose root block isn't the distribution's root type, such as a `Service` given to `tessere-cli`, now reports only that, and not every error that follows from it.
+
 ## 0.3.2
 
 ### Patch Changes
