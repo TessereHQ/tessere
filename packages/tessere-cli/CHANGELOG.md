@@ -1,5 +1,51 @@
 # @tessere/tessere-cli
 
+## 0.3.0
+
+### Minor Changes
+
+- Released with:
+  - `@tessere/agent` 0.3.0
+  - `@tessere/amqp` 0.2.1
+  - `@tessere/app` 0.3.0
+  - `@tessere/cli` 0.4.0
+  - `@tessere/connector-amqp` 0.3.0
+  - `@tessere/connector-filesystem` 0.3.0
+  - `@tessere/connector-graphql` 0.3.0
+  - `@tessere/connector-grpc` 0.3.0
+  - `@tessere/connector-http` 0.3.0
+  - `@tessere/connector-kafka` 0.3.0
+  - `@tessere/connector-mcp` 0.3.0
+  - `@tessere/connector-mongodb` 0.3.0
+  - `@tessere/connector-mysql` 0.3.0
+  - `@tessere/connector-neo4j` 0.3.0
+  - `@tessere/connector-openapi` 0.3.0
+  - `@tessere/connector-postgres` 0.3.0
+  - `@tessere/connector-redis` 0.3.0
+  - `@tessere/connector-soap` 0.3.0
+  - `@tessere/distro` 0.7.0
+  - `@tessere/dsl` 0.4.0
+  - `@tessere/expression-coffeescript` 0.4.0
+  - `@tessere/expression-javascript` 0.4.0
+  - `@tessere/expression-mustache` 0.4.0
+  - `@tessere/grpc` 0.2.1
+  - `@tessere/kafka` 0.2.1
+  - `@tessere/manifest` 0.3.0
+  - `@tessere/model-anthropic` 0.3.0
+  - `@tessere/model-bedrock` 0.3.0
+  - `@tessere/model-openai` 0.3.0
+  - `@tessere/runtime` 0.6.0
+  - `@tessere/test` 0.4.0
+  - `@tessere/workflow` 0.3.0
+
+- [#384](https://github.com/TessereHQ/tessere/pull/384) [`8d7d8e6`](https://github.com/TessereHQ/tessere/commit/8d7d8e65540779ac181f7726f0808095ce7f740d) Thanks [@northern](https://github.com/northern)! - `util.lodash`, `util.jsonpath`, `util.date` and `util.base64` have a description, with an example, in the skill for coding agents and in `export components --json`, as `util.uuid` had.
+
+- [#384](https://github.com/TessereHQ/tessere/pull/384) [`8d7d8e6`](https://github.com/TessereHQ/tessere/commit/8d7d8e65540779ac181f7726f0808095ce7f740d) Thanks [@northern](https://github.com/northern)! - The skill that `tessere export skills` and `tessere-cli export skills` write for coding agents has a chapter of the distribution's own: how to install the command with npm or Docker, what the helpers on `util` are for and where they go wrong, where a workflow gets an id and the time from, and which scripts belong to the other distribution.
+
+### Patch Changes
+
+- [#410](https://github.com/TessereHQ/tessere/pull/410) [`6231e30`](https://github.com/TessereHQ/tessere/commit/6231e30a9037a4bb8619c65aa38625a851cd8831) Thanks [@northern](https://github.com/northern)! - The skill no longer says that nothing reports a misspelt name in a Mustache template: the Mustache and CoffeeScript engines now have chapters of their own, which say what `validate` checks.
+
 ## 0.2.0
 
 ### Minor Changes

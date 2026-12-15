@@ -1,5 +1,15 @@
 # @tessere/listener-grpc
 
+## 0.3.0
+
+### Minor Changes
+
+- [#400](https://github.com/TessereHQ/tessere/pull/400) [`d64823e`](https://github.com/TessereHQ/tessere/commit/d64823ed1484815aa0bbb287895d5febb6d1adc9) Thanks [@northern](https://github.com/northern)! - The package ships a chapter for coding agents, which `tessere export skills` adds to the agent skill of each distribution that has it, so that an agent writes gRPC services, calls of them and their tests that work, with the values that a `.proto` file gives.
+
+### Patch Changes
+
+- [#400](https://github.com/TessereHQ/tessere/pull/400) [`d64823e`](https://github.com/TessereHQ/tessere/commit/d64823ed1484815aa0bbb287895d5febb6d1adc9) Thanks [@northern](https://github.com/northern)! - `tessere export components` and the editor say what a `GrpcListener` answers when a workflow's or an agent's `Params` refuse a call's parameters: `INTERNAL`, as a mistake in the script, and not `INVALID_ARGUMENT`.
+
 ## 0.2.1
 
 ### Patch Changes

@@ -1,5 +1,23 @@
 # @tessere/distro
 
+## 0.7.0
+
+### Minor Changes
+
+- [#377](https://github.com/TessereHQ/tessere/pull/377) [`fd6c006`](https://github.com/TessereHQ/tessere/commit/fd6c0066a98c42d03b916144a6311fb71101d5d0) Thanks [@northern](https://github.com/northern)! - `tessere export components --type` shows what a connector's `options` take and what its step stores, such as with `--type HttpConnector`, and the event a test gives a listener, or a command of an app, and its reply.
+
+- [#377](https://github.com/TessereHQ/tessere/pull/377) [`fd6c006`](https://github.com/TessereHQ/tessere/commit/fd6c0066a98c42d03b916144a6311fb71101d5d0) Thanks [@northern](https://github.com/northern)! - `tessere export components --type` shows a type nested in another by its path, such as `--type HttpListener.Handler`, and says which other types have the name it is given.
+
+- [#385](https://github.com/TessereHQ/tessere/pull/385) [`a6593bd`](https://github.com/TessereHQ/tessere/commit/a6593bd1a5f2e6659481caddf44997cece7a9c79) Thanks [@northern](https://github.com/northern)! - A distribution can have a command of its own name: name its bin before `tessere-distro init`, as `npm pkg set "bin.acme=bin/acme.js"`, and `init` writes that file and a `Dockerfile` that starts `acme`, and adds no `tessere` beside it. A bin given as a path is no longer refused.
+
+- [#470](https://github.com/TessereHQ/tessere/pull/470) [`06419cc`](https://github.com/TessereHQ/tessere/commit/06419cc030e78a96ff42a2c3d2bbf0b0467657bf) Thanks [@northern](https://github.com/northern)! - **Breaking:** `tessere components` is now `tessere export components`, with the same options, `--type` and `--json`, and so for every distribution's command, such as `tessere-cli export components`: change the scripts and the CI jobs that call `components`, which is now an unknown command. `tessere export` lists the commands that export the distribution.
+
+- [#379](https://github.com/TessereHQ/tessere/pull/379) [`7bca3b4`](https://github.com/TessereHQ/tessere/commit/7bca3b454c802921fc6c69f49e51328802d5d704) Thanks [@northern](https://github.com/northern)! - `tessere export skills --target .claude/skills/tessere` writes a skill from which a coding agent, such as Claude Code, learns to write scripts for the distribution: the language, the distribution's own blocks and helpers, and the chapters that its component packages have. Run it again after an update, and it replaces what it wrote before and keeps what you added.
+
+### Patch Changes
+
+- [#385](https://github.com/TessereHQ/tessere/pull/385) [`a6593bd`](https://github.com/TessereHQ/tessere/commit/a6593bd1a5f2e6659481caddf44997cece7a9c79) Thanks [@northern](https://github.com/northern)! - `tessere-distro init` works on the package that `npm init -y` writes, whose type is `commonjs`: it changes the type to `module`, and says so, instead of refusing. It still refuses a `commonjs` package that has `.js` files of its own, and names the first.
+
 ## 0.6.0
 
 ### Minor Changes

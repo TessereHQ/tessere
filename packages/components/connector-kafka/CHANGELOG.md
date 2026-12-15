@@ -1,5 +1,11 @@
 # @tessere/connector-kafka
 
+## 0.3.0
+
+### Minor Changes
+
+- [#387](https://github.com/TessereHQ/tessere/pull/387) [`4b683bc`](https://github.com/TessereHQ/tessere/commit/4b683bc065dce8f6f7256b4838d381a89e888051) Thanks [@northern](https://github.com/northern)! - The package ships a chapter for coding agents, which `tessere export skills` adds to the agent skill of each distribution that has it, so that an agent writes services that read Kafka topics without losing messages or stopping at a bad one, steps that send messages, and their tests.
+
 ## 0.2.1
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # @tessere/connector-neo4j
 
+## 0.3.0
+
+### Minor Changes
+
+- [#403](https://github.com/TessereHQ/tessere/pull/403) [`4db712a`](https://github.com/TessereHQ/tessere/commit/4db712a954562f176e5a593b74a4179ddcac0efc) Thanks [@northern](https://github.com/northern)! - The package ships a chapter for coding agents, which `tessere export skills` adds to the agent skill of each distribution that has it, so that an agent writes queries of a Neo4j graph, commands of Redis and their tests that work, also when two calls come at once.
+
 ## 0.2.1
 
 ### Patch Changes

@@ -1,5 +1,26 @@
 # tessere
 
+## 0.7.0
+
+### Minor Changes
+
+- [#363](https://github.com/TessereHQ/tessere/pull/363) [`9f4ab28`](https://github.com/TessereHQ/tessere/commit/9f4ab283963408e20cf348bcb6d8b868e2a67559) Thanks [@northern](https://github.com/northern)! - **Breaking:** The step `CollectionStep` is now `ForEachStep`: write `ForEachStep(users)` where a script wrote `CollectionStep(users)`. Its settings, and what it does, are the same. Its events, spans and debug frames give its type as `ForEachStep`.
+
+- [#385](https://github.com/TessereHQ/tessere/pull/385) [`a6593bd`](https://github.com/TessereHQ/tessere/commit/a6593bd1a5f2e6659481caddf44997cece7a9c79) Thanks [@northern](https://github.com/northern)! - The extension finds a distribution that a project installs with npm whatever the name of its command, such as `@tessere/tessere-cli`, whose command is `tessere-cli`, or an organization's own: it checks the project's scripts against it, and runs and debugs them with it.
+
+- [#470](https://github.com/TessereHQ/tessere/pull/470) [`06419cc`](https://github.com/TessereHQ/tessere/commit/06419cc030e78a96ff42a2c3d2bbf0b0467657bf) Thanks [@northern](https://github.com/northern)! - **Breaking:** The extension reads a distribution with `tessere export components --json`, in place of `tessere components --json`, so it needs a distribution whose `@tessere/distro` has `tessere export`. For an older one, it says that the distribution needs a newer `@tessere/distro`.
+
+- Released with the Standard Distribution 0.7.0, whose export it bundles, and with:
+  - `@tessere/dsl` 0.4.0
+  - `@tessere/expression-coffeescript` 0.4.0
+  - `@tessere/expression-javascript` 0.4.0
+  - `@tessere/expression-mustache` 0.4.0
+  - `@tessere/manifest` 0.3.0
+
+### Patch Changes
+
+- [#385](https://github.com/TessereHQ/tessere/pull/385) [`a6593bd`](https://github.com/TessereHQ/tessere/commit/a6593bd1a5f2e6659481caddf44997cece7a9c79) Thanks [@northern](https://github.com/northern)! - Debugging a command-line app on a Docker image whose container has a network of its own, as on macOS, works when the launch configuration's `args` give the app its command line after `--`.
+
 ## 0.6.0
 
 ### Minor Changes

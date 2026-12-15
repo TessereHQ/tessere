@@ -1,5 +1,17 @@
 # @tessere/listener-kafka
 
+## 0.3.0
+
+### Minor Changes
+
+- [#387](https://github.com/TessereHQ/tessere/pull/387) [`4b683bc`](https://github.com/TessereHQ/tessere/commit/4b683bc065dce8f6f7256b4838d381a89e888051) Thanks [@northern](https://github.com/northern)! - The package ships a chapter for coding agents, which `tessere export skills` adds to the agent skill of each distribution that has it, so that an agent writes services that read Kafka topics without losing messages or stopping at a bad one, steps that send messages, and their tests.
+
+### Patch Changes
+
+- [#391](https://github.com/TessereHQ/tessere/pull/391) [`4af4912`](https://github.com/TessereHQ/tessere/commit/4af4912d19f13b41fe506dd72fbb1fbc8d2492de) Thanks [@northern](https://github.com/northern)! - A `KafkaListener` whose group is new to a topic no longer skips messages after a restart. With `startFrom = "latest"`, the default, the group keeps its place from the moment it first gets a partition, so a message that was being retried when the service stopped, or that came while it was down, is handled at the next start. If Kafka can't say where the group starts, or doesn't take that place, the listener tries again, and the system log says so.
+
+- [#392](https://github.com/TessereHQ/tessere/pull/392) [`dabd21c`](https://github.com/TessereHQ/tessere/commit/dabd21c2664397cee53bdc24913ba6d7b595bf08) Thanks [@northern](https://github.com/northern)! - A `KafkaListener` that stops waits for the runs in progress once, for `drainTimeout` in all, where it could wait twice as long, and commits each message whose run has ended by the time it leaves its group. A message whose run ends later is handled again at the next start, as before. When Kafka doesn't answer, the listener gives its last commit 5 seconds before it goes on to leave its group.
+
 ## 0.2.1
 
 ### Patch Changes

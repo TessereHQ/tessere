@@ -1,5 +1,15 @@
 # @tessere/connector-mysql
 
+## 0.3.0
+
+### Minor Changes
+
+- [#403](https://github.com/TessereHQ/tessere/pull/403) [`4db712a`](https://github.com/TessereHQ/tessere/commit/4db712a954562f176e5a593b74a4179ddcac0efc) Thanks [@northern](https://github.com/northern)! - The package ships a chapter for coding agents, which `tessere export skills` adds to the agent skill of each distribution that has it, so that an agent writes queries, changes and their tests that work, with the values and types that the database gives.
+
+### Patch Changes
+
+- [#405](https://github.com/TessereHQ/tessere/pull/405) [`e733ec1`](https://github.com/TessereHQ/tessere/commit/e733ec1437db745771f89eebaeb87fcde81e37e4) Thanks [@northern](https://github.com/northern)! - When MySQL 8 refuses to sign a user in without TLS, the `MysqlConnector`'s error says so, and to set `ssl = "require"`, or `"verify"`. It used to say that the database can't be reached, and to name settings that the connector doesn't have. The editor's description of `ssl` and the README say when it is needed.
+
 ## 0.2.1
 
 ### Patch Changes
