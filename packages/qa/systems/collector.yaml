@@ -1,0 +1,32 @@
+# The OpenTelemetry Collector's config: it takes what a service exports over
+# OTLP/HTTP, decodes it, and writes it as OTLP/JSON to a file in the folder
+# that compose.yaml mounts at /output, which the tests read. So the tests see
+# what the collector made of it.
+receivers:
+  otlp:
+    protocols:
+      # Only HTTP, which the engine exports over. On all addresses, since its
+      # default is localhost, which Docker's port mapping can't reach.
+      http:
+        endpoint: 0.0.0.0:4318
+
+exporters:
+  # One line for each export, as the collector decoded it, in the file it
+  # makes when it starts. Not rotated or compressed, so that the tests read
+  # it as it is written.
+  file:
+    path: /output/telemetry.json
+    format: json
+
+# No processors, which would batch or change what is written.
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [file]
+    metrics:
+      receivers: [otlp]
+      exporters: [file]
+    logs:
+      receivers: [otlp]
+      exporters: [file]

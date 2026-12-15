@@ -26,8 +26,8 @@ export const USERS = {
 /** The database of MySQL, Postgres and MongoDB that the tests use. */
 export const DATABASE = 'systems';
 
-/** The name of a service of compose.yaml. */
-export type SystemName = keyof typeof USERS;
+/** The name of a service of compose.yaml: one with a user, or the collector, which has none. */
+export type SystemName = keyof typeof USERS | 'collector';
 
 /**
  * The port on HOST at which a system of compose.yaml listens, which
@@ -46,8 +46,16 @@ export function portOf(system: SystemName): number {
 
 /** A service that runs, and its HTTP API. */
 export type Service = {
-  /** Calls the API, with a body sent as JSON, and gives the status and the JSON of the answer, if it has any. */
-  call(method: string, path: string, body?: unknown): Promise<{ status: number; body?: unknown }>;
+  /**
+   * Calls the API, with a body sent as JSON, and the headers given, and gives the status and the JSON of the
+   * answer, if it has any.
+   */
+  call(
+    method: string,
+    path: string,
+    body?: unknown,
+    headers?: Readonly<Record<string, string>>,
+  ): Promise<{ status: number; body?: unknown }>;
   close(): Promise<void>;
 };
 
@@ -71,10 +79,11 @@ export async function startService(script: string, env: Readonly<Record<string, 
   }
   const [port, runtime] = started;
   return {
-    async call(method, path, body) {
+    async call(method, path, body, headers = {}) {
       const response = await fetch(`http://${HOST}:${String(port)}${path}`, {
         method,
-        ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+        headers: { ...headers, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
       const text = await response.text();
       return { status: response.status, ...(text === '' ? {} : { body: JSON.parse(text) as unknown }) };

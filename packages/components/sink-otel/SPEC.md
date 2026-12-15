@@ -55,4 +55,4 @@ The sink is tested with an engine of the tests' own, which keeps what it is give
 
 ## Status
 
-`OpenTelemetrySink` implements SOTEL-001 to SOTEL-007. The Standard Distribution offers it to scripts, for their app log. Whether it also gives the system log to the sink while telemetry is on is open (section 15 of the proposal): a platform that collects stdout would then get every record twice.
+`OpenTelemetrySink` implements SOTEL-001 to SOTEL-007. Against a real OpenTelemetry Collector, [end-to-end tests](../../qa/systems/Collector.test.ts) run it, with `npm run test:systems collector` (NFR-024). The Standard Distribution offers it to scripts, for their app log. Whether it also gives the system log to the sink while telemetry is on is open (section 15 of the proposal): a platform that collects stdout would then get every record twice.

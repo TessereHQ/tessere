@@ -18,16 +18,18 @@
  * as a project of this process's own, so that runs don't get in each other's way, and waits until
  * they are ready. The tests get the ports of the host, by system, as JSON in `TESSERE_SYSTEMS`:
  * those that Docker picked, and Kafka's, which this script picks, since Kafka has to know it when
- * it starts. Then it deletes the systems with what they hold, also when a test fails, a system
- * doesn't start, or a signal such as that of Ctrl+C ends the run. Each run needs empty systems, so
- * Jest's `--watch` and `--watchAll`, which run the tests again on the same ones, are refused.
+ * it starts. The collector writes what it decodes to a folder that this script makes for the run,
+ * which the tests get as `COLLECTOR_OUTPUT`, and read. Then it deletes the systems with what they
+ * hold, and that folder, also when a test fails, a system doesn't start, or a signal such as that
+ * of Ctrl+C ends the run. Each run needs empty systems, so Jest's `--watch` and `--watchAll`, which
+ * run the tests again on the same ones, are refused.
  *
  * Nothing is skipped: it fails when Docker isn't there, when a system doesn't start, whose logs it
  * then ends with, and when a system has no test file. Otherwise its exit status is Jest's. It needs
  * Docker with Compose, and network access the first time, to fetch the images.
  */
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { constants } from 'node:os';
 import { basename, join, relative } from 'node:path';
@@ -38,6 +40,11 @@ const folder = join(root, 'packages/qa/systems');
 const composeFile = join(folder, 'compose.yaml');
 const { services } = parse(readFileSync(composeFile, 'utf8'));
 const project = `tessere-systems-${process.pid}`;
+// The run's own folder, for the collector to write to. In the repository's .tmp/, which Git
+// ignores, and not in the system's temporary folder: Docker installed as a snap has a /tmp of its
+// own, and would mount another folder of that name.
+const runFolder = join(root, '.tmp', project);
+const collectorOutput = join(runFolder, 'collector');
 // How long the systems have to be ready once their images are there, in seconds.
 const READY_TIMEOUT = 300;
 // How long a program has to end once a signal came, in milliseconds.
@@ -51,8 +58,13 @@ const jestOptions = firstOption === -1 ? [] : args.slice(firstOption).filter((ar
 const systems = names.length ? names : Object.keys(services);
 // How many ports of the host to try for Kafka, as another program can take one before Docker does.
 const PORT_ATTEMPTS = 3;
-// Docker's environment, which `start` gives the port of the host for Kafka, for compose.yaml.
-const env = { ...process.env };
+// Docker's environment, for compose.yaml: the collector's folder, and the user it writes as, this
+// process's, so that what it writes can be deleted; and the port of the host for Kafka, which
+// `start` gives it.
+const env = { ...process.env, COLLECTOR_OUTPUT: collectorOutput };
+if (process.getuid && process.getgid) {
+  env.COLLECTOR_USER = `${process.getuid()}:${process.getgid()}`;
+}
 
 // The program that runs, which a signal ends; the signal, if one came; and whether the systems are
 // being deleted, which a signal doesn't end.
@@ -154,6 +166,8 @@ async function start() {
   if (missing.length) {
     step(`Fetching ${missing.join(', ')} first, which can take minutes`);
   }
+  // Before Docker would make it, as root.
+  mkdirSync(collectorOutput, { recursive: true });
   for (let attempt = 1; ; attempt += 1) {
     env.KAFKA_PORT = String(await freePort());
     const { status, stderr } = await compose(
@@ -174,13 +188,14 @@ async function start() {
 }
 
 // Prints the end of the logs of the systems that aren't ready, and their last health check: of those
-// that failed, or else those that still start; of all of them when Compose doesn't say.
+// that failed, or else those whose health check still runs, and not those without one, such as the
+// collector, which are ready once they run; of all of them when Compose doesn't say.
 async function printLogs() {
   const { status, stdout } = await compose(['ps', '--all', '--format', '{{.Service}} {{.State}} {{.Health}}']);
   const lines = status === 0 ? stdout.split('\n').filter(Boolean) : systems;
   const states = lines.map((line) => line.split(' '));
   const failed = states.filter(([, state, health]) => state !== 'running' || health === 'unhealthy');
-  const waiting = states.filter(([, , health]) => health !== 'healthy');
+  const waiting = states.filter(([, , health]) => health === 'starting');
   for (const [system] of failed.length ? failed : waiting) {
     const logs = await compose(['logs', '--no-color', '--no-log-prefix', '--tail', '40', system]);
     step(`\nThe end of the logs of ${system}:\n${logs.stdout}${logs.stderr}`.trimEnd());
@@ -230,12 +245,17 @@ async function runTests(ports) {
       '--passWithNoTests=false',
       ...jestOptions,
     ],
-    { cwd: root, env: { ...process.env, TESSERE_SYSTEMS: JSON.stringify(ports) }, stdio: 'inherit' },
+    {
+      cwd: root,
+      env: { ...process.env, TESSERE_SYSTEMS: JSON.stringify(ports), COLLECTOR_OUTPUT: collectorOutput },
+      stdio: 'inherit',
+    },
   );
   return status;
 }
 
-// Deletes the systems, with what they hold. Gives whether it could.
+// Deletes the systems, with what they hold, and the run's folder, which they no longer write to.
+// Gives whether it could.
 async function remove() {
   deleting = true;
   step(`Deleting ${systems.join(', ')}`);
@@ -244,6 +264,12 @@ async function remove() {
   if (status !== 0) {
     const command = `docker compose -p ${project} -f ${relative(root, composeFile)} down -v`;
     step(`The systems could not be deleted:\n${stdout}${stderr}Delete them with: ${command}`);
+  }
+  try {
+    rmSync(runFolder, { recursive: true, force: true });
+  } catch (error) {
+    step(`${relative(root, runFolder)} could not be deleted: ${error.message}`);
+    return false;
   }
   return status === 0;
 }

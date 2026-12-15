@@ -6,7 +6,9 @@
 # Docker picks the ports, on the host's loopback only, so that they never
 # clash with those of another system: the tests get them from
 # scripts/test-systems.mjs, which picks Kafka's itself. The passwords are in
-# Systems.ts too.
+# Systems.ts too. The collector writes what it receives to a folder that
+# scripts/test-systems.mjs makes for the run, where the tests read it, and
+# deletes after it.
 services:
   mysql:
     image: mysql:8.4
@@ -164,3 +166,19 @@ services:
       interval: 2s
       timeout: 5s
       retries: 60
+
+  # The OpenTelemetry Collector, its core distribution, which takes OTLP over
+  # HTTP and writes what it decodes to /output, as collector.yaml says. It
+  # has no health check: its image holds the collector alone, with nothing to
+  # run one with, so the tests wait until it answers instead.
+  collector:
+    image: otel/opentelemetry-collector:0.167.0
+    # As the user who runs the tests, so that they can delete what it writes.
+    user: ${COLLECTOR_USER:-10001}
+    ports: ['127.0.0.1::4318']
+    # The folder that scripts/test-systems.mjs makes for the run. The default
+    # is for Compose run by hand, which needs the folder made first, for the
+    # collector's user to write to.
+    volumes:
+      - ./collector.yaml:/etc/otelcol/config.yaml:ro
+      - ${COLLECTOR_OUTPUT:-../../../.tmp/systems/collector}:/output

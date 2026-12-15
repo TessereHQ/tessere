@@ -658,6 +658,7 @@ The first two rows are what OBS-006 is about. It is a rule rather than a number:
 - **The runtime** is tested with a provider of the test's own: the handle for each instance, the `telemetry` key and its errors, `start` called only by `Runtime.start` and after validation, and the flush last.
 - **Components** check their telemetry with a recording `ITelemetry` that their tests share, which keeps the spans, their parents, attributes and outcomes, and the values recorded. Each test of a span is beside the test of the component's events for the same work.
 - **End to end,** `packages/qa` runs a script whose HTTP listener runs a workflow that calls another service of the test's own, with an OTLP receiver in the test. It checks one trace from the request down, an incoming `traceparent` continued, an outgoing one written, and log records that carry the trace's ids.
+- **Against a real collector,** `packages/qa/systems` sends a script's telemetry through an OpenTelemetry Collector, with `npm run test:systems collector` (NFR-024). It checks that the engine sends each encoding, and what only a collector shows: that it decodes what the engine and the sink export, as traces, metrics and log records, in each encoding.
 - **`tessere test`** never starts the engine, as it never starts listeners: a script's tests check what a workflow does, not its telemetry.
 
 ## 12. Changes to existing packages
