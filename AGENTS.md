@@ -16,8 +16,8 @@
 - Never implement features yourself when possible - use sub-agents instead!
 - Identify changes from the plan that can be implemented in parallel, and use sub-agents to implement those changes efficiently.
 - When using sub-agents to implement changes, act as a coordinator only.
-- Use the best model for the task - premium models for complex tasks such as coding and planning, and mid-tier models for simpler tasks such as documentation.
-- After a commit for a coding task, always get one agent to review the work before pushing the change for human code review.
+- Use the best model for the task, premium models for complex tasks such as coding and planning, and mid-tier models for simpler tasks such as documentation.
+- After a commit for a coding task, always get one agent with a clean context to review the work before pushing the change for human code review.
 - After completing changes (large or small), always run the project's dedicated QA commands like lint, type check and next to check code quality.
 - Provide clear and concise instructions to the operator (human) when you need specific commands to be run, reiterate instructions rather than letting the operator read back through previous instructions.
 - Provide safe `!` commands so you can monitor the output.
