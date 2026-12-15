@@ -9,8 +9,8 @@
  * `npm run lint` runs this as its `distributions` step, after the build; run directly, it needs
  * the packages built. It accepts no arguments. A distribution is a workspace package with a
  * `services.yaml` that depends on `@tessere/distro`, whose `tessere` command its bin runs, or on
- * `@tessere/runtime` alone: the Standard Distribution in `packages/tessere`, and the distribution
- * of the end-to-end tests in `packages/qa`, which has no bin. A component it wires that isn't one of its dependencies, a dependency it
+ * `@tessere/runtime` alone: the Standard Distribution in `packages/tessere`, the CLI Distribution in
+ * `packages/tessere-cli`, and the distribution of the end-to-end tests in `packages/qa`, which has no bin. A component it wires that isn't one of its dependencies, a dependency it
  * doesn't wire, or a definition that doesn't load fails the check, and so does a warning, such as
  * a component that is a devDependency.
  */

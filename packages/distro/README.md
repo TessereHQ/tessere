@@ -28,7 +28,7 @@ npx @tessere/tessere distro init
 npm install
 ```
 
-With the Standard Distribution installed globally, `tessere distro init` does the same. Afterwards, use the distribution's own command, such as `node bin/tessere.js distro update`: `npx tessere` doesn't run a package's own bin.
+With the Standard Distribution installed globally, `tessere distro init` does the same. Afterwards, use the distribution's own command, such as `node bin/tessere.js distro update`, or `npx tessere`, which runs the package's own bin. Either way, the `distro` commands are those of the `@tessere/distro` that the distribution installs.
 
 `init` adds the bare minimum to the package's dependencies, `@tessere/distro` and the components every script needs (`service`, `config`, `workflow`, `logger`, `sink-console`, `expression-javascript` and `test`), a bin named `tessere`, and writes `bin/tessere.js`, a `services.yaml` that wires them, and a `Dockerfile` that builds the distribution's image from its package. It never changes what is there already, with three exceptions:
 
@@ -43,7 +43,7 @@ npm pkg set "bin.acme=bin/acme.js"
 npx @tessere/tessere distro init
 ```
 
-Then use that command: `node bin/acme.js distro update`.
+Then use that command: `node bin/acme.js distro update`. The rest of this README calls the command `tessere` whatever its name.
 
 Then choose the components: install the ones the distribution offers, your own among them, uninstall the ones it doesn't, and bring `services.yaml` in step:
 
@@ -61,13 +61,13 @@ In CI, check that the two are in step:
 node bin/tessere.js distro check
 ```
 
-It exits with 1, and lists what `update` would change, if they aren't, or if the definition doesn't load.
+It exits with 1, and lists what `update` would change, if they aren't, if a range of a Tessere package admits only one minor of major 0, or if the definition doesn't load.
 
-| Command         | Does                                                                                             |
-| --------------- | ------------------------------------------------------------------------------------------------ |
-| `distro init`   | Sets up a distribution in a package: its dependencies, its bin, `services.yaml` and `Dockerfile` |
-| `distro update` | Brings `services.yaml` in step with the dependencies in `package.json`                           |
-| `distro check`  | Fails if `services.yaml` isn't in step with `package.json`, or doesn't load                      |
+| Command         | Does                                                                                                     |
+| --------------- | -------------------------------------------------------------------------------------------------------- |
+| `distro init`   | Sets up a distribution in a package: its dependencies, its bin, `services.yaml` and `Dockerfile`         |
+| `distro update` | Brings `services.yaml` in step with the dependencies in `package.json`                                   |
+| `distro check`  | Fails if `services.yaml` isn't in step with `package.json`, a range admits one minor, or it doesn't load |
 
 Each works on the folder `--dir` (`-d`) names, the working folder by default, whichever distribution's command runs it, and reads no `.env` file. Global options are `--quiet`, `--nocolor`, `--version` and `--help`.
 

@@ -46,13 +46,13 @@ npx @tessere/tessere distro init
 npm install
 ```
 
-With the Standard Distribution installed globally, `tessere distro init` does the same. `init` adds `@tessere/distro` to the dependencies of the package, not to its devDependencies, since the bin needs it whenever it runs and the distribution's image installs no devDependencies. Once `npm install` has installed the packages, the distribution has a command of its own, `node bin/tessere.js`, and you use it from then on: `npx tessere` doesn't run a package's own bin. The `distro` commands act on the folder that `--dir` names, the working folder by default, whichever distribution's command runs them, and like `export`, they don't read the `.env` file of the working folder.
+With the Standard Distribution installed globally, `tessere distro init` does the same. `init` adds `@tessere/distro` to the dependencies of the package, not to its devDependencies, since the bin needs it whenever it runs and the distribution's image installs no devDependencies. Once `npm install` has installed the packages, the distribution has a command of its own, which you use from then on: `node bin/tessere.js`, or `npx tessere`, which runs the package's own bin. Either way, the `distro` commands are those of the `@tessere/distro` that the distribution installs. The `distro` commands act on the folder that `--dir` names, the working folder by default, whichever distribution's command runs them, and like `export`, they don't read the `.env` file of the working folder.
 
 The distribution's command is then `tessere`. To give it another name, [name it](#naming-its-command) before you run `init`.
 
 `init` adds to the package:
 
-- **The bare minimum, as dependencies:** `@tessere/distro`, and the components every script needs: `service`, `config`, `workflow`, `logger`, `sink-console`, `expression-javascript` and `test`. Each is at the range of the command's major, `^0` before 1.0. Each Tessere package has a version of its own, and the range admits every release of the major, so npm installs the latest of each. The lockfile then keeps the versions installed, until `npm update` moves them.
+- **The bare minimum, as dependencies:** `@tessere/distro`, and the components every script needs: `service`, `config`, `workflow`, `logger`, `sink-console`, `expression-javascript` and `test`. Each is at the range of the major of `@tessere/distro`, `^0` before 1.0. Each Tessere package has a version of its own, and the range admits every release of the major, so npm installs the latest of each. The lockfile then keeps the versions installed, until `npm update` moves them.
 - **Ranges that admit the major.** Within major 0, `npm install` of a Tessere package saves a range such as `^0.6.0`, which npm reads as 0.6.x only, so the distribution would never get `0.7.0`. `init` widens it to `>=0.6.0 <1.0.0`, as it does any such range of a Tessere package.
 - **The fields of a distribution:** `"type": "module"`, in place of the `commonjs` that `npm init` writes, since the bin is an ES module; a `bin` named `tessere`, unless the package [names another](#naming-its-command); `files` and `engines`.
 - **The files:** `bin/tessere.js`, a `services.yaml` that wires the bare minimum, with comments that say what each part is for, and mounts one [helper](#helpers), `util.uuid()`, from Node.js, on the JavaScript engine, and a `Dockerfile`.
@@ -127,7 +127,7 @@ For example, `@acme/tessere` offers HTTP services that use PostgreSQL and Acme's
     "@tessere/config": "^0",
     "@tessere/connector-http": ">=0.2.1 <1.0.0",
     "@tessere/connector-postgres": ">=0.2.1 <1.0.0",
-    "@tessere/distro": ">=0.6.0 <1.0.0",
+    "@tessere/distro": "^0",
     "@tessere/expression-javascript": "^0",
     "@tessere/listener-http": ">=0.2.1 <1.0.0",
     "@tessere/logger": "^0",
