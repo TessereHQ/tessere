@@ -6,7 +6,7 @@
 | [User Guide](user-guide.md)          | Script authors           | How to write scripts and run the services they describe                                                                                                                                                  |
 | [Testing](testing.md)                | Script authors           | How to write tests for a script, with mocks in place of the systems it calls, run them, and read what they report                                                                                        |
 | [Reference](reference.md)            | Script authors           | Every command, block, attribute, event and diagnostic, in detail                                                                                                                                         |
-| [Building a distribution](distro.md) | Distribution maintainers | How to set a distribution up, choose its components with `tessere-distro`, and publish it as an npm package, an image, or both                                                                           |
+| [Building a distribution](distro.md) | Distribution maintainers | How to set a distribution up, choose its components with `tessere distro`, and publish it as an npm package, an image, or both                                                                           |
 | [Internals](internals.md)            | Component developers     | How Tessere is built, and how to write components                                                                                                                                                        |
 
 The [examples](../examples):

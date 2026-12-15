@@ -53,7 +53,7 @@ docker run --rm hello-app hello --name Ada
 
 ## Your own distribution
 
-This package holds no code of its own beyond its wiring: its [services.yaml](services.yaml), whose `root` is `App`, its dependencies, a bin that runs the command of [`@tessere/distro`](../distro) with this distribution, which names it `tessere-cli` after the bin, and a [Dockerfile](Dockerfile). A distribution of apps of your own is a package just like it: `tessere-distro update` sets its root to `App` when it depends on `@tessere/app` and not on `@tessere/service`. See [Building a distribution](../../docs/distro.md).
+This package holds no code of its own beyond its wiring: its [services.yaml](services.yaml), whose `root` is `App`, its dependencies, a bin that runs the command of [`@tessere/distro`](../distro) with this distribution, which names it `tessere-cli` after the bin, and a [Dockerfile](Dockerfile). A distribution of apps of your own is a package just like it: `tessere distro update` sets its root to `App` when it depends on `@tessere/app` and not on `@tessere/service`. See [Building a distribution](../../docs/distro.md).
 
 ## License
 

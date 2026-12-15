@@ -52,8 +52,8 @@ type PackageJson = {
   [key: string]: unknown;
 };
 
-// The package of this tool, and of the tessere command every distribution's
-// bin runs.
+// This package, whose tessere command every distribution's bin runs, and
+// whose distro commands set a distribution up.
 const DISTRO = '@tessere/distro';
 
 // A dependency that is a Tessere package: one whose package.json names a
@@ -85,7 +85,7 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** The version of this package, which `tessere-distro --version` shows. */
+/** The version of this package, whose major is the range of the packages `init` adds. */
 export function ownVersion(): string {
   const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
     version: string;
@@ -97,7 +97,7 @@ export function ownVersion(): string {
  * The range of a version's major, such as `^0` for `0.3.1`, which admits every
  * release within that major (VER-004). It is the range `init` gives the
  * packages it adds. Each package has a version of its own, so a range of this
- * tool's version, such as `^0.3.1`, could name a version that another package
+ * package's version, such as `^0.3.1`, could name a version that another package
  * never released.
  */
 export function majorRange(version: string): string {
@@ -217,7 +217,7 @@ async function firstJavaScriptFile(folder: string, within = ''): Promise<string 
 /**
  * Sets up a distribution in a folder that holds a package.json (DIST-008): it
  * adds the bare minimum of Tessere packages to its dependencies, at the range
- * of this tool's major, a bin, and writes the bin's file, a `services.yaml`
+ * of this package's major, a bin, and writes the bin's file, a `services.yaml`
  * that wires the bare minimum, and a `Dockerfile` that builds the
  * distribution's image from its package, with its command as the entrypoint.
  * The distribution's command is named after its bin (DIST-014): `tessere`, at
@@ -682,6 +682,7 @@ function addNamed(
 // changes it would make.
 async function plan(
   directory: string,
+  command: string,
 ): Promise<{ document: Document; file: string; folder: string; metadata: PackageJson } & UpdateResult> {
   const folder = resolve(directory);
   const metadata = await readPackageJson(folder);
@@ -691,7 +692,7 @@ async function plan(
   try {
     source = await readFile(file, 'utf8');
   } catch {
-    throw new Error(`There is no ${SERVICES_FILE} in ${folder}: run tessere-distro init first`);
+    throw new Error(`There is no ${SERVICES_FILE} in ${folder}: run ${command} distro init first`);
   }
   const document = parseDocument(source);
   const [problem] = document.errors;
@@ -705,8 +706,8 @@ async function plan(
     throw new Error(`These dependencies aren't installed: ${missing.join(', ')}. Run npm install first`);
   }
   const changes: string[] = [];
-  const command = (distributionBin(await binsOf(folder, metadata)) ?? DEFAULT_BIN).name;
-  const warnings = [...(await devDependencyWarnings(from, metadata)), ...descriptionWarnings(found, command)];
+  const own = (distributionBin(await binsOf(folder, metadata)) ?? DEFAULT_BIN).name;
+  const warnings = [...(await devDependencyWarnings(from, metadata)), ...descriptionWarnings(found, own)];
   updateComponents(document, found, changes);
   updateRoots(document, found, changes);
   updateServices(document, found, new Set(dependencies), changes, warnings);
@@ -738,12 +739,16 @@ async function load(file: string): Promise<void> {
  * in package.json that admit only one minor of major 0, as `npm install`
  * writes them, `^0.y.z`, to `>=0.y.z <1.0.0`.
  *
- * @throws Error if a dependency isn't installed, a removal would leave a
- *   reference or the default expression engine without its service, there
- *   would be no `Logger`, or the definition doesn't load.
+ * @param command The name of the command that runs it, such as `tessere`,
+ *   whose `distro init` the error for a folder without a `services.yaml`
+ *   names.
+ * @throws Error if there is no `services.yaml`, a dependency isn't installed,
+ *   a removal would leave a reference or the default expression engine
+ *   without its service, there would be no `Logger`, or the definition
+ *   doesn't load.
  */
-export async function update(directory = '.'): Promise<UpdateResult> {
-  const { document, file, folder, metadata, changes, ranges, warnings } = await plan(directory);
+export async function update(directory = '.', command = 'tessere'): Promise<UpdateResult> {
+  const { document, file, folder, metadata, changes, ranges, warnings } = await plan(directory, command);
   if (changes.length === 0) {
     await load(file);
   } else {
@@ -771,10 +776,11 @@ export async function update(directory = '.'): Promise<UpdateResult> {
  * (DIST-010), and, if nothing in the definition, that it loads. It is meant
  * for CI: the distribution is in step if the changes and the ranges are empty.
  *
+ * @param command As for `update`.
  * @throws Error as `update` does.
  */
-export async function check(directory = '.'): Promise<UpdateResult> {
-  const { file, changes, ranges, warnings } = await plan(directory);
+export async function check(directory = '.', command = 'tessere'): Promise<UpdateResult> {
+  const { file, changes, ranges, warnings } = await plan(directory, command);
   if (changes.length === 0) {
     await load(file);
   }

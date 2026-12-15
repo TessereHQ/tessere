@@ -16,7 +16,7 @@ To be specified: how placeholders are resolved when the service starts (DSL-052)
 
 Expressions in `Config` read `process` besides `config`: what the distribution gives about the process that runs the service (CORE-045, DSL-130). The manifest names it in the `instantiationScope` of Config's attributes, so no other block reads it; they read what `Config` makes of it, as `config.<key>`. The values are read when the service starts, so they describe the process as it starts, and a script is validated against their schema without them.
 
-The package provides `ProcessValues`, which implements `IProcessValues`, and declares it in its manifest as the shared service `Process`, with `process: true` (CORE-044), so that `tessere-distro update` wires it in every distribution that depends on the package. It gives these values, each required:
+The package provides `ProcessValues`, which implements `IProcessValues`, and declares it in its manifest as the shared service `Process`, with `process: true` (CORE-044), so that `tessere distro update` wires it in every distribution that depends on the package. It gives these values, each required:
 
 | Name       | Type    | Value                                                                                                                                                               |
 | ---------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

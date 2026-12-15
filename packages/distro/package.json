@@ -1,7 +1,7 @@
 {
   "name": "@tessere/distro",
   "version": "0.7.0",
-  "description": "The base of every Tessere distribution: the tessere command, and the tessere-distro tool that sets a distribution up and keeps its services.yaml in step with its package.json.",
+  "description": "The base of every Tessere distribution: the tessere command, whose distro commands set a distribution up and keep its services.yaml in step with its package.json.",
   "keywords": [
     "tessere",
     "microservices",
@@ -61,8 +61,5 @@
     "@tessere/service": "^0",
     "@tessere/sink-console": "^0",
     "@tessere/workflow": "^0"
-  },
-  "bin": {
-    "tessere-distro": "dist/bin.js"
   }
 }

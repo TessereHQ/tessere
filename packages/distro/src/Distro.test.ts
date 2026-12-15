@@ -14,7 +14,7 @@ import { binSource, dockerfile, SERVICES } from './Templates';
 // component, are installed in the distribution's own node_modules.
 
 const here = fileURLToPath(new URL('..', import.meta.url));
-// The range of this tool's major, such as ^0, which init gives the packages it adds.
+// The range of this package's major, such as ^0, which init gives the packages it adds.
 const range = `^${ownVersion().split('.')[0]}`;
 const dirs: string[] = [];
 
@@ -781,7 +781,10 @@ describe('update and check', () => {
 
     const missing = await folder();
     await expect(update(missing)).rejects.toThrow(
-      `There is no services.yaml in ${missing}: run tessere-distro init first`,
+      `There is no services.yaml in ${missing}: run tessere distro init first`,
+    );
+    await expect(check(missing, 'acme')).rejects.toThrow(
+      `There is no services.yaml in ${missing}: run acme distro init first`,
     );
     const broken = await distribution();
     await writeFile(join(broken, 'services.yaml'), 'components: [');

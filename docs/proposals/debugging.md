@@ -480,7 +480,7 @@ The extension gains no dependency, since VS Code speaks DAP to the session itsel
 **`@tessere/distro`**
 
 - `tessere debug`, and `--debug`, `--debug-host` and `--debug-port` for `tessere test`, each in one process.
-- `tessere-distro update` names a service declared with `debugger: true` under `debugger`, unless another is named there.
+- `tessere distro update` names a service declared with `debugger: true` under `debugger`, unless another is named there.
 
 **`@tessere/workflow`**
 

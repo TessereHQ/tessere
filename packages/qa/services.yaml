@@ -4,7 +4,7 @@
 # tests use, and the system log as the Standard Distribution does, which the
 # tests of the system log check. It lives in the package, and not in a
 # temporary directory, because the packages it lists are resolved from where
-# it is. tessere-distro keeps it in step with the package's dependencies.
+# it is. tessere distro update keeps it in step with the package's dependencies.
 
 # The type of a script's root block.
 root: Service

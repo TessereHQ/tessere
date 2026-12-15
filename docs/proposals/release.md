@@ -43,7 +43,7 @@ The revision of 2026-12-08 makes two changes to the first draft. Each package no
 - **Packages.** The repository has 56 workspaces that aren't private, every one at version `0.1.0`. Two more workspaces are private and are never published to npm: `packages/qa`, and `packages/vscode`, the VS Code extension, which is packaged as a `.vsix`. Nothing is on the npm registry yet. The `tessere` npm organization exists. 55 `package.json` files declare their dependencies on other `@tessere` packages as `^0`.
 - **Publishing.** `npm run publish:packages` ([scripts/package.mjs](../../scripts/package.mjs)) cleans and builds the packages, then runs `npm publish` for each workspace with `--ignore-scripts`. It is run by hand, with a maintainer's credentials. If any version it publishes already exists on the registry, it stops there.
 - **The image.** The `publish-image` job of [the CI workflow](../../.github/workflows/ci.yml) pushes `ghcr.io/tesserehq/tessere:latest` and `:sha-<commit>` from each push to `main`. No image of a released version exists yet ([RT-001](../../SPEC.md#52-docker-image) says it SHOULD).
-- **New distributions.** `tessere-distro init` adds the bare minimum of packages to a new distribution, each with the range `^<the tool's own version>` ([DIST-008](../../packages/distro/SPEC.md), [Distro.ts](../../packages/distro/src/Distro.ts)).
+- **New distributions.** `tessere distro init` adds the bare minimum of packages to a new distribution, each with the range `^<the version of @tessere/distro>` ([DIST-008](../../packages/distro/SPEC.md), [Distro.ts](../../packages/distro/src/Distro.ts)).
 - **The rules.** [Section 1.7 of the specification](../../SPEC.md#17-versioning), VER-001 to VER-008, says:
   - all packages share a major version, and a new major is released for all of them at once;
   - packages within a major are compatible with one another;
@@ -81,7 +81,7 @@ Every Tessere package shares the major version: Core, the runtime, `framework`, 
 
 **Ranges between packages.** A range on another Tessere package admits every later version within the same major (VER-004). From 1.0 that is the caret: `^1.4.0` admits everything from `1.4.0` up to `2.0.0`. Within major 0 the caret doesn't do that: npm reads `^0.4.0` as `>=0.4.0 <0.5.0`, one minor only. So within major 0, a range is `^0`, which is `>=0.0.0 <1.0.0`, as the packages have today, or `>=0.4.0 <1.0.0` when a package needs `0.4.0` at least. When a dependent is released together with its dependency, Changesets may rewrite its range; the version step (section 6) keeps the ranges of major 0 in these forms.
 
-**New distributions.** `tessere-distro init` writes `^<the tool's own version>` for every package it adds. Once packages have versions of their own, that range can name a version that another package never released: `init` from `@tessere/distro@0.3.1` would write `@tessere/service@^0.3.1` while `service` is at `0.2.0`, and the new distribution would fail to install. So `init` writes the range of the major instead, `^0` now and `^1` from 1.0, and npm installs the latest release of each package within it. The distribution's lockfile then keeps those versions.
+**New distributions.** `tessere distro init` writes `^<the version of @tessere/distro>` for every package it adds. Once packages have versions of their own, that range can name a version that another package never released: `init` from `@tessere/distro@0.3.1` would write `@tessere/service@^0.3.1` while `service` is at `0.2.0`, and the new distribution would fail to install. So `init` writes the range of the major instead, `^0` now and `^1` from 1.0, and npm installs the latest release of each package within it. The distribution's lockfile then keeps those versions.
 
 ## 5. Which number to bump
 
@@ -90,7 +90,7 @@ Semantic versioning needs to know what the public surface is, because a change i
 - **The script language:** its syntax, the step types, the expression engines and their builtins, and the types and settings that components' manifests declare. From 1.0, a script that validates against a release SHOULD validate and behave the same on later releases of its major (NFR-010).
 - **Each package's API:** what its `exports` give, and the types it publishes, the Core interfaces above all.
 - **The file formats:** component manifests (`manifest.yaml`) and service wiring (`services.yaml`).
-- **The commands:** the commands, options, exit codes and environment variables of `tessere` and `tessere-distro`, and output meant for programs.
+- **The commands:** the commands, options, exit codes and environment variables of `tessere`, with its `distro` commands, and output meant for programs.
 - **What a running service emits:** the fields of log records and the data of events, which operators' dashboards and alerts read.
 - **Where it runs:** the Node.js versions in `engines`, and the platforms of the image.
 
@@ -218,7 +218,7 @@ The Standard Distribution, `@tessere/tessere`, is made of other packages: the 41
 - **Its version is the one users quote.** "Tessere 0.4.2" is `@tessere/tessere@0.4.2`, its image `ghcr.io/tesserehq/tessere:0.4.2`, the GitHub release "Tessere 0.4.2", and the version that a script's range of distribution versions names (DSL-007). Someone who reports a problem gives that one number, and the distribution's changelog lists the version of each package released with it.
 - **A release is a snapshot.** Installing a release of the Standard Distribution installs exactly the versions it was released with, the packages it gets through its dependencies included. Ranges alone don't do that: within major 0, where a minor may break, `^0` would let an installation of an older release pick up a newer, breaking component. So the Standard Distribution is published with an `npm-shrinkwrap.json`, npm's lockfile for a published package, meant for command-line tools, which npm follows when it installs the package. Its image installs from it too.
 
-Custom distributions apply these principles to their own versions as their maintainers choose; `tessere-distro` doesn't impose them.
+Custom distributions apply these principles to their own versions as their maintainers choose; `tessere distro` doesn't impose them.
 
 | Build                                     | Today                      | Proposed                                                  |
 | ----------------------------------------- | -------------------------- | --------------------------------------------------------- |
@@ -358,7 +358,7 @@ If the proposal is accepted, the specification changes as follows:
   - packages are published to the public npm registry under `@tessere`, only from CI, through trusted publishing, with provenance (section 3).
 - **OQ-15** is marked resolved.
 - **RT-001** says that builds of `main` are tagged `main` and `sha-<commit>`, and that each release of the Standard Distribution MUST be tagged with its version, its line, and `latest`.
-- **[DIST-008](../../packages/distro/SPEC.md)** says that `init` gives the packages it adds the range of the tool's major.
+- **[DIST-008](../../packages/distro/SPEC.md)** says that `init` gives the packages it adds the range of the major of `@tessere/distro`.
 - **[packages/vscode/SPEC.md](../../packages/vscode/SPEC.md)** says how the extension is versioned and published (section 9).
 - **The guides.** CONTRIBUTING, AGENTS.md, the User Guide, the README and `docs/distro.md` change as section 12 lists. The questions of section 15 become open questions of the specification.
 

@@ -13,7 +13,7 @@ The CLI Distribution's service definition is [services.yaml](services.yaml) (COR
 
 ## 2. The package
 
-The package depends on `@tessere/distro` and on exactly the component packages its service definition names (DIST-001), and is kept in step with them with `tessere-distro update`, which the `distributions` step of `npm run lint` checks (DIST-010). Its tests use `@tessere/runtime`, a devDependency. It imports only the public exports of its dependencies, as a distribution outside this repository would (RT-012).
+The package depends on `@tessere/distro` and on exactly the component packages its service definition names (DIST-001), and is kept in step with them with `tessere distro update`, which the `distributions` step of `npm run lint` checks (DIST-010). Its tests use `@tessere/runtime`, a devDependency. It imports only the public exports of its dependencies, as a distribution outside this repository would (RT-012).
 
 - [src/index.ts](src/index.ts) exports `distribution`, the `Distribution` that `readDistribution` reads from this package: its name and version, its command, `tessere-cli`, from its bin (DIST-014), and its `services.yaml`.
 - [src/util.ts](src/util.ts) exports the helpers that `services.yaml` mounts, which the package exports as `@tessere/tessere-cli/util`.

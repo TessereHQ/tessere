@@ -1,6 +1,6 @@
 import { posix } from 'node:path';
 
-// The files `tessere-distro init` writes into a new distribution. They are
+// The files `tessere distro init` writes into a new distribution. They are
 // strings, rather than files in the package, so that they are part of its
 // build. The bin and the Dockerfile name the distribution's command, its
 // bin's name; for `tessere`, the Dockerfile is the Standard Distribution's,
@@ -38,7 +38,7 @@ export const SERVICES =
   [
     '# The service definition of this distribution (DIST-007): the component',
     '# packages whose types scripts can use, and the shared services injected into',
-    '# them. `tessere-distro update` keeps components, root, testRoot and the',
+    '# them. `tessere distro update` keeps components, root, testRoot and the',
     '# shared services that packages declare in step with package.json; the rest is',
     '# yours to change, and update leaves it as you write it.',
     '',

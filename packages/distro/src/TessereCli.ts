@@ -13,6 +13,7 @@ import type { Distribution, ScriptOptions } from '@tessere/runtime';
 import { Runtime, TEST_FILES } from '@tessere/runtime';
 import { Primary, runWorker } from './Cluster';
 import { terminalText } from './Documentation';
+import { CheckCommand, DISTRO_GROUP, InitCommand, UpdateCommand } from './DistroCommands';
 import { exportSkill } from './Skill';
 import type { ForkWorker, IPrimaryChannel } from './Cluster';
 import { FileWatcher, recordingReader } from './Watch';
@@ -225,6 +226,7 @@ const programOf = (distribution: Distribution): Program => ({
         },
       ],
     },
+    DISTRO_GROUP,
   ],
 });
 
@@ -1009,9 +1011,10 @@ export async function main(
     }
     // A project's .env configures what runs its scripts. What the commands of
     // `export` write, the export and the skill, describes the distribution
-    // alone, whatever folder it is made in.
+    // alone, whatever folder it is made in, and the commands of `distro` act
+    // on a distribution's folder, and run no scripts.
     const envFile = new EnvFile('.env');
-    if (path[0] !== 'export') {
+    if (path[0] !== 'export' && path[0] !== 'distro') {
       envFile.load();
     }
 
@@ -1023,6 +1026,9 @@ export async function main(
       test: new TestCommand(output, distribution),
       'export components': new ComponentsCommand(output, distribution),
       'export skills': new SkillCommand(output, distribution),
+      'distro init': new InitCommand(output),
+      'distro update': new UpdateCommand(output, commandOf(distribution)),
+      'distro check': new CheckCommand(output, commandOf(distribution)),
     };
     return (await commands[name]?.run(parameters)) ?? 1;
   });

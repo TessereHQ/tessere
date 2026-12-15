@@ -6,10 +6,10 @@ This document specifies the OpenTelemetry engine: the telemetry provider a distr
 
 ## 1. Manifest
 
-The package provides no types to scripts. Its [manifest](manifest.yaml) declares one service, `Telemetry`, the engine, with `telemetry: true` (CORE-044), which `tessere-distro update` wires into a distribution that depends on the package and names under `telemetry`:
+The package provides no types to scripts. Its [manifest](manifest.yaml) declares one service, `Telemetry`, the engine, with `telemetry: true` (CORE-044), which `tessere distro update` wires into a distribution that depends on the package and names under `telemetry`:
 
 ```yaml
-# The service definition of a distribution, as tessere-distro update writes it
+# The service definition of a distribution, as tessere distro update writes it
 services:
   Telemetry:
     class: '@tessere/telemetry-otel#OpenTelemetry'

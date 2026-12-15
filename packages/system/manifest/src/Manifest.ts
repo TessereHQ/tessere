@@ -313,7 +313,7 @@ export type ManifestFormat = {
 
 /**
  * A shared service a package can provide to a distribution (CORE-044), which
- * `tessere-distro update` adds to a distribution's service definition when the
+ * `tessere distro update` adds to a distribution's service definition when the
  * distribution depends on the package. The runtime doesn't read it: a
  * distribution's `services.yaml` declares the shared services it creates.
  */

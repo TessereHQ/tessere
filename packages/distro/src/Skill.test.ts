@@ -343,7 +343,7 @@ const servicesOf = (components: readonly (string | object)[], root = 'Service', 
     expressions: { default: 'js', engines: { js: '@Engine' } },
   });
 
-// A distribution as tessere-distro init sets it up, without an entry point,
+// A distribution as tessere distro init sets it up, without an entry point,
 // whose services.yaml then names packages of this test: one that gives the
 // root block, two of an organization's, one without a chapter, and an engine.
 async function distributionIn(metadata: object = {}): Promise<string> {
