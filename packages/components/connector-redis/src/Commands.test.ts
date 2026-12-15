@@ -170,14 +170,44 @@ describe('callOf', () => {
       expect(args({ command: 'SET', key: 'k', value: 'x', format: 'json' })).toEqual(['SET', 'k', '"x"']);
       const cyclic: Record<string, unknown> = {};
       cyclic.self = cyclic;
-      for (const value of [new Date(0), { n: Number.NaN }, cyclic, undefined, () => 1]) {
+      const cases: [unknown, string][] = [
+        [new Date(0), 'values.0'],
+        [{ n: Number.NaN }, 'values.0.n'],
+        [cyclic, 'values.0.self'],
+        [undefined, 'values.0'],
+        [() => 1, 'values.0'],
+        [{ items: [1, 2, undefined] }, 'values.0.items.2'],
+      ];
+      for (const [value, where] of cases) {
         expect(problem(() => call({ command: 'SADD', key: 'k', values: [value], format: 'json' }))).toEqual({
           code: 'REDIS_INVALID_VALUE',
-          message: "values.0 isn't JSON data",
+          message: `${where} isn't JSON data`,
         });
       }
       const bare = Object.assign(Object.create(null) as object, { a: 1 });
       expect(args({ command: 'SET', key: 'k', value: bare, format: 'json' })).toEqual(['SET', 'k', '{"a":1}']);
+    });
+
+    it('leaves out the keys of an object that are undefined with format json, as JSON does', () => {
+      expect(args({ command: 'SET', key: 'k', value: { a: 1, b: undefined }, format: 'json' })).toEqual([
+        'SET',
+        'k',
+        '{"a":1}',
+      ]);
+      expect(
+        args({
+          command: 'HSET',
+          key: 'k',
+          fields: { order: { id: 7, note: undefined, tags: [{ x: undefined }] } },
+          format: 'json',
+        }),
+      ).toEqual(['HSET', 'k', 'order', '{"id":7,"tags":[{}]}']);
+      expect(
+        problem(() => call({ command: 'HSET', key: 'k', fields: { a: 1, note: undefined }, format: 'json' })),
+      ).toEqual({
+        code: 'REDIS_INVALID_VALUE',
+        message: "fields.note isn't JSON data",
+      });
     });
 
     it('reads a value as text, or as JSON, and null for none', () => {
@@ -261,6 +291,12 @@ describe('callOf', () => {
       expect(args({ command: 'INCRBYFLOAT', key: 'k', by: 0.25 })).toEqual(['INCRBYFLOAT', 'k', '0.25']);
       expect(args({ command: 'INCRBYFLOAT', key: 'k' })).toEqual(['INCRBYFLOAT', 'k', '1']);
       expect(problem(() => call({ command: 'INCRBYFLOAT', key: 'k', by: '2' })).message).toBe('by must be a number');
+      for (const command of ['INCRBY', 'INCRBYFLOAT']) {
+        expect(problem(() => call({ command, key: 'k', by: null }))).toEqual({
+          code: 'REDIS_INVALID_REQUEST',
+          message: command === 'INCRBY' ? 'by must be a whole number' : 'by must be a number',
+        });
+      }
       expect(call({ command: 'INCRBYFLOAT', key: 'k' }).read('10.75')).toBe(10.75);
     });
 
@@ -301,12 +337,15 @@ describe('callOf', () => {
       );
       expect(problem(() => call({ command: 'HSET', key: 'k', fields: ['a'] })).code).toBe('REDIS_INVALID_REQUEST');
       expect(problem(() => call({ command: 'HSET', key: 'k', fields: { a: {} } })).message).toBe(
-        'a value of fields must be a text, a number or a boolean with format text; format json writes other data',
+        'fields.a must be a text, a number or a boolean with format text; format json writes other data',
       );
       expect(call({ command: 'HSET', key: 'k', fields: { a: 1 } }).read('1')).toBe(1);
       expect(args({ command: 'HDEL', key: 'k', fields: ['a'] })).toEqual(['HDEL', 'k', 'a']);
       expect(call({ command: 'HEXISTS', key: 'k', field: 'a' }).read('1')).toBe(true);
       expect(args({ command: 'HINCRBY', key: 'k', field: 'a', by: 5 })).toEqual(['HINCRBY', 'k', 'a', '5']);
+      expect(problem(() => call({ command: 'HINCRBY', key: 'k', field: 'a', by: null })).message).toBe(
+        'by must be a whole number',
+      );
       expect(args({ command: 'HLEN', key: 'k' })).toEqual(['HLEN', 'k']);
     });
 
@@ -412,6 +451,12 @@ describe('callOf', () => {
       expect(problem(() => call({ command: 'ZRANGE', key: 'k', reverse: 'yes' })).message).toBe(
         'reverse must be true or false',
       );
+      for (const field of ['reverse', 'withScores']) {
+        expect(problem(() => call({ command: 'ZRANGE', key: 'k', [field]: null }))).toEqual({
+          code: 'REDIS_INVALID_REQUEST',
+          message: `${field} must be true or false`,
+        });
+      }
     });
 
     it('ZRANGE by score, with no more than maxItems + 1 unless the step gives a count', () => {

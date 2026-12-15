@@ -191,10 +191,7 @@ class Reader {
         `fields of ${this.command} must be an object of at least one field and its value`,
       );
     }
-    return Object.entries(fields).flatMap(([name, value]) => [
-      name,
-      writeValue(value, this.format, 'a value of fields'),
-    ]);
+    return Object.entries(fields).flatMap(([name, value]) => [name, writeValue(value, this.format, `fields.${name}`)]);
   }
 
   // The scores and values of `members`, one after the other, as ZADD takes them.
@@ -213,9 +210,10 @@ class Reader {
   }
 
   // A whole number, at least `minimum`, or `fallback` when the request
-  // doesn't give one.
+  // doesn't give one. A null is given, and fails.
   whole(field: Field, fallback: number, minimum = Number.NEGATIVE_INFINITY): number {
-    const value = this.request[field] ?? fallback;
+    const given = this.request[field];
+    const value = given === undefined ? fallback : given;
     if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < minimum) {
       const least = minimum === Number.NEGATIVE_INFINITY ? '' : `, ${String(minimum)} or more`;
       throw new Problem('REDIS_INVALID_REQUEST', `${field} must be a whole number${least}`);
@@ -244,8 +242,11 @@ class Reader {
     return String(value);
   }
 
+  // A boolean, or false when the request doesn't give one. A null is given,
+  // and fails.
   flag(field: 'reverse' | 'withScores'): boolean {
-    const value = this.request[field] ?? false;
+    const given = this.request[field];
+    const value = given === undefined ? false : given;
     if (typeof value !== 'boolean') {
       throw new Problem('REDIS_INVALID_REQUEST', `${field} must be true or false`);
     }

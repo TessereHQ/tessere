@@ -6,39 +6,53 @@ export type RedisFormat = 'text' | 'json';
 /** The formats a step may give, `text` first, the default. */
 export const REDIS_FORMATS: readonly RedisFormat[] = ['text', 'json'];
 
-// Whether a value is JSON data: text, a finite number, a boolean, null, and
-// lists and plain objects of them, without a cycle.
-function isData(value: unknown, seen: Set<object>): boolean {
+// Where a value isn't JSON data, as its path from `at`, such as
+// `value.items.2`, or undefined when it is: text, a finite number, a boolean,
+// null, and lists and plain objects of them, without a cycle. A key of an
+// object that is undefined is left out, as JSON leaves it out; an undefined
+// in a list isn't data.
+function notData(value: unknown, at: string, seen: Set<object>): string | undefined {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') {
-    return true;
+    return undefined;
   }
   if (typeof value === 'number') {
-    return Number.isFinite(value);
+    return Number.isFinite(value) ? undefined : at;
   }
   if (typeof value !== 'object' || seen.has(value)) {
-    return false;
+    return at;
   }
+  const list = Array.isArray(value);
   const prototype: unknown = Object.getPrototypeOf(value);
-  if (!Array.isArray(value) && prototype !== Object.prototype && prototype !== null) {
-    return false;
+  if (!list && prototype !== Object.prototype && prototype !== null) {
+    return at;
   }
   seen.add(value);
-  const fine = Object.values(value).every((item) => isData(item, seen));
-  seen.delete(value);
-  return fine;
+  try {
+    for (const [key, item] of Object.entries(value)) {
+      const where = item === undefined && !list ? undefined : notData(item, `${at}.${key}`, seen);
+      if (where !== undefined) {
+        return where;
+      }
+    }
+    return undefined;
+  } finally {
+    seen.delete(value);
+  }
 }
 
 /**
  * A value a step gives, as the text Redis keeps: for `text`, a text as it is,
- * and a number or a boolean as its JSON; for `json`, any data as its JSON.
+ * and a number or a boolean as its JSON; for `json`, any data as its JSON,
+ * without the keys of an object that are undefined.
  *
- * @param what What the value is, for an error, such as `the value of SET`.
+ * @param what Where the value is, for an error, such as `values.0`.
  * @throws Problem `REDIS_INVALID_VALUE` for a value the format can't write.
  */
 export function writeValue(value: unknown, format: RedisFormat, what: string): string {
   if (format === 'json') {
-    if (!isData(value, new Set())) {
-      throw new Problem('REDIS_INVALID_VALUE', `${what} isn't JSON data`);
+    const where = notData(value, what, new Set());
+    if (where !== undefined) {
+      throw new Problem('REDIS_INVALID_VALUE', `${where} isn't JSON data`);
     }
     return JSON.stringify(value);
   }
