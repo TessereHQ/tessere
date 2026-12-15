@@ -50,7 +50,7 @@ Of a tool, the model sees the id, the `description`, and the `Params` with their
 
 - **Arguments that don't fit `Params`, or break a `Rule`:** the model is told each problem, or the rule's message, and nothing runs.
 - **A step that fails, a result that doesn't fit `Result`, or an undefined value for a parameter that the script binds:** only `The tool failed`. The reason is in the log, in `tool.failed`.
-- **An error of a connector's tool:** the other server's text, word for word.
+- **An error of a connector's tool:** what the other server says, word for word: its structured content as JSON if it gives any, and then not its text.
 
 So let a workflow give what can be expected to go wrong as a result, with what the model needs to go on, rather than let a step fail.
 
@@ -85,9 +85,10 @@ The tools of one turn run at once, so two that read a stock and then take from i
 
 ## The answer
 
-- **The model isn't told of `minimum`, `maxLength`, `pattern`, `minItems`, a default and the like,** unless its `structuredOutput` is `false`, but its answer is checked against them. A wrong answer gets one more turn, and a second one fails the run with `WORKFLOW_INVALID_RESULT`, or a prompt step without a code. So write each limit in the `description` too, also in the `Params` of a tool.
+- **The model isn't told of `minimum`, `maxLength`, `pattern`, `minItems`, a default and the like,** but its answer is checked against them. A wrong answer gets one more turn, and a second one fails the run with `WORKFLOW_INVALID_RESULT`, or a prompt step without a code. So write each limit in the `description` too, also in the `Params` of a tool, of which it isn't told either unless one of them is optional.
 - Prefer `nullable = true` to an optional property, so that the model has to say that it doesn't know.
-- The model can't fill a `map(...)`, or what `additionalProperties = true` allows: it is told that there is nothing more. Use a list of objects with a name and a value, below a property, since not every provider takes a list as the whole `Result`.
+- The model can't fill a `map(...)` in a `Result`, or what `additionalProperties = true` allows: it is told that there is nothing more. Use a list of objects with a name and a value, below a property, since not every provider takes a list as the whole `Result`.
+- With `structuredOutput = false` on the model, both are different: it gets the whole schema of the `Result`, in its instructions, but nothing holds it to that.
 
 ## Limits
 

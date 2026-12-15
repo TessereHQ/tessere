@@ -65,14 +65,14 @@ If you can't, say that the names are a guess. A tool with an `outputSchema` give
 
 The step fails, and the workflow with it, when the server can't be reached, doesn't answer in time, answers with an error status, such as a 401 for the token, or answers that it has no such tool, which many servers say in a result with `isError` instead. The error only says `Failed to call the MCP tool 'get-tides'`. What the server said is in the log, in `call.failed`, without the status.
 
-- **A step's call is made once, whatever `retryCount` is.** The connector tries only those tools again that the server marks as read-only or idempotent, and knows the marks only once an agent of this service has listed the tools.
+- **Don't count on `retryCount` for a step.** The connector tries only those tools again that the server marks as read-only or idempotent, and knows the marks only once an agent of this service has listed the tools through it. In a service without such an agent, no call is tried again.
 - **A call that ran out of time may have done its work all the same.** Before a tool that changes something is called again, look whether it did.
 - **`timeout` can't be more than 60 seconds:** a higher one validates, and the call fails after 60 seconds.
 - **All calls share one connection.** When one of them gets no answer, or an error status, those that run at the same time fail with it, also in other workflows. Give a slow tool a connector of its own, with the same `url`.
 
 ## The server
 
-- The connection is made by the first call, so the service starts also when the server is down, and a wrong address or token only shows then. A session that the server has forgotten is opened again.
+- The connection is made by the first call, so the service starts also when the server is down, and a wrong address or token only shows then. A session that the server has forgotten is opened again, and the call that it refused for it made once more.
 - **`headers` are fixed when the service starts,** and a step can't add one. So a token of the user's own can't be passed on, and there is no OAuth: the server must take a token that lasts.
 - Only Streamable HTTP is supported: not a server that runs as a local command, over stdio, nor one with the older SSE transport. Only tools are, without resources and prompts, and a tool that asks its user something back gets a refusal.
 - For an agent of this service that uses the server's tools, the connector keeps their list for `toolsTtl`, 5 minutes unless you set it. An agent sees a changed tool only after that.

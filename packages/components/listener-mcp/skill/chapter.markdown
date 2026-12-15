@@ -114,7 +114,7 @@ Steps
 
 - **`host` is `0.0.0.0` by default: every machine on the network may call the tools.** This script takes `127.0.0.1` from its root `Config` instead. In a container it must be `0.0.0.0`.
 - **On `127.0.0.1`, a request for another host than `localhost` or `127.0.0.1` gets a 403,** `Invalid Host`, also one that a proxy on the same machine passes on with the name that it was called by. The log has the name, in `request.rejected`. Give it without a port: `allowedHosts = "localhost,mcp.example.com"`. The list replaces the default. On `0.0.0.0`, every host is let in unless you give one.
-- **A web page gets a 403 too, unless it is from `localhost`** or `allowedOrigins` names its host. Even then a browser needs CORS headers, which the listener doesn't send: a gateway must add them.
+- **A web page gets a 403 too, unless it is from `localhost`,** or from a host that `allowedOrigins` names, which replaces that default as well. Even then a browser needs CORS headers, which the listener doesn't send: a gateway must add them.
 - The listener speaks no TLS, and `/mcp/` is a 404. It keeps no sessions, so any instance can answer any request.
 - It offers tools, and no resources or prompts.
 
