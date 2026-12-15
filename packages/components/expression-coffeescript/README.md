@@ -47,7 +47,7 @@ expressions:
     pour: '@CoffeeScriptExpressions'
 ```
 
-`tessere-distro update` writes its `args` when it adds the engine to a distribution.
+`tessere distro update` writes its `args` when it adds the engine to a distribution.
 
 ## What an expression can use
 

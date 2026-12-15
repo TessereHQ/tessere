@@ -1,6 +1,6 @@
 # @tessere/distro
 
-The base of every Tessere distribution. It gives a distribution the `tessere` command, which is the same for all of them, and its maintainer `tessere-distro`, which sets a distribution up and keeps its `services.yaml` in step with its `package.json`, so that you choose the components it offers by installing them.
+The base of every Tessere distribution. It gives a distribution the `tessere` command, which is the same for all of them, and, in it, the `distro` commands, which set a distribution up and keep its `services.yaml` in step with its `package.json`, so that you choose the components it offers by installing them.
 
 Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. A distribution is an npm package that depends on this package and on the components it offers, and provides the `tessere` command, under that name or one of its own; [Building a distribution](../../docs/distro.md) explains it in full. The Standard Distribution, [`@tessere/tessere`](../tessere), is one.
 
@@ -8,7 +8,7 @@ Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microserv
 
 > **Tessere is currently in BETA release. Any release may include breaking changes.**
 
-Install it as a dependency of the distribution, not as a devDependency: the distribution's bin runs its `tessere` command, and the distribution's image installs no devDependencies.
+A distribution depends on it as a dependency, not as a devDependency: its bin runs the `tessere` command, and a distribution's image installs no devDependencies. `tessere distro init` adds it; to add it by hand:
 
 ```bash
 npm install @tessere/distro
@@ -18,34 +18,38 @@ Requires Node.js 24 or later.
 
 ## Usage
 
-Set up a distribution in a package of its own:
+The `distro` commands are part of the `tessere` command of every distribution, so you set up a distribution with the command of any other, such as the Standard Distribution's, in a package of its own:
 
 ```bash
 mkdir acme-tessere && cd acme-tessere
 npm init -y
-npm install @tessere/distro
-npx tessere-distro init
+npm pkg set "name=@acme/tessere"
+npx @tessere/tessere distro init
 npm install
 ```
+
+With the Standard Distribution installed globally, `tessere distro init` does the same. Afterwards, use the distribution's own command, such as `node bin/tessere.js distro update`: `npx tessere` doesn't run a package's own bin.
 
 `init` adds the bare minimum to the package's dependencies, `@tessere/distro` and the components every script needs (`service`, `config`, `workflow`, `logger`, `sink-console`, `expression-javascript` and `test`), a bin named `tessere`, and writes `bin/tessere.js`, a `services.yaml` that wires them, and a `Dockerfile` that builds the distribution's image from its package. It never changes what is there already, with three exceptions:
 
 - It changes the type `commonjs`, which `npm init` writes, to `module`, since the bin is an ES module. It refuses a package of that type that has `.js` files of its own, since the type decides how Node.js runs them.
-- It moves `@tessere/distro` to the dependencies if you installed it as a devDependency.
+- It moves `@tessere/distro` to the dependencies if it is a devDependency.
 - It widens the range that `npm install` saves within major 0, such as `^0.6.0`, which admits 0.6.x only, to `>=0.6.0 <1.0.0`.
 
 To give the distribution's command a name of its own, so that it can be installed beside the Standard Distribution, name its bin before you run `init`, which then writes that file, adds no `tessere`, and makes the command the entrypoint of the `Dockerfile`:
 
 ```bash
 npm pkg set "bin.acme=bin/acme.js"
-npx tessere-distro init
+npx @tessere/tessere distro init
 ```
+
+Then use that command: `node bin/acme.js distro update`.
 
 Then choose the components: install the ones the distribution offers, your own among them, uninstall the ones it doesn't, and bring `services.yaml` in step:
 
 ```bash
 npm install @tessere/listener-http @tessere/connector-postgres
-npx tessere-distro update
+node bin/tessere.js distro update
 npm install
 ```
 
@@ -54,18 +58,18 @@ npm install
 In CI, check that the two are in step:
 
 ```bash
-npx tessere-distro check
+node bin/tessere.js distro check
 ```
 
 It exits with 1, and lists what `update` would change, if they aren't, or if the definition doesn't load.
 
-| Command  | Does                                                                                             |
-| -------- | ------------------------------------------------------------------------------------------------ |
-| `init`   | Sets up a distribution in a package: its dependencies, its bin, `services.yaml` and `Dockerfile` |
-| `update` | Brings `services.yaml` in step with the dependencies in `package.json`                           |
-| `check`  | Fails if `services.yaml` isn't in step with `package.json`, or doesn't load                      |
+| Command         | Does                                                                                             |
+| --------------- | ------------------------------------------------------------------------------------------------ |
+| `distro init`   | Sets up a distribution in a package: its dependencies, its bin, `services.yaml` and `Dockerfile` |
+| `distro update` | Brings `services.yaml` in step with the dependencies in `package.json`                           |
+| `distro check`  | Fails if `services.yaml` isn't in step with `package.json`, or doesn't load                      |
 
-Each works on the folder `--dir` names, the working folder by default. Global options are `--quiet`, `--nocolor`, `--version` and `--help`.
+Each works on the folder `--dir` (`-d`) names, the working folder by default, whichever distribution's command runs it, and reads no `.env` file. Global options are `--quiet`, `--nocolor`, `--version` and `--help`.
 
 Only `dependencies` count: a component that is a devDependency isn't wired, since a distribution's image installs no devDependencies, and `update` warns about it, as it does about `@tessere/distro` as a devDependency. `update` and `check` also warn about a component that leaves a type or an entry of its manifest without a `description`, which editors and `tessere export components --type` show to the authors of scripts.
 

@@ -6,10 +6,10 @@ This document specifies the debug session: the debugger provider a distribution 
 
 ## 1. Manifest
 
-The package provides no types to scripts. Its [manifest](manifest.yaml) declares one service, `Debugger`, the session, with `debugger: true` (CORE-044), which `tessere-distro update` wires into a distribution that depends on the package and names under `debugger`:
+The package provides no types to scripts. Its [manifest](manifest.yaml) declares one service, `Debugger`, the session, with `debugger: true` (CORE-044), which `tessere distro update` wires into a distribution that depends on the package and names under `debugger`:
 
 ```yaml
-# The service definition of a distribution, as tessere-distro update writes it
+# The service definition of a distribution, as tessere distro update writes it
 services:
   Debugger:
     class: '@tessere/debugger-dap#DebugAdapter'

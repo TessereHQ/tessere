@@ -53,7 +53,7 @@ const CHAPTER = 'skill/chapter.markdown';
 const BASE = 'skill/base.markdown';
 const BASE_PACKAGE = '@tessere/distro';
 
-// The packages whose blocks every distribution starts with, as `tessere-distro init` makes it.
+// The packages whose blocks every distribution starts with, as `tessere distro init` makes it.
 const ALWAYS = ['config', 'workflow', 'logger', 'sink-console', 'test'].map((name) => `@tessere/${name}`);
 
 // The fences that are excerpts of the files beside the chapter, each with the files' extensions and

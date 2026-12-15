@@ -50,6 +50,6 @@ const { diagnostics } = await runtime.validate(file);
 await runtime.close();
 ```
 
-When a test needs a component that the distribution doesn't wire yet, add it to the `dependencies` in [package.json](package.json), run `npm install`, and then `npx tessere-distro update --dir packages/qa`, which adds it to `services.yaml`. The `distributions` step of `npm run lint` checks that the two stay in step.
+When a test needs a component that the distribution doesn't wire yet, add it to the `dependencies` in [package.json](package.json), run `npm install`, and then `./tessere distro update --dir packages/qa`, which adds it to `services.yaml`. The `distributions` step of `npm run lint` checks that the two stay in step.
 
 Run the tests with `npm test qa`, and those against real systems with `npm run test:systems`.

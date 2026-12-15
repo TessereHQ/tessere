@@ -257,7 +257,7 @@ A service definition may also give the distribution a name for people to read, `
 
 The same structure MUST be constructible in TypeScript for library use (FW-009, FW-011).
 
-A distribution's maintainer chooses its components as the dependencies of its package. `tessere-distro update` brings the parts of the service definition that follow from them in step: `components`, `root` and `testRoot`, and the shared services that packages declare in their manifests (CORE-044). The rest, such as the system log's sinks, is the maintainer's, and kept as written ([packages/distro/SPEC.md](../../distro/SPEC.md)).
+A distribution's maintainer chooses its components as the dependencies of its package. `tessere distro update` brings the parts of the service definition that follow from them in step: `components`, `root` and `testRoot`, and the shared services that packages declare in their manifests (CORE-044). The rest, such as the system log's sinks, is the maintainer's, and kept as written ([packages/distro/SPEC.md](../../distro/SPEC.md)).
 
 ## 9. Service model
 

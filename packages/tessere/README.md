@@ -74,7 +74,7 @@ COPY ./service /app/script
 
 ## Your own distribution
 
-This package holds no code of its own beyond its wiring: its [services.yaml](services.yaml), its dependencies, a bin that runs the `tessere` command of [`@tessere/distro`](../distro) with this distribution, and a [Dockerfile](Dockerfile). A distribution of your own, with the components your organization chooses, is a package just like it: [`tessere-distro init`](../distro) sets one up, and `tessere-distro update` keeps its `services.yaml` in step with the components you install. See [Building a distribution](../../docs/distro.md).
+This package holds no code of its own beyond its wiring: its [services.yaml](services.yaml), its dependencies, a bin that runs the `tessere` command of [`@tessere/distro`](../distro) with this distribution, and a [Dockerfile](Dockerfile). A distribution of your own, with the components your organization chooses, is a package just like it: [`tessere distro init`](../distro) sets one up, and `tessere distro update` keeps its `services.yaml` in step with the components you install. See [Building a distribution](../../docs/distro.md).
 
 ## License
 

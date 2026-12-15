@@ -1,6 +1,6 @@
 /**
  * Checks that every distribution in the repository has its services.yaml in step with its
- * package.json, as `tessere-distro check` does, and that the definition loads.
+ * package.json, as `tessere distro check` does, and that the definition loads.
  *
  * Usage:
  *   npm run lint [distributions]
@@ -37,7 +37,7 @@ for (const { name, path } of distributions) {
       for (const line of [...changes, ...ranges, ...warnings]) {
         console.error(`  ${line}`);
       }
-      console.error(`  Run npx tessere-distro update --dir ${path} to bring it in step.`);
+      console.error(`  Run ./tessere distro update --dir ${path} to bring it in step.`);
     }
   } catch (error) {
     failed += 1;

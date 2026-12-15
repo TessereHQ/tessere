@@ -130,14 +130,14 @@ Tessere keeps executions in an `AsyncLocalStorage` of its own (EXC-002). OpenTel
 
 ### 3.3 Shared services are made for every command
 
-The runtime creates a distribution's shared services for every command, `validate`, `test` and `bundle` included (`Runtime.create`, `packages/runtime/src/Runtime.ts:237`), and `tessere-distro` creates them too, to check a definition (`packages/distro/src/Distro.ts:513`). Nothing tells a shared service that a service is starting: `ServiceLocator.close()` only flushes them (`ServiceLocator.ts:588-597`). An engine that exported from the moment it was created would export during `tessere validate`.
+The runtime creates a distribution's shared services for every command, `validate`, `test` and `bundle` included (`Runtime.create`, `packages/runtime/src/Runtime.ts:237`), and `tessere distro` creates them too, to check a definition (`packages/distro/src/Distro.ts:513`). Nothing tells a shared service that a service is starting: `ServiceLocator.close()` only flushes them (`ServiceLocator.ts:588-597`). An engine that exported from the moment it was created would export during `tessere validate`.
 
 Two more facts constrain when the engine starts:
 
 - **Metrics have no proxy.** Before an SDK is registered, OpenTelemetry's tracing API gives out proxies, which start recording once it is. Its metrics API does not: it gives a meter provider that records nothing (`node_modules/@opentelemetry/api/dist/api/metrics.mjs:30`), and an instrument taken from it records nothing, ever.
 - **Components do work while the script is built.** The PostgreSQL, MySQL and MongoDB connectors check their queries, and the OpenAPI connector and listener their documents, in the calls of their manifests' `construct` (`ServiceLocator.ts:577-583`), before any listener starts.
 
-→ **The engine does nothing when it is created. The runtime starts it**, through a `start` of the provider's contract, when it starts a service: after the script is validated, and before it is built, so that the checks of the build are traced too. It never starts for `validate`, `test`, `bundle` or `tessere-distro`. A handle is live: an instrument that a component takes in its constructor records once the engine has started, and `enabled` is true or false at the moment it is read.
+→ **The engine does nothing when it is created. The runtime starts it**, through a `start` of the provider's contract, when it starts a service: after the script is validated, and before it is built, so that the checks of the build are traced too. It never starts for `validate`, `test`, `bundle` or `tessere distro`. A handle is live: an instrument that a component takes in its constructor records once the engine has started, and `enabled` is true or false at the moment it is read.
 
 ### 3.4 Milliseconds and seconds
 
@@ -380,7 +380,7 @@ services:
 telemetry: '@Telemetry'
 ```
 
-A definition whose `telemetry` names a service that doesn't exist, or one that doesn't implement `ITelemetryProvider`, is an error when it is loaded. A package that provides a provider says so in its manifest, with `telemetry: true` among its `services` (CORE-044), and `tessere-distro update` names it under `telemetry`, unless another service is named there already, as it does for `process`:
+A definition whose `telemetry` names a service that doesn't exist, or one that doesn't implement `ITelemetryProvider`, is an error when it is loaded. A package that provides a provider says so in its manifest, with `telemetry: true` among its `services` (CORE-044), and `tessere distro update` names it under `telemetry`, unless another service is named there already, as it does for `process`:
 
 ```yaml
 # packages/components/telemetry-otel/manifest.yaml
@@ -401,7 +401,7 @@ services:
 3. It builds the script, then starts the listeners.
 4. `Runtime.close` stops the listeners, closes the connectors, and flushes the other shared services, the logger among them, then flushes the provider, last (section 3.13). A start that fails flushes it too.
 
-`validate`, `test` and `bundle` never start it, nor does `tessere-distro`. The primary of a service on several workers starts it for its own records, without building anything (section 3.8).
+`validate`, `test` and `bundle` never start it, nor does `tessere distro`. The primary of a service on several workers starts it for its own records, without building anything (section 3.8).
 
 **Services in TypeScript.** `Tessere` of `@tessere/framework` takes a provider, `Tessere.create({ components, telemetry })`, gives each component its handle with `telemetryOf(type, id)`, as it gives its emitter with `events(type, id)`, and starts and flushes the provider as `tessere run` does (FW-013 to FW-015). With the engine in library mode (section 6), the spans go to whatever SDK the application has set up itself.
 
@@ -684,7 +684,7 @@ The first two rows are what OBS-006 is about. It is a rule rather than a number:
 
 **`@tessere/distro`**
 
-- `tessere-distro update` names a service that a package declares with `telemetry: true` under `telemetry`, unless another is named there.
+- `tessere distro update` names a service that a package declares with `telemetry: true` under `telemetry`, unless another is named there.
 - `tessere run`'s primary starts the provider for its own records.
 
 **`@tessere/logger`**
@@ -723,8 +723,8 @@ The first two rows are what OBS-006 is about. It is a rule rather than a number:
 
 **`@tessere/tessere`, `@tessere/qa` and the examples**
 
-- The Standard Distribution depends on `@tessere/telemetry-otel`, which `tessere-distro update` wires, and `docker/tessere` passes `TESSERE_TELEMETRY` and the `OTEL_*` variables on.
-- `packages/qa` gains the end-to-end test of section 11, with the engine among its dependencies (`npx tessere-distro update --dir packages/qa`).
+- The Standard Distribution depends on `@tessere/telemetry-otel`, which `tessere distro update` wires, and `docker/tessere` passes `TESSERE_TELEMETRY` and the `OTEL_*` variables on.
+- `packages/qa` gains the end-to-end test of section 11, with the engine among its dependencies (`./tessere distro update --dir packages/qa`).
 - [examples/extended/services.yaml](../../examples/extended/services.yaml) wires the engine, and its layouts write `trace.id` and `span.id`.
 
 **The SPECs and the docs**

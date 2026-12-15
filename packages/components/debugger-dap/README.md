@@ -15,7 +15,7 @@ services:
 debugger: '@Debugger'
 ```
 
-`tessere-distro update` writes this for a distribution that depends on the package. A distribution meant only for production can leave it out: its `tessere debug` then refuses to start.
+`tessere distro update` writes this for a distribution that depends on the package. A distribution meant only for production can leave it out: its `tessere debug` then refuses to start.
 
 ## Debugging a script
 

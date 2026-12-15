@@ -97,9 +97,9 @@ DataStep(slug)
   resolver = {{ util.slugify(params.title) }}
 ```
 
-**When it is checked.** Helpers are loaded when the service definition is, by `tessere run`, `tessere validate` and `tessere test`, and by `tessere-distro check`, which loads the definition (DIST-010). Each of these is an error that names the engine's service and the helper: a module that isn't there, or an export it doesn't have; a name that isn't an identifier; an async function (section 6); a path in `varies` that the helper doesn't have; and `util` on the entry of an engine that takes no helpers, which says so, as in `Cannot create the shared service 'XPathExpressions': it takes no util`.
+**When it is checked.** Helpers are loaded when the service definition is, by `tessere run`, `tessere validate` and `tessere test`, and by `tessere distro check`, which loads the definition (DIST-010). Each of these is an error that names the engine's service and the helper: a module that isn't there, or an export it doesn't have; a name that isn't an identifier; an async function (section 6); a path in `varies` that the helper doesn't have; and `util` on the entry of an engine that takes no helpers, which says so, as in `Cannot create the shared service 'XPathExpressions': it takes no util`.
 
-**Keeping it.** `util` is the builder's, as the system log's sinks are: `tessere-distro update` never changes a service that is there (DIST-009), so it keeps `util` as it is written. `tessere-distro init` mounts one helper on the JavaScript engine it sets up, `uuid` from Node.js's `node:crypto`, and adds no library: the libraries are the builder's to choose.
+**Keeping it.** `util` is the builder's, as the system log's sinks are: `tessere distro update` never changes a service that is there (DIST-009), so it keeps `util` as it is written. `tessere distro init` mounts one helper on the JavaScript engine it sets up, `uuid` from Node.js's `node:crypto`, and adds no library: the libraries are the builder's to choose.
 
 ## 3. Engines that depend on engines
 
@@ -127,7 +127,7 @@ expressions:
 - **It can't be left out.** A definition that names a shared service it doesn't declare is an error when it is loaded, and so is a service that depends on itself, as for every argument. `CoffeeScriptExpressions` without its argument is an error too, which says what to add.
 - **CoffeeScript can be the default.** The JavaScript engine is a shared service whether or not an indicator names it. Without `js` in `engines`, as above, scripts write CoffeeScript only, and the JavaScript engine is CoffeeScript's alone.
 - **Its helpers are the JavaScript engine's.** `util` on CoffeeScript's own entry is an error, since CoffeeScript takes none of its own: they are mounted on the JavaScript engine.
-- **`tessere-distro update` wires it.** CoffeeScript's manifest declares the argument with its service (CORE-044), so `update` writes it. `update` doesn't remove a service another one refers to (DIST-009), and when a distribution depends on `@tessere/expression-coffeescript` without `@tessere/expression-javascript`, it names the missing `@JavaScriptExpressions` and says to add the package that declares it, rather than write a definition that doesn't load.
+- **`tessere distro update` wires it.** CoffeeScript's manifest declares the argument with its service (CORE-044), so `update` writes it. `update` doesn't remove a service another one refers to (DIST-009), and when a distribution depends on `@tessere/expression-coffeescript` without `@tessere/expression-javascript`, it names the missing `@JavaScriptExpressions` and says to add the package that declares it, rather than write a definition that doesn't load.
 
 ## 4. What scripts see
 
@@ -294,7 +294,7 @@ The Standard Distribution's are in its own `src/util.ts`, which exports `lodash`
 - **References to modules in `args`,** such as `args: [{ lodash: '%import(lodash#default)%' }]`. It would add no key to a service's entry. But each engine would read its helpers from its own arguments, so `varies`, the checks of section 2 and the export would be each engine's to do, and a reader of `services.yaml` would see an engine's arguments, not its helpers.
 - **The standard helpers kept in the JavaScript engine,** with an option to add more. A distribution couldn't offer fewer, or another lodash, and the engine would keep their dependencies.
 - **A package of standard helpers,** `@tessere/util`, which distributions would mount from. It would make lodash, Day.js and jsonpath-plus dependencies of Tessere's own, chosen for every distribution, where they are one distribution's choice. A distribution that wants the Standard Distribution's helpers copies `src/util.ts`.
-- **Helpers declared in manifests,** which `tessere-distro update` mounts, as it registers engines. The helpers are the builder's choice, not a package's (section 13).
+- **Helpers declared in manifests,** which `tessere distro update` mounts, as it registers engines. The helpers are the builder's choice, not a package's (section 13).
 
 ## 12. Phases
 
@@ -311,7 +311,7 @@ Each phase is tested with stand-ins (NFR-017): the locator with a module of help
 ## 13. Open questions
 
 - **A module that marks its own functions.** A builder who mounts `uuid` without `varies: true` breaks the replay of durable workflows without an error (section 5). A module could say which of its functions vary, for the locator to read, such as by an export of their names. Recommended: not now: `init` writes `varies` for `uuid`, and the docs warn. Revisit if distributions mount helpers that vary often.
-- **Helpers declared by packages.** Should a package's manifest be able to declare helpers that `tessere-distro update` mounts, as it registers an engine (CORE-044)? Recommended: no. What is on `util` is the builder's choice, and a package that wants its helpers used says in its README how to mount them.
+- **Helpers declared by packages.** Should a package's manifest be able to declare helpers that `tessere distro update` mounts, as it registers an engine (CORE-044)? Recommended: no. What is on `util` is the builder's choice, and a package that wants its helpers used says in its README how to mount them.
 - **Helpers in tests.** A test pins `process` so that it gives the same result on every machine (CORE-045). Should it be able to replace a helper that varies, such as `uuid`, so that a test can expect its value? Related: [OQ-48](../../SPEC.md#oq-48-ids-that-differ-on-every-run).
 - **Completion and hover.** The export carries each helper's description. Should the editor offer `util.` completion and show descriptions on hover? This waits for completion inside expressions ([the language server proposal](language-server.md)).
 

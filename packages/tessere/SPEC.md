@@ -31,7 +31,7 @@ What expressions find on `util` is the distribution's (CORE-051), and so are the
 
 ## 2. The package
 
-The package depends on `@tessere/distro` and on exactly the component packages its service definition names, as components or as the classes of shared services (DIST-001), as `tessere-distro init` sets up every distribution (DIST-008). Its tests use `@tessere/runtime`, a devDependency. Its `services.yaml` is kept in step with its dependencies with `tessere-distro update`, and the `distributions` step of `npm run lint` checks it with `tessere-distro check` (DIST-010). It imports only the public exports of its dependencies, as a distribution outside this repository would (RT-012).
+The package depends on `@tessere/distro` and on exactly the component packages its service definition names, as components or as the classes of shared services (DIST-001), as `tessere distro init` sets up every distribution (DIST-008). Its tests use `@tessere/runtime`, a devDependency. Its `services.yaml` is kept in step with its dependencies with `tessere distro update`, and the `distributions` step of `npm run lint` checks it with `tessere distro check` (DIST-010). It imports only the public exports of its dependencies, as a distribution outside this repository would (RT-012).
 
 - [src/index.ts](src/index.ts) exports `distribution`, the `Distribution` that `readDistribution` reads from this package: its name and version, and its `services.yaml`.
 - [src/util.ts](src/util.ts) exports the helpers that `services.yaml` mounts (RT-020), which the package exports as `@tessere/tessere/util`.
