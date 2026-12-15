@@ -130,7 +130,7 @@ Tessere keeps executions in an `AsyncLocalStorage` of its own (EXC-002). OpenTel
 
 ### 3.3 Shared services are made for every command
 
-The runtime creates a distribution's shared services for every command, `validate`, `test` and `bundle` included (`Runtime.create`, `packages/runtime/src/Runtime.ts:237`), and `tessere distro` creates them too, to check a definition (`packages/distro/src/Distro.ts:513`). Nothing tells a shared service that a service is starting: `ServiceLocator.close()` only flushes them (`ServiceLocator.ts:588-597`). An engine that exported from the moment it was created would export during `tessere validate`.
+The runtime creates a distribution's shared services for every command, `validate`, `test` and `bundle` included (`Runtime.create`, `packages/runtime/src/Runtime.ts:237`), and `tessere distro` creates them too, to check a definition (`load`, `packages/distro/src/Distro.ts`). Nothing tells a shared service that a service is starting: `ServiceLocator.close()` only flushes them (`ServiceLocator.ts:588-597`). An engine that exported from the moment it was created would export during `tessere validate`.
 
 Two more facts constrain when the engine starts:
 
