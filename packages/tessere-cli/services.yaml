@@ -5,7 +5,7 @@
 # Standard Distribution without its listeners, and App in place of Service.
 
 # The name the tessere-cli command shows for the distribution: in its help,
-# with --version and in tessere-cli components (DIST-011).
+# with --version and in tessere-cli export components (DIST-011).
 name: Tessere CLI Distribution
 
 # The type of a script's root block: an app, which runs once for each command

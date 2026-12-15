@@ -7,7 +7,7 @@ description: >-
 
 # Calling an API from its OpenAPI document
 
-`tessere components --type OpenApiConnector` lists its settings, what a step's `options` take, and what the step stores. It calls as an HTTP connector does, with the same timeout and retries, and stores the same `status`, `headers` and `data`. What the document adds is a check of each request before it is sent.
+`tessere export components --type OpenApiConnector` lists its settings, what a step's `options` take, and what the step stores. It calls as an HTTP connector does, with the same timeout and retries, and stores the same `status`, `headers` and `data`. What the document adds is a check of each request before it is sent.
 
 ```tess
 OpenApiConnector(carrier)

@@ -7,7 +7,7 @@ description: >-
 
 # Reading Kafka topics
 
-`tessere components --type KafkaListener` names the listener's settings, and `--type KafkaListener.Route` lists what a route takes. This one charges the rides of a bicycle rental, and keeps where each bike is:
+`tessere export components --type KafkaListener` names the listener's settings, and `--type KafkaListener.Route` lists what a route takes. This one charges the rides of a bicycle rental, and keeps where each bike is:
 
 ```tess
 KafkaListener(rental)

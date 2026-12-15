@@ -7,7 +7,7 @@ description: >-
 
 # Sending messages to RabbitMQ or ActiveMQ
 
-The connector stands directly in the root block, and any `ConnectorStep` may call it. `tessere components --type AmqpConnector` lists its settings, what a step's `options` take, and what the step stores.
+The connector stands directly in the root block, and any `ConnectorStep` may call it. `tessere export components --type AmqpConnector` lists its settings, what a step's `options` take, and what the step stores.
 
 ```tess
 AmqpConnector(broker)

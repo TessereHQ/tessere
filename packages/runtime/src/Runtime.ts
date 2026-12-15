@@ -357,8 +357,8 @@ export class Runtime {
   /**
    * A distribution's export (DIST-005): what the DSL needs to check its
    * scripts, as data, for the tools that check them without running the
-   * distribution, such as the VS Code extension. `tessere components --json`
-   * prints it. Only that is loaded (`loadWiring`): no component's module, and
+   * distribution, such as the VS Code extension. `tessere export components
+   * --json` prints it. Only that is loaded (`loadWiring`): no component's module, and
    * no shared service but the expression engines and `process`.
    *
    * @throws Error if the distribution can't be loaded.

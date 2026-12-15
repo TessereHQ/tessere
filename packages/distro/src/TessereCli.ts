@@ -164,13 +164,16 @@ const json: Option = {
 // definition gives it, or else its package's (DIST-011).
 const titleOf = ({ name, title }: Distribution): string => title ?? name;
 
+// The distribution's command, its bin's name (DIST-014).
+const commandOf = ({ command }: Distribution): string => command ?? 'tessere';
+
 // The command line of a distribution's `tessere` command, whose banner names
 // the distribution and its version (DIST-004, DIST-011), and whose usage
 // lines name its command, its package's bin (DIST-014).
 const programOf = (distribution: Distribution): Program => ({
   title: titleOf(distribution),
   version: distribution.version,
-  name: distribution.command ?? 'tessere',
+  name: commandOf(distribution),
   options: standardOptions('the distribution'),
   commands: [
     {
@@ -206,15 +209,21 @@ const programOf = (distribution: Distribution): Program => ({
       options: [against, root, only, debugTests, debugHost, debugPort],
     },
     {
-      name: 'components',
-      description: 'Lists the types scripts can use in the distribution, by kind, or shows one of them',
-      options: [typeOption, json],
-    },
-    {
-      name: 'skill',
-      description:
-        "Writes a skill from which a coding agent learns to write the distribution's scripts, or updates it there",
-      arguments: [skillTarget],
+      name: 'export',
+      description: 'Exports what the distribution offers: the types scripts can use, or a skill for coding agents',
+      commands: [
+        {
+          name: 'components',
+          description: 'Lists the types scripts can use in the distribution, by kind, or shows one of them',
+          options: [typeOption, json],
+        },
+        {
+          name: 'skills',
+          description:
+            "Writes a skill from which a coding agent learns to write the distribution's scripts, or updates it there",
+          arguments: [skillTarget],
+        },
+      ],
     },
   ],
 });
@@ -796,7 +805,7 @@ class DebugCommand implements IRuntimeCommand {
   }
 }
 
-// `tessere components` (CLI-003): the types a script can use in the
+// `tessere export components` (CLI-003): the types a script can use in the
 // distribution, by kind, with their descriptions, or, with --type, the
 // documentation of one, by its name or its path: what an editor's hover shows,
 // its description, what its parentheses take and its entries, and then a
@@ -820,7 +829,7 @@ class ComponentsCommand implements IRuntimeCommand {
       const documentation = LanguageService.fromExport(exported).document(parameters.type);
       if (documentation === undefined) {
         this.output.writeError(
-          `${titleOf(this.distribution)} has no type '${parameters.type}': tessere components lists those it has`,
+          `${titleOf(this.distribution)} has no type '${parameters.type}': ${commandOf(this.distribution)} export components lists those it has`,
         );
         return 1;
       }
@@ -843,14 +852,17 @@ class ComponentsCommand implements IRuntimeCommand {
         lines.push(`  ${name.padEnd(width)}  ${description}`.trimEnd());
       }
     }
-    lines.push('', 'Show what a type takes with tessere components --type <type>, such as --type HttpListener');
+    lines.push(
+      '',
+      `Show what a type takes with ${commandOf(this.distribution)} export components --type <type>, such as --type HttpListener`,
+    );
     this.output.write(lines.join('\n'));
     return 0;
   }
 }
 
-// `tessere skill` (CLI-014): writes the distribution's agent skill to a
-// folder, in place of one that it wrote there before.
+// `tessere export skills` (CLI-014): writes the distribution's agent skill to
+// a folder, in place of one that it wrote there before.
 class SkillCommand implements IRuntimeCommand {
   constructor(
     private readonly output: Console,
@@ -982,15 +994,19 @@ export async function main(
   const dash = args.indexOf('--');
   const own = dash === -1 ? args : args.slice(0, dash);
   const line = dash === -1 ? undefined : args.slice(dash + 1);
-  return runProgram(programOf(distribution), own, async ({ command, parameters, console: output }) => {
-    if (line !== undefined && command.name !== 'run' && command.name !== 'debug') {
-      output.writeError(`Only run and debug take a command line after --, for an app: ${command.name} doesn't`);
+  return runProgram(programOf(distribution), own, async ({ path, parameters, console: output }) => {
+    // The command by its path, such as `export components`, since a name is
+    // unique only within its group (CLI-015).
+    const name = path.join(' ');
+    if (line !== undefined && name !== 'run' && name !== 'debug') {
+      output.writeError(`Only run and debug take a command line after --, for an app: ${name} doesn't`);
       return 1;
     }
-    // A project's .env configures what runs its scripts. The export and the
-    // skill describe the distribution alone, whatever folder they are made in.
+    // A project's .env configures what runs its scripts. What the commands of
+    // `export` write, the export and the skill, describes the distribution
+    // alone, whatever folder it is made in.
     const envFile = new EnvFile('.env');
-    if (command.name !== 'components' && command.name !== 'skill') {
+    if (path[0] !== 'export') {
       envFile.load();
     }
 
@@ -1000,9 +1016,9 @@ export async function main(
       debug: new DebugCommand(output, distribution, line),
       bundle: new BundleCommand(output, distribution),
       test: new TestCommand(output, distribution),
-      components: new ComponentsCommand(output, distribution),
-      skill: new SkillCommand(output, distribution),
+      'export components': new ComponentsCommand(output, distribution),
+      'export skills': new SkillCommand(output, distribution),
     };
-    return (await commands[command.name]?.run(parameters)) ?? 1;
+    return (await commands[name]?.run(parameters)) ?? 1;
   });
 }

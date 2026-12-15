@@ -5,10 +5,10 @@ import { stripVTControlCharacters } from 'node:util';
 import type { Source } from './Distribution';
 import { BUNDLED_ENGINES } from './Protocol';
 
-// Gets the export of a distribution, `tessere components --json`, from its
-// command or its image, and keeps it in the extension's storage, so that a
-// distribution runs only to export, and a folder opened again has its
-// export at once. Nothing here uses VS Code.
+// Gets the export of a distribution, `tessere export components --json`, from
+// its command or its image, and keeps it in the extension's storage, so that a
+// distribution runs only to export, and a folder opened again has its export
+// at once. Nothing here uses VS Code.
 
 /** What a command wrote, and how it ended. */
 export type RunResult = {
@@ -93,7 +93,7 @@ export const DOCKER_RUN_OPTIONS: readonly string[] = [
   'ALL',
 ];
 
-const EXPORT_ARGS = ['components', '--json'];
+const EXPORT_ARGS = ['export', 'components', '--json'];
 const EXPORT_TIMEOUT = 120_000;
 
 function hashOf(text: string): string {
@@ -110,11 +110,20 @@ function reasonOf({ code, stderr }: RunResult): string {
   return lines === '' ? `it ended with ${code === null ? 'no exit code' : `exit code ${code}`}` : lines;
 }
 
+// Why a distribution didn't export, to follow the sentence that says so. One
+// that doesn't know `export` is older than `export components`, whether it
+// has the `components` of earlier releases or not.
+function whyNot(result: RunResult): string {
+  return result.stderr.includes("Unknown command: 'export'")
+    ? ': it is older than tessere export components, so its distribution needs a newer @tessere/distro'
+    : `: ${reasonOf(result)}`;
+}
+
 /** What the client reads of an export, as `JSON.parse` gives it. */
 export function summaryOf(value: unknown): ExportSummary {
   if (!isRecord(value) || typeof value.format !== 'number') {
     throw new ExportFailure(
-      "What it printed isn't the export of a distribution, as tessere components --json prints it",
+      "What it printed isn't the export of a distribution, as tessere export components --json prints it",
     );
   }
   const { distribution, dsl, expressions } = value;
@@ -145,7 +154,7 @@ function exportedOf(file: string, text: string): Exported {
   try {
     value = JSON.parse(text);
   } catch {
-    throw new ExportFailure("What it printed isn't JSON, as tessere components --json prints it");
+    throw new ExportFailure("What it printed isn't JSON, as tessere export components --json prints it");
   }
   return { file, key: hashOf(text), summary: summaryOf(value) };
 }
@@ -305,10 +314,7 @@ export class Exporter {
   private async runCommand(command: string): Promise<string> {
     const result = await this.run(command, EXPORT_ARGS, EXPORT_TIMEOUT);
     if (result.code !== 0) {
-      const older = result.stderr.includes("Unknown command: 'components'")
-        ? ': it is older than tessere components, so its distribution needs a newer @tessere/distro'
-        : `: ${reasonOf(result)}`;
-      throw new ExportFailure(`${command} can't export its distribution${older}`);
+      throw new ExportFailure(`${command} can't export its distribution${whyNot(result)}`);
     }
     return result.stdout;
   }
@@ -335,10 +341,7 @@ export class Exporter {
     }
     const result = await this.run(docker, ['run', ...DOCKER_RUN_OPTIONS, image, ...EXPORT_ARGS], EXPORT_TIMEOUT);
     if (result.code !== 0) {
-      const older = result.stderr.includes("Unknown command: 'components'")
-        ? ': it is older than tessere components, so its distribution needs a newer @tessere/distro'
-        : `: ${reasonOf(result)}`;
-      throw new ExportFailure(`The image ${image} can't export its distribution${older}`);
+      throw new ExportFailure(`The image ${image} can't export its distribution${whyNot(result)}`);
     }
     return this.keep(file, result.stdout);
   }

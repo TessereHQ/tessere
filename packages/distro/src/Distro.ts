@@ -343,8 +343,9 @@ async function tesserePackages(
 const UNDESCRIBED_NAMED = 3;
 
 // The components that leave types or entries of their manifests without a
-// description (CORE-031), which editors and `tessere components --type`
-// show to the authors of scripts: one warning each, naming the first few.
+// description (CORE-031), which editors and `tessere export components
+// --type` show to the authors of scripts: one warning each, naming the first
+// few.
 function descriptionWarnings(found: readonly TesserePackage[], command: string): string[] {
   return found.flatMap(({ name, manifest }) => {
     const missing = undescribed(manifest);
@@ -355,7 +356,7 @@ function descriptionWarnings(found: readonly TesserePackage[], command: string):
     const more = missing.length > UNDESCRIBED_NAMED ? `, and ${missing.length - UNDESCRIBED_NAMED} more` : '';
     const what = missing.length === 1 ? 'type or entry has' : 'types and entries have';
     return [
-      `${name}: ${missing.length} ${what} no description, which editors and ${command} components --type show: ${named}${more}`,
+      `${name}: ${missing.length} ${what} no description, which editors and ${command} export components --type show: ${named}${more}`,
     ];
   });
 }

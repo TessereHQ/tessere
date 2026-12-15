@@ -12,11 +12,11 @@ import { composeSkill } from './Skill';
 import type { SkillParts } from './Skill';
 import { main } from './TessereCli';
 
-// `tessere skill`, on distributions that each test composes or writes, of
+// `tessere export skills`, on distributions that each test composes or writes, of
 // packages of its own: what Tessere's own packages say to an agent can change
 // without changing what is tested.
 
-const COMMANDS = ['validate', 'run', 'test', 'components', 'skill'];
+const COMMANDS = ['validate', 'run', 'test', 'export'];
 
 // A manifest of types without settings, by name, each of a kind.
 function manifestOf(types: Record<string, string>): Manifest {
@@ -95,7 +95,8 @@ describe('composeSkill', () => {
       'references/acme-tools.md',
       'references/acme/engine.md',
     ]);
-    const comment = "<!-- Exported by tessere skill from @acme/tessere 1.2.3. Don't edit it: export it again. -->";
+    const comment =
+      "<!-- Exported by tessere export skills from @acme/tessere 1.2.3. Don't edit it: export it again. -->";
     expect(files.get('references/acme-tools.md')).toBe(`${comment}\n\n# Tools\n\nWhat to know of Tools.\n`);
     expect(files.get('SKILL.md')).toContain(`\n---\n\n${comment}\n\n# Acme Tessere\n\n`);
   });
@@ -174,7 +175,8 @@ describe('composeSkill', () => {
   it("says where to find the command, and how to export again, by the command's name", () => {
     const skill = skillOf(apps);
     expect(skill).toContain('`./acme`, `node_modules/.bin/acme`, `acme` on the `PATH`');
-    expect(skill).toContain("`acme skill --target <this file's folder>`");
+    expect(skill).toContain('or `acme export components` lists a block');
+    expect(skill).toContain("`acme export skills --target <this file's folder>`");
     expect(skill).not.toMatch(/`tessere/);
   });
 
@@ -189,7 +191,7 @@ describe('composeSkill', () => {
 
   it('lists the blocks that no chapter is about, by kind', () => {
     const section = sectionOf(skillOf(), 'Blocks without a chapter');
-    expect(section).toContain('`tessere components --type <Block>`');
+    expect(section).toContain('`tessere export components --type <Block>`');
     expect(section.split('\n').slice(2)).toEqual(['- connector: `Fax`, `FaxConnector`', '- listener: `SmsListener`']);
   });
 
@@ -247,13 +249,13 @@ describe('composeSkill', () => {
   it("puts the distribution's command for tessere only where it is the command", () => {
     const text = [
       'Run `tessere validate --script a.tess`, then npx tessere test --path .',
-      'Or `tessere --version` and `tessere -v`.',
+      'Or `tessere --version`, `tessere -v` and `tessere export skills`.',
       'The tessere command of @tessere/tessere, ./tessere run, node_modules/.bin/tessere run, tessere-cli run,',
       'my-tessere run, tessere runs, tessere validate-all, tessere - and tessere/run stay.',
     ].join('\n');
     const changed = [
       'Run `acme validate --script a.tess`, then npx acme test --path .',
-      'Or `acme --version` and `acme -v`.',
+      'Or `acme --version`, `acme -v` and `acme export skills`.',
       ...text.split('\n').slice(2),
     ].join('\n');
     const acme = {
@@ -362,7 +364,7 @@ async function distributionIn(metadata: object = {}): Promise<string> {
 
 // Runs the command of the distribution in a folder.
 const skill = (dir: string, target: string, changed: Partial<Distribution> = {}): Promise<number> =>
-  main({ ...readDistribution(dir), ...changed }, ['skill', '--target', target, '--nocolor']);
+  main({ ...readDistribution(dir), ...changed }, ['export', 'skills', '--target', target, '--nocolor']);
 
 // Runs something in another working folder.
 async function within<T>(folder: string, run: () => Promise<T>): Promise<T> {
@@ -396,7 +398,7 @@ const filesOf = async (dir: string): Promise<string[]> =>
     .filter((path) => !path.endsWith('/'))
     .sort();
 
-describe('tessere skill', () => {
+describe('tessere export skills', () => {
   it("writes the chapters of a distribution's packages, an organization's and an engine's among them", async () => {
     const dir = await distributionIn();
     const target = join(dir, 'out/skills/acme');
@@ -432,7 +434,7 @@ describe('tessere skill', () => {
     expect(await skill(dir, target, { command: 'acme' })).toBe(0);
     const text = await readFile(join(target, 'references/acme/tessere.md'), 'utf8');
     expect(text).toContain('# Our rules\n\nRun `acme run`.');
-    expect(text).toContain('<!-- Exported by acme skill from @acme/tessere 1.2.3.');
+    expect(text).toContain('<!-- Exported by acme export skills from @acme/tessere 1.2.3.');
     expect(await readFile(join(target, 'SKILL.md'), 'utf8')).toContain(
       'read [Our rules](references/acme/tessere.md) and [Services](references/acme/service.md).',
     );
@@ -453,7 +455,7 @@ describe('tessere skill', () => {
     const distribution = readDistribution(dir);
     await rm(join(dir, 'package.json'));
     const target = join(dir, 'out/acme');
-    expect(await main(distribution, ['skill', '--target', target])).toBe(0);
+    expect(await main(distribution, ['export', 'skills', '--target', target])).toBe(0);
     expect(await filesOf(target)).toContain('references/acme/service.md');
   });
 
@@ -504,9 +506,9 @@ describe('tessere skill', () => {
     expect(await skill(dir, target)).toBe(0);
     const added = {
       'notes.md': 'Mine.\n',
-      'references/team.md': '# Mine too\n\n<!-- Exported by tessere skill from @acme/tessere 1.2.3. -->\n',
-      'references/other.md': '<!-- Exported by acme skill from @acme/other 1.0.0. -->\n',
-      'references/acme/notes.txt': '<!-- Exported by tessere skill from @acme/tessere 1.2.3. -->\n',
+      'references/team.md': '# Mine too\n\n<!-- Exported by tessere export skills from @acme/tessere 1.2.3. -->\n',
+      'references/other.md': '<!-- Exported by acme export skills from @acme/other 1.0.0. -->\n',
+      'references/acme/notes.txt': '<!-- Exported by tessere export skills from @acme/tessere 1.2.3. -->\n',
     };
     await write(target, added);
     output.results = [];
@@ -592,10 +594,16 @@ describe('tessere skill', () => {
   it('refuses a SKILL.md that it did not export', async () => {
     const dir = await distributionIn();
     const target = join(dir, 'out/acme');
-    const quoted = '---\nname: acme\n---\n\n# Acme\n\n<!-- Exported by tessere skill from @acme/tessere 1.2.3. -->\n';
+    const quoted =
+      '---\nname: acme\n---\n\n# Acme\n\n<!-- Exported by tessere export skills from @acme/tessere 1.2.3. -->\n';
     for (const text of ['', quoted]) {
       await write(target, { 'SKILL.md': text });
-      await refused(dir, target, `${join(target, 'SKILL.md')} wasn't exported by tessere skill`, 'another --target');
+      await refused(
+        dir,
+        target,
+        `${join(target, 'SKILL.md')} wasn't exported by tessere export skills`,
+        'another --target',
+      );
     }
   });
 
@@ -614,7 +622,7 @@ describe('tessere skill', () => {
     const dir = await distributionIn();
     const target = join(dir, 'out/acme');
     await write(target, { 'references/acme/sms.md': 'Mine.\n' });
-    await refused(dir, target, `${join(target, 'references/acme/sms.md')} wasn't exported by tessere skill`);
+    await refused(dir, target, `${join(target, 'references/acme/sms.md')} wasn't exported by tessere export skills`);
 
     await rm(target, { recursive: true });
     await write(target, { 'references/acme': 'Mine.\n' });
@@ -622,7 +630,7 @@ describe('tessere skill', () => {
 
     await rm(target, { recursive: true });
     await mkdir(join(target, 'SKILL.md'), { recursive: true });
-    await refused(dir, target, `${join(target, 'SKILL.md')} wasn't exported by tessere skill`);
+    await refused(dir, target, `${join(target, 'SKILL.md')} wasn't exported by tessere export skills`);
 
     await write(dir, { file: 'Mine.\n' });
     await refused(dir, join(dir, 'file'), `${join(dir, 'file')} is a file, not a folder`);
@@ -640,7 +648,7 @@ describe('tessere skill', () => {
     await rm(join(target, 'references'));
     expect(await skill(dir, join(dir, 'other'))).toBe(0);
     await symlink(join(dir, 'other/SKILL.md'), join(target, 'SKILL.md'));
-    await refused(dir, target, `${join(target, 'SKILL.md')} wasn't exported by tessere skill`);
+    await refused(dir, target, `${join(target, 'SKILL.md')} wasn't exported by tessere export skills`);
   });
 
   it('refuses a chapter that is missing, or that is not written as one, naming its package', async () => {

@@ -1,5 +1,5 @@
 import cluster from 'node:cluster';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { connect, createServer } from 'node:net';
 import type { Socket } from 'node:net';
@@ -215,19 +215,35 @@ describe('the tessere command', () => {
     const help = output.results.join('\n');
     expect(help).toContain('@tessere/test-distribution version 0.0.0');
     expect(help).toContain('tessere <command> [arguments] [options]');
-    for (const command of [
-      'validate',
-      'run',
-      'debug',
-      'bundle',
-      'test',
-      'components',
-      'skill',
-      '--version',
-      '--help',
-    ]) {
+    for (const command of ['validate', 'run', 'debug', 'bundle', 'test', 'export', '--version', '--help']) {
       expect(help).toContain(command);
     }
+    expect(help).not.toMatch(/^ {2}(?:components|skills?) /m);
+    expect(output.errors).toEqual([]);
+  });
+
+  it('lists the commands of export when given it alone, or with --help (CLI-015)', async () => {
+    expect(await main(distribution, ['export'])).toBe(0);
+    const help = output.results.join('\n');
+    output.results = [];
+    expect(await main(distribution, ['export', '--help'])).toBe(0);
+    expect(output.results.join('\n')).toBe(help);
+    expect(help).toContain('tessere export <command> [arguments] [options]');
+    expect(help).toMatch(/^ {2}components +Lists the types scripts can use/m);
+    expect(help).toMatch(/^ {2}skills +Writes a skill from which a coding agent learns/m);
+    expect(help).not.toMatch(/^ {2}(?:validate|run|test) /m);
+    expect(output.logs).toEqual([]);
+    expect(output.errors).toEqual([]);
+  });
+
+  it('shows the help of a command of export by its path', async () => {
+    expect(await main(distribution, ['export', 'skills', '--help'])).toBe(0);
+    const help = output.results.join('\n');
+    expect(help).toContain('export skills --target .claude/skills/tessere');
+    expect(help).toContain('tessere export skills [arguments] [options]');
+    output.results = [];
+    expect(await main(apps, ['export', 'components', '--help'])).toBe(0);
+    expect(output.results.join('\n')).toContain('tessere-test export components [arguments] [options]');
     expect(output.errors).toEqual([]);
   });
 
@@ -255,11 +271,23 @@ describe('the tessere command', () => {
     expect(output.errors).toEqual([expect.stringContaining("Unknown command: 'launch'")]);
     expect(await main(distribution, ['validate'])).toBe(1);
     expect(output.errors.at(-1)).toContain('Missing or invalid arguments for command: validate');
-    expect(await main(distribution, ['skill'])).toBe(1);
-    expect(output.errors.at(-1)).toContain('Missing or invalid arguments for command: skill');
+    expect(await main(distribution, ['export', 'skills'])).toBe(1);
+    expect(output.errors.at(-1)).toContain('Missing or invalid arguments for command: export skills');
     expect(output.logs.join('')).toContain('--target .claude/skills/tessere');
+    expect(await main(distribution, ['export', 'skill'])).toBe(1);
+    expect(output.errors.at(-1)).toContain("Unknown command: 'export skill'");
     // Help shown for a mistake is not a result.
     expect(output.results).toEqual([]);
+  });
+
+  it('has no components or skill of its own: they are export components and export skills', async () => {
+    const dir = await writeProject({});
+    for (const line of [['components'], ['components', '--json'], ['skill', '--target', join(dir, 'skills/tessere')]]) {
+      expect(await main(distribution, line)).toBe(1);
+      expect(output.errors.at(-1)).toContain(`Unknown command: '${line[0] ?? ''}'`);
+    }
+    expect(output.results).toEqual([]);
+    expect(await readdir(dir)).toEqual([]);
   });
 
   it('validates a script, and fails for one with errors', async () => {
@@ -401,6 +429,21 @@ describe('the tessere command', () => {
     }
     expect(process.env.TESSERE_CLI_FROM_FILE).toBe('from the file');
     expect(process.env.TESSERE_CLI_SET).toBe('already set');
+  });
+
+  it('reads no .env file for export components, which describes the distribution alone', async () => {
+    // export skills reads none either, as the tests of the skill check.
+    const dir = await writeProject({ '.env': 'TESSERE_CLI_FROM_FILE=from the file\n' });
+    const cwd = process.cwd();
+    process.chdir(dir);
+    try {
+      expect(await main(distribution, ['export', 'components'])).toBe(0);
+      expect(await main(distribution, ['export', 'components', '--json'])).toBe(0);
+      expect(await main(distribution, ['export', 'components', '--type', 'HttpListener'])).toBe(0);
+    } finally {
+      process.chdir(cwd);
+    }
+    expect(process.env.TESSERE_CLI_FROM_FILE).toBeUndefined();
   });
 });
 
@@ -1196,24 +1239,29 @@ describe('tessere run --watch (CLI-009)', () => {
   });
 });
 
-describe('tessere components (CLI-003)', () => {
+describe('tessere export components (CLI-003)', () => {
   it('lists the types scripts can use, by kind, with their descriptions', async () => {
-    expect(await main(distribution, ['components'])).toBe(0);
+    expect(await main(distribution, ['export', 'components'])).toBe(0);
     const [listing = ''] = output.results;
     expect(listing.split('\n')[0]).toBe('@tessere/test-distribution 0.0.0');
     expect(listing).toMatch(/^listener$/m);
     expect(listing).toMatch(/^ {2}HttpListener +Receives HTTP requests and routes them to workflows\.$/m);
     expect(listing).toMatch(/^workflow$/m);
+    expect(listing.split('\n').at(-1)).toBe(
+      'Show what a type takes with tessere export components --type <type>, such as --type HttpListener',
+    );
+    expect(await main(apps, ['export', 'components'])).toBe(0);
+    expect(output.results.at(-1)?.split('\n').at(-1)).toMatch(/^Show what a type takes with tessere-test export /);
   });
 
   it('shows the documentation of a type with --type, as an editor shows it over a block of it', async () => {
-    expect(await main(distribution, ['components', '--type', 'HttpListener'])).toBe(0);
+    expect(await main(distribution, ['export', 'components', '--type', 'HttpListener'])).toBe(0);
     const [shown = ''] = output.results;
     expect(shown.split('\n')[0]).toBe('HttpListener · listener · @tessere/listener-http');
     expect(shown).toContain('Receives HTTP requests and routes them to workflows.');
     expect(shown).toMatch(/^Children +Form +Description$/m);
     expect(shown).toMatch(/^ {2}Routes! +collection +Route, at least 1/m);
-    expect(await main(distribution, ['components', '--type', 'Route'])).toBe(0);
+    expect(await main(distribution, ['export', 'components', '--type', 'Route'])).toBe(0);
     expect(output.results.at(-1)?.split('\n')[0]).toBe('Route · route · @tessere/listener-http');
   });
 
@@ -1235,7 +1283,7 @@ describe('tessere components (CLI-003)', () => {
       ...exported,
       components: [{ package: '@acme/store', manifest: { types: { StoreConnector } } }],
     });
-    expect(await main(distribution, ['components', '--type', 'StoreConnector'])).toBe(0);
+    expect(await main(distribution, ['export', 'components', '--type', 'StoreConnector'])).toBe(0);
     expect(output.results).toEqual([
       [
         'StoreConnector · connector · @acme/store',
@@ -1260,7 +1308,7 @@ describe('tessere components (CLI-003)', () => {
   });
 
   it('shows what a test gives a listener, or a command of an app, and what it gives back', async () => {
-    expect(await main(distribution, ['components', '--type', 'HttpListener'])).toBe(0);
+    expect(await main(distribution, ['export', 'components', '--type', 'HttpListener'])).toBe(0);
     const [listener = ''] = output.results;
     expect(listener).toMatch(
       /^Event: what a test gives the listener\n\nFields +Description\n {2}method! +one of "GET"/m,
@@ -1268,18 +1316,18 @@ describe('tessere components (CLI-003)', () => {
     expect(listener).toMatch(
       /^Reply: what the listener gives back\n\nFields +Description\n {2}statusCode\? +integer$/m,
     );
-    expect(await main(apps, ['components', '--type', 'App.Command'])).toBe(0);
+    expect(await main(apps, ['export', 'components', '--type', 'App.Command'])).toBe(0);
     expect(output.results.at(-1)).toMatch(
       /^Event: what a test gives the command\n\nFields +Description\n {2}args\? +a list/m,
     );
   });
 
   it('shows a type nested in another by its path, and says which others have the name it is given', async () => {
-    expect(await main(distribution, ['components', '--type', 'HttpListener.Handler'])).toBe(0);
+    expect(await main(distribution, ['export', 'components', '--type', 'HttpListener.Handler'])).toBe(0);
     const [nested = ''] = output.results;
     expect(nested.split('\n')[0]).toBe('Handler · handler · @tessere/listener-http');
     expect(nested).not.toContain('Other types are named');
-    expect(await main(distribution, ['components', '--type', 'Handler'])).toBe(0);
+    expect(await main(distribution, ['export', 'components', '--type', 'Handler'])).toBe(0);
     const shown = output.results.at(-1)?.split('\n');
     expect(shown?.[0]).toBe('Handler · handler · @tessere/service');
     expect(shown?.at(-1)).toBe(
@@ -1288,27 +1336,33 @@ describe('tessere components (CLI-003)', () => {
   });
 
   it('says when the distribution has no such type, or no type at such a path', async () => {
-    expect(await main(distribution, ['components', '--type', 'Nothing'])).toBe(1);
-    expect(await main(distribution, ['components', '--type', 'HttpListener.Nothing'])).toBe(1);
+    expect(await main(distribution, ['export', 'components', '--type', 'Nothing'])).toBe(1);
+    expect(await main(distribution, ['export', 'components', '--type', 'HttpListener.Nothing'])).toBe(1);
     expect(output.errors).toEqual([
-      "@tessere/test-distribution has no type 'Nothing': tessere components lists those it has",
-      "@tessere/test-distribution has no type 'HttpListener.Nothing': tessere components lists those it has",
+      "@tessere/test-distribution has no type 'Nothing': tessere export components lists those it has",
+      "@tessere/test-distribution has no type 'HttpListener.Nothing': tessere export components lists those it has",
     ]);
+    expect(await main(apps, ['export', 'components', '--type', 'Nothing'])).toBe(1);
+    expect(output.errors.at(-1)).toBe(
+      "@tessere/test-apps has no type 'Nothing': tessere-test export components lists those it has",
+    );
   });
 
   it('names the distribution by the name its service definition gives it (DIST-011), and its export by its package', async () => {
     const titled: Distribution = { ...distribution, title: 'Test Distribution' };
-    expect(await main(titled, ['components'])).toBe(0);
+    expect(await main(titled, ['export', 'components'])).toBe(0);
     expect(output.results[0]?.split('\n')[0]).toBe('Test Distribution 0.0.0');
-    expect(await main(titled, ['components', '--type', 'Nothing'])).toBe(1);
-    expect(output.errors).toEqual(["Test Distribution has no type 'Nothing': tessere components lists those it has"]);
-    expect(await main(titled, ['components', '--json'])).toBe(0);
+    expect(await main(titled, ['export', 'components', '--type', 'Nothing'])).toBe(1);
+    expect(output.errors).toEqual([
+      "Test Distribution has no type 'Nothing': tessere export components lists those it has",
+    ]);
+    expect(await main(titled, ['export', 'components', '--json'])).toBe(0);
     const exported = JSON.parse(output.results.at(-1) ?? '') as { distribution: unknown };
     expect(exported.distribution).toEqual({ name: '@tessere/test-distribution', version: '0.0.0' });
   });
 
   it("prints the distribution's export with --json, for tools such as editors (DIST-005)", async () => {
-    expect(await main(distribution, ['components', '--json', '--quiet'])).toBe(0);
+    expect(await main(distribution, ['export', 'components', '--json', '--quiet'])).toBe(0);
     expect(output.results).toHaveLength(1);
     const exported = JSON.parse(output.results[0] ?? '') as {
       format: number;

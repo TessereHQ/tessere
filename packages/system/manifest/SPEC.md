@@ -8,7 +8,7 @@ This document specifies component manifests, the format in which a component pac
 
 A component manifest describes the types a component package provides, and how to instantiate each one: one JSON Schema for the type's blocks, covering their attributes, their data and the components they hold, and the constructor arguments and method calls that build an instance. It is the component's half of the service wiring. The distribution's service definition ([Core SPEC, section 8](../core/SPEC.md#8-service-definition)) supplies the other half: which packages are included, and the shared services injected into them.
 
-Because the manifest lives in the component's package, every distribution that includes the component gets the same rules, and custom components bring their own. The DSL validates scripts against manifests ([DSL SPEC](../dsl/SPEC.md)), the runtime engine instantiates components from them, and editor tooling and `tessere components` (CLI-003) read them.
+Because the manifest lives in the component's package, every distribution that includes the component gets the same rules, and custom components bring their own. The DSL validates scripts against manifests ([DSL SPEC](../dsl/SPEC.md)), the runtime engine instantiates components from them, and editor tooling and `tessere export components` (CLI-003) read them.
 
 A type's `schema` describes a block of that type as a JSON object. Each property is one entry of the block, and its name decides how it is written in a script (DSL-034):
 
@@ -152,7 +152,7 @@ Requirements:
 
   A manifest MAY also declare, at its top level beside `types`, the `formats` the package adds to the schema language of scripts (SCH-021): each by name, with its `type`, an optional `description`, and either a `pattern` or the `export` of the package that checks a value.
 
-  A package MAY also have a chapter, what it tells a coding agent of its blocks, which the skill that `tessere skill` exports holds (CLI-014, SKILL-002). Its `package.json` names it beside the manifest, as `"tessere": { "manifest": "manifest.yaml", "skill": "skill/chapter.markdown" }`, and so MAY that of a package whose manifest declares only an expression engine, and that of a distribution. The chapter is a Markdown file, included in the published package, named `.markdown` since a distribution's image deletes every `.md` file. It MUST have, in this order:
+  A package MAY also have a chapter, what it tells a coding agent of its blocks, which the skill that `tessere export skills` exports holds (CLI-014, SKILL-002). Its `package.json` names it beside the manifest, as `"tessere": { "manifest": "manifest.yaml", "skill": "skill/chapter.markdown" }`, and so MAY that of a package whose manifest declares only an expression engine, and that of a distribution. The chapter is a Markdown file, included in the published package, named `.markdown` since a distribution's image deletes every `.md` file. It MUST have, in this order:
   - frontmatter that gives its `description`: when to open the chapter, in at most 300 characters. A reader MUST ignore a field that it doesn't know, so that an older distribution can read the chapter of a newer component.
   - its title, the only heading of level 1, such as `# Workflows`.
   - its text. [The distro SPEC](../../distro/SPEC.md#5-the-skill) says how the skill holds it.

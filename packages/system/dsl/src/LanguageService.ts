@@ -753,8 +753,8 @@ export class LanguageService {
   }
 
   /**
-   * The documentation of a type, in Markdown, as `tessere components --type`
-   * prints it: what a hover over a block of it shows, then the fields of what
+   * The documentation of a type, in Markdown, as `tessere export components
+   * --type` prints it: what a hover over a block of it shows, then the fields of what
    * a connector is given and gives back, and of what a test gives a listener,
    * or a command, and gets back. The type is named by its name, or by its
    * path for one nested in another, such as `HttpListener.Handler`. A name

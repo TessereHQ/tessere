@@ -4,9 +4,9 @@ import { Dsl } from './Dsl';
 import { dslOptionsOf, EXPORT_FORMAT, ExportError, readExport } from './Export';
 import type { DistributionExport } from './Export';
 
-// A distribution's export (DIST-005), as `tessere components --json` prints
-// it, with manifests of the test's own (NFR-018), read back and turned into
-// what the DSL checks scripts with.
+// A distribution's export (DIST-005), as `tessere export components --json`
+// prints it, with manifests of the test's own (NFR-018), read back and turned
+// into what the DSL checks scripts with.
 
 const engine: IExpressionEngine = {
   scan: 'code',
@@ -46,7 +46,7 @@ function exportOf(overrides: Record<string, unknown> = {}): Record<string, unkno
 }
 
 describe('readExport', () => {
-  it('reads an export, as tessere components --json prints it', () => {
+  it('reads an export, as tessere export components --json prints it', () => {
     const exported = readExport(JSON.parse(JSON.stringify(exportOf())));
     expect(exported).toEqual({ ...exportOf(), format: EXPORT_FORMAT });
   });
@@ -92,7 +92,7 @@ describe('readExport', () => {
   });
 
   it('refuses what is not an export, naming what is wrong', () => {
-    expect(() => readExport([])).toThrow('The export must be an object, as tessere components --json prints it');
+    expect(() => readExport([])).toThrow('The export must be an object, as tessere export components --json prints it');
     expect(() => readExport({})).toThrow("The export's format must be a whole number from 1");
     expect(() => readExport(exportOf({ distribution: { name: '@acme/tessere' } }))).toThrow(
       "The export's distribution.version must be a string that isn't empty",

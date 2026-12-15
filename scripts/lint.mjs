@@ -12,7 +12,8 @@
  * of the agent skill's chapters, against their distributions (see `check-examples.mjs`), and
  * `distributions` checks that the services.yaml of each distribution in the repository is in step
  * with its package.json (see `check-distributions.mjs`), and `skills` checks those chapters, and
- * the skill that `tessere skill` makes of them for each distribution (see `check-skills.mjs`), and
+ * the skill that `tessere export skills` makes of them for each distribution (see
+ * `check-skills.mjs`), and
  * `changesets` checks the pending changesets of `.changeset/` (see `check-changesets.mjs`), and
  * `licenses` checks that every package is under Apache-2.0 and that what the released ones install
  * is under a license they may use (see `check-licenses.mjs`). `examples`, `distributions`,

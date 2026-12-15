@@ -27,7 +27,10 @@ describe('run', () => {
   });
 
   it('says why a command could not start, without an exit code', async () => {
-    const result = await run('/no/such/tessere', ['components', '--json'], { cwd: tmpdir(), timeout: 30_000 });
+    const result = await run('/no/such/tessere', ['export', 'components', '--json'], {
+      cwd: tmpdir(),
+      timeout: 30_000,
+    });
     expect(result.code).toBeNull();
     expect(result.stderr).toContain('ENOENT');
   });

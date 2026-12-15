@@ -345,7 +345,7 @@ An app's help is the CLI's, written from its definition, so it can't drift from 
 
 ## 8. Running an app
 
-The `tessere` command of an app distribution is the toolchain of the people who write its apps, as it is for services: `validate`, `bundle`, `test` and `components` are unchanged. `run` and `debug` run an app once, with the line after `--`:
+The `tessere` command of an app distribution is the toolchain of the people who write its apps, as it is for services: `validate`, `bundle`, `test` and `export` are unchanged. `run` and `debug` run an app once, with the line after `--`:
 
 ```console
 $ tessere run --script teashop.tess -- quote --country NL --weight 2.5
@@ -413,7 +413,7 @@ ENTRYPOINT ["tessere", "run", "--script", "/app/script/index.tess", "--"]
 $ docker run --rm -e TEASHOP_TOKEN acme/teashop quote --country NL
 ```
 
-**Start-up time.** A service starts once; an app starts on every command, and people wait for it. Measured on this repository's `examples/hello`, with Node 24 on a workstation, `tessere validate` takes about 1.3 s on the Standard Distribution, which wires 35 component packages, and about 0.4 s on a distribution of 8 of them. Importing the runtime alone takes about 0.1 s, and `tessere components --json`, which reads the Standard Distribution's manifests without importing their modules, about 0.5 s. Most of the time goes to importing every component's module when the distribution is loaded (`loadComponent` in `@tessere/runtime`), whether the script uses it or not. Phase 3 makes three changes, so that an app's start-up grows with what its command uses rather than with what its distribution offers:
+**Start-up time.** A service starts once; an app starts on every command, and people wait for it. Measured on this repository's `examples/hello`, with Node 24 on a workstation, `tessere validate` takes about 1.3 s on the Standard Distribution, which wires 35 component packages, and about 0.4 s on a distribution of 8 of them. Importing the runtime alone takes about 0.1 s, and `tessere export components --json`, which reads the Standard Distribution's manifests without importing their modules, about 0.5 s. Most of the time goes to importing every component's module when the distribution is loaded (`loadComponent` in `@tessere/runtime`), whether the script uses it or not. Phase 3 makes three changes, so that an app's start-up grows with what its command uses rather than with what its distribution offers:
 
 - The service locator imports a package's module the first time one of its types is built, not when the distribution loads. `tessere run` and `tessere test` of services gain from it too.
 - A run builds only what its command reaches, as a test builds only what its call uses (FW-018, section 8).

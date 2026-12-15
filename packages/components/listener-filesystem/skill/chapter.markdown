@@ -7,7 +7,7 @@ description: >-
 
 # Handling files in a folder
 
-`tessere components --type FilesystemListener` lists what the listener takes, and `--type FilesystemListener.Watcher` what a watcher does. This one imports the CSV files of orders that a partner drops in an inbox:
+`tessere export components --type FilesystemListener` lists what the listener takes, and `--type FilesystemListener.Watcher` what a watcher does. This one imports the CSV files of orders that a partner drops in an inbox:
 
 ```tess
 FilesystemListener(partner)

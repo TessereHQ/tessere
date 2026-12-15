@@ -7,7 +7,7 @@ description: >-
 
 # MongoDB
 
-The connector stands directly in the root block, and any `ConnectorStep` may call it. `tessere components --type MongodbConnector` lists its settings, the operations, and what a step sends and stores.
+The connector stands directly in the root block, and any `ConnectorStep` may call it. `tessere export components --type MongodbConnector` lists its settings, the operations, and what a step sends and stores.
 
 ```tess
 MongodbConnector(museum)

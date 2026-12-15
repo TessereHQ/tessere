@@ -9,8 +9,8 @@
  * into one CommonJS file, and its language server, a process of its own, into one ES module,
  * both in packages/vscode/out/, with the version of the DSL the server checks scripts with
  * written into the client. Beside them it writes the Standard Distribution's export, as
- * `tessere components --json` prints it, made outside the repository so that no .env is read,
- * and the licences of the third-party packages the bundles hold, as `ThirdPartyNotices.txt`: each
+ * `tessere export components --json` prints it, made outside the repository so that no .env is
+ * read, and the licences of the third-party packages the bundles hold, as `ThirdPartyNotices.txt`: each
  * package's licence and notice files, which their licences ask copies of them to carry. A bundled
  * package without such a file fails the build, to be looked at.
  * Then it packages the folder with @vscode/vsce, without node_modules, which the bundles make
@@ -74,12 +74,16 @@ const server = await bundle({
 });
 
 const cwd = mkdtempSync(join(tmpdir(), 'tessere-vsix-'));
-const exported = spawnSync(process.execPath, [join(root, 'packages/tessere/dist/bin.js'), 'components', '--json'], {
-  cwd,
-  encoding: 'utf8',
-  env: { ...process.env, LOG_LEVEL: 'fatal' },
-  maxBuffer: 64 * 1024 * 1024,
-});
+const exported = spawnSync(
+  process.execPath,
+  [join(root, 'packages/tessere/dist/bin.js'), 'export', 'components', '--json'],
+  {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, LOG_LEVEL: 'fatal' },
+    maxBuffer: 64 * 1024 * 1024,
+  },
+);
 rmSync(cwd, { recursive: true, force: true });
 if (exported.status !== 0) {
   fail(`The Standard Distribution can't export: ${exported.stderr}`);

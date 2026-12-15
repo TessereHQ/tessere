@@ -7,7 +7,7 @@ description: >-
 
 # Workflows
 
-`tessere components --type Workflow` lists what a workflow takes, and `--type ForEachStep` and the like what a step does. The code here says what an order costs.
+`tessere export components --type Workflow` lists what a workflow takes, and `--type ForEachStep` and the like what a step does. The code here says what an order costs.
 
 ```tess
 Workflow(quote-order)
@@ -131,7 +131,7 @@ DataStep(result)
 
 ## Other systems
 
-A `ConnectorStep` calls a connector: `connector = @<id>`, and the request in `options`. `tessere components --type <Connector>` shows both the request and the response, which the step stores as it is. Whether an answer such as "not found" is a response or a failure is up to the connector, so look there what to check before you read the rest. A `Result` on the step checks the response where it arrives, and needs `additionalProperties = true` in each object that has more than it declares.
+A `ConnectorStep` calls a connector: `connector = @<id>`, and the request in `options`. `tessere export components --type <Connector>` shows both the request and the response, which the step stores as it is. Whether an answer such as "not found" is a response or a failure is up to the connector, so look there what to check before you read the rest. A `Result` on the step checks the response where it arrives, and needs `additionalProperties = true` in each object that has more than it declares.
 
 ## When a step fails
 

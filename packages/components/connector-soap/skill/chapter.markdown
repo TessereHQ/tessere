@@ -7,7 +7,7 @@ description: >-
 
 # Calling a SOAP service
 
-The connector stands directly in the root block, and any `ConnectorStep` may call it. `tessere components --type SoapConnector` names its settings, and lists what a step sends and stores. With this one, a customs office books inspections at a container terminal:
+The connector stands directly in the root block, and any `ConnectorStep` may call it. `tessere export components --type SoapConnector` names its settings, and lists what a step sends and stores. With this one, a customs office books inspections at a container terminal:
 
 ```tess
 SoapConnector(terminal)

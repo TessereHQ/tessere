@@ -93,7 +93,7 @@ try {
     if (metadata.tessere?.manifest) {
       requiredFiles.push(metadata.tessere.manifest.replace(/^\.\//, ''));
     }
-    // The text that the package gives the agent skill, which `tessere skill` reads from it.
+    // The text that the package gives the agent skill, which `tessere export skills` reads from it.
     const skill =
       pkg.name === '@tessere/distro' ? 'skill/base.markdown' : metadata.tessere?.skill?.replace(/^\.\//, '');
     if (skill) {

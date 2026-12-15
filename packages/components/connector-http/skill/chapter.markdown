@@ -7,7 +7,7 @@ description: >-
 
 # Calling an HTTP API
 
-A connector is declared once, directly in the root block, and any `ConnectorStep` may call it. `tessere components --type HttpConnector` lists its settings, what a step's `options` take, and what the step stores.
+A connector is declared once, directly in the root block, and any `ConnectorStep` may call it. `tessere export components --type HttpConnector` lists its settings, what a step's `options` take, and what the step stores.
 
 ```tess
 HttpConnector(wholesaler)

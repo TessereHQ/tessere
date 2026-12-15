@@ -7,7 +7,7 @@ description: >-
 
 # APIs from an OpenAPI document
 
-`tessere components --type OpenApiListener` lists what the listener takes, and `--type OpenApiListener.Route`, `.Handler` and `.Responder` its parts. A route implements one operation of the document, by its `operationId`, and takes its method and path from it. Its handlers and responders are written as in an HTTP listener, which this one runs. This is a bakery's, whose `orders.yaml` is beside the script:
+`tessere export components --type OpenApiListener` lists what the listener takes, and `--type OpenApiListener.Route`, `.Handler` and `.Responder` its parts. A route implements one operation of the document, by its `operationId`, and takes its method and path from it. Its handlers and responders are written as in an HTTP listener, which this one runs. This is a bakery's, whose `orders.yaml` is beside the script:
 
 ```tess
 OpenApiListener(api)

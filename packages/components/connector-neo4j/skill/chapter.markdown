@@ -6,7 +6,7 @@ description: >-
 
 # Neo4j
 
-The connector stands directly in the root block, and any `ConnectorStep` may call it. `tessere components --type Neo4jConnector` lists its settings, and what a step sends and stores.
+The connector stands directly in the root block, and any `ConnectorStep` may call it. `tessere export components --type Neo4jConnector` lists its settings, and what a step sends and stores.
 
 ```tess
 Neo4jConnector(trails)

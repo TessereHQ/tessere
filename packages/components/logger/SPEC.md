@@ -165,7 +165,7 @@ types:
       args: [$id, description, Config, '@Logger', $events]
 ```
 
-The level is the component developer's judgement of how important the event is. It is theirs alone: the developer knows what the event means, and neither the author of a script nor the builder of a distribution should have to rate it, or be able to change it. `tessere components` (CLI-003) and the editor show a type's events with their levels, so an author can see what a level will show before choosing it.
+The level is the component developer's judgement of how important the event is. It is theirs alone: the developer knows what the event means, and neither the author of a script nor the builder of a distribution should have to rate it, or be able to change it. `tessere export components` (CLI-003) and the editor show a type's events with their levels, so an author can see what a level will show before choosing it.
 
 - **LOG-022** (MUST) Every event a component emits MUST be declared in its type's manifest with its name, level and message (CORE-039). The level MUST be set by the component's developer, and MUST be the same for every occurrence. A script or a distribution MUST NOT be able to change it. An occurrence whose importance varies MUST be declared as separate events, such as `call.completed` and `call.failed`, not as one event with a varying level.
 - **LOG-023** (MUST) An event name MUST be lower-case words separated by dots, naming the subject and then what happened to it, in the past tense: `request.completed`, `step.failed`. It MUST be unique within its type. Event names are part of a component's public interface: renaming or removing one, or raising or lowering its level, MUST be treated as a breaking change of the component.

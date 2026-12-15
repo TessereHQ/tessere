@@ -39,8 +39,8 @@ export type ExportedEngine = ExportedPackage & {
 /**
  * What a distribution exports for the tools that check its scripts without
  * running it, such as an editor (DIST-005): what the DSL needs to check a
- * script against the distribution, as data. `tessere components --json`
- * prints it, and `readExport` reads it.
+ * script against the distribution, as data. `tessere export components
+ * --json` prints it, and `readExport` reads it.
  */
 export type DistributionExport = {
   /** The version of the export's format, `EXPORT_FORMAT` when it was written. */
@@ -148,12 +148,12 @@ function engineOf(selector: string, value: unknown): ExportedEngine {
  */
 export function readExport(value: unknown): DistributionExport {
   if (!isRecord(value)) {
-    throw new ExportError('The export must be an object, as tessere components --json prints it');
+    throw new ExportError('The export must be an object, as tessere export components --json prints it');
   }
   const { format } = value;
   if (typeof format !== 'number' || !Number.isInteger(format) || format < 1) {
     throw new ExportError(
-      "The export's format must be a whole number from 1: is it what tessere components --json prints?",
+      "The export's format must be a whole number from 1: is it what tessere export components --json prints?",
     );
   }
   if (format > EXPORT_FORMAT) {

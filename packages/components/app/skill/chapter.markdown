@@ -7,7 +7,7 @@ description: >-
 
 # Command-line apps
 
-An app runs once, for one command line, and exits. It has commands, each of which passes what the line gives to a workflow, and writes what that gives. `tessere components --type App` lists what it takes, and `--type App.Command`, `App.Argument`, `App.Option` and `App.Output` its parts.
+An app runs once, for one command line, and exits. It has commands, each of which passes what the line gives to a workflow, and writes what that gives. `tessere export components --type App` lists what it takes, and `--type App.Command`, `App.Argument`, `App.Option` and `App.Output` its parts.
 
 ```tess
 App

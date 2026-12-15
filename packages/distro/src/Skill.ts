@@ -10,8 +10,8 @@ import type { Distribution } from '@tessere/runtime';
 import { Runtime } from '@tessere/runtime';
 import { stringify } from 'yaml';
 
-// The skill that `tessere skill` exports (CLI-014): what a coding agent
-// needs to write scripts for this distribution, as https://agentskills.io
+// The skill that `tessere export skills` exports (CLI-014): what a coding
+// agent needs to write scripts for this distribution, as https://agentskills.io
 // specifies skills, in SKILL.md and a file for each chapter that the
 // distribution's packages have (SKILL-002).
 
@@ -24,7 +24,7 @@ export type SkillParts = {
   base: string;
   /** The chapters, by the name of their package, the distribution's own among them. */
   chapters: ReadonlyMap<string, Chapter>;
-  /** The names of the command's own commands, such as `validate`. */
+  /** The names of the command's own commands and groups of commands, such as `validate` and `export`. */
   commands: readonly string[];
 };
 
@@ -108,11 +108,11 @@ function packagesOf({ components, expressions }: DistributionExport): string[] {
 // The comment that marks a file as exported, and says from which package. A
 // later export finds its own files by it.
 const commentOf = (distribution: Distribution): string =>
-  `<!-- Exported by ${commandOf(distribution)} skill from ${distribution.name} ${distribution.version}. Don't edit it: export it again. -->`;
+  `<!-- Exported by ${commandOf(distribution)} export skills from ${distribution.name} ${distribution.version}. Don't edit it: export it again. -->`;
 
 // The comment at the start of an exported file, or after the frontmatter of
 // SKILL.md, whatever the command and the version.
-const COMMENT = /^\s*(?:---\r?\n[\s\S]*?\n---\r?\n)?\s*<!-- Exported by \S+ skill from (\S+) /;
+const COMMENT = /^\s*(?:---\r?\n[\s\S]*?\n---\r?\n)?\s*<!-- Exported by \S+ export skills from (\S+) /;
 
 // The package that the text of a file was exported from. Undefined for a
 // file that wasn't exported.
@@ -143,8 +143,8 @@ const sentenceOf = (text: string): string =>
     .replace(/(?<![.!?])$/, '.');
 
 // Text that names the command `tessere`, with the distribution's command in
-// its place, wherever it is run: before one of its commands, or an option.
-// So neither @tessere/workflow nor ./tessere/run.tess changes.
+// its place, wherever it is run: before one of its commands or groups, or an
+// option. So neither @tessere/workflow nor ./tessere/run.tess changes.
 function withCommand(text: string, { distribution, commands }: SkillParts): string {
   const use = new RegExp(`(?<![\\w@/.-])tessere(?= (?:(?:${commands.join('|')})(?![\\w-])|--?[a-z]))`, 'g');
   return text.replace(use, () => commandOf(distribution));
@@ -251,7 +251,7 @@ function introductionOf({ distribution, exported, chapters }: SkillParts): strin
     }`,
     `\`\`\`bash\n${command} run --script src/index.tess ${apps ? '-- <what the user would type>' : '--watch'}\n\`\`\``,
     ...(first.length === 0 ? [] : [`Before you write a script, read ${listOf(first)}.`]),
-    `This skill is out of date when ${code(`${command} --version`)} gives another version than ${version}, or ${code(`${command} components`)} lists a block that this file doesn't name. Then export it again: ${code(`${command} skill --target <this file's folder>`)}.`,
+    `This skill is out of date when ${code(`${command} --version`)} gives another version than ${version}, or ${code(`${command} export components`)} lists a block that this file doesn't name. Then export it again: ${code(`${command} export skills --target <this file's folder>`)}.`,
   ].join('\n\n');
 }
 
@@ -278,7 +278,7 @@ function indexOf(parts: SkillParts): string[] {
   return ['## Chapters', lines.join('\n')];
 }
 
-// The blocks that no chapter is about, by kind, as `tessere components`
+// The blocks that no chapter is about, by kind, as `tessere export components`
 // lists them.
 function otherBlocksOf({ distribution, exported, chapters }: SkillParts): string[] {
   const kinds = blocksByKind(exported, (name) => !chapters.has(name));
@@ -290,7 +290,7 @@ function otherBlocksOf({ distribution, exported, chapters }: SkillParts): string
     .map((kind) => `- ${kind}: ${[...(kinds.get(kind) ?? [])].sort().map(code).join(', ')}`);
   return [
     chapters.size === 0 ? '## Blocks' : '## Blocks without a chapter',
-    `Before you use one, read what ${code(`${commandOf(distribution)} components --type <Block>`)} says of it.`,
+    `Before you use one, read what ${code(`${commandOf(distribution)} export components --type <Block>`)} says of it.`,
     lines.join('\n'),
   ];
 }
@@ -430,7 +430,7 @@ async function checkFree(directory: string, path: string, { name, command = 'tes
       return;
     }
     if (!stats.isDirectory()) {
-      throw new Error(`${folder} is in the way of a folder that ${command} skill writes to. ${advice}`);
+      throw new Error(`${folder} is in the way of a folder that ${command} export skills writes to. ${advice}`);
     }
   }
   const file = join(directory, path);
@@ -440,7 +440,7 @@ async function checkFree(directory: string, path: string, { name, command = 'tes
   }
   const from = stats.isFile() ? exportedFrom(await readFile(file, 'utf8')) : undefined;
   if (from === undefined) {
-    throw new Error(`${file} wasn't exported by ${command} skill, which doesn't overwrite it. ${advice}`);
+    throw new Error(`${file} wasn't exported by ${command} export skills, which doesn't overwrite it. ${advice}`);
   }
   if (from !== name) {
     throw new Error(`${file} is of the skill of another distribution, ${from}, not of ${name}. ${advice}`);
@@ -499,7 +499,7 @@ export async function writeSkill(
  *
  * @param target The folder, whose name becomes the skill's. It is created if
  *   needed.
- * @param commands The names of the command's own commands.
+ * @param commands The names of the command's own commands and groups.
  * @throws Error if the folder's name can't be a skill's, the skill can't be
  *   composed, or a file that isn't the skill's own is in the way. Nothing has
  *   changed then.
