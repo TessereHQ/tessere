@@ -113,7 +113,7 @@ The engine is tested against a receiver of the tests' own that speaks OTLP over 
 
 ## Status
 
-`OpenTelemetry` implements TOTEL-001 to TOTEL-020 on version 3 of the OpenTelemetry SDK for JavaScript. Not yet done:
+`OpenTelemetry` implements TOTEL-001 to TOTEL-020 on version 3 of the OpenTelemetry SDK for JavaScript. Against a real OpenTelemetry Collector, [end-to-end tests](../../qa/systems/Collector.test.ts) run it, with `npm run test:systems collector` (NFR-024). Not yet done:
 
 - gRPC, as section 4 says, and exporters that are pulled, such as Prometheus's, which don't work on more than one worker.
 - A detector of the container, which needs another package of OpenTelemetry's.

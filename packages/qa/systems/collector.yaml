@@ -1,0 +1,41 @@
+# The OpenTelemetry Collector's config: it takes what a service exports over
+# OTLP/HTTP, decodes it, and forwards it as OTLP/JSON to a server of the
+# tests on the host, whose port compose.yaml gives as FORWARD_PORT. So the
+# tests see what the collector made of it.
+receivers:
+  otlp:
+    protocols:
+      # Only HTTP, which the engine exports over. On all addresses, since its
+      # default is localhost, which Docker's port mapping can't reach.
+      http:
+        endpoint: 0.0.0.0:4318
+
+exporters:
+  # otlphttp before v0.144, a name that it still takes.
+  otlp_http:
+    endpoint: http://host.docker.internal:${env:FORWARD_PORT}
+    # As JSON, which the tests read, and not compressed, which it is by
+    # default.
+    encoding: json
+    compression: none
+    timeout: 5s
+    # Forwarded while the engine's export waits for its answer, once, so
+    # that the tests have it when the service has stopped, and see a failure
+    # at once.
+    sending_queue:
+      enabled: false
+    retry_on_failure:
+      enabled: false
+
+# No processors, which would batch or change what is forwarded.
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [otlp_http]
+    metrics:
+      receivers: [otlp]
+      exporters: [otlp_http]
+    logs:
+      receivers: [otlp]
+      exporters: [otlp_http]

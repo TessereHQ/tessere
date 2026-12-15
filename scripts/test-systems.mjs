@@ -18,13 +18,16 @@
  * as a project of this process's own, so that runs don't get in each other's way, and waits until
  * they are ready. The tests get the ports of the host, by system, as JSON in `TESSERE_SYSTEMS`:
  * those that Docker picked, and Kafka's, which this script picks, since Kafka has to know it when
- * it starts. Then it deletes the systems with what they hold, also when a test fails, a system
- * doesn't start, or a signal such as that of Ctrl+C ends the run. Each run needs empty systems, so
- * Jest's `--watch` and `--watchAll`, which run the tests again on the same ones, are refused.
+ * it starts. The collector calls back into the host, at a port that this script picks too, on all
+ * of the host's addresses, and that the tests listen on, which they get as `COLLECTOR_FORWARD_PORT`.
+ * Then it deletes the systems with what they hold, also when a test fails, a system doesn't start,
+ * or a signal such as that of Ctrl+C ends the run. Each run needs empty systems, so Jest's
+ * `--watch` and `--watchAll`, which run the tests again on the same ones, are refused.
  *
  * Nothing is skipped: it fails when Docker isn't there, when a system doesn't start, whose logs it
  * then ends with, and when a system has no test file. Otherwise its exit status is Jest's. It needs
- * Docker with Compose, and network access the first time, to fetch the images.
+ * Docker with Compose, and network access the first time, to fetch the images. For the collector,
+ * the host's firewall must let traffic from Docker's bridge in.
  */
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
@@ -51,7 +54,8 @@ const jestOptions = firstOption === -1 ? [] : args.slice(firstOption).filter((ar
 const systems = names.length ? names : Object.keys(services);
 // How many ports of the host to try for Kafka, as another program can take one before Docker does.
 const PORT_ATTEMPTS = 3;
-// Docker's environment, which `start` gives the port of the host for Kafka, for compose.yaml.
+// Docker's environment, which `start` gives the ports of the host for Kafka and the collector, for
+// compose.yaml.
 const env = { ...process.env };
 
 // The program that runs, which a signal ends; the signal, if one came; and whether the systems are
@@ -104,11 +108,12 @@ function compose(composeArgs, output) {
   return docker(['compose', '-p', project, '-f', composeFile, ...composeArgs], output);
 }
 
-function freePort() {
+// A port that is free on `host`, an address of this machine, or all of them with 0.0.0.0.
+function freePort(host) {
   const server = createServer();
   return new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
+    server.listen(0, host, () => {
       const { port } = server.address();
       server.close(() => resolve(port));
     });
@@ -154,8 +159,12 @@ async function start() {
   if (missing.length) {
     step(`Fetching ${missing.join(', ')} first, which can take minutes`);
   }
+  // Where the collector forwards to: a port of the tests, which Docker never takes, so that picking
+  // another when Kafka's was taken wouldn't help. On all addresses, as the collector calls it at
+  // Docker's bridge.
+  env.COLLECTOR_FORWARD_PORT = String(await freePort('0.0.0.0'));
   for (let attempt = 1; ; attempt += 1) {
-    env.KAFKA_PORT = String(await freePort());
+    env.KAFKA_PORT = String(await freePort('127.0.0.1'));
     const { status, stderr } = await compose(
       ['up', '-d', '--wait', '--wait-timeout', String(READY_TIMEOUT), '--quiet-pull', ...systems],
       { show: true },
@@ -174,13 +183,14 @@ async function start() {
 }
 
 // Prints the end of the logs of the systems that aren't ready, and their last health check: of those
-// that failed, or else those that still start; of all of them when Compose doesn't say.
+// that failed, or else those whose health check still runs, and not those without one, such as the
+// collector, which are ready once they run; of all of them when Compose doesn't say.
 async function printLogs() {
   const { status, stdout } = await compose(['ps', '--all', '--format', '{{.Service}} {{.State}} {{.Health}}']);
   const lines = status === 0 ? stdout.split('\n').filter(Boolean) : systems;
   const states = lines.map((line) => line.split(' '));
   const failed = states.filter(([, state, health]) => state !== 'running' || health === 'unhealthy');
-  const waiting = states.filter(([, , health]) => health !== 'healthy');
+  const waiting = states.filter(([, , health]) => health === 'starting');
   for (const [system] of failed.length ? failed : waiting) {
     const logs = await compose(['logs', '--no-color', '--no-log-prefix', '--tail', '40', system]);
     step(`\nThe end of the logs of ${system}:\n${logs.stdout}${logs.stderr}`.trimEnd());
@@ -230,7 +240,15 @@ async function runTests(ports) {
       '--passWithNoTests=false',
       ...jestOptions,
     ],
-    { cwd: root, env: { ...process.env, TESSERE_SYSTEMS: JSON.stringify(ports) }, stdio: 'inherit' },
+    {
+      cwd: root,
+      env: {
+        ...process.env,
+        TESSERE_SYSTEMS: JSON.stringify(ports),
+        COLLECTOR_FORWARD_PORT: env.COLLECTOR_FORWARD_PORT,
+      },
+      stdio: 'inherit',
+    },
   );
   return status;
 }
