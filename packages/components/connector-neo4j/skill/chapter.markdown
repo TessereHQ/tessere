@@ -67,6 +67,7 @@ A step gives a `query`, or `cypher` of its own. Longer Cypher goes in a file: `c
 - **A whole node is `{ elementId, labels, properties }`:** after `RETURN h`, the name is `row.h.properties.name`. Return what you need, as `h { .id, .name } AS hut`. Without `AS`, `RETURN h.name` is stored as `row["h.name"]`.
 - A relationship has `type`, `properties`, and `start` and `end`, the `elementId` of its nodes. A path has `nodes` and `relationships`. Never keep an `elementId`, which Neo4j may use again: give nodes an id of your own.
 - A date is text such as `2026-03-16`, a `datetime` has its offset, as `2026-03-16T09:30:00Z`, and a `localdatetime` has none, which a schema's `date-time` refuses. A point is `{ srid, x, y }`, with the longitude as `x`.
+- A ByteArray comes as Base64 text. `params` can't give bytes.
 - More than 1000 rows fail the step, rather than be cut off: use `LIMIT`, or raise `maxRows`.
 
 ## Changes

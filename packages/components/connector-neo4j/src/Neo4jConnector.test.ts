@@ -860,6 +860,12 @@ describe('Neo4jConnector.do', () => {
     expect(fake.named('ROLLBACK').length).toBeGreaterThan(0);
   });
 
+  it('gives a ByteArray as Base64 text', async () => {
+    fake.answer = () => ({ fields: ['photo'], records: [[Uint8Array.from([0xff, 104, 105])]] });
+    const response = await connector().do({ cypher: 'MATCH (h:Hut) RETURN h.photo AS photo' });
+    expect(response.row).toEqual({ photo: '/2hp' });
+  });
+
   it('fails at more than maxRows records, and rolls back', async () => {
     fake.answer = () => ({ fields: ['n'], records: [[1n], [2n], [3n]], type: 'rw' });
     const built = connector({ maxRows: 2 });
