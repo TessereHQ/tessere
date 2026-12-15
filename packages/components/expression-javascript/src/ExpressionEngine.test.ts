@@ -398,6 +398,30 @@ describe('check', () => {
     expect(engine.check('[1].map(x => { return x })').warnings).toEqual([]);
     expect(engine.check('if (a) return 1').warnings).toEqual([]);
   });
+
+  it.each([
+    'throw "x"',
+    '{ throw "x" }',
+    'const a = 1\nthrow a',
+    'if (a) throw "x"; else throw "y"',
+    'if (a) return 1; else { throw "y" }',
+    'try { throw "x" } catch (e) { throw e }',
+    'try { a() } finally { throw "x" }',
+  ])('does not warn about %j, whose end cannot be reached', (source) => {
+    expect(engine.check(source).warnings).toEqual([]);
+  });
+
+  it.each([
+    'if (a) throw "x"',
+    'if (a) throw "x"; else a()',
+    'try { throw "x" } catch (e) { a() }',
+    'try { a() } finally { b() }',
+    'for (const x of a) { throw x }',
+  ])('warns about %j, whose end can be reached', (source) => {
+    expect(engine.check(source).warnings).toEqual([
+      { message: 'This expression has no return statement, so its value is undefined', line: 0, column: 0 },
+    ]);
+  });
 });
 
 describe('compile', () => {

@@ -569,7 +569,7 @@ adults = {{
 }}
 ```
 
-The source is read as one expression if it can be, and as a body of statements otherwise. So `{{ { accepted: true } }}` and `{{ {} }}` are objects, while `{{ { return 1 } }}` is a body. Anything that isn't one expression is a body, also `a; b`, and a body gives a value only through `return`. One without a `return` at its top level gives `undefined` and the warning `DSL_EXPRESSION_WARNING: This expression has no return statement, so its value is undefined`; a `return` inside an arrow function doesn't count.
+The source is read as one expression if it can be, and as a body of statements otherwise. So `{{ { accepted: true } }}` and `{{ {} }}` are objects, while `{{ { return 1 } }}` is a body. Anything that isn't one expression is a body, also `a; b`, and a body gives a value only through `return`. One without a `return` at its top level gives `undefined` and the warning `DSL_EXPRESSION_WARNING: This expression has no return statement, so its value is undefined`; a `return` inside an arrow function doesn't count. A body that can't run past its end, because each of its paths ends in a `throw`, such as `{{ throw "x" }}`, gives no value and no warning.
 
 **What an expression has.** Besides the names in scope, exactly these:
 

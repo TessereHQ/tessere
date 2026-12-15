@@ -6,7 +6,7 @@ This document specifies the JavaScript expression engine. It is part of the Tess
 
 ## 1. Language
 
-The engine scans `code` (DSL-090). A source that parses as one JavaScript expression is a single expression. Otherwise it is a body of statements, and a body without a top-level `return` is reported as a warning.
+The engine scans `code` (DSL-090). A source that parses as one JavaScript expression is a single expression. Otherwise it is a body of statements, and a body without a top-level `return` is reported as a warning, unless its end can't be reached because each of its paths ends in a `throw`.
 
 - **EXJS-001** (MUST) Only an allowed subset of the syntax MUST be accepted. It MUST NOT include `function`, `class`, `new`, `this`, `async`, `import`, `delete`, or loops other than `for...of` and `for...in`.
 - **EXJS-002** (MUST) An expression MUST NOT be able to use a name that is neither local, nor in scope, nor offered by the engine.
