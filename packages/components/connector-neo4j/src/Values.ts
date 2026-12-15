@@ -258,7 +258,8 @@ export function fromNeo4j(value: unknown, column: string): unknown {
   if (Array.isArray(value)) {
     return value.map((item: unknown) => fromNeo4j(item, column));
   }
-  if (value instanceof Uint8Array) {
+  // The driver reads a ByteArray into an Int8Array.
+  if (value instanceof Int8Array || value instanceof Uint8Array) {
     return Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString('base64');
   }
   if (isNode(value)) {

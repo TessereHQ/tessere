@@ -2,6 +2,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { Neo4jConnector, Neo4jQuery } from '@tessere/connector-neo4j';
 import type { Neo4jConnectorConfig } from '@tessere/connector-neo4j';
+import neo4j from 'neo4j-driver-lite';
+import type { AuthToken } from 'neo4j-driver-lite';
 import { HOST, portOf, startService, USERS } from './Systems';
 
 jest.setTimeout(60_000);
@@ -299,6 +301,17 @@ describe('Neo4j', () => {
 
     await expect(run('RETURN 9007199254740993 AS n')).rejects.toMatchObject({ code: 'NEO4J_UNSAFE_NUMBER' });
     expect(await run('RETURN toString(9007199254740993) AS n')).toMatchObject({ row: { n: '9007199254740993' } });
+  });
+
+  it('gives a ByteArray as Base64 text', async () => {
+    // Cypher has no literal for bytes, and the connector sends none, so the
+    // driver itself writes them.
+    const driver = neo4j.driver(uri, neo4j.auth.basic(user, password) as AuthToken);
+    closing.push(() => driver.close());
+    await driver.executeQuery("CREATE (:Badge {id: 'a', image: $image})", { image: Int8Array.from([-1, 104, 105]) });
+    expect(await connect().run("MATCH (b:Badge {id: 'a'}) RETURN b.image AS image")).toMatchObject({
+      row: { image: '/2hp' },
+    });
   });
 
   it('gives null for a comparison with a property that is missing, or with a date as text', async () => {

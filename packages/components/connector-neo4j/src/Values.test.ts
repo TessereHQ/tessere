@@ -32,6 +32,9 @@ describe('toNeo4j', () => {
     [new Date(0), "the parameter 'x' is not JSON data"],
     [() => 1, "the parameter 'x' is not JSON data"],
     [{ nested: new Map() }, "the parameter 'x' is not JSON data"],
+    // Bytes aren't JSON data, so a parameter can't give a ByteArray.
+    [Int8Array.from([104, 105]), "the parameter 'x' is not JSON data"],
+    [Uint8Array.from([104, 105]), "the parameter 'x' is not JSON data"],
   ])('refuses %p', (value, message) => {
     expect(() => toNeo4j(value, "the parameter 'x'")).toThrow(InvalidValueError);
     expect(() => toNeo4j(value, "the parameter 'x'")).toThrow(message);
@@ -112,6 +115,10 @@ describe('fromNeo4j', () => {
     expect(fromNeo4j(new types.Point(4326n, 4.89, 52.37), 'p')).toEqual({ srid: 4326, x: 4.89, y: 52.37 });
     expect(fromNeo4j(new types.Point(9157n, 1, 2, 3), 'p')).toEqual({ srid: 9157, x: 1, y: 2, z: 3 });
     expect(fromNeo4j(new Uint8Array([104, 105]), 'b')).toBe('aGk=');
+    // The driver gives a ByteArray as an Int8Array, whose bytes may be
+    // negative, and may be a view of a larger buffer.
+    expect(fromNeo4j(Int8Array.from([-1, 104, 105]), 'b')).toBe('/2hp');
+    expect(fromNeo4j(Int8Array.from([0, 104, 105, 0]).subarray(1, 3), 'b')).toBe('aGk=');
     expect(fromNeo4j(uuid('1b4e28ba-2fa1-11d2-883f-0016d3cca427'), 'u')).toBe('1b4e28ba-2fa1-11d2-883f-0016d3cca427');
     expect(fromNeo4j(vector(Float32Array.from([0.5, 1])), 'v')).toEqual([0.5, 1]);
     expect(fromNeo4j(vector(BigInt64Array.from([1n, 2n])), 'v')).toEqual([1, 2]);
