@@ -694,7 +694,7 @@ async function until(condition: () => boolean): Promise<void> {
   }
 }
 
-const SET_UP = "SET time_zone = '+00:00', max_execution_time = 30000";
+const SET_UP = "SET NAMES utf8mb4, time_zone = '+00:00', max_execution_time = 30000";
 
 let fake: FakeMysql;
 let port: number;
@@ -769,6 +769,17 @@ describe('MysqlConnector with the driver', () => {
     });
     expect((client?.flags ?? 0) & (CAPABILITY.LOCAL_FILES | CAPABILITY.MULTI_STATEMENTS)).toBe(0);
     expect(log).toEqual([SET_UP, 'START TRANSACTION', 'SELECT 1', 'COMMIT']);
+  });
+
+  // The handshake's utf8mb4_general_ci isn't the collation of MySQL 8's
+  // tables, so a text of JSON_TABLE couldn't be compared with a column (issue
+  // #418). SET NAMES without COLLATE takes the server's default for utf8mb4.
+  it("sets the session's texts to utf8mb4 with the server's own collation, before anything else", async () => {
+    const { connector } = connectorOf();
+    await connector.do({ sql: 'SELECT 1' });
+    const [first] = fake.session(1).log;
+    expect(first).toMatch(/^SET NAMES utf8mb4, /);
+    expect(first).not.toMatch(/COLLATE/i);
   });
 
   it('runs one of its queries, which MySQL checked when the service started, and gives its rows as JSON data', async () => {
@@ -1068,7 +1079,7 @@ describe('MysqlConnector with the driver', () => {
     await until(() => running.closed && fake.killed.length > 0);
     expect(fake.killed).toEqual([running.id]);
     expect(running.log).toEqual([
-      "SET time_zone = '+00:00', max_execution_time = 300",
+      "SET NAMES utf8mb4, time_zone = '+00:00', max_execution_time = 300",
       'START TRANSACTION',
       "UPDATE tessere_orders SET status = IF(SLEEP(2) = 0, 'slept', 'woken')",
     ]);

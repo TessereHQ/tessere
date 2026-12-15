@@ -1012,13 +1012,18 @@ export class MysqlConnector implements IConnector<MysqlConnectorRequest, MysqlCo
     return { rows: converted, rowCount: converted.length, row: converted[0] ?? null, insertId: null };
   }
 
-  // A connection's session, set up the first time it is used: UTC, the
-  // timeout, which MySQL applies to a SELECT, and whether it may write.
+  // A connection's session, set up the first time it is used: utf8mb4 with
+  // the server's own collation for it, UTC, the timeout, which MySQL applies
+  // to a SELECT, and whether it may write. The driver connects with
+  // utf8mb4_general_ci, while MySQL 8's tables have utf8mb4_0900_ai_ci, so a
+  // text of the session's, such as one of JSON_TABLE, couldn't be compared
+  // with a column. SET NAMES without COLLATE takes each server's default:
+  // 0900_ai_ci on MySQL 8, general_ci on MySQL 5.7 and MariaDB.
   private async setUp(connection: PoolConnection): Promise<void> {
     if (this.ready.has(connection)) {
       return;
     }
-    await run(connection, `SET time_zone = '+00:00', max_execution_time = ${String(this.timeout)}`);
+    await run(connection, `SET NAMES utf8mb4, time_zone = '+00:00', max_execution_time = ${String(this.timeout)}`);
     if (this.readOnly) {
       await run(connection, 'SET SESSION TRANSACTION READ ONLY');
     }
