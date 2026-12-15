@@ -1386,9 +1386,12 @@ export class GraphqlListener implements IListener, IInjectable {
         failed: false,
       };
     } catch (error) {
+      // The failure is the replacement's now: the problems of the one it
+      // replaced, for parameters or data, no longer say why.
+      const { problems: _problems, ...rest } = data;
       return {
         answer: new FieldAnswer(INTERNAL.message, { code: INTERNAL.code }),
-        data: { ...data, errorId: id, reason: 'error', error: messageOf(error) },
+        data: { ...rest, errorId: id, reason: 'error', error: messageOf(error) },
         failed: true,
         failure: { source: override.getSource(), error },
       };

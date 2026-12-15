@@ -1130,6 +1130,38 @@ describe('GraphqlListener', () => {
       ]);
     });
 
+    it.each<[string, () => GraphqlResolver, WorkflowResolver, Record<string, unknown>]>([
+      [
+        'parameters the workflow rejected',
+        orderQuery,
+        resolverOf(() =>
+          Promise.reject(new WorkflowParamsError('get-order', [{ path: 'orderId', message: 'is missing' }])),
+        ).resolve,
+        { workflow: 'get-order' },
+      ],
+      ["a value that doesn't fit its type", () => valued('order', () => 'o-17'), shop().resolve, {}],
+    ])('leave out the problems of the failure they replace when they fail: %s', async (_name, order, resolve, ids) => {
+      const errors = [new GraphqlErrorForm({ id: 'internal', condition: failing('broken replacement') })];
+
+      const reply = await listenerOf({}, { queries: [order()], errors }).inject(contextOf(resolve), {
+        query: '{ order(id: "o-17") { id } }',
+      });
+
+      expect(reply.errors?.map(({ message, extensions }) => [message, extensions])).toEqual([
+        ['Internal error', { code: 'INTERNAL_SERVER_ERROR' }],
+      ]);
+      expect(events.data('field.failed')).toEqual([
+        {
+          field: 'Query.order',
+          path: 'order',
+          ...ids,
+          reason: 'error',
+          errorId: 'internal',
+          error: 'broken replacement',
+        },
+      ]);
+    });
+
     it('answer for the resolvers and handlers that reuse them', async () => {
       const forbidden = new GraphqlErrorForm({
         id: 'forbidden',
