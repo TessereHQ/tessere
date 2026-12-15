@@ -22,7 +22,7 @@ A distribution chooses its components twice: as dependencies in its `package.jso
   - move `@tessere/distro` from `devDependencies` to `dependencies`, since the bin needs it when it runs;
   - widen the range of a Tessere package that admits only one minor of major 0, `^0.y.z`, as `npm install` writes it, to `>=0.y.z <1.0.0`, which admits every later release of the major (VER-004).
 
-  Run again, it MUST change nothing. It MUST refuse, before it writes anything, a folder without a `package.json`; a package of type `commonjs` that has a `.js` file of its own, naming the first and saying what to do; and a bin whose file isn't there and has a name that Node.js doesn't run as an ES module, such as `acme.cjs`.
+  Run again, it MUST change nothing. It MUST refuse, before it writes anything, a folder without a `package.json`; a `package.json` without a `name` or a `version` that is a string that isn't empty, which the distribution reports (DIST-004) and without which its command can't run, naming the file and what it lacks and saying how to set it; a package of type `commonjs` that has a `.js` file of its own, naming the first and saying what to do; and a bin whose file isn't there and has a name that Node.js doesn't run as an ES module, such as `acme.cjs`.
 
 - **DIST-012** (MUST) The `services.yaml` that `init` writes MUST mount one helper on the JavaScript engine (CORE-051), `uuid`, Node.js's `node:crypto#randomUUID`, marked `varies: true`, and no library, so that the bare minimum has no dependency for its helpers, and MUST say in its comments how to mount others: an export of Node.js, of a package or of a file of the distribution's own. What else is on `util`, and the libraries it comes from, are the maintainer's choice.
 

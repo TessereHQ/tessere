@@ -68,6 +68,10 @@ type Bin = { name: string; path: string; file: 'distribution' | 'other' | 'missi
 // The bin of a distribution that names none of its own.
 const DEFAULT_BIN = { name: 'tessere', path: 'bin/tessere.js' };
 
+// The fields of a distribution's package.json that it reports (DIST-004), with
+// the values init's refusal gives as examples.
+const IDENTITY = { name: '@acme/tessere', version: '1.0.0' } as const;
+
 // What a file that runs the distribution has: an import of @tessere/distro.
 const IMPORTS_DISTRO = /\b(?:from|import|require)\s*\(?\s*(['"])@tessere\/distro\1/;
 
@@ -233,13 +237,25 @@ async function firstJavaScriptFile(folder: string, within = ''): Promise<string 
  * `npm install` gives a Tessere package within major 0, `^0.y.z`, which admits
  * only one minor, and which it widens to `>=0.y.z <1.0.0`.
  *
- * @throws Error if the folder has no package.json, its package is of type
- *   commonjs and has a `.js` file, or its bin names a file to write that
- *   Node.js wouldn't run as an ES module.
+ * @throws Error if the folder has no package.json, its package.json gives no
+ *   name or version, its package is of type commonjs and has a `.js` file, or
+ *   its bin names a file to write that Node.js wouldn't run as an ES module.
  */
 export async function init(directory = '.'): Promise<InitResult> {
   const folder = resolve(directory);
   const metadata = await readPackageJson(folder);
+  // The distribution reports its name and version (DIST-004), so its command
+  // can't run without them: the readDistribution its bin calls refuses a
+  // package.json that doesn't give both as text that isn't empty, as this does.
+  const missing = Object.entries(IDENTITY).filter(([field]) => {
+    const value = metadata[field];
+    return typeof value !== 'string' || value === '';
+  });
+  if (missing.length > 0) {
+    throw new Error(
+      `The package.json, ${join(folder, 'package.json')}, gives no ${missing.map(([field]) => field).join(' or ')}, which the distribution reports, and without which its command can't run: set ${missing.length === 1 ? 'it' : 'them'} first, such as with npm pkg set ${missing.map(([field, example]) => `${field}=${example}`).join(' ')}`,
+    );
+  }
   const typeChanged = metadata.type === 'commonjs';
   if (typeChanged) {
     const file = await firstJavaScriptFile(folder);
