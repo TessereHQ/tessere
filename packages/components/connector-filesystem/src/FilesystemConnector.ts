@@ -304,7 +304,11 @@ export class FilesystemConnector implements IConnector<FilesystemConnectorReques
     }
     const op = operation as FilesystemOperation;
     const allowed = ARGUMENTS[op];
-    const unknown = Object.keys(request).filter((key) => key !== 'operation' && !allowed.includes(key));
+    // An argument whose value is undefined is left out, as a step that
+    // passes a value through for several operations gives one.
+    const unknown = Object.keys(request).filter(
+      (key) => key !== 'operation' && request[key] !== undefined && !allowed.includes(key),
+    );
     if (unknown.length > 0) {
       throw new Problem(
         'FS_INVALID_REQUEST',

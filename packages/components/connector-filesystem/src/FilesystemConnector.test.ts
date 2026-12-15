@@ -680,6 +680,28 @@ describe('requests', () => {
     );
   });
 
+  it('leave out an argument whose value is undefined, even one the operation does not take', async () => {
+    const { connector } = connectorOf();
+    const request = (value: Record<string, unknown>) => value as FilesystemConnectorRequest;
+    expect(await connector.do(request({ operation: 'stat', path: 'notes.txt', format: undefined }))).toMatchObject({
+      path: 'notes.txt',
+      exists: true,
+      type: 'file',
+    });
+    expect(
+      await connector.do(
+        request({ operation: 'move', from: 'notes.txt', to: 'moved.txt', overwrite: undefined, recursive: undefined }),
+      ),
+    ).toEqual({ from: 'notes.txt', to: 'moved.txt' });
+    expect(await readFile(join(root, 'moved.txt'), 'utf8')).toBe('hello');
+    expect(
+      await connector.do(request({ operation: 'list', path: undefined, pattern: undefined, mode: undefined })),
+    ).toMatchObject({ path: '.', entries: expect.any(Array) });
+    expect((await failure(connector, { operation: 'stat', path: 'notes.txt', format: null })).message).toBe(
+      "The stat request is not valid: stat takes no 'format'; it takes path",
+    );
+  });
+
   it('never put what a file holds in an event', async () => {
     const { connector, events } = connectorOf();
     await connector.do({ operation: 'write', path: 'secret.txt', content: 'the password is swordfish' });
