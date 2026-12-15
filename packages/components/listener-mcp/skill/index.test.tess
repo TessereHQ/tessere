@@ -1,0 +1,244 @@
+// The tests of index.tess. Mocks answer in place of the booking system.
+TestSuite
+  description = "Telescope nights"
+
+  // Only the connector reads it, and that is mocked.
+  env
+    BOOKINGS_TOKEN = "unused"
+
+  Mocks
+    Connector(@bookings)
+      Call(member)
+        request
+          method = "POST"
+          path = "/keys/check"
+          body
+            key = "key-of-ada"
+        response
+          status = 200
+          data
+            id = "m-12"
+            nights = ["2027-03-02"]
+
+  TestSuite(finding)
+    description = "The tool that only reads"
+
+    Test(finds-nights)
+      Mocks
+        Connector(@bookings)
+          Call(free)
+            times = 1
+            request
+              method = "GET"
+              path = "/nights"
+              query
+                from = "2027-03-10"
+                to = "2027-03-20"
+            response
+              status = 200
+              data
+                - date = "2027-03-14"
+                  moon = 41
+                  price = 80
+      Listener(@telescope)
+        event
+          tool = "find-free-nights"
+          arguments
+            from = "2027-03-10"
+            to = "2027-03-20"
+      Expect
+        reply
+          structuredContent
+            nights
+              - date = "2027-03-14"
+                moon = 41
+
+    // The agent reads what was wrong, the message of the rule too.
+    Test(refuses-dates-in-the-wrong-order)
+      Listener(@telescope)
+        event
+          tool = "find-free-nights"
+          arguments
+            from = "2027-03-20"
+            to = "2027-03-10"
+      Expect
+        reply
+          isError = true
+        Check(says-why)
+          value = {{ reply.content[0].text }}
+          contains = "from must not be after to"
+
+    // And nothing of what failed.
+    Test(booking-system-fails)
+      Mocks
+        Connector(@bookings)
+          Call
+            request
+              path = "/nights"
+            response
+              status = 500
+      Listener(@telescope)
+        event
+          tool = "find-free-nights"
+          arguments
+            from = "2027-03-10"
+            to = "2027-03-20"
+      Expect
+        reply
+          isError = true
+          content
+            - text = "{\"error\":\"The tool failed\"}"
+
+  TestSuite(booking)
+    description = "The tool that changes something"
+
+    Test(books)
+      Mocks
+        Connector(@bookings)
+          Call(booking)
+            times = 1
+            request
+              method = "PUT"
+              path = "/nights/2027-03-14/booking"
+              body
+                member = "m-12"
+            response
+              status = 200
+              data
+                number = "T-81"
+      Listener(@telescope)
+        event
+          tool = "book-night"
+          arguments
+            date = "2027-03-14"
+          // In lower case, as the listener reads it.
+          headers
+            x-member-key = "key-of-ada"
+      Expect
+        reply
+          structuredContent
+            outcome = "booked"
+            number = "T-81"
+        // It is there only when it is true.
+        Check(no-error)
+          value = {{ reply.isError }}
+          defined = false
+
+    // The agent may call again, when it didn't see the answer.
+    Test(books-the-same-night-again)
+      Mocks
+        Connector(@bookings)
+          Call
+            request
+              path = "/keys/check"
+            response
+              status = 200
+              data
+                id = "m-12"
+                nights = ["2027-03-02", "2027-03-14"]
+          Call
+            request
+              method = "PUT"
+            response
+              status = 200
+              data
+                number = "T-81"
+      Listener(@telescope)
+        event
+          tool = "book-night"
+          arguments
+            date = "2027-03-14"
+          headers
+            x-member-key = "key-of-ada"
+      Expect
+        reply
+          structuredContent
+            outcome = "booked"
+            number = "T-81"
+
+    Test(no-key)
+      Listener(@telescope)
+        event
+          tool = "book-night"
+          arguments
+            date = "2027-03-14"
+      Expect
+        reply
+          structuredContent
+            outcome = "no-such-member"
+
+    // A key among the arguments counts for nothing.
+    Test(key-from-the-model)
+      Listener(@telescope)
+        event
+          tool = "book-night"
+          arguments
+            date = "2027-03-14"
+            key = "key-of-ada"
+      Expect
+        reply
+          structuredContent
+            outcome = "no-such-member"
+
+    Test(unknown-key)
+      Mocks
+        Connector(@bookings)
+          Call
+            request
+              path = "/keys/check"
+            response
+              status = 404
+      Listener(@telescope)
+        event
+          tool = "book-night"
+          arguments
+            date = "2027-03-14"
+          headers
+            x-member-key = "guessed"
+      Expect
+        reply
+          structuredContent
+            outcome = "no-such-member"
+
+    Test(taken)
+      Mocks
+        Connector(@bookings)
+          Call
+            request
+              method = "PUT"
+            response
+              status = 409
+      Listener(@telescope)
+        event
+          tool = "book-night"
+          arguments
+            date = "2027-03-15"
+          headers
+            x-member-key = "key-of-ada"
+      Expect
+        reply
+          structuredContent
+            outcome = "taken"
+
+    Test(third-night)
+      Mocks
+        Connector(@bookings)
+          Call
+            request
+              path = "/keys/check"
+            response
+              status = 200
+              data
+                id = "m-12"
+                nights = ["2027-03-02", "2027-03-09"]
+      Listener(@telescope)
+        event
+          tool = "book-night"
+          arguments
+            date = "2027-03-14"
+          headers
+            x-member-key = "key-of-ada"
+      Expect
+        reply
+          structuredContent
+            outcome = "too-many"

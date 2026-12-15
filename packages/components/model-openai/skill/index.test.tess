@@ -1,0 +1,28 @@
+TestSuite
+  description = "Plant clinic"
+
+  env
+    OPENAI_API_KEY = "unused"
+
+  // The mock takes the place of the model with its Config, so this doesn't
+  // show that the provider accepts the key, the model's name or an option.
+  Test(answers)
+    Mocks
+      Model(@gpt)
+        Reply
+          condition = {{ request.messages[0].text === "My monstera has yellow leaves." }}
+          answer
+            answer = "Give it less water."
+            plant = "monstera"
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/questions"
+        body
+          question = "My monstera has yellow leaves."
+    Expect
+      reply
+        statusCode = 200
+        body
+          answer = "Give it less water."
+          plant = "monstera"

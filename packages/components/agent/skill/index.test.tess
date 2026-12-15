@@ -1,0 +1,316 @@
+TestSuite
+  description = "Plant clinic"
+
+  env
+    ANTHROPIC_API_KEY = "unused"
+
+  // For every test: what the other systems answer.
+  Mocks
+    Connector(@agenda)
+      Call(open-days)
+        request
+          path = "/open-days"
+        response
+          status = 200
+          data = ["2027-03-01", "2027-03-04"]
+    // Every run lists the tools, so it needs this, also where no model asks
+    // for one.
+    Connector(@herbarium)
+      tools
+        - name = "find-disease"
+          description = "Finds a plant's disease by its signs"
+          input
+            type = "object"
+            properties
+              signs
+                type = "string"
+        - name = "remove-entry"
+      Call
+        request
+          tool = "find-disease"
+        response
+          isError = true
+          text = "Give the signs in Latin"
+
+  Test(books-a-visit)
+    Mocks
+      Model(@claude)
+        // One reply for each time that the model is asked, in this order.
+        Reply
+          calls
+            - tool = "find-care"
+              input
+                plant = "Monstera"
+            - tool = "book-visit"
+              input
+                plant = "monstera"
+                day = "2027-03-01"
+        Reply
+          // What the model is told of both calls, as JSON.
+          condition = {{
+            const [care, visit] = request.messages.at(-1).results
+            return JSON.parse(care.output).found && JSON.parse(visit.output).booked
+          }}
+          answer
+            answer = "See you on Monday."
+            plant = "monstera"
+      Connector(@agenda)
+        Call(visit)
+          times = 1
+          request
+            method = "PUT"
+            path = "/visits/2027-03-01/ada"
+          response
+            status = 201
+    Agent(@plant-doctor)
+      params
+        customer = "ada"
+        message = "Monday it is."
+        history
+          - role = "user"
+            text = "My monstera has yellow leaves."
+          - role = "assistant"
+            text = "Would Monday suit you?"
+    Expect
+      result
+        answer = "See you on Monday."
+        plant = "monstera"
+
+  Test(refuses-a-closed-day)
+    Mocks
+      Model(@claude)
+        Reply
+          calls
+            - tool = "book-visit"
+              input
+                plant = "monstera"
+                day = "2027-03-02"
+        Reply
+          condition = {{ JSON.parse(request.messages.at(-1).results[0].output).open_days.length === 2 }}
+          answer
+            answer = "Only Monday and Thursday are open."
+            plant = "monstera"
+    // The agenda's mock has no PUT here, so a visit booked would fail this.
+    Agent(@plant-doctor)
+      params
+        customer = "ada"
+        message = "Tuesday it is."
+    Expect
+      result
+        answer = "Only Monday and Thursday are open."
+
+  Test(shows-the-model-its-tools)
+    Mocks
+      Model(@claude)
+        Reply
+          condition = {{
+            const [care, visit, disease] = request.tools
+            const { customer, day } = visit.inputSchema.properties
+            return customer === undefined && day !== undefined
+              && disease.name === "herbarium_find-disease" && request.tools.length === 3
+          }}
+          answer
+            answer = "Which plant is it?"
+            plant = null
+    Agent(@plant-doctor)
+      params
+        customer = "ada"
+        message = "It looks sad."
+    Expect
+      result
+        plant = null
+
+  Test(tells-what-went-wrong)
+    Mocks
+      Connector(@agenda)
+        Call
+          error
+            message = "The agenda can't be reached"
+      Model(@claude)
+        Reply
+          calls
+            - tool = "book-visit"
+              input
+                plant = "monstera"
+                day = "Monday"
+            - tool = "book-visit"
+              input
+                plant = "monstera"
+                day = "2027-03-01"
+            - tool = "herbarium_find-disease"
+              input
+                signs = "yellow leaves"
+            - tool = "find-disease"
+        Reply
+          condition = {{
+            const [refused, failed, reported, unknown] = request.messages.at(-1).results
+            return JSON.parse(refused.output).problems[0].path === "day"
+              && failed.output === '{"error":"The tool failed"}'
+              && reported.output === "Give the signs in Latin"
+              && unknown.output.includes("There is no tool 'find-disease'")
+              && [refused, failed, reported, unknown].every(({ isError }) => isError)
+          }}
+          answer
+            answer = "I can't book now."
+            plant = null
+    Agent(@plant-doctor)
+      params
+        customer = "ada"
+        message = "Monday it is."
+    Expect
+      result
+        answer = "I can't book now."
+
+  Test(asks-once-more-for-the-shape)
+    Mocks
+      Model(@claude)
+        Reply
+          text = "Give it less water."
+        Reply
+          condition = {{ request.messages.at(-1).text.includes("does not have the shape") }}
+          answer
+            answer = "Give it less water."
+            plant = "monstera"
+    Agent(@plant-doctor)
+      params
+        customer = "ada"
+        message = "My monstera has yellow leaves."
+    Expect
+      result
+        plant = "monstera"
+
+  Test(gives-up-on-a-second-bad-answer)
+    Mocks
+      Model(@claude)
+        Reply
+          text = "Give it less water."
+        Reply
+          text = "As I said: less water."
+    Agent(@plant-doctor)
+      params
+        customer = "ada"
+        message = "My monstera has yellow leaves."
+    Expect
+      outcome = "failed"
+      error
+        code = "WORKFLOW_INVALID_RESULT"
+
+  Test(books-and-then-runs-out-of-tokens)
+    Mocks
+      Model(@claude)
+        Reply
+          calls
+            - tool = "book-visit"
+              input
+                plant = "monstera"
+                day = "2027-03-01"
+          // Without it, a reply counts no tokens, and no budget is reached.
+          usage
+            input = 59_000
+            output = 1_000
+      Connector(@agenda)
+        Call(visit)
+          times = 1
+          request
+            method = "PUT"
+          response
+            status = 201
+    Agent(@plant-doctor)
+      params
+        customer = "ada"
+        message = "Monday it is."
+    Expect
+      outcome = "failed"
+      error
+        code = "AGENT_BUDGET"
+
+  Test(is-cut-off)
+    Mocks
+      Model(@claude)
+        Reply
+          text = "Give it"
+          stop = "max_tokens"
+    Agent(@plant-doctor)
+      params
+        customer = "ada"
+        message = "My monstera has yellow leaves."
+    Expect
+      outcome = "failed"
+      error
+        code = "MODEL_TRUNCATED"
+
+  Test(answers-a-message)
+    Mocks
+      // The prompt step and the agent ask the same model, so their replies
+      // are one list.
+      Model(@claude)
+        Reply
+          condition = {{ request.messages[0].text.endsWith("My fern is sad.") }}
+          answer
+            about = "plant"
+        Reply
+          calls
+            - tool = "find-care"
+              input
+                plant = "fern"
+        Reply
+          condition = {{ JSON.parse(request.messages.at(-1).results[0].output).known.includes("peace lily") }}
+          answer
+            answer = "I don't know ferns."
+            plant = null
+    Workflow(@answer-message)
+      params
+        customer = "ada"
+        message = "My fern is sad."
+    Expect
+      result
+        outcome = "answered"
+        answer = "I don't know ferns."
+
+  TestSuite(desk)
+    description = "With a mock of the agent"
+
+    Mocks
+      Model(@claude)
+        Reply
+          answer
+            about = "bill"
+
+    Test(passes-a-bill-on)
+      Workflow(@answer-message)
+        params
+          customer = "ada"
+          message = "I paid twice."
+      Expect
+        result
+          outcome = "passed-on"
+        Check(not-advised)
+          value = {{ state.advice }}
+          defined = false
+
+    Test(answers-over-http)
+      Mocks
+        Model(@claude)
+          Reply
+            answer
+              about = "plant"
+        Agent(@plant-doctor)
+          Call
+            params
+              customer = "ada"
+            result
+              answer = "Less water."
+              plant = "monstera"
+      Listener(@api)
+        event
+          method = "POST"
+          path = "/messages"
+          headers
+            x-customer = "ada"
+          body
+            message = "My monstera has yellow leaves."
+      Expect
+        reply
+          statusCode = 200
+          body
+            answer = "Less water."

@@ -857,7 +857,7 @@ A coding agent that is asked to build a service has never seen the language, so 
 - **SKILL-004** (MUST) A chapter MUST stand alone: it names only its own blocks and those that every distribution starts with, since a distribution may have no other.
 - **SKILL-005** (MUST) The skill MUST carry the distribution and the version it was exported from, and exporting it again MUST replace only what an export of the same distribution wrote.
 
-The skill is implemented, in [packages/distro/SPEC.md](packages/distro/SPEC.md#5-the-skill), for the base and for the chapters of the service, the app, the workflow, the HTTP, gRPC, GraphQL, SOAP, Kafka and AMQP listeners and connectors, the PostgreSQL, MySQL, MongoDB, Neo4j and Redis connectors, the test and the JavaScript expression packages, and those of the Standard Distribution and the CLI Distribution. A block whose package has no chapter is in the skill's index, with the command that describes it.
+The skill is implemented, in [packages/distro/SPEC.md](packages/distro/SPEC.md#5-the-skill), for the base and for the chapters of the service, the app, the workflow, the HTTP, gRPC, GraphQL, SOAP, Kafka and AMQP listeners and connectors, the PostgreSQL, MySQL, MongoDB, Neo4j and Redis connectors, the agent, the Anthropic, OpenAI and Bedrock models, the MCP listener and connector, the test and the JavaScript expression packages, and those of the Standard Distribution and the CLI Distribution. A block whose package has no chapter is in the skill's index, with the command that describes it.
 
 ## 8. Roadmap
 

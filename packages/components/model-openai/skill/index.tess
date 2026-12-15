@@ -1,0 +1,54 @@
+// A plant clinic whose agent says what a houseplant needs, with a model of OpenAI.
+Service
+  name = "Plant clinic"
+
+  Config
+    port = %env(PORT, "8080")%
+    openai_api_key = %secret(OPENAI_API_KEY)%
+    model = %env(MODEL, "gpt-6-luna")%
+
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+    Routes
+      Route(question)
+        method = "POST"
+        path = "/questions"
+        Handlers
+          Handler
+            Validators
+              Validator
+                Body
+                  question: string
+                    minLength = 1
+                    maxLength = 2000
+                Responder
+                  body
+                    errors = {{ errors }}
+            Agent(@plant-doctor)
+              params
+                question = {{ request.body.question }}
+            Responders
+              Responder(answer)
+                body = {{ agent }}
+
+  OpenAIModel(gpt)
+    Config
+      apiKey = {{ config.openai_api_key }}
+      model = {{ config.model }}
+      effort = "low"
+      timeout = 60_000
+
+  Agent(plant-doctor)
+    description = "Says what a houseplant needs."
+    model = @gpt
+    instructions = "You help customers of a plant clinic whose houseplant does poorly."
+    prompt = {{ params.question }}
+    Params
+      question: string
+    Result
+      answer: string
+        description = "What the customer reads, in at most five sentences"
+      plant: string
+        nullable = true
+        description = "The plant's common name in English, or null if it isn't known"
