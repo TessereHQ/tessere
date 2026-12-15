@@ -12,7 +12,7 @@ BedrockModel(claude)
     effort = "medium"
 ```
 
-Without `apiKey` or `accessKeyId`, the calls are signed with the default AWS credentials: the environment, a shared profile, or the role of the instance, task or function the service runs as.
+Without `apiKey` or `accessKeyId`, the calls are signed with the default AWS credentials: the environment, a shared profile, or the role of the instance, task or function the service runs as. A key pair the script gives goes before `AWS_BEARER_TOKEN_BEDROCK` in the environment, and with half a pair the service doesn't start.
 
 | Setting            | Default   | Meaning                                                                                                          |
 | ------------------ | --------- | ---------------------------------------------------------------------------------------------------------------- |

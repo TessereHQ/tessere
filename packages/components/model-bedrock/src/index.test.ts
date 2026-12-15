@@ -386,10 +386,27 @@ describe('BedrockModel', () => {
     expect(received[1]?.auth).toMatch(/^AWS4-HMAC-SHA256/);
   });
 
-  it('signs with half a key pair, which AWS rejects, rather than use other credentials', async () => {
+  it("signs with the script's key pair, not the environment's bearer token", async () => {
     received.length = 0;
-    await model({ accessKeyId: 'AKIDHALF' }).generate(hi);
-    expect(received[0]?.auth).toMatch(/^AWS4-HMAC-SHA256 Credential=AKIDHALF\//);
+    const before = process.env.AWS_BEARER_TOKEN_BEDROCK;
+    process.env.AWS_BEARER_TOKEN_BEDROCK = 'environment-token';
+    try {
+      await model({ accessKeyId: 'AKIDEXAMPLE', secretAccessKey: 'secret' }).generate(hi);
+    } finally {
+      if (before === undefined) {
+        delete process.env.AWS_BEARER_TOKEN_BEDROCK;
+      } else {
+        process.env.AWS_BEARER_TOKEN_BEDROCK = before;
+      }
+    }
+    expect(received[0]?.auth).toMatch(/^AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE\//);
+  });
+
+  it('refuses half a key pair when it is made', () => {
+    expect(() => model({ accessKeyId: 'AKIDHALF' })).toThrow(
+      "The model 'bedrock' needs both accessKeyId and secretAccessKey, or neither",
+    );
+    expect(() => model({ secretAccessKey: 'secret' })).toThrow(/accessKeyId and secretAccessKey/);
   });
 
   it('passes the signal that ends a call', async () => {
