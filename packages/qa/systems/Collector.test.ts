@@ -1,34 +1,38 @@
 import { randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { HOST, portOf, startService, until } from './Systems';
 
 jest.setTimeout(60_000);
 
 // The OpenTelemetry engine and sink-otel against the OpenTelemetry Collector
-// (NFR-024): a request to a script's HTTP listener, exported over OTLP/HTTP
-// as protobuf, the default, as JSON, and compressed with gzip, which the
-// collector decodes and forwards as OTLP/JSON to a server of the test's own
-// on the host (collector.yaml). So the test sees what a real collector made
-// of what the engine sent: the spans, their tree and the types of their
-// attributes, the request's duration in seconds, the records of sink-otel,
-// and the resource. The unit tests, and packages/qa's own, read only what the
-// engine sends. Each case gives its resource an attribute of its own, and its
-// request a trace of its own, by which it finds what is its.
+// (NFR-024): a request to a script's HTTP listener, whose telemetry the
+// engine exports over OTLP/HTTP as protobuf, the default, as JSON, and as
+// protobuf compressed with gzip. A proxy of the test's own, on its way to the
+// collector, keeps how the engine sent each export, and the collector decodes
+// it and writes it as OTLP/JSON to a file in the folder that
+// scripts/test-systems.mjs makes for the run (collector.yaml). So the test
+// sees that the engine sent each encoding, and what a real collector made of
+// it: the spans, their tree and the types of their attributes, the request's
+// duration in seconds, the records of sink-otel, and the resource. The unit
+// tests, and packages/qa's own, read only what the engine sends. Each case
+// gives its resource an attribute of its own, and its request a trace of its
+// own, by which it finds what is its.
 
 const collector = `http://${HOST}:${String(portOf('collector'))}`;
-const forwardPort = forwardPortOf();
+const file = join(outputOf(), 'telemetry.json');
 
-// The port of the host that the collector forwards to, which
-// scripts/test-systems.mjs picks.
-function forwardPortOf(): number {
-  const port = Number(process.env.COLLECTOR_FORWARD_PORT);
-  if (!Number.isInteger(port) || port <= 0) {
-    throw new Error(
-      `The collector's forward port isn't given: run these tests with "npm run test:systems collector", which gives it`,
-    );
+// The folder that the collector writes to, which scripts/test-systems.mjs
+// makes for the run.
+function outputOf(): string {
+  const output = process.env.COLLECTOR_OUTPUT;
+  if (output === undefined || output === '') {
+    throw new Error(`The collector's folder isn't given: run these tests with "npm run test:systems collector"`);
   }
-  return port;
+  return output;
 }
 
 // OTLP/JSON as the collector writes it: 64-bit integers, such as intValue,
@@ -122,32 +126,65 @@ const SCRIPT = `Service
         resolver = {{ ({ id: params.id, item: "tea" }) }}
 `;
 
-// The requests the collector forwarded: their path, their content type, and
-// their body, as JSON, or as text if it isn't.
-const forwarded: { path: string; type: string | undefined; body: unknown }[] = [];
+// The exports that the collector has written, each as it decoded it, one
+// line of OTLP/JSON each. The text after the last line may still be being
+// written, and while there is no file, nothing is.
+async function written(): Promise<unknown[]> {
+  let text: string;
+  try {
+    text = await readFile(file, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return [];
+    }
+    throw error;
+  }
+  return text
+    .slice(0, text.lastIndexOf('\n') + 1)
+    .split('\n')
+    .filter((line) => line !== '')
+    .map((line) => JSON.parse(line) as unknown);
+}
 
-// A server of the test's own, which the collector forwards to, on all the
-// host's addresses, since the collector calls it at Docker's bridge.
-const receiver = createServer((request, response) => {
+// How the engine sent each export: its path, its content type, and its
+// content encoding, if it had one.
+const sent: { path: string; type: string | undefined; encoding: string | undefined }[] = [];
+
+// A proxy of the test's own, between the engine and the collector, which
+// keeps how each export was sent, and passes it on as it is, with its bytes
+// and those headers, and the collector's answer back.
+const proxy = createServer((request, response) => {
   const chunks: Buffer[] = [];
   request.on('data', (chunk: Buffer) => chunks.push(chunk));
   request.on('end', () => {
-    const text = Buffer.concat(chunks).toString('utf8');
-    let body: unknown;
-    try {
-      body = JSON.parse(text);
-    } catch {
-      body = text;
+    const path = request.url ?? '';
+    const type = request.headers['content-type'];
+    const encoding = request.headers['content-encoding'];
+    sent.push({ path, type, encoding });
+    const headers: Record<string, string> = {};
+    if (type !== undefined) {
+      headers['content-type'] = type;
     }
-    forwarded.push({ path: request.url ?? '', type: request.headers['content-type'], body });
-    response.writeHead(200, { 'content-type': 'application/json' });
-    response.end('{}');
+    if (encoding !== undefined) {
+      headers['content-encoding'] = encoding;
+    }
+    fetch(`${collector}${path}`, { method: request.method ?? 'POST', headers, body: Buffer.concat(chunks) })
+      .then(async (answer) => {
+        const body = Buffer.from(await answer.arrayBuffer());
+        response.writeHead(answer.status, { 'content-type': answer.headers.get('content-type') ?? 'text/plain' });
+        response.end(body);
+      })
+      .catch((error: unknown) => {
+        response.writeHead(502, { 'content-type': 'text/plain' });
+        response.end(String(error));
+      });
   });
 });
+let proxied: string;
 
 // Whether the collector answers an export. One without spans, which it
-// answers and forwards nothing of: Docker's proxy takes connections before
-// the collector listens, so that a connection alone says nothing.
+// answers and writes nothing of: Docker's proxy takes connections before the
+// collector listens, so that a connection alone says nothing.
 async function answers(): Promise<boolean> {
   try {
     const response = await fetch(`${collector}/v1/traces`, {
@@ -165,21 +202,22 @@ async function answers(): Promise<boolean> {
 
 beforeAll(async () => {
   await new Promise<void>((resolve, reject) => {
-    receiver.once('error', reject);
-    receiver.listen(forwardPort, '0.0.0.0', () => {
+    proxy.once('error', reject);
+    proxy.listen(0, HOST, () => {
       resolve();
     });
   });
+  proxied = `http://${HOST}:${String((proxy.address() as AddressInfo).port)}`;
   // The collector has no health check: it is ready once it answers.
   await until(answers, 30_000);
 });
 
 afterAll(async () => {
   await new Promise<void>((resolve) => {
-    receiver.close(() => {
+    proxy.close(() => {
       resolve();
     });
-    receiver.closeAllConnections();
+    proxy.closeAllConnections();
   });
 });
 
@@ -201,19 +239,16 @@ function valueOf(attributes: readonly KeyValue[] | undefined, key: string): AnyV
   return attributes?.find((attribute) => attribute.key === key)?.value;
 }
 
-// What the collector forwarded of a case, found by its resource's attribute:
-// its resources, of all three signals, its spans, its metrics and its log
-// records.
-function forwardedOf(name: string) {
+// What the collector wrote of a case, found by its resource's attribute: its
+// resources, of all three signals, its spans, its metrics and its log
+// records. Each export holds one signal, which its key says.
+async function decodedOf(name: string) {
   const ofCase = ({ resource }: { resource?: Resource }) =>
     valueOf(resource?.attributes, 'test.case')?.stringValue === name;
-  const bodies = (path: string): unknown[] =>
-    forwarded.filter((request) => request.path === path).map(({ body }) => body);
-  const traces = (bodies('/v1/traces') as Traces[]).flatMap(({ resourceSpans = [] }) => resourceSpans.filter(ofCase));
-  const metrics = (bodies('/v1/metrics') as Metrics[]).flatMap(({ resourceMetrics = [] }) =>
-    resourceMetrics.filter(ofCase),
-  );
-  const logs = (bodies('/v1/logs') as Logs[]).flatMap(({ resourceLogs = [] }) => resourceLogs.filter(ofCase));
+  const decoded = (await written()) as (Traces & Metrics & Logs)[];
+  const traces = decoded.flatMap(({ resourceSpans = [] }) => resourceSpans.filter(ofCase));
+  const metrics = decoded.flatMap(({ resourceMetrics = [] }) => resourceMetrics.filter(ofCase));
+  const logs = decoded.flatMap(({ resourceLogs = [] }) => resourceLogs.filter(ofCase));
   return {
     resources: [...traces, ...metrics, ...logs].map(({ resource }) => resource),
     spans: traces.flatMap(({ scopeSpans = [] }) => scopeSpans.flatMap(({ spans = [] }) => spans)),
@@ -222,34 +257,50 @@ function forwardedOf(name: string) {
   };
 }
 
-type Case = { title: string; name: string; variables: Readonly<Record<string, string>> };
+// A case: its OpenTelemetry variables, and how the engine then sends each
+// export.
+type Case = {
+  title: string;
+  name: string;
+  variables: Readonly<Record<string, string>>;
+  type: string;
+  encoding?: string;
+};
 
 const CASES: Case[] = [
-  { title: 'as protobuf, by default', name: 'protobuf', variables: {} },
-  { title: 'as JSON', name: 'json', variables: { OTEL_EXPORTER_OTLP_PROTOCOL: 'http/json' } },
+  { title: 'as protobuf, by default', name: 'protobuf', variables: {}, type: 'application/x-protobuf' },
+  {
+    title: 'as JSON',
+    name: 'json',
+    variables: { OTEL_EXPORTER_OTLP_PROTOCOL: 'http/json' },
+    type: 'application/json',
+  },
   {
     title: 'as protobuf compressed with gzip',
     name: 'gzip',
     variables: { OTEL_EXPORTER_OTLP_PROTOCOL: 'http/protobuf', OTEL_EXPORTER_OTLP_COMPRESSION: 'gzip' },
+    type: 'application/x-protobuf',
+    encoding: 'gzip',
   },
 ];
 
 describe('the OpenTelemetry Collector', () => {
   it.each(CASES)(
     "decodes a request's spans, its duration and its records, exported $title",
-    async ({ name, variables }) => {
+    async ({ name, variables, type, encoding }) => {
       // OpenTelemetry's variables are read from the process's environment,
       // as its exporters read them, and none but the case's.
       for (const variable of Object.keys(saved)) {
         Reflect.deleteProperty(process.env, variable);
       }
       Object.assign(process.env, {
-        OTEL_EXPORTER_OTLP_ENDPOINT: collector,
+        OTEL_EXPORTER_OTLP_ENDPOINT: proxied,
         OTEL_RESOURCE_ATTRIBUTES: `test.case=${name}`,
         ...variables,
       });
       const incoming = { traceId: randomBytes(16).toString('hex'), spanId: randomBytes(8).toString('hex') };
-      const before = forwarded.length;
+      const sentBefore = sent.length;
+      const writtenBefore = (await written()).length;
 
       const service = await startService(SCRIPT, { TESSERE_TELEMETRY: 'true' });
       let answer: unknown;
@@ -263,10 +314,14 @@ describe('the OpenTelemetry Collector', () => {
       }
       expect(answer).toEqual({ status: 200, body: { id: '42', item: 'tea' } });
 
-      // The collector forwards before it answers the engine's export, so it
-      // has, unless it can't reach the host.
-      const missing = () => {
-        const { spans, metrics, records } = forwardedOf(name);
+      // The engine sent each signal in the case's encoding.
+      const sentNow = sent.slice(sentBefore);
+      expect(new Set(sentNow.map(({ path }) => path))).toEqual(new Set(['/v1/traces', '/v1/metrics', '/v1/logs']));
+      expect(sentNow.filter((request) => request.type !== type || request.encoding !== encoding)).toEqual([]);
+
+      // The collector writes what it decoded to the file within a second.
+      const missing = async () => {
+        const { spans, metrics, records } = await decodedOf(name);
         return [
           spans.some((span) => span.name === 'GET /orders/{id}') ? [] : ["the request's span"],
           metrics.some((metric) => metric.name === 'http.server.request.duration') ? [] : ["the request's duration"],
@@ -274,17 +329,16 @@ describe('the OpenTelemetry Collector', () => {
         ].flat();
       };
       try {
-        await until(() => missing().length === 0, 15_000);
+        await until(async () => (await missing()).length === 0, 15_000);
       } catch (error) {
         throw new Error(
-          forwarded.length === before
-            ? `The collector forwarded nothing to port ${String(forwardPort)} of the host: it may not reach the host, as when a firewall drops traffic from Docker's bridge. Its logs say more.`
-            : `Of what the service exported, the collector didn't forward ${missing().join(', ')}.`,
+          (await written()).length === writtenBefore
+            ? `The collector wrote nothing of what the service exported to ${file}: the folder may not be there, or not writable for the collector's user, or the collector failed, as its logs say`
+            : `Of what the service exported, the collector didn't write ${(await missing()).join(', ')} to ${file}`,
           { cause: error },
         );
       }
-      const { resources, spans, metrics, records } = forwardedOf(name);
-      expect(new Set(forwarded.slice(before).map(({ type }) => type))).toEqual(new Set(['application/json']));
+      const { resources, spans, metrics, records } = await decodedOf(name);
 
       // The request's span continues the caller's trace, the workflow's is in
       // it, and the step's in the workflow's, all in the one trace.
