@@ -13,6 +13,7 @@ Status: draft, 2026-12-02. All four phases are implemented: `tessere export comp
 - An engine's `scan` that the extension doesn't know, from a newer distribution, is read as `code`.
 - The outline is `LanguageService.symbols`, in phase 2, as the phases say, rather than with navigation.
 - `tessere export components --type HttpListener` shows one type, since the CLI's commands take named options, not positional arguments. It prints the hover's text, from `LanguageService.document`, as text for a terminal.
+- The command moved from `tessere components` to `tessere export components`, in the group `export` beside `tessere export skills` (CLI-015).
 - Until manifests are verified (CORE-031), `undescribed` in `@tessere/manifest` finds the types and entries that have no description, and `tessere-distro update` and `check` warn about them. The `distributions` step of `npm run lint` fails on a warning, so every standard manifest describes all of them. A connector's `request` and `response`, and the data of events, aren't counted yet.
 - A hover over a reference shows the definition it refers to: one of the script's (`Dsl.definitions`), or else the block of the file with that id, as for an alias's handler. Completion offers the ids of the same definitions after `@`.
 - Completion offers `{{ }}`, `%env()%` and `%secret()%` only where the validator's scope allows them, since the places it finds carry that scope, as the validator's do.
@@ -278,7 +279,7 @@ The search starts at each script's project root, so a workspace folder that hold
 
 The project's own command comes first. A project built on a custom distribution, checked against a Standard Distribution installed system-wide, would get confident and wrong errors: `DSL_UNKNOWN_TYPE` for every type of its own. For the same reason, the status bar says which `tessere` was found, and says so when none was and the built-in Standard Distribution is used.
 
-A `tessere` that is found, but can't export because it is older than this proposal, such as one that answers `Unknown command: 'export'`, stops the search. The extension says that its distribution needs a newer `@tessere/distro`, and offers the built-in Standard Distribution, rather than silently check against another distribution.
+A `tessere` that is found, but can't export because it is older than `tessere export components`, such as one that answers `Unknown command: 'export'`, stops the search. The extension says that its distribution needs a newer `@tessere/distro`, and offers the built-in Standard Distribution, rather than silently check against another distribution.
 
 ### In the editor
 

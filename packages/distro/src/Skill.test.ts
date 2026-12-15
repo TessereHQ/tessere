@@ -528,6 +528,28 @@ describe('tessere export skills', () => {
     expect(output.results.join('\n')).toContain('\n  removed references/acme-tools.md');
   });
 
+  it('replaces a skill that the skill command wrote before it was export skills, and keeps what the user added', async () => {
+    const dir = await distributionIn();
+    const target = join(dir, 'out/acme');
+    const old = (text: string): string =>
+      `<!-- Exported by tessere skill from @acme/tessere 1.2.0. Don't edit it: export it again. -->\n\n${text}`;
+    await write(target, {
+      'SKILL.md': `---\nname: acme\n---\n\n${old('# Acme\n')}`,
+      'references/acme/sms.md': old('# SMS\n'),
+      'references/acme/fax.md': old('# Fax\n'),
+      'notes.md': 'Mine.\n',
+    });
+    expect(await skill(dir, target)).toBe(0);
+    const contents = await contentsOf(target);
+    expect(contents['notes.md']).toBe('Mine.\n');
+    expect(contents['references/acme/fax.md']).toBeUndefined();
+    for (const file of ['SKILL.md', 'references/acme/sms.md']) {
+      expect(contents[file]).toContain('<!-- Exported by tessere export skills from @acme/tessere 1.2.3.');
+      expect(contents[file]).not.toContain('tessere skill from');
+    }
+    expect(output.results.join('\n')).toContain('\n  removed references/acme/fax.md');
+  });
+
   it('removes the folders that this empties, and no others', async () => {
     const dir = await distributionIn();
     const target = join(dir, 'out/acme');

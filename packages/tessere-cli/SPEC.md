@@ -22,7 +22,7 @@ The package depends on `@tessere/distro` and on exactly the component packages i
 
 ## 3. Running an app
 
-`tessere-cli run --script <script> -- <line>` validates the script, and runs the app it describes once, with the line after `--`, writing to the process's stdout and stderr, and exits with the app's exit code (CLI-002). `tessere-cli debug` does the same in debug mode, with the distribution's debug session (CLI-005). `--watch` and `--workers` are refused for an app, which runs once, in one process. `validate`, `bundle`, `test` and `components` work as for any distribution ([packages/distro/SPEC.md, section 4](../distro/SPEC.md#4-the-tessere-command)).
+`tessere-cli run --script <script> -- <line>` validates the script, and runs the app it describes once, with the line after `--`, writing to the process's stdout and stderr, and exits with the app's exit code (CLI-002). `tessere-cli debug` does the same in debug mode, with the distribution's debug session (CLI-005). `--watch` and `--workers` are refused for an app, which runs once, in one process. `validate`, `bundle`, `test` and the group `export`, with `export components` and `export skills`, work as for any distribution ([packages/distro/SPEC.md, section 4](../distro/SPEC.md#4-the-tessere-command)).
 
 ## 4. Docker image
 

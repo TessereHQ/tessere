@@ -846,15 +846,20 @@ class ComponentsCommand implements IRuntimeCommand {
     }
     const width = Math.max(0, ...[...kinds.values()].flat().map(([name]) => name.length));
     const lines = [`${titleOf(this.distribution)} ${this.distribution.version}`];
+    const listed: string[] = [];
     for (const kind of [...kinds.keys()].sort()) {
       lines.push('', `<highlight>${kind}</highlight>`);
       for (const [name, description] of (kinds.get(kind) ?? []).sort(([a], [b]) => a.localeCompare(b))) {
         lines.push(`  ${name.padEnd(width)}  ${description}`.trimEnd());
+        listed.push(name);
       }
     }
+    // The example is a type of the distribution's own: its root, such as
+    // Service or App, or else the first it lists.
+    const example = listed.includes(exported.root) ? exported.root : listed[0];
     lines.push(
       '',
-      `Show what a type takes with ${commandOf(this.distribution)} export components --type <type>, such as --type HttpListener`,
+      `Show what a type takes with ${commandOf(this.distribution)} export components --type <type>${example === undefined ? '' : `, such as --type ${example}`}`,
     );
     this.output.write(lines.join('\n'));
     return 0;

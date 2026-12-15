@@ -1248,10 +1248,35 @@ describe('tessere export components (CLI-003)', () => {
     expect(listing).toMatch(/^ {2}HttpListener +Receives HTTP requests and routes them to workflows\.$/m);
     expect(listing).toMatch(/^workflow$/m);
     expect(listing.split('\n').at(-1)).toBe(
-      'Show what a type takes with tessere export components --type <type>, such as --type HttpListener',
+      'Show what a type takes with tessere export components --type <type>, such as --type Service',
     );
+  });
+
+  it("gives a type of the distribution's own as the example of --type: its root, or else the first it lists", async () => {
+    // A distribution of apps, which has no HttpListener.
     expect(await main(apps, ['export', 'components'])).toBe(0);
-    expect(output.results.at(-1)?.split('\n').at(-1)).toMatch(/^Show what a type takes with tessere-test export /);
+    const listing = output.results.at(-1) ?? '';
+    expect(listing).not.toContain('HttpListener');
+    expect(listing.split('\n').at(-1)).toBe(
+      'Show what a type takes with tessere-test export components --type <type>, such as --type App',
+    );
+
+    const exported = await Runtime.export(distribution);
+    const step: ManifestType = { kind: 'step', id: 'optional', schema: {} };
+    const types = { ZetaStep: step, AlphaStep: step };
+    const only = jest
+      .spyOn(Runtime, 'export')
+      .mockResolvedValue({ ...exported, components: [{ package: '@acme/steps', manifest: { types } }] });
+    expect(await main(distribution, ['export', 'components'])).toBe(0);
+    expect(output.results.at(-1)?.split('\n').at(-1)).toBe(
+      'Show what a type takes with tessere export components --type <type>, such as --type AlphaStep',
+    );
+
+    only.mockResolvedValue({ ...exported, components: [] });
+    expect(await main(distribution, ['export', 'components'])).toBe(0);
+    expect(output.results.at(-1)?.split('\n').at(-1)).toBe(
+      'Show what a type takes with tessere export components --type <type>',
+    );
   });
 
   it('shows the documentation of a type with --type, as an editor shows it over a block of it', async () => {

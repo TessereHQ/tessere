@@ -111,8 +111,11 @@ const commentOf = (distribution: Distribution): string =>
   `<!-- Exported by ${commandOf(distribution)} export skills from ${distribution.name} ${distribution.version}. Don't edit it: export it again. -->`;
 
 // The comment at the start of an exported file, or after the frontmatter of
-// SKILL.md, whatever the command and the version.
-const COMMENT = /^\s*(?:---\r?\n[\s\S]*?\n---\r?\n)?\s*<!-- Exported by \S+ export skills from (\S+) /;
+// SKILL.md, whatever the command and the version. `export skills` was `skill`
+// before it was released, on main and its images, so a folder that `skill`
+// wrote is taken for an earlier export too, and replaced: only the new form
+// is written.
+const COMMENT = /^\s*(?:---\r?\n[\s\S]*?\n---\r?\n)?\s*<!-- Exported by \S+ (?:export skills|skill) from (\S+) /;
 
 // The package that the text of a file was exported from. Undefined for a
 // file that wasn't exported.
