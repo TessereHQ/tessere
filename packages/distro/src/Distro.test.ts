@@ -331,6 +331,36 @@ describe('init', () => {
     await expect(init(broken)).rejects.toThrow(`The package.json in ${broken} can't be read`);
   });
 
+  it.each<[string, object, string, string]>([
+    [
+      'no name or version',
+      { private: true },
+      'name or version',
+      'them first, such as with npm pkg set name=@acme/tessere version=1.0.0',
+    ],
+    ['no name', { version: '1.0.0' }, 'name', 'it first, such as with npm pkg set name=@acme/tessere'],
+    ['no version', { name: '@acme/tessere' }, 'version', 'it first, such as with npm pkg set version=1.0.0'],
+    ['an empty name', { name: '', version: '1.0.0' }, 'name', 'it first, such as with npm pkg set name=@acme/tessere'],
+    [
+      'a version that is no text',
+      { name: 'a', version: 1 },
+      'version',
+      'it first, such as with npm pkg set version=1.0.0',
+    ],
+  ])(
+    "refuses a package.json that gives %s, without which the distribution's command can't run, and changes nothing",
+    async (_, metadata, missing, set) => {
+      const dir = await folder(metadata);
+      const file = join(dir, 'package.json');
+      const before = await readFile(file, 'utf8');
+      await expect(init(dir)).rejects.toThrow(
+        `The package.json, ${file}, gives no ${missing}, which the distribution reports, and without which its command can't run: set ${set}`,
+      );
+      expect(await readdir(dir)).toEqual(['package.json']);
+      expect(await readFile(file, 'utf8')).toBe(before);
+    },
+  );
+
   it('writes the Dockerfile of the Standard Distribution, with the name of the command alone particular to it', async () => {
     const standard = await readFile(join(here, '../tessere/Dockerfile'), 'utf8');
     expect(dockerfile('tessere')).toBe(standard);
