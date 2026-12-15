@@ -611,6 +611,44 @@ describe('a request that does not match its operation', () => {
     });
   });
 
+  it("is answered with 415 for a media type its operation documents and the listener can't read", async () => {
+    const spec = {
+      openapi: '3.1.0',
+      info: { title: 'T', version: '1' },
+      paths: {
+        '/files': {
+          post: {
+            operationId: 'upload',
+            requestBody: { content: { 'multipart/form-data': {}, 'application/json': {} } },
+            responses: { '204': { description: 'ok' } },
+          },
+        },
+      },
+    };
+    const { url } = await serve(spec, [
+      new OpenApiRoute('upload', undefined, [handler({ responders: [responder({ statusCode: 204 })] })]),
+    ]);
+    const form = new FormData();
+    form.append('file', 'x');
+    const response = await fetch(`${url}/files`, { method: 'POST', body: form });
+    expect(response.status).toBe(415);
+    expect(await response.json()).toMatchObject({
+      errors: [
+        {
+          in: 'header',
+          name: 'content-type',
+          problems: [
+            {
+              code: 'contentType',
+              message: "content-type multipart/form-data isn't supported: content-type must be one of application/json",
+              allowed: ['application/json'],
+            },
+          ],
+        },
+      ],
+    });
+  });
+
   it('is answered with 400 without the body its operation requires', async () => {
     const { url } = await serve(ordersSpec(), ordersRoutes());
     const response = await fetch(`${url}/orders`, { method: 'POST', headers: { 'x-request-id': REQUEST_ID } });

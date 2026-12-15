@@ -111,22 +111,54 @@ export function documentedFor<T extends { readonly key: string }>(
  * @param where How a message names what has the body, such as `The request`.
  */
 export function contentTypeError(types: readonly string[], where: string): CheckError {
+  return contentTypeProblem(
+    types.length === 0 ? `${where} has no body in the document` : `content-type must be one of ${types.join(', ')}`,
+    types,
+  );
+}
+
+function contentTypeProblem(message: string, allowed: readonly string[]): CheckError {
   return {
     in: 'header',
     name: 'content-type',
     path: '',
     pointer: '/content-type',
-    problems: [
-      {
-        code: 'contentType',
-        message:
-          types.length === 0
-            ? `${where} has no body in the document`
-            : `content-type must be one of ${types.join(', ')}`,
-        allowed: types,
-      },
-    ],
+    problems: [{ code: 'contentType', message, allowed }],
   };
+}
+
+// The error of a request's body whose media type the operation doesn't
+// document, or documents but `readable` refuses. Both offer only the
+// documented media types that `readable` accepts.
+function requestTypeError(
+  type: string,
+  documented: boolean,
+  content: readonly { readonly type: string }[],
+  readable: (type: string) => boolean,
+): CheckError {
+  const allowed = content.map((media) => media.type).filter((media) => isOffered(media, readable));
+  if (allowed.length > 0) {
+    const must = `content-type must be one of ${allowed.join(', ')}`;
+    return contentTypeProblem(documented ? `content-type ${type} isn't supported: ${must}` : must, allowed);
+  }
+  return contentTypeProblem(
+    documented
+      ? `content-type ${type} isn't supported, nor is any other media type the document has for the request`
+      : 'content-type must be a media type the document has for the request, and none of them is supported',
+    allowed,
+  );
+}
+
+// Whether a documented media type is one to offer a request: one `readable`
+// accepts, or a range, such as `application/*`, that covers JSON or text.
+function isOffered(type: string, readable: (type: string) => boolean): boolean {
+  return (
+    readable(type) ||
+    (type.includes('*') &&
+      ['application/json', 'text/plain'].some(
+        (covered) => matchOf([{ type }], covered) !== undefined && readable(covered),
+      ))
+  );
 }
 
 /** The error of a value that is required and missing. */
@@ -265,12 +297,7 @@ export function checkBody(
   const media = matchOf(body.content, type);
   if (media === undefined || !readable(type)) {
     return {
-      errors: [
-        contentTypeError(
-          body.content.map(({ type: documented }) => documented),
-          'The request',
-        ),
-      ],
+      errors: [requestTypeError(type, media !== undefined && type !== '', body.content, readable)],
       unsupported: true,
     };
   }
