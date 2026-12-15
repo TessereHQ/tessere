@@ -592,4 +592,20 @@ describe('a Redis connector', () => {
     redis.keys.set('shop:cart:carl', { type: 'string', value: 'not a cart' });
     expect((await call('GET', '/carts/carl')).status).toBe(500);
   });
+
+  it("refuses a step that gives more than one of a command's values, beside its key", async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'tessere-redis-'));
+    closing.push(() => rm(dir, { recursive: true, force: true }));
+    const script = join(dir, 'index.tess');
+    // The lock's SET gives fields beside its value.
+    const locked = '          value = "locked"\n';
+    expect(SCRIPT).toContain(locked);
+    await writeFile(script, SCRIPT.replace(locked, `${locked}          fields = ["a"]\n`));
+    const runtime = await Runtime.create(distribution, { env: { LOG_LEVEL: 'fatal' } });
+    closing.push(() => runtime.close());
+    const { diagnostics } = await runtime.validate(script);
+    expect(diagnostics.map(({ code, message }) => `${code}: ${message}`)).toEqual([
+      "DSL_EXCLUSIVE: 'options' takes only one of value, values, members, field, fields, not value and fields",
+    ]);
+  });
 });

@@ -1,7 +1,7 @@
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { ErrorObject, ValidateFunction } from 'ajv';
 import formats from 'ajv-formats';
-import type { ManifestSchema, ManifestType } from './Manifest';
+import type { ManifestSchema, ManifestType, SchemaOptions } from './Manifest';
 
 /** A JSON Schema, as Ajv takes it. */
 export type InstanceSchema = boolean | Readonly<Record<string, unknown>>;
@@ -190,18 +190,44 @@ export class InvalidValuesError extends Error {
   }
 }
 
+/**
+ * A group of entries, or keys, of which a block, or an object, gives at most
+ * one, and, if `required`, exactly one.
+ */
+type ExclusiveGroup = { names: readonly string[]; required: boolean };
+
+/**
+ * The groups of entries, or keys, that a schema's options say a block, or an
+ * object, gives at most one of: its `exactlyOne`, required, its `atMostOne`,
+ * and its `atMostOneGroups`. Each is checked on its own, so that a schema
+ * with both keywords, such as the Redis connector's request, has both
+ * checked.
+ */
+function exclusiveGroups(options: SchemaOptions | undefined): ExclusiveGroup[] {
+  const groups: ExclusiveGroup[] = [];
+  if (options?.exactlyOne !== undefined) {
+    groups.push({ names: options.exactlyOne, required: true });
+  }
+  for (const names of [options?.atMostOne, ...(options?.atMostOneGroups ?? [])]) {
+    if (names !== undefined) {
+      groups.push({ names, required: false });
+    }
+  }
+  return groups;
+}
+
 // A block that must give exactly one of some entries
 // (`x-tessere.exactlyOne`), and gives none or several; or
 // at most one of them (`x-tessere.atMostOne`), such as a handler's Workflow or
 // Agent, and gives several; or at least one of them (`x-tessere.atLeastOne`),
-// such as a validator's parts and condition, and gives none.
+// such as a validator's parts and condition, and gives none. A schema with
+// both `exactlyOne` and `atMostOne` has each checked.
 function exclusiveProblems(schema: ManifestSchema, values: Readonly<Record<string, unknown>>): string[] {
   const options = schema['x-tessere'];
   const problems: string[] = [];
-  const names = options?.exactlyOne ?? options?.atMostOne;
-  if (names !== undefined) {
+  for (const { names, required } of exclusiveGroups(options)) {
     const given = names.filter((name) => values[name] !== undefined);
-    if (given.length === 0 && options?.exactlyOne !== undefined) {
+    if (given.length === 0 && required) {
       problems.push(`One of ${names.join(', ')} is required`);
     } else if (given.length > 1) {
       problems.push(`Only one of ${names.join(', ')} can be given, not ${given.join(' and ')}`);

@@ -9,6 +9,7 @@ import type {
   ManifestSchema,
   ManifestType,
   SchemaField,
+  SchemaOptions,
   TypeTable,
 } from '@tessere/manifest';
 import {
@@ -153,17 +154,29 @@ function listOf(names: Iterable<string>): string {
   return [...names].join(', ') || 'none';
 }
 
+// The groups of entries, or keys, of which a block, or an object, gives at
+// most one, and of `exactlyOne` exactly one, each checked on its own, so
+// that a schema with both, such as the Redis connector's request, has both
+// checked (DSL-112): its `exactlyOne`, its `atMostOne`, and the groups that
+// `partialSchema` keeps of a schema with both, `atMostOneGroups`.
+function exclusiveGroups(options: SchemaOptions | undefined): { names: readonly string[]; required: boolean }[] {
+  const groups = options?.exactlyOne === undefined ? [] : [{ names: options.exactlyOne, required: true }];
+  for (const names of [options?.atMostOne, ...(options?.atMostOneGroups ?? [])]) {
+    if (names !== undefined) {
+      groups.push({ names, required: false });
+    }
+  }
+  return groups;
+}
+
 // Whether a block gives, in place of an entry it leaves out, another of the
 // entries of which it gives exactly one, or at most one, such as a mock
 // call's error in place of its result.
 function givenInstead(node: Node, schema: ManifestSchema, name: string): boolean {
-  const options = schema['x-tessere'];
-  const group = options?.exactlyOne ?? options?.atMostOne;
-  if (group?.includes(name) !== true) {
-    return false;
-  }
   const present = new Set([...node.attributes, ...node.children].map((entry) => entry.name));
-  return group.some((other) => other !== name && present.has(other));
+  return exclusiveGroups(schema['x-tessere']).some(
+    ({ names }) => names.includes(name) && names.some((other) => other !== name && present.has(other)),
+  );
 }
 
 export type ValidateOptions = {
@@ -1061,17 +1074,16 @@ class Validation {
     }
 
     // Entries of which the block gives exactly one, or at most one, such as
-    // a handler's Workflow or Agent.
+    // a handler's Workflow or Agent: each group on its own.
     const options = schema['x-tessere'];
-    const exclusive = options?.exactlyOne ?? options?.atMostOne;
-    if (exclusive !== undefined) {
-      const given = exclusive.filter((name) => present.has(name));
-      if (given.length === 0 && options?.exactlyOne !== undefined && complete) {
-        this.report('DSL_MISSING_REQUIRED', `${node.name} needs one of: ${listOf(exclusive)}`, node.location);
+    for (const { names, required } of exclusiveGroups(options)) {
+      const given = names.filter((name) => present.has(name));
+      if (given.length === 0 && required && complete) {
+        this.report('DSL_MISSING_REQUIRED', `${node.name} needs one of: ${listOf(names)}`, node.location);
       } else if (given.length > 1) {
         this.report(
           'DSL_EXCLUSIVE',
-          `${node.name} takes only one of ${listOf(exclusive)}, not ${given.join(' and ')}`,
+          `${node.name} takes only one of ${listOf(names)}, not ${given.join(' and ')}`,
           node.location,
         );
       }
@@ -1545,17 +1557,16 @@ class Validation {
       this.report('DSL_MISSING_REQUIRED', `'${path}' is missing '${required}'`, location);
     }
     // Keys of which the object gives exactly one, or at most one, such as a
-    // query or its SQL.
+    // query or its SQL: each group on its own.
     const options = schema['x-tessere'];
-    const exclusive = options?.exactlyOne ?? options?.atMostOne;
-    if (exclusive !== undefined) {
-      const given = exclusive.filter((name) => keys.has(name));
-      if (given.length === 0 && options?.exactlyOne !== undefined && complete) {
-        this.report('DSL_MISSING_REQUIRED', `'${path}' needs one of: ${listOf(exclusive)}`, location);
+    for (const { names, required } of exclusiveGroups(options)) {
+      const given = names.filter((name) => keys.has(name));
+      if (given.length === 0 && required && complete) {
+        this.report('DSL_MISSING_REQUIRED', `'${path}' needs one of: ${listOf(names)}`, location);
       } else if (given.length > 1) {
         this.report(
           'DSL_EXCLUSIVE',
-          `'${path}' takes only one of ${listOf(exclusive)}, not ${given.join(' and ')}`,
+          `'${path}' takes only one of ${listOf(names)}, not ${given.join(' and ')}`,
           location,
         );
       }

@@ -264,6 +264,22 @@ describe('fieldSchemaOf and partialSchema', () => {
     expect(schema.required).toEqual(['query']);
   });
 
+  it('keeps both groups of a schema with exactlyOne and atMostOne, each of which an example gives at most one of', () => {
+    const schema: ManifestSchema = {
+      type: 'object',
+      'x-tessere': { exactlyOne: ['key', 'channel'], atMostOne: ['value', 'fields'], expression: 'runtime' },
+    };
+    expect(partialSchema(schema)['x-tessere']).toEqual({
+      atMostOneGroups: [
+        ['key', 'channel'],
+        ['value', 'fields'],
+      ],
+    });
+    expect(partialSchema({ 'x-tessere': { atMostOne: ['value', 'fields'] } })['x-tessere']).toEqual({
+      atMostOne: ['value', 'fields'],
+    });
+  });
+
   it('copies a schema that refers to itself once', () => {
     const tree: ManifestSchema = { type: 'object', required: ['name'] };
     tree.properties = { children: { type: 'array', items: tree } };
@@ -416,6 +432,41 @@ describe('ValuesChecker', () => {
     expect(checker.check(handler, { workflow: 'w' })).toEqual({ workflow: 'w' });
     expect(() => checker.check(handler, { workflow: 'w', agent: 'a' })).toThrow(
       'Only one of workflow, agent can be given, not workflow and agent',
+    );
+  });
+
+  it('checks exactlyOne and atMostOne each on its own, for a type with both', () => {
+    const request: ManifestType = {
+      kind: 'request',
+      id: 'none',
+      schema: {
+        type: 'object',
+        properties: {
+          key: { type: 'string' },
+          channel: { type: 'string' },
+          value: { type: 'string' },
+          fields: { type: 'object' },
+        },
+        'x-tessere': { exactlyOne: ['key', 'channel'], atMostOne: ['value', 'fields'] },
+      },
+    };
+    expect(checker.check(request, { key: 'k' })).toEqual({ key: 'k' });
+    expect(checker.check(request, { key: 'k', value: 'v' })).toEqual({ key: 'k', value: 'v' });
+    expect(() => checker.check(request, { key: 'k', value: 'v', fields: {} })).toThrow(
+      'Only one of value, fields can be given, not value and fields',
+    );
+    expect(() => checker.check(request, { value: 'v' })).toThrow('One of key, channel is required');
+    expect(() => checker.check(request, { key: 'k', channel: 'c', value: 'v', fields: {} })).toThrow(
+      new InvalidValuesError([
+        'Only one of key, channel can be given, not key and channel',
+        'Only one of value, fields can be given, not value and fields',
+      ]),
+    );
+    // An example of it gives at most one of each group.
+    const example: ManifestType = { ...request, schema: partialSchema(request.schema) };
+    expect(checker.check(example, { value: 'v' })).toEqual({ value: 'v' });
+    expect(() => checker.check(example, { key: 'k', value: 'v', fields: {} })).toThrow(
+      'Only one of value, fields can be given, not value and fields',
     );
   });
 
