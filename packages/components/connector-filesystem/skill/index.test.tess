@@ -40,8 +40,10 @@ TestSuite
             path = "outbox/monday.csv.json"
             size = 112
             created = true
+        // Only a move that doesn't replace a file in done.
         Call(done)
           times = 1
+          condition = {{ request.overwrite === undefined }}
           request
             operation = "move"
             from = "inbox/monday.csv"

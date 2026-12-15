@@ -93,7 +93,8 @@ TestSuite
       error
         code = "WORKFLOW_ASSERTION_FAILED"
 
-  // What a request that the document refuses does: nothing was sent.
+  // A request that the document refuses, as a mock gives it: the step fails,
+  // and the workflow with it. No mock shows what the document refuses.
   Test(refused-by-the-document)
     Mocks
       Connector(@carrier)
@@ -108,7 +109,8 @@ TestSuite
       error
         code = "OPENAPI_INVALID_REQUEST"
 
-  // No answer fails the workflow, and its client gets a 500.
+  // A call that gets no answer, as a mock gives it: the workflow fails, and
+  // its client gets a 500.
   Test(no-answer)
     Mocks
       Connector(@carrier)

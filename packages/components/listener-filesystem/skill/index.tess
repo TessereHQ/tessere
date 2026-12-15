@@ -30,8 +30,9 @@ Service
         // Directly in the inbox: not in a folder of it, and not a hidden
         // file or order.csv.part.
         paths = ["inbox/*.{csv,CSV}"]
-        // Each file comes once, and is moved away.
-        on = ["created"]
+        // changed too: a file renamed over one that is still here, as after
+        // a run that failed, is changed.
+        on = ["created", "changed"]
         // Also those that came while the service was down.
         existing = true
         Workflow(@import-orders)

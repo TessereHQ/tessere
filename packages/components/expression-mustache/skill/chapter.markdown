@@ -61,4 +61,4 @@ Steps
 
 ## What validate checks
 
-A tag outside sections whose first name isn't in scope, such as `{{prams.time}}`, is an error, and so are partials (`{{> name}}`), `constructor`, `prototype` and `__proto__`, and a section that isn't closed. In a template without sections, a key that a schema doesn't have, such as `{{params.tiem}}`, is an error too. **Once a template has a section, nothing checks keys,** nor any name inside a section: a misspelt `{{stylst}}` leaves a gap. So test each optional part both with and without a value, and compare the whole text.
+A tag outside sections whose first name isn't in scope, such as `{{prams.time}}`, is an error, and so are partials (`{{> name}}`), `constructor`, `prototype` and `__proto__`, and a section that isn't closed. In a template without sections, a key that a schema doesn't have, such as `{{params.tiem}}`, is an error too. **Once a template has a section, only the keys of `config` outside sections are checked,** and no name inside a section: a misspelt `{{stylst}}` leaves a gap. So test each optional part both with and without a value, and compare the whole text.

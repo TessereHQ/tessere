@@ -25,8 +25,9 @@ FilesystemListener(partner)
       // Directly in the inbox: not in a folder of it, and not a hidden
       // file or order.csv.part.
       paths = ["inbox/*.{csv,CSV}"]
-      // Each file comes once, and is moved away.
-      on = ["created"]
+      // changed too: a file renamed over one that is still here, as after
+      // a run that failed, is changed.
+      on = ["created", "changed"]
       // Also those that came while the service was down.
       existing = true
       Workflow(@import-orders)
@@ -42,16 +43,17 @@ FilesystemListener(partner)
 `file` has `path`, from the root, such as `inbox/monday.csv`, `name`, `dir`, `ext` (`.csv`), `event`, `size` in bytes and `modified`, the file's own time, both left out for `deleted`, `time`, when the listener saw it, in UTC, and `watcher`. Nothing checks the names that you read of it: the `Params` refuse `file.pth`, and the run fails.
 
 - **A change runs the first watcher that takes it,** by its `paths`, `ignore` and `on`. A change that none takes leaves no record, not even at `debug`.
-- **A pattern matches the whole path from the root, with its case:** `inbox/*.csv` takes neither `inbox/2026/a.csv`, `inbox/A.CSV`, `inbox/.a.csv` nor `inbox/a.csv.part`. `inbox/**` takes every file below the inbox but hidden ones, and `inbox` or `inbox/` alone takes none.
+- **A pattern matches the whole path from the root:** `inbox/*.csv` takes neither `inbox/2026/a.csv`, `inbox/.a.csv` nor `inbox/a.csv.part`. `inbox/**` takes every file below the inbox but hidden ones, and `inbox` or `inbox/` alone takes none.
+- **Case counts on Linux, as in Docker.** On macOS and Windows, a part with a wildcard ignores it: `inbox/*.csv` takes `inbox/A.CSV` there, in a test too, and not in production. Write both, as above.
 - `paths`, `ignore`, `on` and `existing` take no expression. A folder from the environment goes in `root`.
 - A pattern with `..` or `\`, or one that starts with `/` or `!`, passes `validate`, and stops the service from starting. Put what to leave out in `ignore`.
 - **The listener follows no link.** A file that is a link is left out, and a folder that a pattern names, such as `inbox`, may not be one: the service doesn't start. The root may be a link.
 
 ## New, changed, and still being written
 
-`created` is a file that appears, also one renamed or moved into the folder, `changed` one written again, also when another is renamed over it, and `deleted` one removed or moved away. `on` is `created` and `changed` unless you say otherwise.
+`created` is a file that appears, also one renamed or moved into the folder, `changed` one written again, also when another is renamed over it, and `deleted` one removed or moved away. A file removed and written again within about 100 ms is one `changed`. `on` is `created` and `changed` unless you say otherwise.
 
-- **A file is handled once its size has stayed the same for `settle`,** 2 seconds by default. A writer that pauses longer, as a slow upload may, gets a run for half the file, as `created`, and one for the rest, as `changed`, which `on = ["created"]` leaves out.
+- **A file is handled once its size has stayed the same for `settle`,** 2 seconds by default. A writer that pauses longer, as a slow upload may, gets a run for half the file, as `created`, and one for the rest, as `changed`.
 - **Files that are there when the service starts don't settle:** with `existing`, one that is still being written is handled at once, half.
 - **So ask the partner to upload under another name,** such as `monday.csv.part` or a hidden one, and to rename the file when it is whole. The rename is a `created` of the whole file, and the pattern leaves the other name out.
 - A file that goes away before it has settled is never handled.
@@ -60,10 +62,10 @@ FilesystemListener(partner)
 
 **The listener remembers nothing.** Without `existing = true`, a file that came while the service was down is never handled, nor one that changed meanwhile. With it, every file that a pattern takes is handled at each start. So the workflow moves each file that it has handled to where no pattern takes it, with a connector that can.
 
-- **Move it last.** A run that fails leaves its file where it is, and nothing tries it again until the next start. A file whose run stopped halfway is handled again at the next start, from the first step, so let each step bear that.
+- **Move it last.** A run that fails leaves its file where it is, and nothing tries it again until the next start. A file that the partner sends again, renamed over it, is `changed`: without `changed` in `on`, it waits for that start too. A file whose run stopped halfway is handled again at the next start, from the first step, so let each step bear that.
 - **A file moved to a folder that a pattern takes is handled again there:** `**/*.csv` takes `done/monday.csv` too. With `deleted` in `on`, the move starts a run of its own.
-- A file of the same name that comes after the first was moved is `created` again.
-- The runs of one file wait for each other, and at most `concurrency` run at once, 4 by default. When the service stops, the changes still waiting are dropped, and the runs that have started get `drainTimeout`, 10 seconds.
+- A file of the same name that comes after the first was moved is handled again.
+- The runs of one file wait for each other, and at most `concurrency` run at once, 4 by default. When the service stops, the changes still waiting are dropped, and the runs that have started get `drainTimeout`, 10 seconds. Then the service closes its connectors: a run that still goes fails at its next call of one that holds a connection, such as a database's. Reading and moving files goes on.
 - **Each instance of the service handles each file,** so two of them read it twice, and one fails at the move. Let `enabled` turn the listener off on all instances but one, as above.
 
 ## Folders
@@ -74,7 +76,7 @@ FilesystemListener(partner)
 
 ## When a run fails
 
-The listener writes `run.failed`, with the file's `path`, and the workflow its own `workflow.failed`, with the error. Nothing else happens: the next change runs as usual. What the workflow gives goes nowhere, since nobody waits for it: only a test sees it.
+The listener writes `run.failed`, with the file's `path` and a `reason`. A workflow that failed writes `workflow.failed` too, with the error. One whose `Params` refused what the `params` gave wrote nothing: `run.failed` has the `problems`. Nothing else happens: the next change runs as usual. What the workflow gives goes nowhere, since nobody waits for it: only a test sees it.
 
 ## In tests
 

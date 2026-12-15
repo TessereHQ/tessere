@@ -47,7 +47,7 @@ resolver = (pour){{
 ```
 
 - **`in` looks in a list, and `of` for a key,** which is JavaScript's `in`: `"constructor" of prices` is true for any object. Look up a key from outside with `Object.keys(prices).includes(key)`, and loop over keys with `for own key, value of object`.
-- `%%` gives a remainder that is never negative, `//` divides and rounds down, and comparisons chain, as in `1 < x < 3`.
+- `%%` gives a remainder with the sign of the divisor, so never a negative one for a positive divisor, `//` divides and rounds down, and comparisons chain, as in `1 < x < 3`.
 - A variable can't have the name of something in scope, also in `catch`: `state = 1` is refused, and so is `catch error` in a test, where `error` is in scope.
 
 ## Layout
@@ -58,4 +58,4 @@ resolver = (pour){{
 
 ## Refused
 
-`while`, `until` and `loop`, for which `for` loops over a list or a range such as `[1..5]`, and JavaScript between backticks. `validate` reports these, and the refusals of JavaScript, at their place in the CoffeeScript.
+`while`, `until` and `loop`, for which `for` loops over a list or a range such as `[1..5]`, and JavaScript between backticks. `validate` reports these, and the refusals of JavaScript, at their place in the CoffeeScript, but a name that isn't in scope, such as `Date` or a misspelt variable, at the `{{` of the expression.

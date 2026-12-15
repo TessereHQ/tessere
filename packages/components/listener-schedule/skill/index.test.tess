@@ -29,7 +29,7 @@ TestSuite
             rows = {{ fixtures.appointments }}
             rowCount = 2
             row = {{ fixtures.appointments[0] }}
-    // The time in UTC: one that the cron expression doesn't give fails.
+    // With Z: without it, the time is in the machine's time zone.
     Listener(@jobs)
       event
         schedule = "reminders"
@@ -55,7 +55,8 @@ TestSuite
     Listener(@jobs)
       event
         schedule = "reminders"
-        time = "2026-07-01T06:00:00Z"
+        // Or with an offset: 06:00 UTC.
+        time = "2026-07-01T08:00:00+02:00"
     Expect
       reply
         outcome = "completed"
@@ -91,6 +92,7 @@ TestSuite
     Mocks
       Connector(@bookings)
         Call
+          times = 1
           error
             message = "Connection terminated unexpectedly"
     Listener(@jobs)

@@ -101,15 +101,16 @@ TestSuite
         value = {{ reply.watcher }}
         defined = false
 
-  Test(changed)
+  // Sent again, renamed over a file whose run failed.
+  Test(sent-again)
     Listener(@partner)
       event
         event = "changed"
         path = "inbox/monday.csv"
     Expect
-      Check(no-watcher)
-        value = {{ reply.watcher }}
-        defined = false
+      reply
+        watcher = "orders"
+        outcome = "completed"
 
   // The run fails, and the file stays in the inbox.
   Test(gone-before-it-was-read)
@@ -121,11 +122,15 @@ TestSuite
           error
             message = "The read of 'inbox/monday.csv' failed: it does not exist"
             code = "FS_NOT_FOUND"
-    Listener(@partner)
-      event
-        event = "created"
+    Workflow(@import-orders)
+      params
         path = "inbox/monday.csv"
+        name = "monday.csv"
+        received = "2026-12-14T08:00:00.000Z"
     Expect
-      reply
-        watcher = "orders"
-        outcome = "failed"
+      outcome = "failed"
+      error
+        code = "FS_NOT_FOUND"
+      Check(not-moved)
+        value = {{ state.done }}
+        defined = false

@@ -38,7 +38,7 @@ ScheduleListener(jobs)
 - **`validate` accepts any text and any time zone.** An expression that isn't valid, such as `0 25 * * *`, one that is never due, such as `0 0 30 2 *`, and a misspelt time zone stop the service when it starts. They fail each test that calls the listener, and none that calls the workflow.
 - A day of the month and a day of the week combine with OR, as in cron: `0 9 1-7 * MON` runs on the first seven days and on every Monday. The first Monday is `0 9 * * MON#1`. `L` in the day of the month is its last day, and `7` is Sunday, as `0` and `SUN` are.
 - **Times are those of the clock in the time zone:** the schedule's `timezone`, else the listener's, else UTC.
-- On the days the clocks change, a fixed time, such as `30 2 * * *`, runs at 03:00 when the clocks skip 02:30, and once when they repeat it. A time with `*` or a step in its hours or minutes keeps its pace in real time: `*/10 * * * *` runs every ten minutes through both changes, and `30 * * * *` twice in the hour that is repeated.
+- On the days the clocks change, a fixed time, such as `30 2 * * *`, runs at 03:00 when the clocks skip 02:30, and once when they repeat it. A time with `*` or a step in its minutes or hours isn't due in the hour that the clocks skip, and is due twice in the hour that they repeat. So `*/10 * * * *` keeps its pace in real time, but `0 */2 * * *` runs three hours apart in spring and one in autumn, and `*/30 2 * * *` not at all on the day in spring. A schedule whose pace matters gets `timezone = "UTC"`.
 - When the service starts, its system log gives the next time each schedule is due, in UTC, in `The schedule listener started`. Read it to check an expression.
 
 ## What a run has
@@ -54,13 +54,13 @@ ScheduleListener(jobs)
 
 - **A run that is due while the last run of its schedule still goes is left out,** with the warning `run.skipped`, unless `overlap = "allow"`. Two schedules run side by side.
 - **Nothing makes up for a time that passed while the service wasn't running:** a deploy over 08:00 loses that morning's reminders, and nothing reports it. A run that starts late, after the machine slept, runs once, with the `time` it was due.
-- **A run that fails isn't tried again.** The next is when the schedule is due again. The app log has `run.failed` at `error`, with the reason `workflow`, and the workflow's own `workflow.failed`, with the error. Parameters that the workflow refuses give the reason `parameters` and the `problems`.
+- **A run that fails isn't tried again.** The next is when the schedule is due again. The app log has `run.failed` at `error`, with the reason `workflow`, and the workflow's own `workflow.failed`, with the error. Parameters that the workflow refuses give the reason `parameters` and the `problems`, and an expression of `params` that fails, such as `{{ schedule.x.y }}`, the reason `mapping` and its `error`. With `internal`, Tessere itself failed, and the system log has why.
 - **The workflow's result goes nowhere:** `run.completed` doesn't hold it. Log what matters in the workflow.
 
 ## Several instances, and stopping
 
 - **Each instance of the service runs every schedule,** such as each container of a deployment: nothing coordinates them. Turn the listener off on all but one, with `enabled` from the environment, as above. On several workers of one instance, `tessere run --workers`, it runs in the first only.
-- **On Ctrl+C or SIGTERM** no run starts any more, and those that are running get `drainTimeout`, 10 seconds unless you set it. After that the system log warns `Runs were still going after the drain timeout`, but nothing stops them: the process ends when they do, or at once at a second signal, wherever the run is. So write a job that can stop anywhere and run again, as one statement in a database can.
+- **On Ctrl+C or SIGTERM** no run starts any more, and those that are running get `drainTimeout`, 10 seconds unless you set it. After that the system log warns `Runs were still going after the drain timeout`, and the connectors close: a run that still goes fails at its next call of one that holds a connection, such as a database's, with the reason `workflow`. The process ends when the runs do, or at once at a second signal. So give `drainTimeout` more than the longest run takes, and write a job that can stop anywhere and run again, as one statement in a database can.
 
 ## In tests
 
@@ -75,7 +75,7 @@ Test(reminds-at-eight-in-winter)
           params
             day = "2026-12-15"
         // ...
-  // The time in UTC: one that the cron expression doesn't give fails.
+  // With Z: without it, the time is in the machine's time zone.
   Listener(@jobs)
     event
       schedule = "reminders"
@@ -87,6 +87,6 @@ Test(reminds-at-eight-in-winter)
         reminded = 2
 ```
 
-- **The `time` must be one that the schedule is due at,** in its time zone, or the test fails with `is not due at`, and the next time it is. So a test at 07:00 UTC in winter and one at 06:00 in summer check the expression and the time zone together.
+- **The `time` must be one that the schedule is due at,** in its time zone, or the test fails with `is not due at`, and the next time it is. So a test at 07:00 UTC in winter and one at 06:00 in summer check the expression and the time zone together. Write it with `Z` or an offset, such as `+01:00`: `2026-12-15T08:00:00` passes on a machine in Amsterdam, and fails on one in UTC, as CI's may be.
 - The `reply` has the `outcome`, `completed` or `failed`, and the workflow's `result`.
 - A test runs a schedule also when it is turned off, and never leaves one out, so `enabled`, `overlap`, missed times and stopping are seen only with `tessere run`. A cron expression with seconds, such as `*/5 * * * * *`, shows them in a minute.

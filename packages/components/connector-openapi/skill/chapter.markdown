@@ -57,12 +57,12 @@ AssertStep(tracked)
   message = "A booked shipment has a trackingNumber"
 ```
 
-- **Name the operation** by its `operationId`, or by `method` and `path` as the document writes them, with the names of its parameters: `path = "/shipments/{shipmentId}"`. Neither can be an expression. One that the document doesn't have fails the step when it runs, with `OPENAPI_UNKNOWN_OPERATION` and the operations that it has: neither `validate`, the start nor a test with a mock sees it.
+- **Name the operation** by its `operationId`, or by `method` and `path` as the document writes them, with the names of its parameters: `path = "/shipments/{shipmentId}"`. Neither can be an expression. One that the document doesn't have fails the step when it runs, with `OPENAPI_UNKNOWN_OPERATION`: neither `validate`, the start nor a test with a mock sees it. Its message lists the operationIds for an `operationId`, and not for a `method` and `path`.
 - **Each place has its key:** `params` holds only the path's parameters, and `query`, `headers`, `cookies` and `body` the others. A name that the operation doesn't declare in `params`, `query` or `cookies` is refused. A header that it doesn't declare is sent as it is.
 - **Parameters are written as the document says,** lists and objects by their `style` and `explode`, and a path parameter as one segment: `a/b` is sent as `a%2Fb`, and `..` is refused.
-- **They are checked as a server reads them,** so `"2"` is an integer there. A body is checked as the JSON that it is sent as, where `"2"` isn't one, also in a form. `undefined` is left out everywhere. `null` is sent as an empty text in a parameter, which a number refuses, and as `null` in a body.
+- **They are checked as a server reads them,** so `"2"` is an integer there. A body is checked as the JSON that it is sent as, where `"2"` isn't one, also in a form. `undefined` is left out everywhere. `null` is sent as an empty text in a parameter, which a number refuses, and as `null` for a property of a body, while `body = {{ null }}` is no body.
 - **The document's defaults aren't added:** a request is sent as the script writes it.
-- A body is JSON, unless the step's `content-type` header names `text/plain` or `application/x-www-form-urlencoded`. A body of `multipart/form-data` or a file can't be sent: the step fails with `OPENAPI_UNSUPPORTED_OPERATION`.
+- **A body is sent as the operation's JSON,** else as the form or the text that it documents, unless the step's `content-type` header names another. A form takes single values only: a list is sent as `x%2Cy`, and an object as `[object Object]`, without an error. `multipart/form-data` and files can't be sent: the step fails with `OPENAPI_UNSUPPORTED_OPERATION` when the operation documents nothing else, and with `OPENAPI_INVALID_REQUEST` when the `content-type` header names it.
 
 ## What fails the step, and what doesn't
 

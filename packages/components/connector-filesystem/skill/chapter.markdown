@@ -18,7 +18,7 @@ FilesystemConnector(orders)
     timeout = 10_000
 ```
 
-- **Every path is relative to the root, and none leaves it.** `..` fails the step, also in `inbox/../done`, and so do an absolute path, a `\` and a link that leads out of the root. So a name from a file, a request or a model may go into a path, though it may name any file in the root.
+- **Every path is relative to the root, and none leaves it.** A path that starts with `..`, an absolute one and a link that leads out fail the step with `FS_OUTSIDE_ROOT`. A `..` further on, as in `inbox/../done`, and a `\` fail it too, with `FS_INVALID_REQUEST`. So a name from a file, a request or a model may go into a path, though it may name any file in the root.
 - **A relative `root` is relative to the folder that the service runs in,** not to the script. `"."` gives every step the project, its `.env` too: give the files a folder of their own, absolute, from the environment.
 - The root must exist, or the service doesn't start, unless `createRoot = true`.
 
@@ -88,14 +88,14 @@ ConnectorStep(done)
     to = "done/{{ params.name }}"
 ```
 
-- **`write` replaces a file unless `mode = "create"`,** and `move` and `copy` replace none unless `overwrite = true`. Both fail the step otherwise, with `FS_EXISTS`. A listener on the folder sees the file appear whole, and never the hidden name. `append` adds to the file where it is, so a reader may see a part.
+- **`write` replaces a file unless `mode = "create"`,** and `move` and `copy` replace none unless `overwrite = true`. Both fail the step otherwise, with `FS_EXISTS`. A listener on the folder sees the file appear whole, and never the hidden name. `append` adds to the file where it is, so a reader may see a part. Where the file system has no hard links, as on some shares, `create` and a `move` or `copy` without `overwrite` write the file in place too.
 - **`to = "done"` doesn't move into the folder:** it fails, since `done` is a folder. A `write`, a `move` and a `copy` create the folders their path needs. They take only files.
 - `delete` takes a folder that is empty, or any with `recursive = true`, never the root.
-- `list` gives the entries below `path` whose paths from there match the `pattern`: `*.csv` those in it, `**/*.csv` those below it too, with their case. They are sorted by name, capitals first, without hidden names or links, and `truncated` is `true` when there were more than `limit`, at most 10000.
+- `list` gives the entries below `path` whose paths from there match the `pattern`: `*.csv` those in it, `**/*.csv` those below it too. Case counts on Linux, and on macOS and Windows only where a part of the pattern has no wildcard. Each entry's `path` starts at the root, as `inbox/monday.csv`, so give it to the next step as it is. They are sorted by name, capitals first, without hidden names or links, and `truncated` is `true` when there were more than `limit`, at most 10000.
 
 ## When it fails
 
-The step fails, and the workflow with it, with a `code`: `FS_NOT_FOUND`, `FS_EXISTS`, `FS_NOT_A_FILE`, `FS_NOT_A_DIRECTORY`, `FS_NOT_EMPTY`, `FS_TOO_LARGE`, `FS_INVALID_CONTENT` for a file that isn't JSON, `FS_INVALID_REQUEST` for options that don't fit, `FS_OUTSIDE_ROOT`, `FS_READ_ONLY` for a change with `readOnly = true`, `FS_TIMEOUT` after `timeout`, 30 seconds by default, and `FS_IO` for what the system refuses, such as a file without permission. Nothing is tried again. The log has each in `call.failed`, and a path or a change that was refused in `call.refused`.
+The step fails, and the workflow with it, with a `code`: `FS_NOT_FOUND`, `FS_EXISTS`, `FS_NOT_A_FILE`, `FS_NOT_A_DIRECTORY`, `FS_NOT_EMPTY`, `FS_TOO_LARGE`, `FS_INVALID_CONTENT` for a file that isn't JSON, `FS_INVALID_REQUEST` for options that don't fit or a path with a `..` inside or a `\`, `FS_OUTSIDE_ROOT` for one that leaves the root, `FS_READ_ONLY` for a change with `readOnly = true`, `FS_TIMEOUT` after `timeout`, 30 seconds by default, and `FS_IO` for what the system refuses, such as a file without permission. Nothing is tried again. The log has each in `call.failed`, and a path or a change that was refused in `call.refused`.
 
 ## In tests
 
