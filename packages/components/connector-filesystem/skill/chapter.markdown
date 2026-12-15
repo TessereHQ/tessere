@@ -34,7 +34,7 @@ FilesystemConnector(orders)
 | `delete`       | `path`; `recursive = false`                                                                              | `path`, `deleted`                                                           |
 | `mkdir`        | `path`                                                                                                   | `path`, `created`                                                           |
 
-- **An option that the operation doesn't take fails the step, even when it is `undefined`.** Neither `validate` nor a test with a mock sees it, so write a step for each operation, with its own options.
+- **An option that the operation doesn't take fails the step,** and neither `validate` nor a test with a mock sees it. An option whose value is `undefined` is left out, so one step can pass `{{ params.mode }}` through for several operations.
 - **Three operations answer rather than fail:** `stat` gives `exists = false` for what isn't there, `delete` gives `deleted = false`, and `mkdir` of a folder that is there gives `created = false`. A `read`, `move`, `copy` or `list` of what isn't there fails the step. So ask with `stat`, and let a `condition` decide:
 
 ```tess
