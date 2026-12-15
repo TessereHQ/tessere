@@ -69,6 +69,54 @@ describe('writing a parameter', () => {
     expect(decode(query, '', nullable, none)).toEqual({ ok: true, value: null });
   });
 
+  it.each([
+    [{ in: 'query' }, { type: ['string', 'null'] }, null, ''],
+    [{ in: 'header' }, { anyOf: [TEXT, { type: 'null' }] }, null, ''],
+    [{ in: 'query' }, { enum: ['a', null] }, null, ''],
+    [{ in: 'query' }, { const: null }, null, ''],
+    [{ in: 'query' }, {}, null, ''],
+    [{ in: 'query', explode: false }, { type: 'array', items: { type: ['string', 'null'] } }, ['a', null], 'a,'],
+    [{ in: 'query', explode: false }, { type: 'array' }, [null], ''],
+    [{ in: 'header' }, { type: 'object', additionalProperties: { type: ['string', 'null'] } }, { a: null }, 'a,'],
+    [{ in: 'query', style: 'deepObject' }, { type: 'object' }, { a: null }, { a: '' }],
+  ])('writes for %j of %j, which allows null, the value %j as %j', (options, schema, value, raw) => {
+    expect(encode(parameter(options as Pick<Parameter, 'in'>), value, schema, none)).toEqual({ ok: true, raw });
+  });
+
+  it.each([
+    [{ in: 'query' }, TEXT, null, 'must be a string'],
+    [{ in: 'header' }, TEXT, null, 'must be a string'],
+    [{ in: 'path' }, TEXT, null, 'must be a string'],
+    [{ in: 'query' }, { type: ['string', 'integer'] }, null, 'must be a string or an integer'],
+    [{ in: 'query' }, { $ref: '#/text' }, null, 'must be a string'],
+    [{ in: 'query' }, { anyOf: [TEXT, INTEGER] }, null, 'must not be null'],
+    [{ in: 'query' }, { oneOf: [TEXT, { enum: ['a'] }] }, null, 'must not be null'],
+    [{ in: 'query' }, { allOf: [{}, TEXT] }, null, 'must not be null'],
+    [{ in: 'query' }, { enum: ['a', 'b'] }, null, 'must not be null'],
+    [{ in: 'query' }, { const: 'a' }, null, 'must not be null'],
+    [{ in: 'query' }, { type: 'array', items: TEXT }, ['a', null], 'has a null item, which must be a string'],
+    [
+      { in: 'query', explode: false },
+      { type: 'array', prefixItems: [{ type: 'null' }, TEXT] },
+      [null, null],
+      'has a null item, which must be a string',
+    ],
+    [{ in: 'query' }, OBJECT, { role: null }, "has null for 'role', which must be a string"],
+    [
+      { in: 'header' },
+      { type: 'object', additionalProperties: { enum: ['a'] } },
+      { a: null },
+      "has null for 'a', which must not be null",
+    ],
+  ])("refuses for %j of %j the value %j, which it doesn't allow: %s", (options, schema, value, text) => {
+    const resolve = (ref: string) => (ref === '#/text' ? TEXT : undefined);
+    expect(encode(parameter(options as Pick<Parameter, 'in'>), value, schema, resolve)).toEqual({
+      ok: false,
+      code: 'type',
+      text,
+    });
+  });
+
   it('writes a value of any shape for a schema that gives no type', () => {
     const query = parameter({ in: 'query', explode: false });
     expect(encode(query, [1, 'a'], {}, none)).toEqual({ ok: true, raw: '1,a' });

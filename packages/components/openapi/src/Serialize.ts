@@ -36,7 +36,8 @@ function nouns(types: readonly string[]): string {
 }
 
 // A value that isn't a list or an object, as text. Null is the empty text,
-// which `convert` reads as null where the schema allows it.
+// which `convert` reads as null where the schema allows it, and which
+// `nullRefused` keeps from a schema that doesn't.
 function textOf(value: unknown): string | undefined {
   if (value === null) {
     return '';
@@ -48,6 +49,44 @@ function textOf(value: unknown): string | undefined {
     return String(value);
   }
   return undefined;
+}
+
+// Whether a schema may allow null: its `type`, `enum` and `const` don't
+// rule it out, nor do all the branches of its `anyOf` or `oneOf`, or one of
+// its `allOf`. OpenAPI 3.0's `nullable` is already a type of `null` here.
+function allowsNull(schema: unknown, resolve: (ref: string) => unknown, depth: number): boolean {
+  if (depth > 32) {
+    return true;
+  }
+  const described = target(schema, resolve);
+  const types = typesOf(described);
+  if (types.length > 0 && !types.includes('null')) {
+    return false;
+  }
+  if (Array.isArray(described.enum) && !described.enum.includes(null)) {
+    return false;
+  }
+  if (Object.hasOwn(described, 'const') && described.const !== null) {
+    return false;
+  }
+  const allows = (branch: unknown) => allowsNull(branch, resolve, depth + 1);
+  for (const key of ['anyOf', 'oneOf'] as const) {
+    const branches = described[key];
+    if (Array.isArray(branches) && !branches.some(allows)) {
+      return false;
+    }
+  }
+  return !Array.isArray(described.allOf) || described.allOf.every(allows);
+}
+
+// Why a schema refuses null, which would otherwise be sent as the empty text
+// that a string takes: undefined for one that allows it, and for none.
+function nullRefused(schema: unknown, resolve: (ref: string) => unknown): string | undefined {
+  if (schema === undefined || allowsNull(schema, resolve, 0)) {
+    return undefined;
+  }
+  const types = typesOf(target(schema, resolve));
+  return types.length > 0 ? `must be ${nouns(types)}` : 'must not be null';
 }
 
 // The texts of a list's items, or of an object's values, by key: undefined
@@ -80,10 +119,23 @@ function delimiterOf(parameter: Parameter): string {
   }
 }
 
-function encodeList(parameter: Parameter, items: readonly unknown[]): Encoded {
+function encodeList(
+  parameter: Parameter,
+  items: readonly unknown[],
+  described: Readonly<Record<string, unknown>>,
+  resolve: (ref: string) => unknown,
+): Encoded {
   const texts = textsOf(items);
   if (texts === undefined) {
     return fail('type', 'must be a list of single values');
+  }
+  const prefix = Array.isArray(described.prefixItems) ? described.prefixItems : [];
+  for (const [index, item] of items.entries()) {
+    const refusal =
+      item === null ? nullRefused(index < prefix.length ? prefix[index] : described.items, resolve) : undefined;
+    if (refusal !== undefined) {
+      return fail('type', `has a null item, which ${refusal}`);
+    }
   }
   const { name, style, explode } = parameter;
   // Each item under the parameter's own key.
@@ -107,6 +159,7 @@ function encodeObject(
   parameter: Parameter,
   value: Readonly<Record<string, unknown>>,
   described: Readonly<Record<string, unknown>>,
+  resolve: (ref: string) => unknown,
 ): Encoded {
   // A property that is undefined is one the object doesn't have.
   const entries = Object.entries(value).filter(([, entry]) => entry !== undefined);
@@ -114,6 +167,15 @@ function encodeObject(
   const texts = textsOf(entries.map(([, entry]) => entry));
   if (texts === undefined) {
     return fail('type', 'must be an object of single values');
+  }
+  const properties = isRecord(described.properties) ? described.properties : {};
+  const additional = isRecord(described.additionalProperties) ? described.additionalProperties : undefined;
+  for (const [key, entry] of entries) {
+    const refusal =
+      entry === null ? nullRefused(Object.hasOwn(properties, key) ? properties[key] : additional, resolve) : undefined;
+    if (refusal !== undefined) {
+      return fail('type', `has null for '${key}', which ${refusal}`);
+    }
   }
   const { name, style, explode } = parameter;
   // Each property under a key of its own: `name[key]`, or the key itself,
@@ -174,7 +236,9 @@ function refused(parameter: Parameter, raw: RawValue | undefined): Encoded | und
  * Writes a parameter's value as its style and explode say: what `decode`
  * reads, the other way around. The value must have the shape its schema
  * gives it, a list, an object or a single value, whose texts are then for
- * the check to judge, as a server would.
+ * the check to judge, as a server would. A null, written as the empty text,
+ * is refused where its schema doesn't allow null, since the check would take
+ * that text for a string.
  *
  * @param value The value, as JSON data. Undefined for a parameter that is
  *   left out.
@@ -201,16 +265,19 @@ export function encode(
     const shape = shapeOf(described);
     const types = typesOf(described);
     const text = textOf(value);
+    const refusal = value === null ? nullRefused(described, resolve) : undefined;
     if (shape === 'array' && !Array.isArray(value)) {
       encoded = fail('type', 'must be a list');
     } else if (shape === 'object' && !isRecord(value)) {
       encoded = fail('type', 'must be an object');
     } else if (shape === 'value' && types.length > 0 && text === undefined) {
       encoded = fail('type', `must be ${nouns(types)}`);
+    } else if (refusal !== undefined) {
+      encoded = fail('type', refusal);
     } else if (Array.isArray(value)) {
-      encoded = encodeList(parameter, value);
+      encoded = encodeList(parameter, value, described, resolve);
     } else if (isRecord(value)) {
-      encoded = encodeObject(parameter, value, described);
+      encoded = encodeObject(parameter, value, described, resolve);
     } else if (text === undefined) {
       encoded = fail('type', 'must be a single value, a list or an object');
     } else {
