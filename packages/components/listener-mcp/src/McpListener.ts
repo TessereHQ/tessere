@@ -458,7 +458,7 @@ export class McpListener implements IListener, IInjectable {
    * parameters the script binds.
    *
    * @param event The `tool`'s name, its `arguments`, and the request's
-   *   `headers`, if any.
+   *   `headers`, if any, whose names are lower-cased, as over HTTP.
    * @returns What the calling agent would get: the result as content, or what
    *   went wrong, with `isError`.
    * @throws Error if the listener offers no such tool.
@@ -467,12 +467,21 @@ export class McpListener implements IListener, IInjectable {
     const {
       tool: name,
       arguments: args = {},
-      headers = {},
+      headers: given,
     } = (event ?? {}) as {
       tool?: unknown;
       arguments?: Record<string, unknown>;
-      headers?: Readonly<Record<string, string | string[]>>;
+      headers?: unknown;
     };
+    // Named in lower case, as Node gives a request's headers over HTTP, so
+    // that a script reads them alike in a test and in production; a list
+    // stays the list it is.
+    const headers = Object.fromEntries(
+      Object.entries(isRecord(given) ? given : {}).map(([key, value]) => [
+        key.toLowerCase(),
+        Array.isArray(value) ? value.map(String) : String(value),
+      ]),
+    );
     const tool = this.tools.find((each) => each.getId() === name);
     if (tool === undefined) {
       const names = this.tools.map((each) => each.getId());

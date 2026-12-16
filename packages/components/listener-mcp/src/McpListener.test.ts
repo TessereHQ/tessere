@@ -883,6 +883,26 @@ describe('a call of a tool it is given to handle (inject)', () => {
     expect(context.values[0]?.request).toEqual({ method: 'POST', path: '/tools', headers: { 'x-customer-id': 'c1' } });
   });
 
+  it('names the headers in lower case, as over HTTP, and keeps a list as the list it is', async () => {
+    const calls: [string, unknown][] = [];
+    const { listener } = listenerOf({ session });
+    const context = contextOf((id, params) => {
+      calls.push([id, params]);
+      return Promise.resolve({ orders: [] });
+    });
+    await listener.inject(context, {
+      tool: 'find-orders',
+      arguments: { status: 'open' },
+      headers: { 'X-Customer-Id': 'c1', Accept: ['application/json', 'text/event-stream'] },
+    });
+    expect(calls).toEqual([['find-orders', { status: 'open', customerId: 'c1' }]]);
+    expect(context.values[0]?.request).toEqual({
+      method: 'POST',
+      path: '/mcp',
+      headers: { 'x-customer-id': 'c1', accept: ['application/json', 'text/event-stream'] },
+    });
+  });
+
   it('reports a session mapping that fails, gives what went wrong, and refuses a tool it does not offer', async () => {
     const failing: IResolver = { resolve: () => Promise.reject(new Error('No headers')) };
     const { listener, events } = listenerOf({ session: failing });

@@ -175,7 +175,8 @@ types:
           # The tool's name: the id of its workflow or agent.
           tool: { type: string }
           arguments: { type: object, additionalProperties: true }
-          # The request's headers, which the session mapping reads.
+          # The request's headers, which the session mapping reads, their names
+          # lower-cased, as over HTTP.
           headers:
             type: object
             additionalProperties: { type: [string, array] }
