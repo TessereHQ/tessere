@@ -1020,6 +1020,41 @@ describe('MongodbConnector.checkQueries', () => {
     expect(client.closed).toBe(1);
   });
 
+  it('says that the check failed unexpectedly, not that the queries are not valid, when the driver fails', async () => {
+    server.listError = new TypeError('cursor.toArray is not a function');
+    const { connector, client } = connectorOf({}, [byId()]);
+    await expect(connector.checkQueries()).rejects.toMatchObject({
+      code: 'MONGODB_ERROR',
+      query: undefined,
+      message:
+        "MongodbConnector 'shop': the check of its queries failed unexpectedly: cursor.toArray is not a function",
+    });
+    expect(client.closed).toBe(1);
+  });
+
+  it('says that its queries are not valid when the driver refuses the request for their collections', async () => {
+    server.listError = driverError('MongoInvalidArgumentError', 'Option nameOnly must be a boolean');
+    const { connector } = connectorOf({}, [byId()]);
+    await expect(connector.checkQueries()).rejects.toMatchObject({
+      code: 'MONGODB_INVALID_QUERY',
+      query: undefined,
+      message: "MongodbConnector 'shop': its queries are not valid: Option nameOnly must be a boolean",
+    });
+  });
+
+  it("says that it can't check the queries when the user may not list the collections", async () => {
+    server.listError = serverError(
+      13,
+      'Unauthorized',
+      'not authorized on shop to execute command { listCollections: 1 }',
+    );
+    const { connector } = connectorOf({}, [byId()]);
+    await expect(connector.checkQueries()).rejects.toMatchObject({
+      code: 'MONGODB_PERMISSION',
+      message: containing("MongodbConnector 'shop' can't check its queries: not authorized on shop"),
+    });
+  });
+
   it("says when the database can't be reached, and how to start without the check", async () => {
     server.listError = driverError('MongoServerSelectionError', 'connect ECONNREFUSED 127.0.0.1:27017');
     const { connector } = connectorOf({}, [byId()]);
