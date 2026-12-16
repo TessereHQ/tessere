@@ -36,6 +36,13 @@ describe('readMetadata', () => {
     expect(readMetadata(metadata)).toEqual({ tag: 'a, b, c', 'trace-bin': ['AQ==', 'Ag=='] });
   });
 
+  it('joins the values of a repeated cookie with "; ", as Node\'s HTTP/2 does', () => {
+    const metadata = new grpc.Metadata();
+    metadata.add('cookie', 'a=1');
+    metadata.add('cookie', 'b=2');
+    expect(readMetadata(metadata)).toEqual({ cookie: 'a=1; b=2' });
+  });
+
   it('reads no metadata as none', () => {
     expect(readMetadata(undefined)).toEqual({});
   });

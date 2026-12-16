@@ -22,7 +22,7 @@ function isReserved(name: string): boolean {
 
 /**
  * Reads metadata that grpc-js gives, leaving out gRPC's own headers. The
- * values of a text name are joined with `, `, as a call's are when they
+ * values of a text name are joined with `, ` (`; ` for `cookie`), as a call's are when they
  * arrive, since Node's HTTP/2 joins them, so that metadata that didn't come
  * through a call, such as an injected call's, reads as a call's would.
  */
@@ -34,7 +34,7 @@ export function readMetadata(metadata: Grpc.Metadata | undefined): MetadataValue
     }
     const texts = list.map((value) => (typeof value === 'string' ? value : Buffer.from(value).toString('base64')));
     // grpc-js splits a binary name's values, which joined would not be Base64.
-    values[name] = name.endsWith('-bin') && texts.length > 1 ? texts : texts.join(', ');
+    values[name] = name.endsWith('-bin') && texts.length > 1 ? texts : texts.join(name === 'cookie' ? '; ' : ', ');
   }
   return values;
 }

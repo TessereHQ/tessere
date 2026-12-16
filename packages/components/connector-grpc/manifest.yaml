@@ -173,7 +173,7 @@ types:
           description: >-
             The response's headers and trailers, by lower-case name: a text, one that the server sent more than once
             joined with `, `, such as `"a, b"`; under a name that ends in `-bin`, its bytes in Base64, and a list of
-            them for one sent more than once.
+            them for one sent more than once. A test's mock gives a text name as its joined text too, never as a list.
           additionalProperties: { type: [string, array], items: { type: string } }
           default: {}
       additionalProperties: false
