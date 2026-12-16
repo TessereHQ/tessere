@@ -1444,6 +1444,16 @@ describe('a client that goes away before it is answered (LHTTP-021)', () => {
     void closing.then(() => request.destroy());
   }
 
+  // Resolves once the listener has seen its client's connection close: the
+  // listener forgets a connection when it closes, in the same turn as its
+  // response's close, so it knows by then that the client has gone.
+  async function left(listener: HttpListener): Promise<void> {
+    const { connections } = listener as unknown as { connections: Map<unknown, number> };
+    while (connections.size > 0) {
+      await delay(5, undefined);
+    }
+  }
+
   // Resolves once the request's outcome has been reported.
   async function ended(events: Events): Promise<Emitted> {
     for (;;) {
@@ -1465,7 +1475,7 @@ describe('a client that goes away before it is answered (LHTTP-021)', () => {
       responders: [responder('denied', { condition: () => false, statusCode: 401 })],
     });
     const telemetry = new RecordingTelemetry();
-    const { url, calls, events } = await serve(
+    const { url, calls, events, listener } = await serve(
       [route({ handlers: [first, handler('second')] })],
       async (_params, id) => {
         if (id === 'first') {
@@ -1479,7 +1489,7 @@ describe('a client that goes away before it is answered (LHTTP-021)', () => {
     postAndLeave(url, arrival);
     await arrival;
     // The listener sees the connection close while the first workflow runs.
-    await delay(50, undefined);
+    await left(listener);
     release();
     expect(await ended(events)).toEqual({
       name: 'request.cancelled',
@@ -1504,17 +1514,33 @@ describe('a client that goes away before it is answered (LHTTP-021)', () => {
   it("starts no handler's call once it has gone, as while the call's point is paused", async () => {
     const recording = new RecordingDebugger();
     recording.pauseAt(({ name }) => name === 'call');
-    const { url, calls, events } = await serve([route({ handlers: [handler('first')] })], () => ({}), {
+    const { url, calls, events, listener } = await serve([route({ handlers: [handler('first')] })], () => ({}), {
       debug: recording.handle('HttpListener', 'my-listener'),
     });
     let leave: () => void = () => undefined;
     postAndLeave(url, new Promise<void>((resolve) => (leave = resolve)));
     const paused = await recording.nextPause();
     leave();
-    await delay(50, undefined);
+    await left(listener);
     recording.resume(paused);
     expect(await ended(events)).toMatchObject({ name: 'request.cancelled', data: { workflow: 'first' } });
     expect(calls.workflows).toEqual([]);
+  });
+
+  it("ends the request as cancelled when it goes away while the reply's point is paused", async () => {
+    const recording = new RecordingDebugger();
+    recording.pauseAt(({ name }) => name === 'reply');
+    const { url, calls, events, listener } = await serve([route({ handlers: [handler('first')] })], () => ({}), {
+      debug: recording.handle('HttpListener', 'my-listener'),
+    });
+    let leave: () => void = () => undefined;
+    postAndLeave(url, new Promise<void>((resolve) => (leave = resolve)));
+    const paused = await recording.nextPause();
+    leave();
+    await left(listener);
+    recording.resume(paused);
+    expect(await ended(events)).toMatchObject({ name: 'request.cancelled', data: { workflow: 'first' } });
+    expect(calls.workflows.map(({ id }) => id)).toEqual(['first']);
   });
 });
 

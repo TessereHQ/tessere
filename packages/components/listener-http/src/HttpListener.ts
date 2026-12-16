@@ -567,8 +567,20 @@ export class HttpListener implements IListener, IInjectable {
                 : undefined;
             const answered = await this.outcome(route, execution, workflowResolver, stream, gone.signal);
             // A response sent as a stream has started, so only one that
-            // hasn't is checked.
+            // hasn't is checked, and only while its client is there.
             const streamed = stream?.isOpen() === true;
+            const outcome = streamed || gone.signal.aborted ? answered : await this.checked(route, answered, execution);
+            // The reply is at the responder that gave it, or at the route for
+            // a response of the listener's own (DBG-011).
+            if (this.debug.enabled && !gone.signal.aborted) {
+              await this.debug.point({
+                name: 'reply',
+                source: outcome.source ?? route.getSource(),
+                values: { ...executionValues(execution), response: outcome.response },
+              });
+            }
+            // The client may have gone while the response was checked, or
+            // while the reply's point was paused (LHTTP-021).
             if (gone.signal.aborted) {
               const { handler, workflow, agent } = answered.data;
               // A stream had started, with a 200, when its client went away;
@@ -588,16 +600,6 @@ export class HttpListener implements IListener, IInjectable {
                 reply.hijack();
               }
               return undefined;
-            }
-            const outcome = streamed ? answered : await this.checked(route, answered, execution);
-            // The reply is at the responder that gave it, or at the route for
-            // a response of the listener's own (DBG-011).
-            if (this.debug.enabled) {
-              await this.debug.point({
-                name: 'reply',
-                source: outcome.source ?? route.getSource(),
-                values: { ...executionValues(execution), response: outcome.response },
-              });
             }
             this.answered(span, request, route, outcome.response.statusCode, outcome.data);
             this.events.emit(outcome.event, {
