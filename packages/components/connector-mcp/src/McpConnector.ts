@@ -358,7 +358,7 @@ export class McpConnector implements IConnector<McpConnectorRequest, McpConnecto
   private async attempt<T>(
     call: Call,
     signal: AbortSignal | undefined,
-    fn: (client: Client, options: { signal: AbortSignal }, meta: Record<string, string>) => Promise<T>,
+    fn: (client: Client, options: { signal: AbortSignal; timeout: number }, meta: Record<string, string>) => Promise<T>,
   ): Promise<T> {
     const start = performance.now();
     const maxAttempts = call.repeatable ? this.retryCount + 1 : 1;
@@ -378,7 +378,9 @@ export class McpConnector implements IConnector<McpConnectorRequest, McpConnecto
         return await this.traced(call, async (meta) => {
           const client = await this.connect(attemptSignal);
           session = this.connection?.transport.sessionId;
-          return fn(client, { signal: attemptSignal }, meta);
+          // The SDK ends a request after its own timeout, 60 seconds, unless
+          // it is given one, so the connector's is given beside the signal.
+          return fn(client, { signal: attemptSignal, timeout: this.timeout }, meta);
         });
       } catch (error) {
         lastError = error;
@@ -469,7 +471,7 @@ export class McpConnector implements IConnector<McpConnectorRequest, McpConnecto
         this.url,
         headers !== undefined ? { requestInit: { headers } } : {},
       );
-      this.connection = { client, transport, ready: client.connect(transport, { signal }) };
+      this.connection = { client, transport, ready: client.connect(transport, { signal, timeout: this.timeout }) };
     }
     const connection = this.connection;
     await connection.ready;
