@@ -1,6 +1,7 @@
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { ErrorObject, ValidateFunction } from 'ajv';
 import formats from 'ajv-formats';
+import { breaksDependency, dependenciesOf, propertyOf } from './Manifest';
 import type { ManifestSchema, ManifestType, SchemaOptions } from './Manifest';
 
 /** A JSON Schema, as Ajv takes it. */
@@ -240,6 +241,37 @@ function exclusiveProblems(schema: ManifestSchema, values: Readonly<Record<strin
   return problems;
 }
 
+// Values as a sentence lists them: `'a'`, `'a' or 'b'`, `'a', 'b' or 'c'`.
+function either(values: readonly unknown[]): string {
+  const shown = values.map(show);
+  return shown.length <= 1 ? shown.join('') : `${shown.slice(0, -1).join(', ')} or ${shown.at(-1) ?? ''}`;
+}
+
+// An entry given while another attribute has none of the values that allow
+// it (`x-tessere.onlyWhen`), such as a route's retryCount with onFailure
+// retry, or left out while that attribute has one of the values that
+// require it (`x-tessere.requiredWhen`). The attribute's value is the one
+// given, or else its default. A run-time value is a resolver by now, which
+// is not checked, as the DSL doesn't check an expression. Nor is a rule
+// whose entry has a default, which the values always give (`dependenciesOf`).
+function dependencyProblems(schema: ManifestSchema, values: Readonly<Record<string, unknown>>): string[] {
+  const problems: string[] = [];
+  for (const dependency of dependenciesOf(schema)) {
+    const { rule, name, on, values: listed } = dependency;
+    const given = values[on];
+    const value = given === undefined ? propertyOf(schema, on)?.default : given;
+    if (!breaksDependency(dependency, values[name] !== undefined, value)) {
+      continue;
+    }
+    problems.push(
+      rule === 'onlyWhen'
+        ? `${name} can be given only when ${on} is ${either(listed)}, not ${show(value)}`
+        : `${name} is required when ${on} is ${show(value)}`,
+    );
+  }
+  return problems;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -300,7 +332,7 @@ export class ValuesChecker {
     const given = Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
     const converted = coerce(schema, given) as Record<string, unknown>;
     const problems = validate(converted) ? [] : (validate.errors ?? []).map((error) => describeError(error, converted));
-    problems.push(...exclusiveProblems(type.schema, converted));
+    problems.push(...exclusiveProblems(type.schema, converted), ...dependencyProblems(type.schema, converted));
     if (problems.length > 0) {
       throw new InvalidValuesError([...new Set(problems)]);
     }

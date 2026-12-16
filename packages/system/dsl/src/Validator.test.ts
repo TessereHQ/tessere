@@ -701,3 +701,139 @@ ${indent(mocks, 4)}`),
     ]);
   });
 });
+
+// An entry that a block, or an object, may give only when another attribute
+// has one of some values, or must give when it has one (DSL-138).
+describe('onlyWhen and requiredWhen', () => {
+  const rules = {
+    onlyWhen: { retryCount: { onFailure: ['skip', 'dead-letter'] }, deadLetter: { onFailure: ['dead-letter'] } },
+    requiredWhen: { deadLetter: { onFailure: ['dead-letter'] } },
+  };
+  const properties: Record<string, ManifestSchema> = {
+    onFailure: {
+      enum: ['retry', 'skip', 'dead-letter'],
+      default: 'retry',
+      'x-tessere': { expression: 'instantiation', placeholders: true },
+    },
+    retryCount: { type: 'integer' },
+    deadLetter: { type: 'string', 'x-tessere': { expression: 'instantiation' } },
+  };
+  const manifest: Manifest = {
+    types: {
+      Service: {
+        kind: 'service',
+        id: 'none',
+        schema: {
+          type: 'object',
+          properties: { Routes: { type: 'array', items: { 'x-tessere': { component: { kind: 'route' } } } } },
+        },
+      },
+      Route: {
+        kind: 'route',
+        id: 'none',
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            ...properties,
+            // An object whose keys keep to the same rules, without a default.
+            options: {
+              type: 'object',
+              additionalProperties: false,
+              properties: { ...properties, onFailure: { enum: ['retry', 'skip', 'dead-letter'] } },
+              'x-tessere': rules,
+            },
+          },
+          'x-tessere': rules,
+        },
+      },
+    },
+  };
+  const validator = new Validator([manifest], engines, 'Service');
+  const diagnostics = (route: string) => validator.validate(parse(`Service\n  Routes\n${indent(route, 4)}`));
+  const run = (route: string) => diagnostics(route).map(({ code, message }) => `${code}: ${message}`);
+
+  it('takes an entry when the other attribute has one of the values', () => {
+    expect(run('Route\n  onFailure = "skip"\n  retryCount = 2')).toEqual([]);
+    expect(run('Route\n  onFailure = "dead-letter"\n  deadLetter = "dlq"\n  retryCount = 1')).toEqual([]);
+    expect(run('Route\n  onFailure = "retry"')).toEqual([]);
+  });
+
+  it('reports an entry that the value refuses, at the entry, naming both attributes and the values', () => {
+    const [reported, ...others] = diagnostics('Route\n  onFailure = "retry"\n  retryCount = 2');
+    expect(others).toEqual([]);
+    expect(`${reported?.code}: ${reported?.message}`).toBe(
+      `DSL_EXCLUSIVE: Route takes 'retryCount' only when 'onFailure' is "skip" or "dead-letter", not "retry"`,
+    );
+    // At retryCount: lines are counted from 0.
+    expect(reported?.location).toMatchObject({ line: 4, column: 6 });
+    expect(run('Route\n  onFailure = "skip"\n  deadLetter = "dlq"')).toEqual([
+      `DSL_EXCLUSIVE: Route takes 'deadLetter' only when 'onFailure' is "dead-letter", not "skip"`,
+    ]);
+  });
+
+  it('reports an entry that the value requires, naming both attributes and the value', () => {
+    expect(run('Route\n  onFailure = "dead-letter"')).toEqual([
+      `DSL_MISSING_REQUIRED: Route needs 'deadLetter' when 'onFailure' is "dead-letter"`,
+    ]);
+  });
+
+  it("takes the other attribute's default when it is left out", () => {
+    expect(run('Route\n  retryCount = 2')).toEqual([
+      `DSL_EXCLUSIVE: Route takes 'retryCount' only when 'onFailure' is "skip" or "dead-letter", not "retry", its default`,
+    ]);
+    expect(run('Route')).toEqual([]);
+  });
+
+  it('checks nothing when the other attribute is an expression or a placeholder', () => {
+    expect(run('Route\n  onFailure = {{ config }}\n  retryCount = 2')).toEqual([]);
+    expect(run('Route\n  onFailure = {{ config }}')).toEqual([]);
+    expect(run('Route\n  onFailure = %env(ON_FAILURE)%\n  retryCount = 2')).toEqual([]);
+  });
+
+  it('checks the entry, not its value, which may be an expression', () => {
+    expect(run('Route\n  onFailure = "dead-letter"\n  deadLetter = {{ config }}')).toEqual([]);
+    expect(run('Route\n  deadLetter = {{ config }}')).toEqual([
+      `DSL_EXCLUSIVE: Route takes 'deadLetter' only when 'onFailure' is "dead-letter", not "retry", its default`,
+    ]);
+  });
+
+  it('checks the keys of an object, and nothing when the other key is left out without a default', () => {
+    const options = (body: string) => run(`Route\n  options\n${indent(body, 4)}`);
+    expect(options('onFailure = "skip"\nretryCount = 2')).toEqual([]);
+    expect(options('retryCount = 2')).toEqual([]);
+    expect(options('onFailure = "retry"\nretryCount = 2')).toEqual([
+      `DSL_EXCLUSIVE: 'options' takes 'retryCount' only when 'onFailure' is "skip" or "dead-letter", not "retry"`,
+    ]);
+    expect(options('onFailure = "dead-letter"')).toEqual([
+      `DSL_MISSING_REQUIRED: 'options' needs 'deadLetter' when 'onFailure' is "dead-letter"`,
+    ]);
+  });
+
+  it('checks no rule whose entry has a default, which the runtime would count as given', () => {
+    const withDefaults: Manifest = {
+      types: {
+        ...manifest.types,
+        Route: {
+          kind: 'route',
+          id: 'none',
+          schema: {
+            type: 'object',
+            properties: {
+              ...properties,
+              retryCount: { type: 'integer', default: 3 },
+              deadLetter: { type: 'string', default: 'dlq' },
+            },
+            'x-tessere': rules,
+          },
+        },
+      },
+    };
+    const check = (route: string) =>
+      new Validator([withDefaults], engines, 'Service')
+        .validate(parse(`Service\n  Routes\n${indent(route, 4)}`))
+        .map(({ code, message }) => `${code}: ${message}`);
+    expect(check('Route\n  onFailure = "retry"\n  retryCount = 2')).toEqual([]);
+    expect(check('Route\n  onFailure = "dead-letter"')).toEqual([]);
+  });
+});

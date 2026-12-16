@@ -3,7 +3,9 @@ import { describe, expect, it } from '@jest/globals';
 import type { Manifest, ManifestSchema, ManifestType } from './index';
 import {
   argumentNames,
+  breaksDependency,
   coerce,
+  dependenciesOf,
   fieldSchemaOf,
   instanceSchema,
   InvalidValuesError,
@@ -279,6 +281,19 @@ describe('fieldSchemaOf and partialSchema', () => {
     });
   });
 
+  it('keeps onlyWhen, which an example keeps to, and drops requiredWhen, as it drops required', () => {
+    const schema: ManifestSchema = {
+      type: 'object',
+      properties: { onFailure: { enum: ['retry', 'skip'], default: 'retry' }, retryCount: { type: 'integer' } },
+      'x-tessere': {
+        onlyWhen: { retryCount: { onFailure: ['skip'] } },
+        requiredWhen: { deadLetter: { onFailure: ['dead-letter'] } },
+      },
+    };
+    expect(partialSchema(schema)['x-tessere']).toEqual({ onlyWhen: { retryCount: { onFailure: ['skip'] } } });
+    expect(partialSchema({ 'x-tessere': { requiredWhen: { a: { b: [true] } } } })['x-tessere']).toBeUndefined();
+  });
+
   it('copies a schema that refers to itself once', () => {
     const tree: ManifestSchema = { type: 'object', required: ['name'] };
     tree.properties = { children: { type: 'array', items: tree } };
@@ -434,6 +449,88 @@ describe('ValuesChecker', () => {
     );
   });
 
+  describe('onlyWhen and requiredWhen', () => {
+    const route: ManifestType = {
+      kind: 'route',
+      id: 'none',
+      schema: {
+        type: 'object',
+        properties: {
+          onFailure: { enum: ['retry', 'skip', 'dead-letter'], default: 'retry' },
+          retryCount: { type: 'integer' },
+          deadLetter: { type: 'string' },
+          mode: { type: 'string' },
+          level: { type: 'string', 'x-tessere': { expression: 'runtime' } },
+          verbose: { type: 'boolean' },
+        },
+        'x-tessere': {
+          onlyWhen: {
+            retryCount: { onFailure: ['skip', 'dead-letter'] },
+            deadLetter: { onFailure: ['dead-letter'] },
+            verbose: { level: ['debug'] },
+          },
+          requiredWhen: { deadLetter: { onFailure: ['dead-letter'] }, retryCount: { mode: ['strict'] } },
+        },
+      },
+    };
+
+    it('allows an entry when the other attribute has one of the values', () => {
+      expect(checker.check(route, { onFailure: 'skip', retryCount: 2 })).toEqual({ onFailure: 'skip', retryCount: 2 });
+      expect(checker.check(route, { onFailure: 'dead-letter', deadLetter: 'dlq', retryCount: 1 })).toEqual({
+        onFailure: 'dead-letter',
+        deadLetter: 'dlq',
+        retryCount: 1,
+      });
+    });
+
+    it('refuses an entry that the other attribute does not allow, naming both and the values', () => {
+      expect(() => checker.check(route, { onFailure: 'retry', retryCount: 2 })).toThrow(
+        new InvalidValuesError(["retryCount can be given only when onFailure is 'skip' or 'dead-letter', not 'retry'"]),
+      );
+      expect(() => checker.check(route, { onFailure: 'dead-letter' })).toThrow(
+        new InvalidValuesError(["deadLetter is required when onFailure is 'dead-letter'"]),
+      );
+    });
+
+    it("takes the other attribute's default when it is left out", () => {
+      expect(() => checker.check(route, { retryCount: 2 })).toThrow(
+        "retryCount can be given only when onFailure is 'skip' or 'dead-letter', not 'retry'",
+      );
+      expect(checker.check(route, {})).toEqual({});
+    });
+
+    it('checks nothing when the other attribute has no value, or a run-time one', () => {
+      // mode has no default: retryCount isn't required.
+      expect(checker.check(route, { onFailure: 'skip' })).toEqual({ onFailure: 'skip' });
+      expect(() => checker.check(route, { onFailure: 'skip', mode: 'strict' })).toThrow(
+        "retryCount is required when mode is 'strict'",
+      );
+      // A run-time value is a resolver by now.
+      const level = { resolve: () => 'info' };
+      expect(checker.check(route, { level, verbose: true })).toEqual({ level, verbose: true });
+      expect(() => checker.check(route, { level: 'info', verbose: true })).toThrow(
+        "verbose can be given only when level is 'debug', not 'info'",
+      );
+    });
+  });
+
+  it('checks no onlyWhen or requiredWhen rule whose entry has a default, as the DSL does not', () => {
+    const route: ManifestType = {
+      kind: 'route',
+      id: 'none',
+      schema: {
+        type: 'object',
+        properties: {
+          onFailure: { enum: ['retry', 'skip'], default: 'retry' },
+          retryCount: { type: 'integer', default: 3 },
+        },
+        'x-tessere': { onlyWhen: { retryCount: { onFailure: ['skip'] } } },
+      },
+    };
+    // The build gives the default, which the script didn't write.
+    expect(checker.check(route, { onFailure: 'retry', retryCount: 3 })).toEqual({ onFailure: 'retry', retryCount: 3 });
+  });
+
   it('checks exactlyOne and atMostOne each on its own, for a type with both', () => {
     const request: ManifestType = {
       kind: 'request',
@@ -516,5 +613,49 @@ describe('publicPart', () => {
     expect(publicPart(undefined, { tool: 'x' })).toEqual({});
     expect(publicPart({ type: 'object' }, { tool: 'x' })).toEqual({});
     expect(publicPart(schema, { error: { message: 'secret' } })).toEqual({});
+  });
+});
+
+describe('dependenciesOf', () => {
+  it('gives a rule for each attribute a condition names, and leaves out parts written in another form', () => {
+    const schema = {
+      'x-tessere': {
+        onlyWhen: { retryCount: { onFailure: ['skip'], mode: ['a', 'b'] }, broken: 'x', other: { on: 'x' } },
+        requiredWhen: { deadLetter: { onFailure: ['dead-letter'] } },
+      },
+    } as unknown as ManifestSchema;
+    expect(dependenciesOf(schema)).toEqual([
+      { rule: 'onlyWhen', name: 'retryCount', on: 'onFailure', values: ['skip'] },
+      { rule: 'onlyWhen', name: 'retryCount', on: 'mode', values: ['a', 'b'] },
+      { rule: 'requiredWhen', name: 'deadLetter', on: 'onFailure', values: ['dead-letter'] },
+    ]);
+    expect(dependenciesOf(undefined)).toEqual([]);
+    expect(dependenciesOf({ 'x-tessere': { onlyWhen: [] as unknown as Record<string, never> } })).toEqual([]);
+  });
+
+  it('leaves out a rule whose entry has a default, which CORE-018 refuses', () => {
+    const schema: ManifestSchema = {
+      properties: { onFailure: { default: 'retry' }, retryCount: { default: 3 }, deadLetter: { type: 'string' } },
+      'x-tessere': {
+        onlyWhen: { retryCount: { onFailure: ['skip'] } },
+        requiredWhen: { deadLetter: { onFailure: ['dead-letter'] }, retryCount: { onFailure: ['skip'] } },
+      },
+    };
+    expect(dependenciesOf(schema)).toEqual([
+      { rule: 'requiredWhen', name: 'deadLetter', on: 'onFailure', values: ['dead-letter'] },
+    ]);
+  });
+
+  it('says a rule is broken only for a value it can compare', () => {
+    const only = { rule: 'onlyWhen', name: 'a', on: 'b', values: ['x', 1, null] } as const;
+    const required = { ...only, rule: 'requiredWhen' } as const;
+    expect(breaksDependency(only, true, 'y')).toBe(true);
+    expect(breaksDependency(only, true, null)).toBe(false);
+    expect(breaksDependency(only, false, 'y')).toBe(false);
+    expect(breaksDependency(only, true, undefined)).toBe(false);
+    expect(breaksDependency(only, true, { resolve: () => 'y' })).toBe(false);
+    expect(breaksDependency(required, false, 1)).toBe(true);
+    expect(breaksDependency(required, true, 1)).toBe(false);
+    expect(breaksDependency(required, false, 'y')).toBe(false);
   });
 });
