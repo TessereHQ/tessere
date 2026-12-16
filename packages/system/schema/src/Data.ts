@@ -10,15 +10,17 @@ export type DataOptions = {
 };
 
 /**
- * A value as data, as JSON would write it (SCH-031): at any depth, a value
- * that has a `toJSON` method, such as a `Date` or a Day.js date, becomes what
- * that method gives, called as `JSON.stringify` calls it, with the key or the
+ * A value as data (SCH-031): at any depth, a value that has a `toJSON`
+ * method, such as a `Date`, a Day.js date or a `URL`, becomes what that
+ * method gives, called as `JSON.stringify` calls it, with the key or the
  * index the value is under. Binary data, an `ArrayBuffer` or a view of one,
  * such as a `Buffer` or a `Uint8Array`, is kept as it is, since its `toJSON`,
  * `{ type: "Buffer", data: [...] }`, isn't what it means. Any other object
- * becomes a plain object of its own enumerable properties, and every other
- * value, such as `undefined`, is kept as it is, so that a key whose value is
- * `undefined` stays in its object.
+ * becomes a plain object of its own enumerable properties, as JSON writes it,
+ * so that an `Error`, a `RegExp`, a `Map` or a `Set` becomes `{}`. Every
+ * value that isn't an object is kept as it is, also where JSON would change
+ * it, such as `NaN`, `undefined` in a list, a function or a `bigint`, so that
+ * a key whose value is `undefined` stays in its object.
  *
  * It walks the value once, depth first.
  *

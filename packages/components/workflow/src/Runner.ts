@@ -372,11 +372,15 @@ export class StepRunner implements IStepRunner {
 
   // A step's value as data (WF-025), checked against its Result, if it has
   // one, with the schema's defaults applied: a date becomes its ISO text, so
-  // that the steps after it read the text, as JSON writes it. A halt's result
-  // is the workflow's, which the workflow checks; a skipped step's null is not
-  // checked, nor the null of a step that ran nothing that gave a value. `id`
-  // names the step in the error.
+  // that the steps after it read the text. A halt's result is the workflow's,
+  // which the workflow checks, but is given as data here too, so that
+  // step.completed shows it as workflow.completed does; a skipped step's null
+  // is not checked, nor the null of a step that ran nothing that gave a
+  // value. `id` names the step in the error.
   private checked(step: IStep, outcome: StepOutcome, id: string): StepOutcome {
+    if (outcome.kind === 'halt') {
+      return { kind: 'halt', result: toData(outcome.result, { copy: false }) };
+    }
     if (outcome.kind !== 'value') {
       return outcome;
     }

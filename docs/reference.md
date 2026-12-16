@@ -4141,7 +4141,7 @@ A step that runs stores one value in the state, under its id, and the steps afte
 
 - A value of `undefined` is stored as `null`, so the state holds only what JSON can. A script can't tell a skipped step from one that gave `null`; the step's events can, as `step.skipped` or `step.completed`.
 - With a [Result](#what-a-step-produces), the step stores the checked value, with the schema's defaults applied.
-- A value is stored as JSON would write it, with a `Result` or without: a `util.date`, at any depth, is stored as its ISO text, and later steps read the text ([JavaScript](#javascript)). The workflow's result is given in the same way.
+- A value is stored as data, with a `Result` or without, at any depth. A value with a `toJSON` method is stored as what that method gives: a `util.date` as its ISO text, which later steps read ([JavaScript](#javascript)), and a `URL` as its text. Any other object becomes a plain object of its own enumerable properties, as in JSON, so an `Error`, a `RegExp`, a `Map` or a `Set` becomes `{}`: `state.<id>.message` of a step that gave an `Error` is `undefined`. Binary data, such as a `Buffer`, stays as it is, and so does every other value, also where JSON would change it, such as `NaN`, or `undefined` in a list. The workflow's result is given in the same way.
 - A step that fails stores nothing, and the workflow ends.
 - `state` is read-only, and holds only the steps that have had their turn: reading a step that comes later, or one inside a [BundleStep](#bundlestep) from after it, gives `undefined`. `tessere validate` doesn't check what an expression reads of `state` ([Names in scope](#names-in-scope)).
 

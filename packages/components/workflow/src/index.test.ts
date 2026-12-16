@@ -1164,11 +1164,17 @@ describe('values as data (WF-025)', () => {
     });
   });
 
-  it("gives step.completed the step's value as data", async () => {
+  it("gives step.completed the step's value, or a halt's result, as data", async () => {
     const events = new Events(store);
     await workflow([value('a', () => stamp())], { events }).run({}, {});
     const completed = events.emitted.find(({ name, context }) => name === 'step.completed' && context.stepId === 'a');
     expect(completed?.data).toEqual({ output: TEXT, duration: expect.any(Number) });
+    const halts = new Events(store);
+    await workflow([new HaltStep('stop', { resolver: resolver(() => ({ at: stamp() })) })], {
+      events: halts,
+    }).run({}, {});
+    const halted = halts.emitted.find(({ name, context }) => name === 'step.completed' && context.stepId === 'stop');
+    expect(halted?.data).toEqual({ output: { at: TEXT }, duration: expect.any(Number), halted: true });
   });
 
   it('keeps a value that is already data as it is, and binary data as it is', async () => {
