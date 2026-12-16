@@ -210,6 +210,8 @@ type Connection = {
   transport: StreamableHTTPClientTransport;
   // Settles once the connection is open, or failed to open.
   ready: Promise<void>;
+  // Gives up opening it, when it is closed before it opened.
+  abort: AbortController;
   // The attempts that use it now.
   calls: number;
   // Whether new calls open another, since this one is broken.
@@ -222,14 +224,21 @@ type Connection = {
 // no call should use it again: the SDK found it closed, a request failed on
 // the network, or the server answered 404 for the connection's session,
 // which it has forgotten. Anything else is one call's: an error the server
-// answers with, another HTTP status, a timeout, or an answer the SDK finds
-// not valid.
+// answers with, another HTTP status, a timeout, or an answer that isn't
+// valid, whether the SDK finds its result not valid, or the transport its
+// body not JSON (a SyntaxError) or not JSON-RPC (a ZodError), since an
+// answer came over the connection.
 function isBroken(error: unknown, session: string | undefined): boolean {
   if (error instanceof SdkHttpError) {
     return error.status === 404 && session !== undefined;
   }
   if (error instanceof SdkError) {
     return error.code === SdkErrorCode.ConnectionClosed || error.code === SdkErrorCode.NotConnected;
+  }
+  // By name, since fetch's errors may come from another realm, as in tests.
+  const name = typeof error === 'object' && error !== null ? (error as { name?: unknown }).name : undefined;
+  if (name === 'SyntaxError' || name === 'ZodError') {
+    return false;
   }
   return !(error instanceof ProtocolError);
 }
@@ -259,6 +268,9 @@ export class McpConnector implements IConnector<McpConnectorRequest, McpConnecto
   // Connections that were dropped while calls still used them, which close
   // after their last call.
   private readonly dropped = new Set<Connection>();
+  // How many times it was closed, so that a call that began before it was
+  // closed opens no new connection after.
+  private closings = 0;
   // The last listing of the server's tools, and when it was made.
   private listing: { tools: readonly Tool[]; at: number } | undefined;
   private readonly durations: IHistogram;
@@ -379,6 +391,7 @@ export class McpConnector implements IConnector<McpConnectorRequest, McpConnecto
    * connection, and those dropped that calls still used (CONN-005).
    */
   async close(): Promise<void> {
+    this.closings += 1;
     const connection = this.connection;
     this.connection = undefined;
     this.listing = undefined;
@@ -393,7 +406,9 @@ export class McpConnector implements IConnector<McpConnectorRequest, McpConnecto
   }
 
   // Ends the session of a connection, if the server keeps one, and closes it.
+  // One still opening is given up, rather than waited for.
   private async end(connection: Connection): Promise<void> {
+    connection.abort.abort();
     try {
       await connection.ready;
     } catch {
@@ -450,9 +465,10 @@ export class McpConnector implements IConnector<McpConnectorRequest, McpConnecto
   // Runs one call, within the timeout of each attempt, and tries it again as
   // the config says when it got no answer, or an HTTP error status, and may
   // be repeated. An error of the protocol the server answers with is final.
-  // A call whose caller gives up is not tried again either. A failed attempt
-  // drops its connection only when the connection is broken, so that the
-  // calls beside it are not failed with it.
+  // A call whose caller gives up is not tried again either, nor one that the
+  // connector was closed during, which would open a connection that nothing
+  // closes. A failed attempt drops its connection only when the connection
+  // is broken, so that the calls beside it are not failed with it.
   private async attempt<T>(
     call: Call,
     signal: AbortSignal | undefined,
@@ -465,7 +481,8 @@ export class McpConnector implements IConnector<McpConnectorRequest, McpConnecto
     // A session the server has forgotten is opened again once, at no cost
     // to the retries.
     let reopened = false;
-    while (attempts < maxAttempts) {
+    const closings = this.closings;
+    while (attempts < maxAttempts && this.closings === closings) {
       attempts += 1;
       const attemptSignal =
         signal === undefined
@@ -491,7 +508,7 @@ export class McpConnector implements IConnector<McpConnectorRequest, McpConnecto
         if (!attemptSignal.aborted && isBroken(error, session)) {
           this.drop(connection);
         }
-        if (signal?.aborted === true) {
+        if (signal?.aborted === true || this.closings !== closings) {
           break;
         }
         if (!reopened && session !== undefined && error instanceof SdkHttpError && error.status === 404) {
@@ -568,7 +585,8 @@ export class McpConnector implements IConnector<McpConnectorRequest, McpConnecto
   // The connection to the server, opened the first time it is needed, for
   // one more attempt, which releases it when it ends. It opens within the
   // connector's timeout, whatever the signal of the attempt that opened it,
-  // since other calls wait for it too. One that fails to open is dropped.
+  // since other calls wait for it too, unless it is closed first. One that
+  // fails to open is dropped.
   private connect(): Connection {
     let connection = this.connection;
     if (connection === undefined) {
@@ -578,8 +596,12 @@ export class McpConnector implements IConnector<McpConnectorRequest, McpConnecto
         this.url,
         headers !== undefined ? { requestInit: { headers } } : {},
       );
-      const ready = client.connect(transport, { signal: AbortSignal.timeout(this.timeout), timeout: this.timeout });
-      const created: Connection = { client, transport, ready, calls: 0, dropped: false };
+      const abort = new AbortController();
+      const ready = client.connect(transport, {
+        signal: AbortSignal.any([abort.signal, AbortSignal.timeout(this.timeout)]),
+        timeout: this.timeout,
+      });
+      const created: Connection = { client, transport, ready, abort, calls: 0, dropped: false };
       ready.catch(() => {
         this.drop(created);
       });
@@ -619,6 +641,7 @@ export class McpConnector implements IConnector<McpConnectorRequest, McpConnecto
   // Closes a dropped connection, once, without ending its session, which is
   // broken or forgotten.
   private shut(connection: Connection): Promise<void> {
+    connection.abort.abort();
     connection.closed ??= connection.ready.then(
       () => connection.client.close(),
       () => undefined,

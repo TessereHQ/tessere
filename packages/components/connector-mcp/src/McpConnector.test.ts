@@ -45,7 +45,12 @@ const TOOLS: Tool[] = [
   { name: 'broken', description: 'Always reports a failure', inputSchema: { type: 'object' } },
   { name: 'slow', description: 'Takes its time', inputSchema: { type: 'object' } },
   { name: 'hang', description: 'Never answers', inputSchema: { type: 'object' } },
-  { name: 'gated', description: 'Answers once the test opens its gate', inputSchema: { type: 'object' } },
+  {
+    name: 'gated',
+    description: 'Answers once the test opens its gate',
+    inputSchema: { type: 'object' },
+    annotations: { readOnlyHint: true },
+  },
 ];
 
 // What the test server received, and what it is to do with the next
@@ -65,6 +70,11 @@ type ServerState = {
   // `tools/call echo`, with the HTTP status and the body, if any, of the
   // answer.
   refused: Map<string, { status: number; body?: string }>;
+  // The calls of a tool, as `tools/call echo`, answered with 200 and this
+  // body as JSON, which isn't a valid answer.
+  garbled: Map<string, string>;
+  // The methods whose requests are never answered.
+  silent: Set<string>;
   // Opens the gate that the calls of `gated` wait for.
   open: () => void;
   // The names of the tools whose calls it received, in order.
@@ -154,6 +164,8 @@ async function serve(options: { sessions?: boolean } = {}): Promise<ServerState>
     headers: {},
     unavailable: new Map(),
     refused: new Map(),
+    garbled: new Map(),
+    silent: new Set(),
     open,
     called: [],
     sessions: options.sessions === true ? new Set() : undefined,
@@ -189,6 +201,14 @@ async function serve(options: { sessions?: boolean } = {}): Promise<ServerState>
       if (failures > 0) {
         state.unavailable.set(method, failures - 1);
         res.writeHead(503).end();
+        return;
+      }
+      if (state.silent.has(method)) {
+        return;
+      }
+      const garbled = state.garbled.get(`${method} ${String(params?.name)}`);
+      if (garbled !== undefined) {
+        res.writeHead(200, { 'content-type': 'application/json' }).end(garbled);
         return;
       }
       const refusal = state.refused.get(method) ?? state.refused.get(`${method} ${String(params?.name)}`);
@@ -531,11 +551,13 @@ describe('McpConnector', () => {
 
     it('lets a call finish while another times out', async () => {
       const server = await serve();
-      const { connector: mcp } = connector({ url: server.url, timeout: 600 });
+      const { connector: mcp } = connector({ url: server.url, timeout: 1500 });
       await mcp.listTools();
       const hung = mcp.do({ tool: 'hang' }).catch((e: unknown) => e);
       await received(server, 'hang');
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      // Half the timeout, so that the second call reaches the server before
+      // the first times out, and still has time once it has.
+      await new Promise((resolve) => setTimeout(resolve, 750));
       const gated = mcp.do({ tool: 'gated' });
       await received(server, 'gated');
       expect(await hung).toBeInstanceOf(McpConnectorRequestError);
@@ -554,6 +576,23 @@ describe('McpConnector', () => {
       server.refused.set('tools/call echo', { status: 502, body: 'upstream down' });
       await expect(mcp.do({ tool: 'echo', arguments: { text: 'x' } })).rejects.toThrow(McpConnectorRequestError);
       expect(events.named('call.failed')).toEqual([expect.objectContaining({ tool: 'echo', status: 502 })]);
+      server.open();
+      expect(await gated).toMatchObject({ text: 'Through' });
+      expect(server.methods.filter((method) => method === 'initialize')).toHaveLength(1);
+      await mcp.close();
+    });
+
+    it('lets a call finish while another gets an answer that is not valid', async () => {
+      const server = await serve();
+      const { connector: mcp, events } = connector({ url: server.url });
+      await mcp.listTools();
+      const gated = mcp.do({ tool: 'gated' });
+      await received(server, 'gated');
+      server.garbled.set('tools/call echo', 'not JSON');
+      await expect(mcp.do({ tool: 'echo', arguments: { text: 'x' } })).rejects.toThrow(McpConnectorRequestError);
+      server.garbled.set('tools/call echo', JSON.stringify({ not: 'JSON-RPC' }));
+      await expect(mcp.do({ tool: 'echo', arguments: { text: 'x' } })).rejects.toThrow(McpConnectorRequestError);
+      expect(events.named('call.failed')).toHaveLength(2);
       server.open();
       expect(await gated).toMatchObject({ text: 'Through' });
       expect(server.methods.filter((method) => method === 'initialize')).toHaveLength(1);
@@ -585,6 +624,37 @@ describe('McpConnector', () => {
       caller.abort();
       await expect(first).rejects.toThrow(McpConnectorRequestError);
       expect(await second).toEqual({ output: 'second', isError: false });
+      await mcp.close();
+    });
+
+    it('closes at once a connection still opening, whose caller gave up (CONN-005)', async () => {
+      const server = await serve();
+      server.silent.add('initialize');
+      const { connector: mcp } = connector({ url: server.url, timeout: 3000 });
+      const caller = new AbortController();
+      const call = mcp.callTool('echo', { text: 'x' }, caller.signal);
+      while (!server.methods.includes('initialize')) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      caller.abort();
+      await expect(call).rejects.toThrow(McpConnectorRequestError);
+      const start = performance.now();
+      await mcp.close();
+      expect(performance.now() - start).toBeLessThan(1500);
+    });
+
+    it('opens no connection for a call that it was closed during, and connects again when used again', async () => {
+      const server = await serve();
+      const { connector: mcp, events } = connector({ url: server.url, retryCount: 2, timeout: 1000 });
+      await mcp.listTools();
+      const gated = mcp.do({ tool: 'gated' }).catch((e: unknown) => e);
+      await received(server, 'gated');
+      await mcp.close();
+      expect(await gated).toMatchObject({ attempts: 1 });
+      expect(events.named('call.retried')).toEqual([]);
+      expect(server.methods.filter((method) => method === 'initialize')).toHaveLength(1);
+      expect(await mcp.listTools()).toHaveLength(7);
+      expect(server.methods.filter((method) => method === 'initialize')).toHaveLength(2);
       await mcp.close();
     });
 
