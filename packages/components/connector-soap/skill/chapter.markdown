@@ -85,7 +85,7 @@ A message is written and read by the names of its elements, without prefixes.
 - Dates are text, with or without a time zone, so a `Result` takes them as `string`.
 - An element that may repeat comes as a list, `[]` if there is none, unless an `xs:choice` has another. Any other that is absent is `undefined`.
 - An attribute is a key, as an element is. The text of an element that has attributes is its `$value`, and an `xs:anyType` is its XML, as text.
-- **An operation whose element is empty needs `body`, alone on its line.** Without it, the step fails.
+- **An operation whose element is empty, or holds only optional elements, needs no `body`:** the step sends the element empty. Without `body`, an element with a required one fails the step.
 - `headers` are SOAP header blocks: one that the WSDL declares for the operation is a value, and any other its XML, as text. Put a declared one in the step, since in `Config` it fails the operations that don't have it.
 
 ## When the step fails

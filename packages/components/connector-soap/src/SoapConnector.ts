@@ -58,7 +58,10 @@ export type SoapConnectorConfig = Config &
 export type SoapConnectorRequest = {
   /** The name of an operation of the connector's endpoint, such as `GetCustomer`. */
   readonly operation: string;
-  /** The request message, as a value. The empty message if not given. */
+  /**
+   * The request message, as a value. If not given, the empty message: the
+   * input's element empty, as `{}` writes it, which its schema must allow.
+   */
   readonly body?: unknown;
   /** SOAP header blocks for this call, by local name, which replace the connector's of the same names. */
   readonly headers?: unknown;

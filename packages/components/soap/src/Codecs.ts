@@ -8,6 +8,7 @@ import type { QName } from './Names';
 import type { ElementDecl, SchemaSet } from './Schema';
 import { describe } from './Types';
 import { childPath, Prefixes, XmlType } from './Values';
+import type { WriteOptions, WriteResult } from './Values';
 import type { MessageDescription, MessagePart, Operation, SoapVersion } from './Wsdl';
 import { childElements, readXmlFragment, writeXmlNodes } from './Xml';
 import type { XmlElement } from './Xml';
@@ -236,19 +237,20 @@ export class DocumentLiteralCodec implements IBodyCodec {
       return { elements: [], problems: empty ? [] : [`body must be empty, {}: the message has no parts`] };
     }
     if (description.parts.length === 1 && only !== undefined) {
-      const written = new XmlType(this.schemas, elementOf(only)).write(value, {
+      const written = writePart(new XmlType(this.schemas, elementOf(only)), value, {
         path: 'body',
         prefixes: options.prefixes,
       });
       return { elements: written.element === undefined ? [] : [written.element], problems: written.problems };
     }
-    if (!isRecord(value)) {
+    const given = value ?? {};
+    if (!isRecord(given)) {
       return { elements: [], problems: [`body must be an object of the message's parts, not ${describe(value)}`] };
     }
     const elements: XmlElement[] = [];
     const problems: string[] = [];
     for (const part of description.parts) {
-      const written = new XmlType(this.schemas, elementOf(part)).write(value[part.name], {
+      const written = writePart(new XmlType(this.schemas, elementOf(part)), given[part.name], {
         path: childPath('body', part.name),
         prefixes: options.prefixes,
       });
@@ -257,7 +259,7 @@ export class DocumentLiteralCodec implements IBodyCodec {
         elements.push(written.element);
       }
     }
-    for (const key of Object.keys(value)) {
+    for (const key of Object.keys(given)) {
       if (!description.parts.some((part) => part.name === key)) {
         problems.push(`${childPath('body', key)} isn't a part of the message`);
       }
@@ -382,7 +384,7 @@ export class RpcLiteralCodec implements IBodyCodec {
     };
     const problems: string[] = [];
     for (const part of description.parts) {
-      const written = new XmlType(this.schemas, this.accessorOf(part)).write(given[part.name], {
+      const written = writePart(new XmlType(this.schemas, this.accessorOf(part)), given[part.name], {
         path: childPath('body', part.name),
         prefixes: options.prefixes,
       });
@@ -398,6 +400,19 @@ export class RpcLiteralCodec implements IBodyCodec {
     }
     return { elements: [element], problems };
   }
+}
+
+// A part's value written as its element. A value that is missing, or null
+// where the element isn't nillable, is the element empty, `{}`, when its type
+// allows that, such as an element of no content or of optional elements only,
+// and is otherwise required.
+function writePart(type: XmlType, value: unknown, options: WriteOptions): WriteResult {
+  const written = type.write(value, options);
+  if ((value !== undefined && value !== null) || written.problems.length === 0) {
+    return written;
+  }
+  const empty = type.write({}, options);
+  return empty.problems.length === 0 ? empty : written;
 }
 
 // A document/literal part's element, which reading the WSDL made sure of.
