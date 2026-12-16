@@ -34,6 +34,9 @@
       "path": "../components/expression-javascript"
     },
     {
+      "path": "../components/listener-graphql"
+    },
+    {
       "path": "../components/listener-http"
     },
     {

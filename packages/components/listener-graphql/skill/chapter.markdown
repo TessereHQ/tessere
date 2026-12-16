@@ -147,4 +147,3 @@ Test(needs-a-card)
 ```
 
 - **`validate` doesn't read the schema.** A mistake in it, or a resolver for a field that it doesn't have, shows in a test of the listener, or when the service starts. Query every field in at least one test, with each value that you expect: a misspelt property is `null`, which no status shows.
-- **In a test, fields that run the same workflow at once fail,** with `Internal error` and `"reason":"workflow"` in the log, although the service answers them. For a list with a `Field` such as `available`, mock its workflow, or ask for one item.

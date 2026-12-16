@@ -59,17 +59,7 @@ TestSuite
     fixtures
       query = "query Books($search: String, $kind: Kind, $first: Int! = 20) { books(search: $search, kind: $kind, first: $first) { title } }"
 
-    // Two items run the workflow at once, which a test can only do with a
-    // mock of it.
     Test(all-books)
-      Mocks
-        Workflow(@count-available)
-          Call
-            params
-              isbn = "9780141439587"
-            result = 2
-          Call
-            result = 0
       Listener(@catalogue)
         event
           query = "{ books { title available } }"

@@ -896,8 +896,14 @@ export class Runtime {
         }
       });
       // A listener calls the service's workflows by id: each is built when
-      // it is first called.
+      // it is first called. The builds run one after another, since a
+      // listener may ask for several at once, as GraphQL does for the fields
+      // of one request, and a build that started before another ends would
+      // find what that one builds, such as the same workflow or a definition
+      // both use, unfinished, as if it depended on itself. A build that
+      // fails doesn't stop those after it.
       const built = session;
+      let building: Promise<unknown> = Promise.resolve();
       const source = {
         getConfig: () => built.config,
         getWorkflow: async (id: string) => {
@@ -905,7 +911,9 @@ export class Runtime {
           if (node === undefined) {
             throw new Error(`The service has no workflow or agent '${id}'`);
           }
-          return (await built.instance(node)) as IWorkflow;
+          const instance = building.then(() => built.instance(node));
+          building = instance.catch(() => undefined);
+          return (await instance) as IWorkflow;
         },
       };
       const failures = await (instance as Test).run({
