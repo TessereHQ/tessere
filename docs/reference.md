@@ -2353,7 +2353,7 @@ Besides these, every request has `accept: */*`, `accept-language: *`, `user-agen
 | `application/x-www-form-urlencoded`                                       | Not as a form: give an object                           | An object as a form, its values turned into text as a `query`'s |
 | Anything else                                                             | As it is                                                | Not at all: the call fails, without being made                  |
 
-The content type is matched whatever its case and its parameters, such as `; charset=utf-8`. `null` is a value, sent as the JSON `null`; a `body` whose expression gives undefined sends no body. Under a JSON content type, give the value, not JSON text: a string is encoded again, quotes and all. A `GET` or a `HEAD` can't have a body: the call fails with `Request with GET/HEAD method cannot have body.`, after its retries.
+The content type is matched whatever its case and its parameters, such as `; charset=utf-8`. `null` is a value, sent as the JSON `null`; a `body` whose expression gives undefined sends no body. Under a JSON content type, give the value, not JSON text: a string is encoded again, quotes and all. A `GET` or a `HEAD` can't have a body: the call fails at once, without being made, with `A GET request can't have a body`, or `HEAD`.
 
 **The response.** The step stores:
 

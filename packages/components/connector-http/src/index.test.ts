@@ -1020,6 +1020,47 @@ describe('HttpConnector, for a connector built on it', () => {
   });
 });
 
+// A request that fetch refuses fails at once, against a server of the test's
+// own (NFR-017).
+describe('HttpConnector, for a GET or a HEAD with a body', () => {
+  const received: (string | undefined)[] = [];
+  const server = createServer((request, response) => {
+    received.push(request.method);
+    response.end();
+  });
+  let baseUrl = '';
+
+  beforeAll(async () => {
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  afterAll(async () => {
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  beforeEach(() => {
+    global.fetch = realFetch;
+    received.length = 0;
+  });
+
+  it.each([
+    [HttpConnectorMethod.GET, { a: 1 }],
+    [HttpConnectorMethod.HEAD, null],
+  ])("doesn't try a %s with a body again, and sends nothing", async (method, body) => {
+    const events = new Events();
+    const connector = new HttpConnector('stock', 'Stock', { baseUrl, retryCount: 2 }, events);
+
+    const failure = connector.do({ method, path: '/stock', body });
+
+    await expect(failure).rejects.toThrow(HttpConnectorRequestError);
+    await expect(failure).rejects.toHaveProperty('attempts', 0);
+    await expect(failure).rejects.toHaveProperty('reason.message', `A ${method} request can't have a body`);
+    expect(received).toEqual([]);
+    expect(events.emitted.map(({ name }) => name)).toEqual(['call.failed']);
+  });
+});
+
 describe('telemetry (OBS-003, OBS-004)', () => {
   // The traceparent of each request the server received.
   const sent: (string | undefined)[] = [];

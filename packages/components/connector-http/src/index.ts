@@ -262,10 +262,17 @@ export class HttpConnector implements IConnector<HttpConnectorRequest, HttpConne
     const start = performance.now();
 
     // The request is the same for every attempt. One that cannot be built,
-    // such as a body that does not fit its content type, fails at once, since
-    // trying it again would fail the same way.
+    // such as a body that does not fit its content type, or a body on a GET or
+    // a HEAD, which fetch refuses, fails at once, since trying it again would
+    // fail the same way.
     let init: RequestInit;
     try {
+      if (
+        request.body !== undefined &&
+        (request.method === HttpConnectorMethod.GET || request.method === HttpConnectorMethod.HEAD)
+      ) {
+        throw new Error(`A ${request.method} request can't have a body`);
+      }
       const headers = withBodyContentType(mergeHeaders(this.headers, request.headers), request.body);
       const body = getFetchBody(request.body, headers);
       init = { method: request.method, headers: getFetchHeaders(headers), ...(body !== undefined ? { body } : {}) };
