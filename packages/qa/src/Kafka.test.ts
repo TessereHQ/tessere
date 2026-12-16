@@ -313,6 +313,16 @@ describe('a Kafka route', () => {
       ],
     ],
     [
+      'retryCount with an explicit retry',
+      ROUTE.replace('onFailure = "dead-letter"', 'onFailure = "retry"').replace('        deadLetter = "qa.dead"\n', ''),
+      ['DSL_EXCLUSIVE', `Route takes 'retryCount' only when 'onFailure' is "skip" or "dead-letter", not "retry"`],
+    ],
+    [
+      'deadLetter with retry',
+      ROUTE.replace('onFailure = "dead-letter"', 'onFailure = "retry"').replace('        retryCount = 2\n', ''),
+      ['DSL_EXCLUSIVE', `Route takes 'deadLetter' only when 'onFailure' is "dead-letter", not "retry"`],
+    ],
+    [
       'deadLetter without dead-letter',
       ROUTE.replace('onFailure = "dead-letter"', 'onFailure = "skip"'),
       ['DSL_EXCLUSIVE', `Route takes 'deadLetter' only when 'onFailure' is "dead-letter", not "skip"`],
