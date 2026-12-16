@@ -18,7 +18,10 @@ export type AnthropicModelConfig = Config & {
   effort?: AnthropicEffort;
   /** The most tokens one reply may have. 16000 if not given. */
   maxTokens?: number;
-  /** Milliseconds one call may take. 120000 if not given. */
+  /**
+   * The longest silence, in milliseconds, before the reply begins and within
+   * it, after which a try fails. 120000 if not given.
+   */
   timeout?: number;
   /** How many times a call that fails for a passing reason is tried again. 2 if not given. */
   retryCount?: number;
@@ -167,14 +170,60 @@ export class AnthropicModel extends AbstractModel {
       params.tool_choice = { type: 'auto', disable_parallel_tool_use: request.parallelTools === false };
     }
 
-    const stream = this.client.messages.stream(params, request.signal === undefined ? {} : { signal: request.signal });
-    const { onText } = request;
-    if (onText !== undefined) {
-      stream.on('text', (delta) => {
-        onText(delta);
-      });
+    return this.replyOf(await this.streamed(params, request));
+  }
+
+  // The SDK's `timeout` holds only until the reply begins, so the reply is
+  // timed here too: it fails once nothing of it has come for `timeout`
+  // milliseconds, as a reply that never began does (MDL-014). A reply that
+  // stalls before any of its text was passed on is tried again, as often as
+  // `retryCount` allows; one whose text the caller has seen in part is not,
+  // since that text cannot be taken back.
+  private async streamed(params: Anthropic.MessageStreamParams, request: ModelRequest): Promise<Anthropic.Message> {
+    const timeout = this.config.timeout ?? 120_000;
+    const retries = this.config.retryCount ?? 2;
+    const { onText, signal } = request;
+    for (let attempt = 0; ; attempt++) {
+      const controller = new AbortController();
+      const end = () => {
+        controller.abort(signal?.reason);
+      };
+      if (signal?.aborted === true) {
+        end();
+      }
+      signal?.addEventListener('abort', end, { once: true });
+      const stalled = new Error(`The reply stalled: nothing of it came for ${timeout} ms`);
+      const shown = { text: false };
+      let timer: NodeJS.Timeout | undefined;
+      const arm = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          controller.abort(stalled);
+        }, timeout);
+      };
+      const stream = this.client.messages.stream(params, { signal: controller.signal });
+      stream.on('connect', arm);
+      stream.on('streamEvent', arm);
+      if (onText !== undefined) {
+        stream.on('text', (delta) => {
+          shown.text ||= delta !== '';
+          onText(delta);
+        });
+      }
+      try {
+        return await stream.finalMessage();
+      } catch (error) {
+        if (controller.signal.reason !== stalled) {
+          throw error;
+        }
+        if (shown.text || attempt >= retries) {
+          throw stalled;
+        }
+      } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', end);
+      }
     }
-    return this.replyOf(await stream.finalMessage());
   }
 
   private replyOf(message: Anthropic.Message): ModelReply {

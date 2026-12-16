@@ -4774,21 +4774,21 @@ Claude models, through the Anthropic API, for agents and prompt steps. It takes 
 
 `Config`:
 
-| Attribute          | Value                                                                                                           | Required | Default         | Expression |
-| ------------------ | --------------------------------------------------------------------------------------------------------------- | -------- | --------------- | ---------- |
-| `apiKey`           | String: the API key, from a secret, as `{{ config.anthropic_api_key }}`                                         | Yes      |                 | At start   |
-| `model`            | The model's id, such as `claude-opus-5-5`                                                                       | Yes      |                 | At start   |
-| `effort`           | `low`, `medium`, `high`, `xhigh` or `max`: how much the model thinks before it answers                          |          | The model's own | —          |
-| `maxTokens`        | Integer, 1 or more: the most tokens one reply may have                                                          |          | `16000`         | At start   |
-| `timeout`          | Integer, 1 or more: milliseconds one call may take before it fails                                              |          | `120000`        | At start   |
-| `retryCount`       | Integer, 0 or more: how many times a call that fails for a passing reason, such as a rate limit, is tried again |          | `2`             | At start   |
-| `baseUrl`          | A URI: another address for the API, such as a gateway                                                           |          | The provider's  | At start   |
-| `structuredOutput` | Boolean: whether an answer with a `Result` is asked for as structured output                                    |          | `true`          | —          |
+| Attribute          | Value                                                                                                                   | Required | Default         | Expression |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------- | -------- | --------------- | ---------- |
+| `apiKey`           | String: the API key, from a secret, as `{{ config.anthropic_api_key }}`                                                 | Yes      |                 | At start   |
+| `model`            | The model's id, such as `claude-opus-5-5`                                                                               | Yes      |                 | At start   |
+| `effort`           | `low`, `medium`, `high`, `xhigh` or `max`: how much the model thinks before it answers                                  |          | The model's own | —          |
+| `maxTokens`        | Integer, 1 or more: the most tokens one reply may have                                                                  |          | `16000`         | At start   |
+| `timeout`          | Integer, 1 or more: the longest silence, in milliseconds, before the reply begins or within it, after which a try fails |          | `120000`        | At start   |
+| `retryCount`       | Integer, 0 or more: how many times a call that fails for a passing reason, such as a rate limit, is tried again         |          | `2`             | At start   |
+| `baseUrl`          | A URI: another address for the API, such as a gateway                                                                   |          | The provider's  | At start   |
+| `structuredOutput` | Boolean: whether an answer with a `Result` is asked for as structured output                                            |          | `true`          | —          |
 
 What holds for every model type:
 
 - **One call per turn.** An [Agent](#agent) calls its model once for each turn of a run, and a [PromptStep](#promptstep) once, or twice when the first answer doesn't have the shape asked for. Each call emits `call.completed` or `call.failed` ([Model events](#model-events)), with the tokens it used.
-- **Retries** are the provider's client's: a call that fails for a passing reason, such as a rate limit, is tried again up to `retryCount` times, and only then fails. `timeout` is for one call.
+- **Retries** are the provider's client's: a call that fails for a passing reason, such as a rate limit, is tried again up to `retryCount` times, and only then fails. An AnthropicModel and an OpenAIModel also try a reply again that stalls before a client following the run was shown any of its text; one that stalls after that fails. `timeout` is for one try, and is the longest silence rather than the whole call, so that a long reply that keeps coming isn't cut off.
 - **Structured output.** For an agent or a prompt step with a `Result`, the model is given the `Result` as JSON Schema, and the provider holds its answer to it. With `structuredOutput = false`, for a model or a gateway that doesn't offer it, the schema is added to the instructions instead, as text. Either way the answer is checked against the `Result` when it arrives.
 - **A reply the model couldn't finish** fails what asked for it:
 
@@ -4989,7 +4989,7 @@ PromptStep(category)
 ```
 
 - Without a `Result`, the step stores the model's text. With one, the text is read as JSON and checked, with the schema's defaults applied. An answer that doesn't match gets one more call, in which the model is told what is wrong with it; a second one that doesn't match fails the step.
-- The step fails with `MODEL_CALL_FAILED`, `MODEL_REFUSED` or `MODEL_TRUNCATED` when the model's call does ([AnthropicModel](#anthropicmodel)). Its only time limit is the model's `timeout`.
+- The step fails with `MODEL_CALL_FAILED`, `MODEL_REFUSED` or `MODEL_TRUNCATED` when the model's call does ([AnthropicModel](#anthropicmodel)). Its only time limit is the model's `timeout`, the longest silence of its reply.
 - In a workflow that an agent runs as a tool, the step spends from the agent's `tokenBudget`, and fails with `AGENT_BUDGET` when nothing is left. When the agent's run ends, the step's call is stopped, and the step fails with `AGENT_CANCELLED`.
 
 ### McpListener

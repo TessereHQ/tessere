@@ -1,13 +1,23 @@
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
 import type { IEventEmitter, LogInput } from '@tessere/core';
 import type { ModelEvent, ModelRequest } from '@tessere/agent';
 import { AnthropicModel, PROVIDER } from '.';
 
 type Block = { type: 'text'; text: string } | { type: 'tool_use'; id: string; name: string; input: unknown };
-type Answer = { status?: number; content?: Block[]; stop?: string; usage?: Record<string, number> };
+type Answer = {
+  status?: number;
+  content?: Block[];
+  stop?: string;
+  usage?: Record<string, number>;
+  /** How many events are sent before the reply stalls, its connection left open. */
+  stallAfter?: number;
+  /** Milliseconds between the events. */
+  gap?: number;
+};
 
 // A stand-in for the Messages API: it keeps each request it receives, and
 // streams the next answer back as server-sent events.
@@ -16,10 +26,10 @@ const answers: Answer[] = [];
 let server: Server;
 let baseUrl: string;
 
-function stream(res: ServerResponse, answer: Answer): void {
+async function stream(res: ServerResponse, answer: Answer): Promise<void> {
+  const events: string[] = [];
   const event = (type: string, data: Record<string, unknown>) =>
-    res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
-  res.writeHead(200, { 'content-type': 'text/event-stream' });
+    events.push(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
   const usage = { input_tokens: 10, output_tokens: 0, cache_read_input_tokens: 4, cache_creation_input_tokens: 1 };
   event('message_start', {
     message: {
@@ -51,6 +61,16 @@ function stream(res: ServerResponse, answer: Answer): void {
     usage: { output_tokens: 7 },
   });
   event('message_stop', {});
+  res.writeHead(200, { 'content-type': 'text/event-stream' });
+  for (const [index, line] of events.entries()) {
+    if (index === answer.stallAfter) {
+      return;
+    }
+    if (answer.gap !== undefined && index > 0) {
+      await sleep(answer.gap);
+    }
+    res.write(line);
+  }
   res.end();
 }
 
@@ -70,7 +90,7 @@ beforeAll(async () => {
         res.end(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'Bad request' } }));
         return;
       }
-      stream(res, answer);
+      void stream(res, answer);
     });
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -78,6 +98,8 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  // A reply that stalled leaves its connection open.
+  server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
 });
 
@@ -279,6 +301,70 @@ describe('AnthropicModel', () => {
     });
     expect(deltas.join('')).toBe('{"answer":"€9.50"}');
     expect(reply.message.text).toBe('{"answer":"€9.50"}');
+  });
+
+  it('fails a call whose reply stalls after its text began, without trying it again', async () => {
+    received.length = 0;
+    // message_start, content_block_start and the first text, then nothing.
+    answers.push({ content: [{ type: 'text', text: 'Your order is' }], stallAfter: 3 });
+    const events = new Events();
+    const deltas: string[] = [];
+    const start = performance.now();
+    await expect(
+      model({ timeout: 200, retryCount: 2 }, events).generate({
+        instructions: '',
+        messages: [{ role: 'user', text: 'Where is my order?' }],
+        tools: [],
+        onText: (delta) => deltas.push(delta),
+      }),
+    ).rejects.toMatchObject({
+      code: 'MODEL_CALL_FAILED',
+      message: expect.stringContaining('nothing of it came for 200 ms'),
+    });
+    expect(performance.now() - start).toBeLessThan(2000);
+    expect(deltas.join('')).toBe('Your order is');
+    expect(received).toHaveLength(1);
+    expect(events.emitted).toMatchObject([{ name: 'call.failed' }]);
+  });
+
+  it('tries a reply that stalls before any of its text again, as often as retryCount allows', async () => {
+    received.length = 0;
+    answers.push(
+      { content: [{ type: 'text', text: 'Shipped' }], stallAfter: 1 },
+      { content: [{ type: 'text', text: 'Shipped' }] },
+    );
+    const deltas: string[] = [];
+    const reply = await model({ timeout: 200, retryCount: 1 }).generate({
+      instructions: '',
+      messages: [{ role: 'user', text: 'Where is my order?' }],
+      tools: [],
+      onText: (delta) => deltas.push(delta),
+    });
+    expect(reply.message.text).toBe('Shipped');
+    expect(deltas.join('')).toBe('Shipped');
+    expect(received).toHaveLength(2);
+
+    received.length = 0;
+    answers.push({ stallAfter: 1 }, { stallAfter: 1 });
+    await expect(
+      model({ timeout: 200, retryCount: 1 }).generate({
+        instructions: '',
+        messages: [{ role: 'user', text: 'Where is my order?' }],
+        tools: [],
+      }),
+    ).rejects.toMatchObject({ code: 'MODEL_CALL_FAILED', message: expect.stringContaining('stalled') });
+    expect(received).toHaveLength(2);
+  });
+
+  it('takes a reply that is slow but steady, whatever its whole length', async () => {
+    // Six events, 150 ms apart, take longer than the timeout altogether.
+    answers.push({ content: [{ type: 'text', text: 'Slowly' }], gap: 150 });
+    const reply = await model({ timeout: 500 }).generate({
+      instructions: '',
+      messages: [{ role: 'user', text: 'Hi' }],
+      tools: [],
+    });
+    expect(reply.message.text).toBe('Slowly');
   });
 
   it('defaults its address to Anthropic', () => {

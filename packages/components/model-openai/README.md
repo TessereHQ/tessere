@@ -18,7 +18,7 @@ OpenAIModel(gpt)
 | `organization`     |           | The organization the calls are billed to                                                                 |
 | `effort`           |           | How much the model reasons before it answers: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` |
 | `maxTokens`        | `16_000`  | The most tokens one reply may have                                                                       |
-| `timeout`          | `120_000` | Milliseconds one call may take                                                                           |
+| `timeout`          | `120_000` | The longest silence, in milliseconds, before the reply begins or within it, after which a try fails      |
 | `retryCount`       | `2`       | How many times a call that fails for a passing reason is tried again                                     |
 | `baseUrl`          |           | Another address for the API, such as a gateway                                                           |
 | `structuredOutput` | `true`    | Whether the final answer is asked for as structured output                                               |

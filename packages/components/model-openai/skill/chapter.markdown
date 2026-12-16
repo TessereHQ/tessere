@@ -28,5 +28,5 @@ OpenAIModel(gpt)
 - A strict schema must be an object, so a `Result` can't be a list alone, and it takes no `uri`: write `string`, and say in the `description` that it is a URL.
 - `organization` is an option, but a project is not: that is the variable `OPENAI_PROJECT_ID`. Without the options, `OPENAI_BASE_URL` and `OPENAI_ORG_ID` of the machine count too.
 - The calls ask OpenAI to store nothing, so they can't be looked up there later.
-- **`timeout` ends once the reply begins,** and is for one try: with `retryCount` at 2, a server that doesn't answer takes three of them. A reply that stops halfway holds a prompt step for as long as the connection lasts, while an agent has a `timeout` of its own.
+- **`timeout` is the longest silence,** before the reply begins and within it, so a long reply that keeps coming isn't cut off. It is for one try: with `retryCount` at 2, a server that doesn't answer takes three of them. A reply that stalls is tried again too, unless a client that follows the run was already shown some of its text: then the call fails.
 - No test shows that the name, the key and the options work, since a mock replaces the whole block. Ask for one real call after you change them.

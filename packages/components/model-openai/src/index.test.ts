@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
 import type { IEventEmitter, LogInput } from '@tessere/core';
 import type { ModelEvent, ModelRequest } from '@tessere/agent';
@@ -14,18 +15,24 @@ type Answer = {
   /** A response that ends as failed or cancelled, with the error's message, if any. */
   ended?: 'failed' | 'cancelled';
   error?: string;
+  /** How many events are sent before the reply stalls, its connection left open. */
+  stallAfter?: number;
+  /** Milliseconds between the events. */
+  gap?: number;
 };
 
 // Sends a response as the Responses API streams it: its output items one by
 // one, the text of each message in two parts, then the response itself, in
-// the event of its status.
-function streamResponse(
+// the event of its status. It may stall after some of them, or wait between
+// them.
+async function streamResponse(
   res: ServerResponse,
   response: { status: string; output: unknown[] } & Record<string, unknown>,
-) {
-  let sequence = 0;
+  { stallAfter, gap }: Answer,
+): Promise<void> {
+  const events: string[] = [];
   const send = (type: string, data: Record<string, unknown>) => {
-    res.write(`event: ${type}\ndata: ${JSON.stringify({ type, sequence_number: sequence++, ...data })}\n\n`);
+    events.push(`event: ${type}\ndata: ${JSON.stringify({ type, sequence_number: events.length, ...data })}\n\n`);
   };
   send('response.created', { response: { ...response, status: 'in_progress', output: [] } });
   response.output.forEach((output, index) => {
@@ -61,6 +68,15 @@ function streamResponse(
     cancelled: 'response.failed',
   };
   send(ending[response.status] ?? 'response.completed', { response });
+  for (const [index, line] of events.entries()) {
+    if (index === stallAfter) {
+      return;
+    }
+    if (gap !== undefined && index > 0) {
+      await sleep(gap);
+    }
+    res.write(line);
+  }
   res.end();
 }
 
@@ -100,27 +116,31 @@ beforeAll(async () => {
         return;
       }
       res.writeHead(200, { 'content-type': 'text/event-stream' });
-      streamResponse(res, {
-        id: 'resp_1',
-        object: 'response',
-        created_at: 0,
-        model: 'gpt-test',
-        status: answer.ended ?? (answer.incomplete === undefined ? 'completed' : 'incomplete'),
-        incomplete_details: answer.incomplete === undefined ? null : { reason: answer.incomplete },
-        error: answer.error === undefined ? null : { code: 'server_error', message: answer.error },
-        output: answer.output ?? [],
-        ...(answer.usage === false
-          ? {}
-          : {
-              usage: {
-                input_tokens: 12,
-                input_tokens_details: { cached_tokens: 5 },
-                output_tokens: 3,
-                output_tokens_details: { reasoning_tokens: 0 },
-                total_tokens: 15,
-              },
-            }),
-      });
+      void streamResponse(
+        res,
+        {
+          id: 'resp_1',
+          object: 'response',
+          created_at: 0,
+          model: 'gpt-test',
+          status: answer.ended ?? (answer.incomplete === undefined ? 'completed' : 'incomplete'),
+          incomplete_details: answer.incomplete === undefined ? null : { reason: answer.incomplete },
+          error: answer.error === undefined ? null : { code: 'server_error', message: answer.error },
+          output: answer.output ?? [],
+          ...(answer.usage === false
+            ? {}
+            : {
+                usage: {
+                  input_tokens: 12,
+                  input_tokens_details: { cached_tokens: 5 },
+                  output_tokens: 3,
+                  output_tokens_details: { reasoning_tokens: 0 },
+                  total_tokens: 15,
+                },
+              }),
+        },
+        answer,
+      );
     });
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -128,6 +148,8 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  // A reply that stalled leaves its connection open.
+  server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
 });
 
@@ -383,6 +405,67 @@ describe('OpenAIModel', () => {
     expect(second.message.text).toBe('{"answer":"Done"}');
     expect(JSON.stringify(received[1])).not.toMatch(/"parsed(_arguments)?"/);
     expect((received[1] as { input: unknown[] }).input[1]).toEqual(call);
+  });
+
+  it('fails a call whose reply stalls after its text began, without trying it again', async () => {
+    received.length = 0;
+    // The response, its message, its part and the first piece of text, then nothing.
+    answers.push({ output: [message('Your order is')], stallAfter: 4 });
+    const events = new Events();
+    const deltas: string[] = [];
+    const start = performance.now();
+    await expect(
+      model({ timeout: 200, retryCount: 2 }, events).generate({
+        instructions: '',
+        messages: [{ role: 'user', text: 'Where is my order?' }],
+        tools: [],
+        onText: (delta) => deltas.push(delta),
+      }),
+    ).rejects.toMatchObject({
+      code: 'MODEL_CALL_FAILED',
+      message: expect.stringContaining('nothing of it came for 200 ms'),
+    });
+    expect(performance.now() - start).toBeLessThan(2000);
+    expect(deltas.join('')).toBe('Your');
+    expect(received).toHaveLength(1);
+    expect(events.emitted).toMatchObject([{ name: 'call.failed' }]);
+  });
+
+  it('tries a reply that stalls before any of its text again, as often as retryCount allows', async () => {
+    received.length = 0;
+    answers.push({ output: [message('Shipped')], stallAfter: 1 }, { output: [message('Shipped')] });
+    const deltas: string[] = [];
+    const reply = await model({ timeout: 200, retryCount: 1 }).generate({
+      instructions: '',
+      messages: [{ role: 'user', text: 'Where is my order?' }],
+      tools: [],
+      onText: (delta) => deltas.push(delta),
+    });
+    expect(reply.message.text).toBe('Shipped');
+    expect(deltas.join('')).toBe('Shipped');
+    expect(received).toHaveLength(2);
+
+    received.length = 0;
+    answers.push({ stallAfter: 1 }, { stallAfter: 1 });
+    await expect(
+      model({ timeout: 200, retryCount: 1 }).generate({
+        instructions: '',
+        messages: [{ role: 'user', text: 'Where is my order?' }],
+        tools: [],
+      }),
+    ).rejects.toMatchObject({ code: 'MODEL_CALL_FAILED', message: expect.stringContaining('stalled') });
+    expect(received).toHaveLength(2);
+  });
+
+  it('takes a reply that is slow but steady, whatever its whole length', async () => {
+    // Nine events, 150 ms apart, take longer than the timeout altogether.
+    answers.push({ output: [message('Slowly')], gap: 150 });
+    const reply = await model({ timeout: 500 }).generate({
+      instructions: '',
+      messages: [{ role: 'user', text: 'Hi' }],
+      tools: [],
+    });
+    expect(reply.message.text).toBe('Slowly');
   });
 
   it('defaults its address to OpenAI', () => {

@@ -39,7 +39,9 @@ types:
               type: integer
               minimum: 1
               default: 120000
-              description: Milliseconds one call may take before it fails.
+              description: >-
+                The longest silence, in milliseconds, before the reply begins or within it, after which a try fails. A
+                reply that keeps coming is not cut off, however long it takes.
               x-tessere: { expression: instantiation }
             retryCount:
               type: integer
