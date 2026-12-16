@@ -13,7 +13,7 @@ import type {
   TelemetryAttributes,
 } from '@tessere/core';
 import { APP_LOG_LEVEL, DomainError, NOOP_DEBUGGER, NOOP_SPAN, NOOP_TELEMETRY, ScopeKey } from '@tessere/core';
-import { checkValue, redact } from '@tessere/schema';
+import { checkValue, redact, toData } from '@tessere/schema';
 import type { IStep, IStepRunner, StepContext, StepItem, StepOutcome, StepsOutcome, StepStart } from './Context';
 import { DebugValues } from './Debug';
 import { State, StateDuplicateError } from './State';
@@ -370,14 +370,20 @@ export class StepRunner implements IStepRunner {
     };
   }
 
-  // A step's value, checked against its Result, if it has one, with the
-  // schema's defaults applied. A halt's result is the workflow's, which the
-  // workflow checks; a skipped step's null is not checked, nor the null of a
-  // step that ran nothing that gave a value. `id` names the step in the error.
+  // A step's value as data (WF-025), checked against its Result, if it has
+  // one, with the schema's defaults applied: a date becomes its ISO text, so
+  // that the steps after it read the text, as JSON writes it. A halt's result
+  // is the workflow's, which the workflow checks; a skipped step's null is not
+  // checked, nor the null of a step that ran nothing that gave a value. `id`
+  // names the step in the error.
   private checked(step: IStep, outcome: StepOutcome, id: string): StepOutcome {
-    const schema = step.getResult?.();
-    if (schema === undefined || outcome.kind !== 'value' || outcome.checked === false) {
+    if (outcome.kind !== 'value') {
       return outcome;
+    }
+    const schema = step.getResult?.();
+    if (schema === undefined || outcome.checked === false) {
+      // Without a copy: only what has a toJSON is replaced.
+      return { ...outcome, value: toData(outcome.value, { copy: false }) };
     }
     const checked = checkValue(schema, outcome.value, { formats: this.formats, what: 'The value' });
     if (!checked.ok) {

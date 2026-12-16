@@ -1,6 +1,8 @@
 export type { Problem, Schema, SchemaFormat, SchemaFormats, SchemaProperty, SchemaType } from '@tessere/core';
 export { canonical, checkValue, hasDefault, isObject, itemPath, keyPath, typeNoun } from './Check';
 export type { CheckOptions, SchemaCheck } from './Check';
+export { toData } from './Data';
+export type { DataOptions } from './Data';
 export { toJsonSchema } from './Export';
 export type { JsonSchema } from './Export';
 export { BUILT_IN_FORMATS, findFormat, formatNames, formatNoun, formatOf, wholePattern } from './Formats';

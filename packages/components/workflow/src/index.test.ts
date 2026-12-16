@@ -1081,6 +1081,105 @@ describe('Result of a step', () => {
   });
 });
 
+describe('values as data (WF-025)', () => {
+  // A date as `util.date` gives one, a Day.js date: fields of its own, and a
+  // toJSON on its prototype that gives its ISO text.
+  class Stamp {
+    readonly $d: Date;
+    readonly $isDayjsObject = true;
+
+    constructor(text: string) {
+      this.$d = new Date(text);
+    }
+
+    toJSON(): string {
+      return this.$d.toISOString();
+    }
+  }
+  const TEXT = '2026-03-01T10:00:00.000Z';
+  const stamp = () => new Stamp('2026-03-01T10:00:00Z');
+  const value = (id: string, read: (context: ExpressionContext) => unknown, schema?: Schema) =>
+    new DataStep(id, resolver(read), { result: schema === undefined ? undefined : { schema } });
+  const at = object({ at: { type: 'string', format: 'date-time' } });
+  // The id of a step written without one, as a case's or a for-each's.
+  const none = undefined as unknown as string;
+
+  it('gives a date in the value of the last step as its ISO text, with Result any, one asking for date-time, or none', async () => {
+    const last = () => workflow([value('a', () => ({ at: stamp() }))], { result: { schema: { type: 'any' } } });
+    await expect(last().run({}, {})).resolves.toEqual({ at: TEXT });
+    const typed = workflow([value('a', () => ({ at: stamp() }))], { result: { schema: at } });
+    await expect(typed.run({}, {})).resolves.toEqual({ at: TEXT });
+    await expect(workflow([value('a', () => ({ at: stamp() }))]).run({}, {})).resolves.toEqual({ at: TEXT });
+  });
+
+  it("gives a date in what the Result's resolver or a halt gives as its ISO text", async () => {
+    const resolved = new Workflow('greet', store, new Events(store), {
+      steps: [value('a', () => 1)],
+      result: { schema: at, resolver: resolver(() => ({ at: stamp() })) },
+    });
+    await expect(resolved.run({}, {})).resolves.toEqual({ at: TEXT });
+    const halted = (schema?: Schema) =>
+      workflow([new HaltStep('stop', { resolver: resolver(() => ({ at: stamp() })) })], {
+        result: { schema },
+      });
+    await expect(halted(at).run({}, {})).resolves.toEqual({ at: TEXT });
+    await expect(halted().run({}, {})).resolves.toEqual({ at: TEXT });
+  });
+
+  it('stores a date as its ISO text, which the steps after it read, with a Result or without', async () => {
+    const read: unknown[] = [];
+    const run = await workflow([
+      value('plain', () => ({ at: stamp(), list: [stamp()] })),
+      value('typed', () => ({ at: stamp() }), at),
+      value('after', ({ state }) => {
+        read.push(state);
+        return null;
+      }),
+    ]).runWithState({}, {});
+    const stored = { plain: { at: TEXT, list: [TEXT] }, typed: { at: TEXT } };
+    expect(read).toEqual([stored]);
+    expect(run).toEqual({ kind: 'completed', result: null, state: { ...stored, after: null } });
+  });
+
+  it('stores a date as its ISO text inside a bundle, a switch and a for-each', async () => {
+    const run = await workflow([
+      new BundleStep(
+        'bundle',
+        [value('inner', () => stamp())],
+        resolver(({ state }) => ({ inner: (state as { inner: unknown }).inner, own: stamp() })),
+      ),
+      new SwitchStep(
+        'switch',
+        resolver(() => 'a'),
+        [new SwitchCase(undefined, [value(none, () => stamp())], { equals: 'a' })],
+      ),
+      new ForEachStep(
+        'each',
+        resolver(() => [1, 2]),
+        [value(none, () => stamp())],
+      ),
+    ]).runWithState({}, {});
+    expect(run).toMatchObject({
+      state: { bundle: { inner: TEXT, own: TEXT }, switch: TEXT, each: [TEXT, TEXT] },
+    });
+  });
+
+  it("gives step.completed the step's value as data", async () => {
+    const events = new Events(store);
+    await workflow([value('a', () => stamp())], { events }).run({}, {});
+    const completed = events.emitted.find(({ name, context }) => name === 'step.completed' && context.stepId === 'a');
+    expect(completed?.data).toEqual({ output: TEXT, duration: expect.any(Number) });
+  });
+
+  it('keeps a value that is already data as it is, and binary data as it is', async () => {
+    const plain = { list: [1, { a: 'b' }] };
+    const bytes = Buffer.from('hi');
+    const run = await workflow([value('plain', () => plain), value('bytes', () => bytes)]).runWithState({}, {});
+    expect((run as { state: Record<string, unknown> }).state.plain).toBe(plain);
+    expect((run as { state: Record<string, unknown> }).state.bytes).toBe(bytes);
+  });
+});
+
 describe('LogStep', () => {
   it('emits its message and its data when its condition holds, and leaves the state and the result alone', async () => {
     const events = new Events(store);

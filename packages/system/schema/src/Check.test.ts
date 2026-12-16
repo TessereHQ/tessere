@@ -151,6 +151,36 @@ describe('checkValue', () => {
       problems: [{ message: "The value must be in the format 'sku'" }],
     });
   });
+
+  it('checks and gives a value with a toJSON method as what it gives, as a date as its ISO text', () => {
+    // As a Day.js date is: fields of its own, and a toJSON on its prototype,
+    // which a copy made with structuredClone would lose.
+    class Stamp {
+      readonly $d: Date;
+      readonly $y: number;
+
+      constructor(text: string) {
+        this.$d = new Date(text);
+        this.$y = this.$d.getUTCFullYear();
+      }
+
+      toJSON(): string {
+        return this.$d.toISOString();
+      }
+    }
+    const at = new Stamp('2026-03-01T10:00:00Z');
+    const text = '2026-03-01T10:00:00.000Z';
+    expect(checkValue({ type: 'any' }, { at })).toEqual({ ok: true, value: { at: text } });
+    const schema: Schema = {
+      type: 'object',
+      properties: [{ name: 'at', schema: { type: 'string', format: 'date-time' }, required: true }],
+    };
+    expect(checkValue(schema, { at })).toEqual({ ok: true, value: { at: text } });
+    expect(checkValue({ type: 'array', items: { type: 'string' } }, [new Date(text)])).toEqual({
+      ok: true,
+      value: [text],
+    });
+  });
 });
 
 describe('paths and nouns', () => {

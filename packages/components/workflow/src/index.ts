@@ -28,7 +28,7 @@ import {
   PROGRESS,
   WorkflowParamsError,
 } from '@tessere/core';
-import { checkValue, redact } from '@tessere/schema';
+import { checkValue, redact, toData } from '@tessere/schema';
 import type { IStep, StepOutcome } from './Context';
 import { DebugValues } from './Debug';
 import { assertSchema, ParamsChecker } from './Params';
@@ -467,10 +467,11 @@ export class Workflow implements IWorkflow {
     return this.checkedResult(result);
   }
 
-  // A result, checked against `Result`'s schema, with its defaults applied.
+  // A result as data (WF-025), checked against `Result`'s schema, with its
+  // defaults applied: a date becomes its ISO text.
   private checkedResult(result: unknown): WorkflowResult {
     if (this.result === undefined) {
-      return result;
+      return toData(result, { copy: false });
     }
     const checked = checkValue(this.result, result, { formats: this.formats, what: 'The result' });
     if (!checked.ok) {

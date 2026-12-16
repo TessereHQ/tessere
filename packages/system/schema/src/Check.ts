@@ -1,4 +1,5 @@
 import type { Problem, Schema, SchemaFormats, SchemaType } from '@tessere/core';
+import { toData } from './Data';
 import { findFormat, formatNoun, wholePattern } from './Formats';
 
 /** A value checked against a schema: the value, with defaults applied, or every problem found. */
@@ -232,12 +233,15 @@ class Checker {
 
 /**
  * Checks a value against a schema (SCH-030), on a copy to which the schema's
- * defaults are applied. It reports every problem, at most one for each value
- * at each path, in the order of the properties and the items, and never shows
- * the value itself. The schema is taken to be valid: `validateSchema` checks
- * it.
+ * defaults are applied. The copy is the value as data (`toData`, SCH-031): a
+ * value with a `toJSON` method, such as a date, is checked, and given, as
+ * what that method gives. It reports every problem, at most one for each
+ * value at each path, in the order of the properties and the items, and never
+ * shows the value itself. The schema is taken to be valid: `validateSchema`
+ * checks it.
  *
  * @param value The value, as JSON gives it. Undefined counts as missing.
+ * @throws TypeError for a value that holds itself.
  */
 export function checkValue(schema: Schema, value: unknown, options: CheckOptions = {}): SchemaCheck {
   const checker = new Checker(options.formats ?? {}, options.what ?? 'The value');
@@ -247,6 +251,6 @@ export function checkValue(schema: Schema, value: unknown, options: CheckOptions
       problems: [{ path: '', code: 'required', message: `${options.what ?? 'The value'} must be given` }],
     };
   }
-  const result = checker.visit(schema, structuredClone(value), '');
+  const result = checker.visit(schema, toData(value), '');
   return checker.problems.length === 0 ? { ok: true, value: result } : { ok: false, problems: checker.problems };
 }
