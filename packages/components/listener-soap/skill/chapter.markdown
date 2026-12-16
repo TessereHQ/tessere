@@ -76,7 +76,7 @@ SoapListener(customs)
 
 - Write out the keys of `body`. With `body = {{ workflow }}`, a key that the WSDL doesn't have, such as `outcome`, spoils the answer, as a missing one does. `undefined` leaves out an optional element.
 - A number is sent as a decimal with all of its digits, such as `0.30000000000000004`, so write `toFixed(2)`. Where the schema has a string, it doesn't fit.
-- **For a response element without content, write `body` alone on its line.** Without it, the answer doesn't fit. For a one-way operation, which has no output, leave `body` out. Its 202 waits for the workflow too.
+- **A response element without content, or of optional elements only, needs no `body`:** the responder answers with it empty. For a one-way operation, which has no output, leave `body` out too. Its 202 waits for the workflow too.
 
 A caller that stops waiting doesn't stop the workflow, and may call again. If that would do something twice, the message needs an id of the caller's own.
 

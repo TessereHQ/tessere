@@ -84,9 +84,8 @@ Service
                 ship = {{ request.name }}
                 event = "arrival"
             Responders
+              // Without a body: the response element has no content.
               Responder(noted)
-                // Alone on its line, for a response element without content.
-                body
       Route(departure)
         operation = "ReportDeparture"
         Handlers

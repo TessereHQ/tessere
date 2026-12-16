@@ -132,6 +132,33 @@ const CALC = `<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xm
   </wsdl:service>
 </wsdl:definitions>`;
 
+// A service whose operations an empty request fits: one of an empty element,
+// and one of optional elements only.
+const STATUS = `<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"
+    xmlns:tns="urn:status" xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:status">
+  <wsdl:types><xs:schema targetNamespace="urn:status" elementFormDefault="qualified">
+    <xs:element name="Ping"><xs:complexType/></xs:element>
+    <xs:element name="ListAll"><xs:complexType><xs:sequence><xs:element name="limit" type="xs:int" minOccurs="0"/></xs:sequence></xs:complexType></xs:element>
+    <xs:element name="Pong"><xs:complexType><xs:sequence><xs:element name="ok" type="xs:boolean"/></xs:sequence></xs:complexType></xs:element>
+  </xs:schema></wsdl:types>
+  <wsdl:message name="PingIn"><wsdl:part name="parameters" element="tns:Ping"/></wsdl:message>
+  <wsdl:message name="ListAllIn"><wsdl:part name="parameters" element="tns:ListAll"/></wsdl:message>
+  <wsdl:message name="PongOut"><wsdl:part name="parameters" element="tns:Pong"/></wsdl:message>
+  <wsdl:portType name="Status">
+    <wsdl:operation name="Ping"><wsdl:input message="tns:PingIn"/><wsdl:output message="tns:PongOut"/></wsdl:operation>
+    <wsdl:operation name="ListAll"><wsdl:input message="tns:ListAllIn"/><wsdl:output message="tns:PongOut"/></wsdl:operation>
+  </wsdl:portType>
+  <wsdl:binding name="StatusSoap" type="tns:Status"><soap:binding transport="http://schemas.xmlsoap.org/soap/http"/>
+    <wsdl:operation name="Ping"><soap:operation soapAction="urn:status/Ping"/>
+      <wsdl:input><soap:body use="literal"/></wsdl:input><wsdl:output><soap:body use="literal"/></wsdl:output></wsdl:operation>
+    <wsdl:operation name="ListAll"><soap:operation soapAction="urn:status/ListAll"/>
+      <wsdl:input><soap:body use="literal"/></wsdl:input><wsdl:output><soap:body use="literal"/></wsdl:output></wsdl:operation>
+  </wsdl:binding>
+  <wsdl:service name="StatusService">
+    <wsdl:port name="StatusSoap" binding="tns:StatusSoap"><soap:address location="http://status.internal/status"/></wsdl:port>
+  </wsdl:service>
+</wsdl:definitions>`;
+
 function envelope(ns: string, body: string, header = ''): string {
   return `<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="${ns}">${
     header === '' ? '' : `<s:Header>${header}</s:Header>`
@@ -492,6 +519,27 @@ describe('SoapConnector', () => {
     ]);
   });
 
+  it("sends a step without body as the input's element, empty, when its content is empty or optional", async () => {
+    const { port, received } = await serve(
+      answering(200, envelope(SOAP11, '<p:Pong xmlns:p="urn:status"><p:ok>true</p:ok></p:Pong>')),
+    );
+    const status = new SoapConnector(
+      'status',
+      { wsdl: STATUS, address: at(port, '/status') },
+      logger(logged),
+      emitter(emitted),
+    );
+    made.push(status);
+
+    expect(await status.do({ operation: 'Ping' })).toMatchObject({ body: { ok: true }, fault: null });
+    expect(await status.do({ operation: 'ListAll' })).toMatchObject({ body: { ok: true }, fault: null });
+    const sent = received.map((request) => {
+      const [body] = find(request.body, SOAP11, 'Body');
+      return childElements(defined(body)).map((element) => [element.ns, element.local, childElements(element).length]);
+    });
+    expect(sent).toEqual([[['urn:status', 'Ping', 0]], [['urn:status', 'ListAll', 0]]]);
+  });
+
   it("sends the connector's and the step's header blocks and HTTP headers, the step's in place of the connector's", async () => {
     const { port, received } = await serve(answering(200, CUSTOMER));
     await connector({
@@ -666,6 +714,7 @@ describe('SoapConnector', () => {
   it.each([
     [{}, 'the request has no operation'],
     [{ operation: 'Nope' }, 'CustomerServiceSoap has no operation Nope; it has GetCustomer, Notify'],
+    [{ operation: 'GetCustomer' }, 'body is required'],
     [{ operation: 'GetCustomer', body: { customerId: 'seven' } }, "doesn't fit the operation"],
     [{ operation: 'GetCustomer', body: { customer: 7 } }, "doesn't fit the operation"],
     [{ operation: 'GetCustomer', body: { customerId: 7 }, headers: 'x' }, 'headers must be an object'],

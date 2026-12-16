@@ -116,6 +116,24 @@ const ORDERS = `<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" 
   </wsdl:service>
 </wsdl:definitions>`;
 
+// A service whose messages an empty value fits: a call of an empty element,
+// answered with one of optional elements only.
+const STATUS = `<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"
+    xmlns:tns="urn:status" xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:status">
+  <wsdl:types><xs:schema targetNamespace="urn:status" elementFormDefault="qualified">
+    <xs:element name="Ping"><xs:complexType/></xs:element>
+    <xs:element name="Pong"><xs:complexType><xs:sequence><xs:element name="note" type="xs:string" minOccurs="0"/></xs:sequence></xs:complexType></xs:element>
+  </xs:schema></wsdl:types>
+  <wsdl:message name="PingIn"><wsdl:part name="parameters" element="tns:Ping"/></wsdl:message>
+  <wsdl:message name="PongOut"><wsdl:part name="parameters" element="tns:Pong"/></wsdl:message>
+  <wsdl:portType name="Status"><wsdl:operation name="Ping"><wsdl:input message="tns:PingIn"/><wsdl:output message="tns:PongOut"/></wsdl:operation></wsdl:portType>
+  <wsdl:binding name="StatusSoap" type="tns:Status"><soap:binding transport="http://schemas.xmlsoap.org/soap/http"/>
+    <wsdl:operation name="Ping"><soap:operation soapAction="urn:status/Ping"/>
+      <wsdl:input><soap:body use="literal"/></wsdl:input><wsdl:output><soap:body use="literal"/></wsdl:output></wsdl:operation>
+  </wsdl:binding>
+  <wsdl:service name="StatusService"><wsdl:port name="StatusSoap" binding="tns:StatusSoap"><soap:address location="http://internal/status"/></wsdl:port></wsdl:service>
+</wsdl:definitions>`;
+
 // A service whose two endpoints bind port types that both have Ping, the
 // second of SOAP `version`, at `path`.
 function twoPortTypes(soap: 'soap' | 'soap12', path: string): string {
@@ -585,6 +603,25 @@ describe('SoapListener', () => {
     const reply = await listener.inject(contextOf(resolve), { operation: 'Notify', body: { message: 'hi' } });
     expect(reply).toEqual({ status: 202, body: null, fault: null, headers: null, httpHeaders: expect.any(Object) });
     expect(calls).toEqual([['notify', undefined]]);
+  });
+
+  it("answers with the output's element, empty, for a responder without body, when its content is optional", async () => {
+    const pinged = new SoapRoute('ping', 'Ping', [
+      new SoapHandler({ responders: [new SoapResponder({ id: 'pong' })] }),
+    ]);
+    const listener = listenerOf({ wsdl: STATUS }, [pinged]);
+    const reply = await listener.inject(answering({}), { operation: 'Ping' });
+    expect(reply).toMatchObject({ status: 200, body: {}, fault: null });
+    expect(events.data('request.completed')).toEqual([expect.objectContaining({ responder: 'pong', status: 200 })]);
+
+    const unanswered = await listenerOf({}, [placeRoute([new SoapResponder({ id: 'empty' })])]).inject(
+      answering({}),
+      PLACING,
+    );
+    expect(unanswered).toMatchObject({ status: 500, fault: { code: 'Receiver' } });
+    expect(events.data('request.failed')).toEqual([
+      expect.objectContaining({ reason: 'response', responder: 'empty', problems: ['body is required'] }),
+    ]);
   });
 
   it('calls an agent, whose result is kept as agent', async () => {
