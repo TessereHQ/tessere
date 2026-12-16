@@ -1,4 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
+import type { ClientOptions } from '@anthropic-ai/sdk';
 import type { Config, IEventEmitter, ITelemetry } from '@tessere/core';
 import { AbstractModel, outputInstruction, toStrict, toStructuredOutput } from '@tessere/agent';
 import type { AssistantMessage, ModelEvent, ModelMessage, ModelReply, ModelRequest, ModelStop } from '@tessere/agent';
@@ -81,6 +82,34 @@ function stopOf(message: Anthropic.Message, calls: number): ModelStop {
     case null:
       return calls > 0 ? 'tool_calls' : 'end';
   }
+}
+
+/** The requests of one call, and what hears each piece of its reply. */
+type Listener = { requests: number; heard: () => void };
+
+// A `fetch` that counts the requests of a call, and tells the call when its
+// reply begins and of each piece of it that comes (MDL-014). A response that
+// is an error isn't timed, since the SDK may wait before it tries again.
+function listening(call: Listener): NonNullable<ClientOptions['fetch']> {
+  return async (input, init) => {
+    call.requests++;
+    const response = await fetch(input, init);
+    if (!response.ok || response.body === null) {
+      return response;
+    }
+    call.heard();
+    const body = response.body.pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, stream) {
+          call.heard();
+          stream.enqueue(chunk);
+        },
+      }),
+    );
+    const timed = new Response(body, response);
+    Object.defineProperty(timed, 'url', { value: response.url });
+    return timed;
+  };
 }
 
 /**
@@ -174,16 +203,20 @@ export class AnthropicModel extends AbstractModel {
   }
 
   // The SDK's `timeout` holds only until the reply begins, so the reply is
-  // timed here too: it fails once nothing of it has come for `timeout`
-  // milliseconds, as a reply that never began does (MDL-014). A reply that
-  // stalls before any of its text was passed on is tried again, as often as
-  // `retryCount` allows; one whose text the caller has seen in part is not,
-  // since that text cannot be taken back.
+  // timed here too: a try fails once nothing of it has come for `timeout`
+  // milliseconds, as a reply that never began does (MDL-014). What counts is
+  // every byte, the pings that the SDK drops among them, since a model that
+  // thinks long may send nothing else meanwhile. A try that stalls before any
+  // of its text was passed on is tried again, while the requests of the call,
+  // the SDK's own retries among them, stay within `retryCount`; one whose text
+  // the caller has seen in part is not, since that text cannot be taken back.
   private async streamed(params: Anthropic.MessageStreamParams, request: ModelRequest): Promise<Anthropic.Message> {
     const timeout = this.config.timeout ?? 120_000;
     const retries = this.config.retryCount ?? 2;
     const { onText, signal } = request;
-    for (let attempt = 0; ; attempt++) {
+    const call: Listener = { requests: 0, heard: () => undefined };
+    const client = this.client.withOptions({ fetch: listening(call) });
+    for (;;) {
       const controller = new AbortController();
       const end = () => {
         controller.abort(signal?.reason);
@@ -195,15 +228,16 @@ export class AnthropicModel extends AbstractModel {
       const stalled = new Error(`The reply stalled: nothing of it came for ${timeout} ms`);
       const shown = { text: false };
       let timer: NodeJS.Timeout | undefined;
-      const arm = () => {
+      call.heard = () => {
         clearTimeout(timer);
         timer = setTimeout(() => {
           controller.abort(stalled);
         }, timeout);
       };
-      const stream = this.client.messages.stream(params, { signal: controller.signal });
-      stream.on('connect', arm);
-      stream.on('streamEvent', arm);
+      const stream = client.messages.stream(params, {
+        signal: controller.signal,
+        maxRetries: retries - call.requests,
+      });
       if (onText !== undefined) {
         stream.on('text', (delta) => {
           shown.text ||= delta !== '';
@@ -216,7 +250,7 @@ export class AnthropicModel extends AbstractModel {
         if (controller.signal.reason !== stalled) {
           throw error;
         }
-        if (shown.text || attempt >= retries) {
+        if (shown.text || call.requests > retries) {
           throw stalled;
         }
       } finally {

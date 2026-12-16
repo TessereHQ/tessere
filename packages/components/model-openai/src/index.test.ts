@@ -19,6 +19,8 @@ type Answer = {
   stallAfter?: number;
   /** Milliseconds between the events. */
   gap?: number;
+  /** Keep-alives sent after the first event, `every` milliseconds apart, before the others. */
+  keepalive?: { count: number; every: number };
 };
 
 // Sends a response as the Responses API streams it: its output items one by
@@ -28,7 +30,7 @@ type Answer = {
 async function streamResponse(
   res: ServerResponse,
   response: { status: string; output: unknown[] } & Record<string, unknown>,
-  { stallAfter, gap }: Answer,
+  { stallAfter, gap, keepalive }: Answer,
 ): Promise<void> {
   const events: string[] = [];
   const send = (type: string, data: Record<string, unknown>) => {
@@ -76,6 +78,10 @@ async function streamResponse(
       await sleep(gap);
     }
     res.write(line);
+    for (let ping = 0; index === 0 && ping < (keepalive?.count ?? 0); ping++) {
+      await sleep(keepalive?.every ?? 0);
+      res.write(': keepalive\n\n');
+    }
   }
   res.end();
 }
@@ -415,7 +421,7 @@ describe('OpenAIModel', () => {
     const deltas: string[] = [];
     const start = performance.now();
     await expect(
-      model({ timeout: 200, retryCount: 2 }, events).generate({
+      model({ timeout: 1000, retryCount: 2 }, events).generate({
         instructions: '',
         messages: [{ role: 'user', text: 'Where is my order?' }],
         tools: [],
@@ -423,19 +429,19 @@ describe('OpenAIModel', () => {
       }),
     ).rejects.toMatchObject({
       code: 'MODEL_CALL_FAILED',
-      message: expect.stringContaining('nothing of it came for 200 ms'),
+      message: expect.stringContaining('nothing of it came for 1000 ms'),
     });
-    expect(performance.now() - start).toBeLessThan(2000);
+    expect(performance.now() - start).toBeLessThan(3000);
     expect(deltas.join('')).toBe('Your');
     expect(received).toHaveLength(1);
     expect(events.emitted).toMatchObject([{ name: 'call.failed' }]);
   });
 
-  it('tries a reply that stalls before any of its text again, as often as retryCount allows', async () => {
+  it('tries a reply that stalls before any of its text again', async () => {
     received.length = 0;
     answers.push({ output: [message('Shipped')], stallAfter: 1 }, { output: [message('Shipped')] });
     const deltas: string[] = [];
-    const reply = await model({ timeout: 200, retryCount: 1 }).generate({
+    const reply = await model({ timeout: 1000, retryCount: 1 }).generate({
       instructions: '',
       messages: [{ role: 'user', text: 'Where is my order?' }],
       tools: [],
@@ -444,17 +450,46 @@ describe('OpenAIModel', () => {
     expect(reply.message.text).toBe('Shipped');
     expect(deltas.join('')).toBe('Shipped');
     expect(received).toHaveLength(2);
+  });
 
+  it('fails a call whose reply stalls on every try that retryCount allows', async () => {
     received.length = 0;
     answers.push({ stallAfter: 1 }, { stallAfter: 1 });
     await expect(
-      model({ timeout: 200, retryCount: 1 }).generate({
+      model({ timeout: 1000, retryCount: 1 }).generate({
         instructions: '',
         messages: [{ role: 'user', text: 'Where is my order?' }],
         tools: [],
       }),
     ).rejects.toMatchObject({ code: 'MODEL_CALL_FAILED', message: expect.stringContaining('stalled') });
     expect(received).toHaveLength(2);
+  });
+
+  it("counts the SDK's own retries within retryCount", async () => {
+    received.length = 0;
+    // The SDK tries again after an error of the server, and the stall that
+    // follows leaves no try for another.
+    answers.push({ status: 500 }, { stallAfter: 1 }, {});
+    await expect(
+      model({ timeout: 1000, retryCount: 1 }).generate({
+        instructions: '',
+        messages: [{ role: 'user', text: 'Where is my order?' }],
+        tools: [],
+      }),
+    ).rejects.toMatchObject({ code: 'MODEL_CALL_FAILED', message: expect.stringContaining('stalled') });
+    expect(received).toHaveLength(2);
+    answers.length = 0;
+  });
+
+  it('takes a reply that sends only keep-alives for longer than the timeout before it goes on', async () => {
+    // As a model that thinks long sends nothing else meanwhile: 1.5 s of them.
+    answers.push({ output: [message('Thought')], keepalive: { count: 15, every: 100 } });
+    const reply = await model({ timeout: 500 }).generate({
+      instructions: '',
+      messages: [{ role: 'user', text: 'Hi' }],
+      tools: [],
+    });
+    expect(reply.message.text).toBe('Thought');
   });
 
   it('takes a reply that is slow but steady, whatever its whole length', async () => {
