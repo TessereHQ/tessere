@@ -341,6 +341,77 @@ describe('writing a form', () => {
     });
   });
 
+  it('takes the properties that its allOf, anyOf and oneOf declare, also those of a property', () => {
+    const schemas: Record<string, unknown> = {
+      '#/base': { type: 'object', properties: { name: TEXT } },
+      '#/city': { type: 'object', properties: { city: TEXT } },
+    };
+    const composed = {
+      allOf: [
+        { $ref: '#/base' },
+        {
+          properties: {
+            address: { allOf: [{ $ref: '#/city' }, { properties: { zip: TEXT } }] },
+            filter: { oneOf: [{ properties: { min: INTEGER } }, { properties: { max: INTEGER } }] },
+          },
+        },
+      ],
+      anyOf: [{ additionalProperties: INTEGER }],
+    };
+    const form = encodeForm(
+      { name: 'Ada', address: { city: 'Leiden', zip: '2311' }, filter: { max: 3 }, count: 2 },
+      composed,
+      undefined,
+      (ref) => schemas[ref],
+    );
+    expect(form.ok && [...new URLSearchParams(form.text)]).toEqual([
+      ['name', 'Ada'],
+      ['city', 'Leiden'],
+      ['zip', '2311'],
+      ['max', '3'],
+      ['count', '2'],
+    ]);
+  });
+
+  it('refuses a key that two properties write, which a server would read as one', () => {
+    expect(encodeForm({ city: 'Delft', address: { city: 'Leiden' } }, FORM, undefined, resolve)).toEqual({
+      ok: false,
+      found: [
+        {
+          keys: ['address'],
+          code: 'style',
+          text: "writes the key 'city', which 'city' writes too, so a server would read them as one",
+        },
+      ],
+    });
+    // A list writes its own key once for each item.
+    expect(pairsOf({ tags: ['a', 'b'] })).toEqual([
+      ['tags', 'a'],
+      ['tags', 'b'],
+    ]);
+  });
+
+  it('refuses null for a list or an object, which no style writes, even where the schema allows it', () => {
+    const nullable = {
+      type: 'object',
+      properties: {
+        tags: { type: ['array', 'null'], items: TEXT },
+        address: { type: ['object', 'null'], properties: { city: TEXT } },
+      },
+    };
+    expect(encodeForm({ tags: null, address: null }, nullable, undefined, none)).toEqual({
+      ok: false,
+      found: [
+        { keys: ['tags'], code: 'style', text: "is null, which can't be written for a list: leave it out instead" },
+        {
+          keys: ['address'],
+          code: 'style',
+          text: "is null, which can't be written for an object: leave it out instead",
+        },
+      ],
+    });
+  });
+
   it('refuses a body that is not an object', () => {
     expect(encodeForm(['a'], FORM, undefined, resolve)).toEqual({
       ok: false,
