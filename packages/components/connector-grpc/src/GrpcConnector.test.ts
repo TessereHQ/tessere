@@ -227,6 +227,11 @@ describe('GrpcConnector', () => {
 
   it.each([
     [{ address: '' }, "GrpcConnector 'inventory' has no address"],
+    [
+      { address: 'http://inventory:50051' },
+      "GrpcConnector 'inventory': address must be host:port, not the URL 'http://inventory:50051'",
+    ],
+    [{ address: 'HTTPS://inventory:443' }, "address must be host:port, not the URL 'HTTPS://inventory:443'"],
     [{ service: '' }, "GrpcConnector 'inventory' has no service"],
     [{ timeout: 0 }, "GrpcConnector 'inventory': timeout must be a whole number, 1 or more"],
     [{ retryCount: 1.5 }, "GrpcConnector 'inventory': retryCount must be a whole number, 0 or more"],
