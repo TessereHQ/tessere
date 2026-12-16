@@ -318,6 +318,80 @@ describe('a body left out', () => {
       'body.quantity is required',
     ]);
   });
+
+  describe('where an element is nillable', () => {
+    const NIL = `<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"
+        xmlns:tns="urn:nil" xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:nil">
+      <wsdl:types><xs:schema targetNamespace="urn:nil" elementFormDefault="qualified">
+        <xs:element name="Note" type="xs:string" nillable="true"/>
+        <xs:element name="Tag" type="xs:string" nillable="true"/>
+        <xs:complexType name="Filter"><xs:sequence><xs:element name="category" type="xs:string" minOccurs="0"/></xs:sequence></xs:complexType>
+      </xs:schema></wsdl:types>
+      <wsdl:message name="NoteIn"><wsdl:part name="note" element="tns:Note"/></wsdl:message>
+      <wsdl:message name="PairIn"><wsdl:part name="note" element="tns:Note"/><wsdl:part name="tag" element="tns:Tag"/></wsdl:message>
+      <wsdl:message name="FindIn"><wsdl:part name="filter" type="tns:Filter"/></wsdl:message>
+      <wsdl:portType name="Nil">
+        <wsdl:operation name="Note"><wsdl:input message="tns:NoteIn"/></wsdl:operation>
+        <wsdl:operation name="Pair"><wsdl:input message="tns:PairIn"/></wsdl:operation>
+      </wsdl:portType>
+      <wsdl:portType name="Finder">
+        <wsdl:operation name="Find"><wsdl:input message="tns:FindIn"/></wsdl:operation>
+      </wsdl:portType>
+      <wsdl:binding name="NilSoap" type="tns:Nil"><soap:binding transport="http://schemas.xmlsoap.org/soap/http"/>
+        <wsdl:operation name="Note"><soap:operation soapAction="urn:Note"/><wsdl:input><soap:body use="literal"/></wsdl:input></wsdl:operation>
+        <wsdl:operation name="Pair"><soap:operation soapAction="urn:Pair"/><wsdl:input><soap:body use="literal"/></wsdl:input></wsdl:operation>
+      </wsdl:binding>
+      <wsdl:binding name="FinderSoap" type="tns:Finder"><soap:binding style="rpc" transport="http://schemas.xmlsoap.org/soap/http"/>
+        <wsdl:operation name="Find"><soap:operation soapAction=""/>
+          <wsdl:input><soap:body use="literal" namespace="urn:nil"/></wsdl:input></wsdl:operation>
+      </wsdl:binding>
+      <wsdl:service name="Nil">
+        <wsdl:port name="NilSoap" binding="tns:NilSoap"><soap:address location="http://h/nil"/></wsdl:port>
+        <wsdl:port name="FinderSoap" binding="tns:FinderSoap"><soap:address location="http://h/finder"/></wsdl:port>
+      </wsdl:service>
+    </wsdl:definitions>`;
+    const nil: Contract = readWsdl([NIL]);
+    const nilDocument = new DocumentLiteralCodec(nil.schemas);
+    const nilRpc = new RpcLiteralCodec(nil.schemas);
+    const XSI = 'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"';
+
+    it('writes null as nil for the element of a one-part message', () => {
+      const written = nilDocument.write(null, operation(nil, 'Note'), 'input', { prefixes: new Prefixes() });
+      expect(written.problems).toEqual([]);
+      expect(xml(written)).toMatch(/^<ns1:Note [^>]*xsi:nil="true"\/>$/);
+    });
+
+    it('writes null as nil for a part of a message of several', () => {
+      const written = nilDocument.write({ note: null, tag: 'x' }, operation(nil, 'Pair'), 'input', {
+        prefixes: new Prefixes(),
+      });
+      expect(written.problems).toEqual([]);
+      expect(xml(written)).toMatch(/<ns1:Note [^>]*xsi:nil="true"\/><ns1:Tag [^>]*>x<\/ns1:Tag>$/);
+      // A message that is null is every part missing, which isn't nil.
+      expect(nilDocument.write(null, operation(nil, 'Pair'), 'input', { prefixes: new Prefixes() }).problems).toEqual([
+        'body.note is required',
+        'body.tag is required',
+      ]);
+    });
+
+    it('writes null as nil for an rpc part, but a missing one empty', () => {
+      const find = operation(nil, 'Find');
+      const nulled = nilRpc.write({ filter: null }, find, 'input', { prefixes: new Prefixes() });
+      expect(nulled.problems).toEqual([]);
+      expect(xml(nulled)).toMatch(/<filter [^>]*xsi:nil="true"\/>/);
+      expect(xml(nilRpc.write({}, find, 'input', { prefixes: new Prefixes() }))).toBe(
+        '<ns1:Find xmlns:ns1="urn:nil"><filter/></ns1:Find>',
+      );
+      expect(xml(nilRpc.write(null, find, 'input', { prefixes: new Prefixes() }))).toBe(
+        '<ns1:Find xmlns:ns1="urn:nil"><filter/></ns1:Find>',
+      );
+    });
+
+    it('keeps its XSI namespace declared', () => {
+      const written = nilDocument.write(null, operation(nil, 'Note'), 'input', { prefixes: new Prefixes() });
+      expect(xml(written)).toContain(XSI);
+    });
+  });
 });
 
 describe('RpcLiteralCodec', () => {
