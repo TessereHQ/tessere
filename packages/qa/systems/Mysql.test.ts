@@ -377,6 +377,20 @@ describe('the session', () => {
     ).resolves.toMatchObject({ row: { theirs: '+05:00', apart: 0 } });
   });
 
+  // The driver connects with utf8mb4_general_ci, and MySQL 8's tables have
+  // utf8mb4_0900_ai_ci: texts of the session's, such as JSON_TABLE's, have
+  // the server's own collation, so they compare with a column (issue #418).
+  it("has the server's own collation, so that texts of JSON_TABLE compare with a column", async () => {
+    const names = ['collation 2', 'collation 3'];
+    const wanted = "JSON_TABLE(:names, '$[*]' COLUMNS (name varchar(40) PATH '$')) AS wanted";
+    await expect(
+      run(`SELECT @@collation_connection AS session, COLLATION(wanted.name) AS made FROM ${wanted} LIMIT 1`, { names }),
+    ).resolves.toMatchObject({ row: { session: 'utf8mb4_0900_ai_ci', made: 'utf8mb4_0900_ai_ci' } });
+    await run("INSERT INTO counters (name, n) VALUES ('collation 1', 1), ('collation 2', 2)");
+    const joined = `SELECT counters.n FROM ${wanted} JOIN counters ON counters.name = wanted.name`;
+    await expect(run(joined, { names })).resolves.toMatchObject({ rows: [{ n: 2 }] });
+  });
+
   it('refuses writes with readOnly', async () => {
     const connector = connect({ readOnly: true });
     await expect(run("INSERT INTO counters (name) VALUES ('no')", {}, connector)).rejects.toMatchObject({

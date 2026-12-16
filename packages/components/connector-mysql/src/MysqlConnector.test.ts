@@ -271,7 +271,7 @@ describe('MysqlConnector.do', () => {
     });
     expect(server.executed).toEqual([{ sql: 'SELECT id, status, total FROM orders WHERE id = ?', values: [1] }]);
     expect(server.log).toEqual([
-      "SET time_zone = '+00:00', max_execution_time = 30000",
+      "SET NAMES utf8mb4, time_zone = '+00:00', max_execution_time = 30000",
       'START TRANSACTION',
       'SELECT id, status, total FROM orders WHERE id = ?',
       'COMMIT',
@@ -346,7 +346,7 @@ describe('MysqlConnector.do', () => {
     const { connector } = connectorOf({ readOnly: true });
     await connector.do({ sql: 'SELECT 1' });
     expect(server.log).toEqual([
-      "SET time_zone = '+00:00', max_execution_time = 30000",
+      "SET NAMES utf8mb4, time_zone = '+00:00', max_execution_time = 30000",
       'SET SESSION TRANSACTION READ ONLY',
       'SELECT 1',
     ]);
