@@ -254,6 +254,13 @@ function idsOf(ids: Record<string, string | undefined>): Record<string, string> 
   return Object.fromEntries(Object.entries(ids).filter((entry): entry is [string, string] => entry[1] !== undefined));
 }
 
+// What names a handler in its events: its id, if it has one, and the
+// workflow or agent it calls, if any.
+function idsOfHandler(handler: Handler): Record<string, string> {
+  const call = handler.getCall();
+  return idsOf({ handler: handler.getId(), ...(call === undefined ? {} : { [call.kind]: call.getWorkflowId() }) });
+}
+
 /** What the listener sends for a request it is given to handle (`inject`): its status, headers and body. */
 export type HttpReply = {
   statusCode: number;
@@ -544,20 +551,44 @@ export class HttpListener implements IListener, IInjectable {
           return this.inExecution(execute, request, httpRequest, route, fields, async (execution, span) => {
             const { method, path } = httpRequest;
             this.events.emit('request.received', { ...fields, method, path });
+            // A client that goes away before the response has ended aborts
+            // the request: nothing can be sent to it any more (LHTTP-021).
+            const gone = new AbortController();
+            reply.raw.on('close', () => {
+              if (!reply.raw.writableFinished) {
+                gone.abort();
+              }
+            });
             // A request that asks for server-sent events may be answered with
             // a stream, once a streaming call's run starts.
             const stream =
               acceptsEventStream(httpRequest) && this.context !== undefined
                 ? new EventStream(reply, this.config.keepAlive ?? DEFAULT_KEEP_ALIVE, () => this.stopping)
                 : undefined;
-            const answered = await this.outcome(route, execution, workflowResolver, stream);
-            if (stream?.isClosed() === true) {
+            const answered = await this.outcome(route, execution, workflowResolver, stream, gone.signal);
+            // A response sent as a stream has started, so only one that
+            // hasn't is checked, and only while its client is there.
+            const streamed = stream?.isOpen() === true;
+            const outcome = streamed || gone.signal.aborted ? answered : await this.checked(route, answered, execution);
+            // The reply is at the responder that gave it, or at the route for
+            // a response of the listener's own (DBG-011).
+            if (this.debug.enabled && !gone.signal.aborted) {
+              await this.debug.point({
+                name: 'reply',
+                source: outcome.source ?? route.getSource(),
+                values: { ...executionValues(execution), response: outcome.response },
+              });
+            }
+            // The client may have gone while the response was checked, or
+            // while the reply's point was paused (LHTTP-021).
+            if (gone.signal.aborted) {
               const { handler, workflow, agent } = answered.data;
-              // The stream had started, with a 200, when its client went away.
+              // A stream had started, with a 200, when its client went away;
+              // any other response is not sent.
               if (span.isRecording()) {
                 span.setAttributes({ 'tessere.outcome': 'cancelled' });
               }
-              this.answered(span, request, route, 200, answered.data);
+              this.answered(span, request, route, streamed ? 200 : undefined, answered.data);
               this.events.emit('request.cancelled', {
                 ...fields,
                 ...idsOf({ handler, workflow, agent } as Record<string, string | undefined>),
@@ -565,20 +596,10 @@ export class HttpListener implements IListener, IInjectable {
                 path,
                 duration: durationOf(request),
               });
+              if (!streamed) {
+                reply.hijack();
+              }
               return undefined;
-            }
-            // A response sent as a stream has started, so only one that
-            // hasn't is checked.
-            const streamed = stream?.isOpen() === true;
-            const outcome = streamed ? answered : await this.checked(route, answered, execution);
-            // The reply is at the responder that gave it, or at the route for
-            // a response of the listener's own (DBG-011).
-            if (this.debug.enabled) {
-              await this.debug.point({
-                name: 'reply',
-                source: outcome.source ?? route.getSource(),
-                values: { ...executionValues(execution), response: outcome.response },
-              });
             }
             this.answered(span, request, route, outcome.response.statusCode, outcome.data);
             this.events.emit(outcome.event, {
@@ -801,19 +822,20 @@ export class HttpListener implements IListener, IInjectable {
   }
 
   // What a request's span and the duration of requests say once it is
-  // answered: its status, and the handler that answered, if it has an id. A
-  // 5xx fails the span; a 4xx is the client's, so it doesn't (OBS-003).
+  // answered: its status, none for a response that wasn't sent, and the
+  // handler that answered, if it has an id. A 5xx fails the span; a 4xx is
+  // the client's, so it doesn't (OBS-003).
   private answered(
     span: ISpan,
     request: FastifyRequest,
     route: Route | undefined,
-    statusCode: number,
+    statusCode: number | undefined,
     data: Readonly<Record<string, unknown>>,
   ): void {
     if (!this.telemetry.enabled) {
       return;
     }
-    const failed = statusCode >= 500;
+    const failed = statusCode !== undefined && statusCode >= 500;
     span.setAttributes({
       'http.response.status_code': statusCode,
       'tessere.handler.id': typeof data.handler === 'string' ? data.handler : undefined,
@@ -839,9 +861,10 @@ export class HttpListener implements IListener, IInjectable {
     execution: Execution,
     workflowResolver: WorkflowResolver,
     stream: EventStream | undefined,
+    gone: AbortSignal,
   ): Promise<Outcome> {
     try {
-      return await this.handle(route, execution, workflowResolver, stream);
+      return await this.handle(route, execution, workflowResolver, stream, gone);
     } catch (error) {
       const request = execution.values().request as HttpRequest;
       this.failedUnexpectedly(route.getId(), { method: request.method, path: request.path }, error);
@@ -851,12 +874,15 @@ export class HttpListener implements IListener, IInjectable {
 
   // Runs the route's handlers in order, until one answers (LHTTP-012), once
   // its check, if it has one, accepts the request. A request that no handler
-  // answers ends with a 500.
+  // answers ends with a 500. Once the client has gone, no further handler
+  // starts (LHTTP-021): the request ends as the last one that ran left it,
+  // and its outcome is neither sent nor reported.
   private async handle(
     route: Route,
     execution: Execution,
     workflowResolver: WorkflowResolver,
     stream: EventStream | undefined,
+    gone: AbortSignal,
   ): Promise<Outcome> {
     const refused = await this.checkRequest(route, execution);
     if (refused !== undefined) {
@@ -872,8 +898,13 @@ export class HttpListener implements IListener, IInjectable {
         values: { request: execution.values().request },
       });
     }
+    let ran: Record<string, string> = {};
     for (const handler of route.getHandlers()) {
-      const outcome = await this.runHandler(route, handler, execution, workflowResolver, stream);
+      if (gone.aborted) {
+        return { event: 'request.failed', data: ran, response: statusResponse(500) };
+      }
+      ran = idsOfHandler(handler);
+      const outcome = await this.runHandler(route, handler, execution, workflowResolver, stream, gone);
       if (outcome !== undefined) {
         return outcome;
       }
@@ -958,6 +989,7 @@ export class HttpListener implements IListener, IInjectable {
     execution: Execution,
     workflowResolver: WorkflowResolver,
     stream: EventStream | undefined,
+    gone: AbortSignal,
   ): Promise<Outcome | undefined> {
     for (const validator of handler.getValidators()) {
       const refused = await this.validate(handler, validator, execution);
@@ -967,9 +999,9 @@ export class HttpListener implements IListener, IInjectable {
     }
 
     const call = handler.getCall();
-    const ids = { handler: handler.getId(), ...(call === undefined ? {} : { [call.kind]: call.getWorkflowId() }) };
+    const ids = idsOfHandler(handler);
     if (call !== undefined) {
-      const failed = await this.runCall(route, call, ids, execution, workflowResolver, stream);
+      const failed = await this.runCall(route, call, ids, execution, workflowResolver, stream, gone);
       if (failed !== undefined) {
         return failed;
       }
@@ -985,7 +1017,7 @@ export class HttpListener implements IListener, IInjectable {
     } catch (error) {
       await this.failed(handler.getSource(), execution, error);
       return this.builtIn(500, execution, 'request.failed', {
-        ...idsOf(ids),
+        ...ids,
         reason: 'store',
         error: messageOf(error),
       });
@@ -1073,14 +1105,16 @@ export class HttpListener implements IListener, IInjectable {
   // request with a 500, as a workflow or agent that fails does (LSN-009). An
   // agent is a workflow to the runtime, so the workflow resolver starts both.
   // A call that streams runs with a progress channel, which sends the client
-  // what its Stream block lets through.
+  // what its Stream block lets through. Once the client has gone, as while
+  // the call's point was paused, nothing is called (LHTTP-021).
   private async runCall(
     route: Route,
     call: WorkflowCall,
-    ids: Record<string, string | undefined>,
+    ids: Record<string, string>,
     execution: Execution,
     workflowResolver: WorkflowResolver,
     stream: EventStream | undefined,
+    gone: AbortSignal,
   ): Promise<Outcome | undefined> {
     const workflow = call.getWorkflowId();
     let params: WorkflowRequest | undefined;
@@ -1089,7 +1123,7 @@ export class HttpListener implements IListener, IInjectable {
     } catch (error) {
       await this.failed(call.getSource(), execution, error);
       return this.builtIn(500, execution, 'request.failed', {
-        ...idsOf(ids),
+        ...ids,
         reason: 'mapping',
         error: messageOf(error),
       });
@@ -1102,6 +1136,9 @@ export class HttpListener implements IListener, IInjectable {
         source: call.getSource(),
         values: { ...executionValues(execution), params },
       });
+    }
+    if (gone.aborted) {
+      return { event: 'request.failed', data: ids, response: statusResponse(500) };
     }
 
     const options = call.getStream();
@@ -1132,12 +1169,12 @@ export class HttpListener implements IListener, IInjectable {
       if (error instanceof WorkflowParamsError) {
         await this.failed(call.getSource(), execution, error, { params });
         return await this.builtIn(500, execution, 'request.failed', {
-          ...idsOf(ids),
+          ...ids,
           reason: 'parameters',
           problems: error.problems,
         });
       }
-      return await this.builtIn(500, execution, 'request.failed', { ...idsOf(ids), reason: call.kind });
+      return await this.builtIn(500, execution, 'request.failed', { ...ids, reason: call.kind });
     } finally {
       // What the run reported goes out before what follows it.
       await channel?.drained();
@@ -1178,9 +1215,18 @@ export class HttpListener implements IListener, IInjectable {
       };
     } catch (error) {
       await this.failed(override.getSource?.(), execution, error);
+      // The request fails for this responder now: of the response it was
+      // replacing, only what was running is kept, not its `problems`,
+      // `status` or `allow`.
+      const { handler, validator, workflow, agent } = data as Record<string, string | undefined>;
       return {
         event: 'request.failed',
-        data: { ...data, reason: 'responder', responder, error: messageOf(error) },
+        data: {
+          ...idsOf({ handler, validator, workflow, agent }),
+          reason: 'responder',
+          responder,
+          error: messageOf(error),
+        },
         response: statusResponse(500),
       };
     }
