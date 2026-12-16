@@ -69,8 +69,8 @@ An address is the broker's: on RabbitMQ 4, `/queues/<queue>`; on ActiveMQ Classi
 | `condition`                     |         | Whether it takes a message. Without it, it takes every message that no route before it took           |
 | `format`                        | `json`  | How the address's bodies are read: `json`, `text` or `base64`. The routes of an address read it alike |
 | `onFailure`                     | `retry` | `retry`, `requeue`, `reject` or `skip`: what happens to a message whose run fails                     |
-| `retryDelay`                    | `1000`  | Milliseconds before the first retry, doubled for each retry after it                                  |
-| `maxRetryDelay`                 | `60000` | The most milliseconds between two attempts                                                            |
+| `retryDelay`                    | `1000`  | Milliseconds before the first retry, doubled for each retry after it. `requeue` ignores it            |
+| `maxRetryDelay`                 | `60000` | The most milliseconds between two attempts. `requeue` ignores it                                      |
 | `retryCount`                    | `3`     | Retries before `reject` or `skip` give a message up. Only with those                                  |
 | `Workflow(@id)` or `Agent(@id)` |         | Required, exactly one: what it runs, with `params`                                                    |
 

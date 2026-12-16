@@ -94,8 +94,7 @@ AssertStep(accepted)
 
 - **Check a message in the workflow's `Params`,** with a `pattern`, a `minimum` or a `Rule`: what they refuse is rejected without a retry. Pass each value by its name, as above. With `params = {{ message.value }}`, a property that the publisher adds later is refused.
 - **`retry` never gives up.** That suits a system that is down, but a message that can never succeed holds its place for ever. Use `reject` when the queue has dead letters.
-- `requeue` has no delay, and `retryDelay` does nothing there. The message comes back at once, until the broker stops it: a quorum queue of RabbitMQ after 20 failures, a classic one never.
-- **`retryCount` without `onFailure = "reject"` or `"skip"` validates, and stops the service from starting.**
+- `requeue` hands the message back at once, without `retryDelay` or `maxRetryDelay`. It comes back until the broker stops it: a quorum queue of RabbitMQ after 20 failures, a classic one never.
 - The listener counts its retries in memory, so they start again after a restart. `message.deliveryCount` is the broker's count, which they don't raise.
 
 ## Twice, at once and in order

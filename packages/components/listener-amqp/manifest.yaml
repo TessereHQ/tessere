@@ -350,16 +350,20 @@ types:
               type: integer
               minimum: 0
               default: 1000
-              description: Milliseconds before the first retry, doubled for each retry after it.
+              description: >-
+                Milliseconds before the first retry, doubled for each retry after it. `requeue` hands a message back at
+                once, and ignores it.
             maxRetryDelay:
               type: integer
               minimum: 0
               default: 60000
-              description: The most milliseconds between two attempts.
+              description: The most milliseconds between two attempts. `requeue` ignores it, as it does `retryDelay`.
             retryCount:
               type: integer
               minimum: 0
-              description: Retries before reject or skip give a message up, 3 if not given. Only with those.
+              description: >-
+                Retries before reject or skip give a message up, 3 if not given. Only with those: `retry` runs a message
+                again until it completes, and with `requeue` the broker's redelivery decides.
             Workflow:
               description: The workflow the route calls for each message it takes. A route has exactly one of `Workflow` and `Agent`.
               x-tessere: { component: { type: Workflow } }
@@ -368,7 +372,10 @@ types:
               x-tessere: { component: { type: Agent } }
           required: [address]
           additionalProperties: false
-          x-tessere: { exactlyOne: [Workflow, Agent] }
+          # retryCount only counts the retries of reject and skip (CORE-018).
+          x-tessere:
+            exactlyOne: [Workflow, Agent]
+            onlyWhen: { retryCount: { onFailure: [reject, skip] } }
         construct:
           args:
             - $id
