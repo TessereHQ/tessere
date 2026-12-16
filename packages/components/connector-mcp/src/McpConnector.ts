@@ -36,7 +36,8 @@ export type McpConnectorConfig = Config & {
   /** Milliseconds one attempt may take before it fails. 30000 if not given. */
   timeout?: number;
   /**
-   * How many times a call that got no answer is tried again: a listing
+   * How many times a call that got no answer, or an HTTP error status, is
+   * tried again: a listing
    * always, a tool only when the server says it is read-only or idempotent.
    * 0 if not given.
    */
@@ -118,19 +119,22 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+// The SDK's message for an error status whose answer had no body.
+const EMPTY_BODY = 'Error POSTing to endpoint:';
+
 // What an event says of a failure: its message, and for an HTTP error
 // status, the status, which also leads the message, such as `HTTP 401
 // Unauthorized: Error POSTing to endpoint: <body>`, so that one without a
 // body still says what happened. The SDK's message is kept as it is, so the
-// event holds no more of the body than it did; one that ends where the body
-// would be is left out.
+// event holds no more of the body than it did, and left out when it only
+// says that there was no body.
 function failureOf(error: unknown): { error: string; status?: number } {
   if (error instanceof SdkHttpError) {
     const status = error.status;
     const statusText = error.statusText;
     const head = `HTTP ${status}${statusText !== undefined && statusText !== '' ? ` ${statusText}` : ''}`;
     const message = error.message.trim();
-    return { error: message === '' || message.endsWith(':') ? head : `${head}: ${message}`, status };
+    return { error: message === '' || message === EMPTY_BODY ? head : `${head}: ${message}`, status };
   }
   return { error: messageOf(error) };
 }
@@ -167,7 +171,7 @@ function provided(tool: Tool): ProvidedTool {
 }
 
 // A call to try: its operation, the tool it calls, and whether it may be
-// tried again when it gets no answer.
+// tried again when it gets no answer or an HTTP error status.
 type Call = { operation: McpConnectorOperation; tool?: string | undefined; repeatable: boolean };
 
 // The `_meta` that carries the trace context of a request (SEP-414), or
@@ -369,8 +373,8 @@ export class McpConnector implements IConnector<McpConnectorRequest, McpConnecto
   }
 
   // Runs one call, within the timeout of each attempt, and tries it again as
-  // the config says when it got no answer and may be repeated. An error the
-  // server answers with is final. A call whose caller gives up is not tried
+  // the config says when it got no answer, or an HTTP error status, and may
+  // be repeated. An error of the protocol the server answers with is final. A call whose caller gives up is not tried
   // again either.
   private async attempt<T>(
     call: Call,

@@ -39,7 +39,7 @@ types:
               minimum: 0
               default: 0
               description: >-
-                How many times a call that gets no answer is tried again. A listing of the tools is always tried again,
+                How many times a call that gets no answer, or an HTTP error status, is tried again. A listing of the tools is always tried again,
                 a tool's call only if the server marks the tool read-only or idempotent, which the connector learns
                 when an agent lists the tools.
               x-tessere: { expression: instantiation }
@@ -118,7 +118,7 @@ types:
             duration: { type: number, description: Milliseconds }
       call.retried:
         level: info
-        message: The call got no answer and is tried again
+        message: The call got no answer, or an HTTP error status, and is tried again
         data:
           type: object
           properties:

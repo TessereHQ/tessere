@@ -317,19 +317,20 @@ describe('McpConnector', () => {
       await mcp.close();
     });
 
-    it("gives the HTTP status of a refusal before the SDK's message, with the body", async () => {
-      const server = await serve();
-      const { connector: mcp, events } = connector({ url: server.url });
-      server.refused.set('tools/call', { status: 502, body: 'upstream down' });
-      await expect(mcp.do({ tool: 'echo' })).rejects.toThrow(McpConnectorRequestError);
-      expect(events.named('call.failed')).toEqual([
-        expect.objectContaining({
-          status: 502,
-          error: 'HTTP 502 Bad Gateway: Error POSTing to endpoint: upstream down',
-        }),
-      ]);
-      await mcp.close();
-    });
+    it.each([
+      [502, 'upstream down', 'HTTP 502 Bad Gateway: Error POSTing to endpoint: upstream down'],
+      [401, 'Invalid token:', 'HTTP 401 Unauthorized: Error POSTing to endpoint: Invalid token:'],
+    ])(
+      "gives the HTTP status %p of a refusal before the SDK's message, with the body %p",
+      async (status, text, error) => {
+        const server = await serve();
+        const { connector: mcp, events } = connector({ url: server.url });
+        server.refused.set('tools/call', { status, body: text });
+        await expect(mcp.do({ tool: 'echo' })).rejects.toThrow(McpConnectorRequestError);
+        expect(events.named('call.failed')).toEqual([expect.objectContaining({ status, error })]);
+        await mcp.close();
+      },
+    );
 
     it.each([
       ['no tool', {}, 'An MCP request must name its tool'],
