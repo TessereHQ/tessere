@@ -275,3 +275,75 @@ describe('a Kafka listener and connector', () => {
     });
   }, 90_000);
 });
+
+// A route's failure handling that it refuses when it is built, which
+// validate reports too, from the rules of its manifest (DSL-138).
+const ROUTE = `Service
+  name = "Orders on Kafka"
+
+  KafkaListener(fulfilment)
+    Config
+      brokers = "localhost:9092"
+      groupId = "qa-fulfilment"
+
+    Routes
+      Route(placed)
+        topic = "qa.orders"
+        onFailure = "dead-letter"
+        retryCount = 2
+        deadLetter = "qa.dead"
+
+        Workflow(@receipt)
+
+  Workflow(receipt)
+    Result
+      done: boolean
+
+      resolver = {{ ({ done: true }) }}
+`;
+
+describe('a Kafka route', () => {
+  it.each([
+    [
+      'retryCount with retry, its default',
+      ROUTE.replace('        onFailure = "dead-letter"\n', '').replace('        deadLetter = "qa.dead"\n', ''),
+      [
+        'DSL_EXCLUSIVE',
+        `Route takes 'retryCount' only when 'onFailure' is "skip" or "dead-letter", not "retry", its default`,
+      ],
+    ],
+    [
+      'retryCount with an explicit retry',
+      ROUTE.replace('onFailure = "dead-letter"', 'onFailure = "retry"').replace('        deadLetter = "qa.dead"\n', ''),
+      ['DSL_EXCLUSIVE', `Route takes 'retryCount' only when 'onFailure' is "skip" or "dead-letter", not "retry"`],
+    ],
+    [
+      'deadLetter with retry',
+      ROUTE.replace('onFailure = "dead-letter"', 'onFailure = "retry"').replace('        retryCount = 2\n', ''),
+      ['DSL_EXCLUSIVE', `Route takes 'deadLetter' only when 'onFailure' is "dead-letter", not "retry"`],
+    ],
+    [
+      'deadLetter without dead-letter',
+      ROUTE.replace('onFailure = "dead-letter"', 'onFailure = "skip"'),
+      ['DSL_EXCLUSIVE', `Route takes 'deadLetter' only when 'onFailure' is "dead-letter", not "skip"`],
+    ],
+    [
+      'dead-letter without deadLetter',
+      ROUTE.replace('        deadLetter = "qa.dead"\n', ''),
+      ['DSL_MISSING_REQUIRED', `Route needs 'deadLetter' when 'onFailure' is "dead-letter"`],
+    ],
+  ])('fails validation with %s, which it refuses when it is built', async (_, script, expected) => {
+    const runtime = await Runtime.create(distribution, { env: { LOG_LEVEL: 'fatal' } });
+    try {
+      await mkdir(dir, { recursive: true });
+      const file = join(dir, 'route.tess');
+      await writeFile(file, ROUTE);
+      expect((await runtime.validate(file)).diagnostics).toEqual([]);
+      await writeFile(file, script);
+      const { diagnostics } = await runtime.validate(file);
+      expect(diagnostics.map(({ code, message }) => [code, message])).toEqual([expected]);
+    } finally {
+      await runtime.close();
+    }
+  });
+});
