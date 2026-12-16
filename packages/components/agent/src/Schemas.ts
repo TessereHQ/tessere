@@ -26,8 +26,9 @@ const UNSUPPORTED = new Set([
 ]);
 
 // A copy of a schema, at every depth, without the unsupported keywords, and
-// with every object closed to properties it does not declare. `required`
-// gives each object's required properties, or all of them for strict mode.
+// with every object that doesn't say otherwise closed to properties it does
+// not declare. An open object, such as a map, keeps its `additionalProperties`.
+// `allRequired` makes each object require all its properties, for strict mode.
 function convert(schema: unknown, allRequired: boolean): unknown {
   if (Array.isArray(schema)) {
     return schema.map((item) => convert(item, allRequired));
@@ -49,7 +50,7 @@ function convert(schema: unknown, allRequired: boolean): unknown {
     }
   }
   if (copy.type === 'object' || isRecord(copy.properties)) {
-    copy.additionalProperties = false;
+    copy.additionalProperties ??= false;
     if (allRequired) {
       copy.required = Object.keys(isRecord(copy.properties) ? copy.properties : {});
     }
@@ -60,10 +61,43 @@ function convert(schema: unknown, allRequired: boolean): unknown {
 /**
  * A schema as providers' structured output accepts it: without the
  * constraints they leave out, which Tessere still checks against the
- * original, and with every object closed.
+ * original, and with every object closed that the schema doesn't leave open.
+ * Where a provider takes only closed objects, see `isOpen`.
  */
 export function toStructuredOutput(schema: JsonSchema): JsonSchema {
   return convert(schema, false) as JsonSchema;
+}
+
+// Keywords whose values are data rather than schemas.
+const DATA = new Set(['enum', 'const', 'default', 'examples']);
+
+function hasOpenObject(schema: unknown): boolean {
+  if (Array.isArray(schema)) {
+    return schema.some(hasOpenObject);
+  }
+  if (!isRecord(schema)) {
+    return false;
+  }
+  if (schema.additionalProperties !== undefined && schema.additionalProperties !== false) {
+    return true;
+  }
+  return Object.entries(schema).some(([key, value]) => {
+    if (DATA.has(key)) {
+      return false;
+    }
+    // The keys of `properties` are names, so only its values are schemas.
+    return key === 'properties' && isRecord(value) ? Object.values(value).some(hasOpenObject) : hasOpenObject(value);
+  });
+}
+
+/**
+ * Whether a schema has an object, at any depth, that allows properties it
+ * doesn't declare, such as a map, which `toStructuredOutput` leaves open. A
+ * provider whose structured output takes only closed objects asks for such a
+ * schema in its instructions instead (`outputInstruction`).
+ */
+export function isOpen(schema: JsonSchema): boolean {
+  return hasOpenObject(schema);
 }
 
 // Whether every object in a schema, at any depth, requires all the

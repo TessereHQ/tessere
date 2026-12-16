@@ -87,8 +87,8 @@ The tools of one turn run at once, so two that read a stock and then take from i
 
 - **The model isn't told of `minimum`, `maxLength`, `pattern`, `minItems`, a default and the like,** but its answer is checked against them. A wrong answer gets one more turn, and a second one fails the run with `WORKFLOW_INVALID_RESULT`, or a prompt step without a code. So write each limit in the `description` too, also in the `Params` of a tool, of which it isn't told either unless one of them is optional.
 - Prefer `nullable = true` to an optional property, so that the model has to say that it doesn't know.
-- The model can't fill a `map(...)` in a `Result`, or what `additionalProperties = true` allows: it is told that there is nothing more. Use a list of objects with a name and a value, below a property, since not every provider takes a list as the whole `Result`.
-- With `structuredOutput = false` on the model, both are different: it gets the whole schema of the `Result`, in its instructions, but nothing holds it to that.
+- A `map(...)` in a `Result`, or an object with `additionalProperties = true`, leaves the model free to choose the keys. But Anthropic and Bedrock take only closed objects as structured output, so there such a `Result` goes in the instructions, as with `structuredOutput = false`: the model gets the whole schema, but nothing holds it to that. Where the answer must keep its shape, use a list of objects with a name and a value instead, below a property, since not every provider takes a list as the whole `Result`.
+- With `structuredOutput = false` on the model, it gets the whole schema of the `Result` in its instructions, limits too, but nothing holds it to that.
 
 ## Limits
 

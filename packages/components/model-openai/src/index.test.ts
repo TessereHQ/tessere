@@ -279,6 +279,29 @@ describe('OpenAIModel', () => {
     expect(sent.parallel_tool_calls).toBe(false);
   });
 
+  it('asks for an answer with a map as structured output without strict mode, its keys left free', async () => {
+    received.length = 0;
+    answers.push({ output: [message('{"stock":{"tea":3}}')] });
+    const stock = { type: 'object', properties: {}, additionalProperties: { type: 'number' } };
+    await model().generate({
+      instructions: 'Count the stock.',
+      output: { type: 'object', properties: { stock }, required: ['stock'], additionalProperties: false },
+      messages: [{ role: 'user', text: 'Hi' }],
+      tools: [],
+    });
+    expect(received[0]).toMatchObject({
+      instructions: 'Count the stock.',
+      text: {
+        format: {
+          type: 'json_schema',
+          name: 'answer',
+          strict: false,
+          schema: { type: 'object', properties: { stock }, required: ['stock'], additionalProperties: false },
+        },
+      },
+    });
+  });
+
   it('reads a refusal, a reply cut off, and arguments that are not JSON', async () => {
     answers.push({
       output: [

@@ -12,7 +12,7 @@ import type {
   TokenUsage,
 } from '@aws-sdk/client-bedrock-runtime';
 import type { Config, IEventEmitter, ITelemetry } from '@tessere/core';
-import { AbstractModel, outputInstruction, parseJson, toStrict, toStructuredOutput } from '@tessere/agent';
+import { AbstractModel, isOpen, outputInstruction, parseJson, toStrict, toStructuredOutput } from '@tessere/agent';
 import type { AssistantMessage, ModelEvent, ModelMessage, ModelReply, ModelRequest, ModelStop } from '@tessere/agent';
 
 /** The provider name a reply's own form carries, so that only this model type replays it. */
@@ -209,7 +209,9 @@ export class BedrockModel extends AbstractModel {
 
   protected async call(request: ModelRequest): Promise<ModelReply> {
     const { output, tools } = request;
-    const structured = output !== undefined && this.config.structuredOutput !== false;
+    // Structured output takes only closed objects, so an answer with a map, or
+    // another open object, is asked for in the instructions (MDL-004).
+    const structured = output !== undefined && this.config.structuredOutput !== false && !isOpen(output);
     const caching = this.config.promptCaching !== false;
     const instructions =
       output !== undefined && !structured

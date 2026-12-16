@@ -310,6 +310,25 @@ describe('BedrockModel', () => {
     expect(sent).not.toHaveProperty('toolConfig');
   });
 
+  it('asks for an answer with a map in its instructions, since structured output takes only closed objects', async () => {
+    received.length = 0;
+    answers.push({ events: reply([{ text: '{"stock":{"tea":3}}' }]) });
+    const output = {
+      type: 'object',
+      properties: { stock: { type: 'object', properties: { tea: { type: 'number' } }, additionalProperties: true } },
+      required: ['stock'],
+      additionalProperties: false,
+    };
+    await model({ promptCaching: false }).generate({ ...hi, instructions: 'Count the stock.', output });
+    const [sent] = received;
+    expect(sent).not.toHaveProperty('outputConfig');
+    expect(sent?.system).toEqual([
+      {
+        text: `Count the stock.\n\nGive your final answer as JSON only, with no other text, matching this JSON Schema: ${JSON.stringify(output)}`,
+      },
+    ]);
+  });
+
   it('keeps the reasoning of a reply, and passes only its text on as it arrives', async () => {
     answers.push({
       events: [

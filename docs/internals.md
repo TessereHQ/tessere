@@ -769,7 +769,7 @@ export class MistralModel extends AbstractModel {
 
 Stream the reply from the provider, and call `request.onText` with each piece of its text as it arrives, so that a client can follow the run (MDL-007); a long reply then doesn't run into an HTTP timeout either. Mark the public fields of your `call.completed`, as the existing model types do.
 
-The [agent SPEC, section 3](../packages/components/agent/SPEC.md#3-models) lists what every model type does: send the conversation unchanged, send back a reply it made in the provider's own form (`native`), never force a tool call, convert schemas with `toStrict` and `toStructuredOutput`, and use the same names for the same settings. Its manifest declares `call.completed` and `call.failed` as `AnthropicModel`'s does. Test it against a local stand-in for the provider's API, through the SDK's `baseURL`, as `@tessere/model-anthropic` does. Supporting another provider changes nothing else: not the DSL, not the agents.
+The [agent SPEC, section 3](../packages/components/agent/SPEC.md#3-models) lists what every model type does: send the conversation unchanged, send back a reply it made in the provider's own form (`native`), never force a tool call, convert schemas with `toStrict` and `toStructuredOutput`, ask in the instructions for a `Result` that `isOpen` finds open where the provider's structured output takes only closed objects, and use the same names for the same settings. Its manifest declares `call.completed` and `call.failed` as `AnthropicModel`'s does. Test it against a local stand-in for the provider's API, through the SDK's `baseURL`, as `@tessere/model-anthropic` does. Supporting another provider changes nothing else: not the DSL, not the agents.
 
 ### Event subscribers
 

@@ -261,6 +261,28 @@ describe('AnthropicModel', () => {
     expect(sent).not.toHaveProperty('tools');
   });
 
+  it('asks for an answer with a map in its instructions, since structured output takes only closed objects', async () => {
+    received.length = 0;
+    answers.push({ content: [{ type: 'text', text: '{"stock":{"tea":3}}' }] });
+    const output = {
+      type: 'object',
+      properties: { stock: { type: 'object', properties: {}, additionalProperties: { type: 'number' } } },
+      required: ['stock'],
+      additionalProperties: false,
+    };
+    await model({ effort: 'low' }).generate({
+      instructions: 'Count the stock.',
+      output,
+      messages: [{ role: 'user', text: 'Hi' }],
+      tools: [],
+    });
+    const [sent] = received;
+    expect(sent?.output_config).toEqual({ effort: 'low' });
+    expect((sent?.system as { text: string }[])[0]?.text).toBe(
+      `Count the stock.\n\nGive your final answer as JSON only, with no other text, matching this JSON Schema: ${JSON.stringify(output)}`,
+    );
+  });
+
   it.each([
     ['refusal', 'refusal'],
     ['max_tokens', 'max_tokens'],

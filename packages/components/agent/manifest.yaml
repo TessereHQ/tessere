@@ -88,7 +88,9 @@ types:
         Result:
           description: >-
             The shape of the answer, asked of the model as structured output, and checked. An answer that doesn't
-            match gets one more turn. Without it, the answer is text.
+            match gets one more turn. Without it, the answer is text. One with a map or
+            `additionalProperties = true` goes in the instructions of a model whose structured output takes only
+            closed objects, such as Anthropic's.
           x-tessere: { schema: true }
         Tools:
           type: array
@@ -343,7 +345,9 @@ types:
           $ref: '#/$defs/result'
           description: >-
             The shape of the answer, asked of the model as structured output, and checked. An answer that doesn't
-            match gets one more call. Without it, the answer is text.
+            match gets one more call. Without it, the answer is text. One with a map or
+            `additionalProperties = true` goes in the instructions of a model whose structured output takes only
+            closed objects, such as Anthropic's.
       required: [model, prompt]
       additionalProperties: false
     construct:
