@@ -43,7 +43,7 @@ type Run = {
   folder: string;
 };
 
-type Where = { system?: string; folder?: string };
+type Where = { system?: string; folder?: string; envFile?: string };
 
 async function run(args: string[], env: Record<string, string> = {}, where: Where = {}): Promise<Run> {
   const dir = await mkdtemp(join(tmpdir(), 'tessere-wrapper-'));
@@ -54,6 +54,9 @@ async function run(args: string[], env: Record<string, string> = {}, where: Wher
   await mkdir(bin);
   await mkdir(home);
   await mkdir(folder, { recursive: true });
+  if (where.envFile !== undefined) {
+    await writeFile(join(folder, '.env'), where.envFile);
+  }
   const system = where.system ?? 'Linux';
   await writeFile(join(bin, 'docker'), DOCKER);
   await writeFile(join(bin, 'uname'), `#!/usr/bin/env bash\necho ${system}\n`);
@@ -224,6 +227,21 @@ describe('docker/tessere', () => {
       '--script',
       'index.tess',
     ]);
+  });
+
+  it('loads the working folder .env, with the environment taking precedence', async () => {
+    const envFile = 'TESSERE_IMAGE=acme/tessere:env\nPORT=8080\n';
+    const fromFile = await run(['--version'], {}, { envFile });
+    expect(withoutEnv(runCall(fromFile))).toContain('acme/tessere:env');
+    expect(containerEnv(fromFile).get('PORT')).toBe('8080');
+
+    const fromEnvironment = await run(
+      ['--version'],
+      { TESSERE_IMAGE: 'acme/tessere:environment', PORT: '8081' },
+      { envFile },
+    );
+    expect(withoutEnv(runCall(fromEnvironment))).toContain('acme/tessere:environment');
+    expect(containerEnv(fromEnvironment).get('PORT')).toBe('8081');
   });
 
   it('passes the environment on, as an installed tessere would get it, with the values off the command line', async () => {

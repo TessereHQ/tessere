@@ -35,9 +35,10 @@
 #                        such as "-v /srv/data:/srv/data -p 8080:8080".
 #
 # The command gets the environment it is run in, as an installed tessere
-# does, so that `PORT=8081 tessere run ...` works the same, and a variable
-# that is set takes precedence over a .env file. Left out are the variables
-# that set up the host's own system, which the container has its own of:
+# does, including the .env file in the working folder, so that
+# `PORT=8081 tessere run ...` works the same and a variable set in the
+# environment takes precedence over .env. Left out are the variables that set
+# up the host's own system, which the container has its own of:
 # PATH, HOSTNAME, TMPDIR, TMP and TEMP, NODE_OPTIONS and NODE_PATH, which are
 # for the host's Node.js, the LD_* variables of its libraries, and the three
 # above, which are for this script. To pass one on all the same, such as
@@ -54,6 +55,26 @@
 # container gets with the rest of the environment, for a debugger to give.
 
 set -euo pipefail
+
+load_project_env() {
+  [ -f .env ] || return 0
+
+  local name
+  local -A inherited_environment=()
+  while IFS= read -r name; do
+    inherited_environment["$name"]=${!name}
+  done < <(compgen -e)
+
+  set -a
+  . ./.env
+  set +a
+
+  for name in "${!inherited_environment[@]}"; do
+    export "$name=${inherited_environment[$name]}"
+  done
+}
+
+load_project_env
 
 image=${TESSERE_IMAGE:-ghcr.io/tesserehq/tessere:latest}
 network=${TESSERE_NETWORK:-host}
