@@ -120,6 +120,15 @@ async function until(condition: () => boolean, timeout = 2000): Promise<void> {
   }
 }
 
+// Gives a file a modification time in the future, which the file watcher
+// takes as now: however long it takes to start, the file hasn't settled when
+// it is first looked at, and settles `settle` milliseconds after that unless
+// it changes.
+async function unsettledAtStart(path: string): Promise<void> {
+  const future = new Date(Date.now() + 60_000);
+  await utimes(join(root, path), future, future);
+}
+
 describe('watchFiles', () => {
   it('reports no change for a file seen again as it was', async () => {
     const { send } = await watching();
@@ -160,6 +169,7 @@ describe('watchFiles', () => {
 
     it('reports one still being written once it has settled, without waiting for it to start', async () => {
       await writeFile(join(root, 'inbox', 'big.csv'), 'part one,');
+      await unsettledAtStart('inbox/big.csv');
       initial = ['inbox/big.csv'];
       // The look after starting comes between the wait's looks at the file,
       // and would find it settled first if it didn't leave it to the wait.
@@ -188,6 +198,7 @@ describe('watchFiles', () => {
 
     it('reports one that settles without changing as it was at start', async () => {
       await writeFile(join(root, 'inbox', 'big.csv'), 'whole');
+      await unsettledAtStart('inbox/big.csv');
       initial = ['inbox/big.csv'];
       const { reported, changes } = await watching({ settle: 1500 });
       expect(reported()).toEqual([]);
@@ -199,6 +210,7 @@ describe('watchFiles', () => {
 
     it('reports one deleted before it settles as deleted, and no longer waits for it', async () => {
       await writeFile(join(root, 'inbox', 'big.csv'), 'part one,');
+      await unsettledAtStart('inbox/big.csv');
       initial = ['inbox/big.csv'];
       const { report, send, after, changes } = await watching({ settle: 1500 });
       await rm(join(root, 'inbox', 'big.csv'));
@@ -214,6 +226,7 @@ describe('watchFiles', () => {
 
     it('reports one moved away before it settles as deleted, before chokidar does', async () => {
       await writeFile(join(root, 'inbox', 'big.csv'), 'part one,');
+      await unsettledAtStart('inbox/big.csv');
       initial = ['inbox/big.csv'];
       const { send, reported } = await watching({ settle: 1500 });
       await rename(join(root, 'inbox', 'big.csv'), join(root, 'inbox', 'moved.csv'));
