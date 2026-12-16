@@ -86,7 +86,8 @@ function nullRefused(schema: unknown, resolve: (ref: string) => unknown): string
     return undefined;
   }
   const types = typesOf(target(schema, resolve));
-  return types.length > 0 ? `must be ${nouns(types)}` : 'must not be null';
+  // Types that allow null leave it to `enum`, `const` or a branch to refuse.
+  return types.length > 0 && !types.includes('null') ? `must be ${nouns(types)}` : 'must not be null';
 }
 
 // The texts of a list's items, or of an object's values, by key: undefined

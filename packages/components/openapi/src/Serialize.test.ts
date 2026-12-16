@@ -94,6 +94,8 @@ describe('writing a parameter', () => {
     [{ in: 'query' }, { allOf: [{}, TEXT] }, null, 'must not be null'],
     [{ in: 'query' }, { enum: ['a', 'b'] }, null, 'must not be null'],
     [{ in: 'query' }, { const: 'a' }, null, 'must not be null'],
+    [{ in: 'query' }, { type: ['string', 'null'], enum: ['a'] }, null, 'must not be null'],
+    [{ in: 'query' }, { type: ['string', 'null'], anyOf: [TEXT] }, null, 'must not be null'],
     [{ in: 'query' }, { type: 'array', items: TEXT }, ['a', null], 'has a null item, which must be a string'],
     [
       { in: 'query', explode: false },
