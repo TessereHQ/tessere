@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
-import { outputInstruction, parseJson, toStrict, toStructuredOutput } from './Schemas';
+import { isOpen, outputInstruction, parseJson, toStrict, toStructuredOutput } from './Schemas';
 
 const order = {
   type: 'object',
@@ -29,6 +29,55 @@ describe('toStructuredOutput', () => {
       required: ['cost'],
       additionalProperties: false,
     });
+  });
+
+  it('leaves a map and an object with additionalProperties open, with their values converted', () => {
+    // A map(number) and an object with additionalProperties = true, as toJsonSchema exports them.
+    const stock = { type: 'object', properties: {}, additionalProperties: { type: 'number', minimum: 0 } };
+    const extra = { type: 'object', properties: { sku: { type: 'string' } }, additionalProperties: true };
+    expect(
+      toStructuredOutput({
+        type: 'object',
+        properties: { stock, extra },
+        required: ['stock', 'extra'],
+        additionalProperties: false,
+      }),
+    ).toEqual({
+      type: 'object',
+      properties: {
+        stock: { type: 'object', properties: {}, additionalProperties: { type: 'number' } },
+        extra,
+      },
+      required: ['stock', 'extra'],
+      additionalProperties: false,
+    });
+  });
+});
+
+describe('isOpen', () => {
+  it('finds an object, at any depth, that allows properties it does not declare', () => {
+    expect(isOpen({ type: 'object', additionalProperties: true })).toBe(true);
+    expect(
+      isOpen({ type: 'object', properties: { lines: { type: 'array', items: { additionalProperties: {} } } } }),
+    ).toBe(true);
+    expect(isOpen({ anyOf: [{ type: 'string' }, { type: 'object', additionalProperties: { type: 'number' } }] })).toBe(
+      true,
+    );
+  });
+
+  it('takes closed objects, property names and data for what they are', () => {
+    expect(isOpen(order)).toBe(false);
+    expect(isOpen({ type: 'object', additionalProperties: false })).toBe(false);
+    expect(
+      isOpen({
+        type: 'object',
+        properties: { additionalProperties: { type: 'boolean' } },
+        default: { additionalProperties: true },
+        examples: [{ additionalProperties: true }],
+        additionalProperties: false,
+      }),
+    ).toBe(false);
+    expect(isOpen({ enum: [{ additionalProperties: true }] })).toBe(false);
   });
 });
 
