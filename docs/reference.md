@@ -916,7 +916,7 @@ Values aren't converted: the string `"2"` is not an integer. The one exception i
 
 A schema is given to others as JSON Schema, draft 2020-12, which accepts exactly what the schema does:
 
-- an MCP client gets a tool's `Params` as its `inputSchema`, and its `Result` as its `outputSchema` when the result is an object;
+- an MCP client gets a tool's `Params` as its `inputSchema`, and its `Result` as its `outputSchema` when the result is an object that isn't `nullable`;
 - a model gets the `Params` of each of an agent's tools, and the `Result` of the agent or the `PromptStep` it answers for, as the shape of its answer.
 
 Parameters a script binds for a tool are left out. Parameters that aren't an object, such as `Params: string`, are given as an object with one required property, `value`.
@@ -5048,7 +5048,7 @@ What a client sees of a tool, in `tools/list`:
 | `name`         | The id of the workflow or agent                                                                                                                                                                                    |
 | `description`  | The tool's `description`, else the workflow's or agent's, else empty                                                                                                                                               |
 | `inputSchema`  | Its `Params`, as JSON Schema, without the keys of the tool's `params`. Without `Params`, an object without properties. `Params` that aren't an object, such as `Params: string`, are asked for as `{ "value": … }` |
-| `outputSchema` | Its `Result`, as JSON Schema, when that is an object. Left out otherwise                                                                                                                                           |
+| `outputSchema` | Its `Result`, as JSON Schema, when that is an object without `nullable = true`. Left out otherwise                                                                                                                 |
 
 The listener says nothing else of a tool, such as whether it only reads.
 

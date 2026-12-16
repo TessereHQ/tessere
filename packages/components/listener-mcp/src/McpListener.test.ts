@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { request as httpRequest } from 'node:http';
 import { connect } from 'node:net';
 import { afterEach, describe, expect, it } from '@jest/globals';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import type {
   ExecutionScope,
   ExecutionStarter,
@@ -345,6 +346,35 @@ describe('McpListener', () => {
       { name: 'tool.completed', data: { tool: 'find-orders' } },
       { name: 'tool.completed', data: { tool: 'lookup' } },
     ]);
+  });
+
+  it("gives the SDK's client an object and a null from a tool whose result is a nullable object", async () => {
+    const order: Schema = {
+      type: 'object',
+      properties: [{ name: 'id', schema: { type: 'string' }, required: true }],
+      nullable: true,
+    };
+    const { base } = await serve(
+      [new McpTool('find-order', workflow('find-order', orders, order), undefined, undefined)],
+      (_id, params) => Promise.resolve((params as { status: string }).status === 'open' ? { id: 'o1' } : null),
+    );
+    const client = new Client({ name: 'test', version: '1.0.0' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`)));
+    try {
+      const { tools } = await client.listTools();
+      expect(tools).toMatchObject([{ name: 'find-order' }]);
+      expect(tools[0]).not.toHaveProperty('outputSchema');
+      const args = { customerId: 'c1' };
+      expect(await client.callTool({ name: 'find-order', arguments: { ...args, status: 'open' } })).toEqual({
+        content: [{ type: 'text', text: '{"id":"o1"}' }],
+        structuredContent: { id: 'o1' },
+      });
+      expect(await client.callTool({ name: 'find-order', arguments: { ...args, status: 'closed' } })).toEqual({
+        content: [{ type: 'text', text: 'null' }],
+      });
+    } finally {
+      await client.close();
+    }
   });
 
   it('tells the client what is wrong with arguments a workflow rejects, and not why a workflow failed', async () => {

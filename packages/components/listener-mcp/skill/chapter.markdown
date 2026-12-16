@@ -56,7 +56,7 @@ claude mcp add --transport http telescope http://localhost:8080/mcp --header "x-
 - **The name is the id of the workflow,** so choose it for the agent. A listener offers each workflow once.
 - **The description is the tool's own, or else the workflow's.** Without either it is empty, and nothing warns of it. Say when to use the tool, and what it needs.
 - **The input is the `Params`,** with the `description` of each property. `Rules` aren't in it, so say there what they ask, as `to` does.
-- **The output has a schema only if the `Result` is an object.** Give a list as a property of one, as `nights`. Don't offer a workflow whose `Result` is an object with `nullable = true`: clients that check the schema refuse all its answers.
+- **The output has a schema only if the `Result` is an object.** Give a list as a property of one, as `nights`. An object with `nullable = true` has none: the client gets the object or `null`, unchecked.
 - **Nothing marks a tool as one that only reads, or that changes something.** Only the description can say it, and it binds nobody: a client may call `book-night` without asking its user. So what must hold, such as how many nights a member may have, is for the workflow to check.
 - Every client sees all the tools. Those for a few need a listener of their own, on another port.
 
