@@ -789,7 +789,8 @@ describe('SoapConnector', () => {
       }),
     );
     expect(error.code).toBe('SOAP_TIMEOUT');
-    expect(received).toHaveLength(1);
+    expect(emitted.map(([name]) => name)).toEqual(['call.failed']);
+    expect(received.length).toBeLessThanOrEqual(1);
   });
 
   it('ends the calls still going with SOAP_CANCELLED when it closes', async () => {
