@@ -453,7 +453,7 @@ class MiniNeo4j {
   runs(): { query: string; params: Record<string, Value> }[] {
     return this.named('RUN')
       .map(({ fields }) => ({ query: fields[0] as string, params: fields[1] as Record<string, Value> }))
-      .filter(({ query }) => !query.startsWith('EXPLAIN '));
+      .filter(({ query }) => query !== 'RETURN 1' && !query.startsWith('EXPLAIN '));
   }
 
   private serve(socket: Socket): void {
@@ -612,6 +612,10 @@ class MiniNeo4j {
 
   // The script's queries, on the graph in memory.
   private run(query: string, params: Record<string, Value>, changes: (() => void)[]): Outcome {
+    // The connector's check of its database, when the service starts.
+    if (query === 'RETURN 1') {
+      return { fields: ['1'], records: [[1n]] };
+    }
     if (query.startsWith('MATCH (c:Customer {id: $id}) RETURN c')) {
       const customer = this.customers.get(params.id as string);
       return {
@@ -753,10 +757,12 @@ describe('a Neo4j connector', () => {
     });
     closing.push(() => runtime.close());
 
-    // When the service started, the connector signed in as shop, and Neo4j
-    // planned each of its queries, in its database, without running them.
+    // When the service started, the connector signed in as shop, read from
+    // its database, and Neo4j planned each of its queries there, without
+    // running them.
     expect(neo4j.named('LOGON')[0]?.fields[0]).toEqual({ scheme: 'basic', principal: 'shop', credentials: 'secret' });
     expect(neo4j.named('RUN').map(({ fields }) => [(fields[0] as string).slice(0, 34), fields[2]])).toEqual([
+      ['RETURN 1', expect.objectContaining({ db: 'shop', mode: 'r' })],
       ['EXPLAIN MATCH (c:Customer {id: $id', expect.objectContaining({ db: 'shop' })],
       ['EXPLAIN MATCH (c:Customer {id: $cu', expect.objectContaining({ db: 'shop' })],
       ['EXPLAIN MATCH (c:Customer {id: $cu', expect.objectContaining({ db: 'shop' })],

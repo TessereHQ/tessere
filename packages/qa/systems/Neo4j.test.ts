@@ -235,10 +235,14 @@ describe('Neo4j', () => {
     await connect({}, query).start();
     await expect(connect({ password: 'wrong' }, query).start()).rejects.toMatchObject({ code: 'NEO4J_CONNECTION' });
     // Community Edition has one database, so another isn't there.
-    await expect(connect({ database: 'other' }, query).start()).rejects.toMatchObject({
+    const missing = {
       code: 'NEO4J_CONNECTION',
       neo4jCode: 'Neo.ClientError.Database.DatabaseNotFound',
-    });
+      message: "Neo4jConnector 'neo4j': Neo4j has no database 'other'",
+    };
+    await expect(connect({ database: 'other' }, query).start()).rejects.toMatchObject(missing);
+    // Without queries too.
+    await expect(connect({ database: 'other' }).start()).rejects.toMatchObject(missing);
   });
 
   it('sends a whole number as an integer and any other as a float, which Cypher reckons with as such', async () => {

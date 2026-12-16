@@ -47,7 +47,7 @@ A step gives a `query`, or `cypher` of its own. Longer Cypher goes in a file: `c
 
 - **`validate` reads no Cypher.** Neo4j plans each `Query` when the script starts, and a misspelt word, or a function that the server lacks, such as one of APOC, stops it there. The `cypher` of a step is checked when it first runs.
 - **A misspelt label, relationship type or property stops nothing:** the query finds nothing. The start only logs a warning, `query.warned`, and on an empty graph it also warns of names that are right. So start the script once on a graph with data, and read the log.
-- **Nothing starts without Neo4j,** with or without `Queries`. With `verify = false` it does, and each query is checked at its first run.
+- **Nothing starts without Neo4j,** or with a `database` that Neo4j doesn't have, with or without `Queries`. With `verify = false` it does, and each query is checked at its first run.
 - Refused are a second statement after a `;`, `LOAD CSV`, `CALL { ... } IN TRANSACTIONS`, and every change of an index or a constraint. Leave those to the project's own migrations, and say which ones the script expects.
 
 ## Values

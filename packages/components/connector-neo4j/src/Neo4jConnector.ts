@@ -42,6 +42,9 @@ type PlainDriverOptions = { [K in keyof DriverOptions]?: DriverOptions[K] };
 
 const PARAMETER_NOT_PROVIDED = 'Neo.ClientNotification.Statement.ParameterNotProvided';
 
+// The code of a database that Neo4j doesn't have.
+const DATABASE_NOT_FOUND = 'Neo.ClientError.Database.DatabaseNotFound';
+
 /** The events a Neo4j connector emits. */
 export type Neo4jConnectorEvent =
   'queries.checked' | 'query.warned' | 'call.completed' | 'call.retried' | 'call.failed';
@@ -205,7 +208,7 @@ function classify(error: DriverError): { code: Neo4jErrorCode; message: string }
   if (code === 'Neo.ClientError.Security.Forbidden') {
     return { code: 'NEO4J_PERMISSION', message };
   }
-  if (isConnectionCode(code) || code === 'Neo.ClientError.Database.DatabaseNotFound') {
+  if (isConnectionCode(code) || code === DATABASE_NOT_FOUND) {
     return { code: 'NEO4J_CONNECTION', message };
   }
   return { code: 'NEO4J_ERROR', message };
@@ -321,10 +324,11 @@ export class Neo4jConnector implements IConnector<Neo4jConnectorRequest, Neo4jCo
   }
 
   /**
-   * Signs in, and has Neo4j plan every query, when the service starts, unless
-   * `verify` is false. A query Neo4j refuses, or plans as anything but a read
-   * or a write, or a server that can't be reached, stops the service from
-   * starting. What Neo4j warns of, such as a label no node has, is reported
+   * Signs in, reads from the `database`, if one is given, and has Neo4j plan
+   * every query, when the service starts, unless `verify` is false. A query
+   * Neo4j refuses, or plans as anything but a read or a write, a `database`
+   * Neo4j doesn't have, or a server that can't be reached, stops the service
+   * from starting. What Neo4j warns of, such as a label no node has, is reported
    * as `query.warned`.
    *
    * @throws Neo4jConnectorError naming the query and where in its Cypher.
@@ -335,8 +339,15 @@ export class Neo4jConnector implements IConnector<Neo4jConnectorRequest, Neo4jCo
     }
     const start = performance.now();
     let label: Label = {};
+    // Whether what failed was the check of the database, not of a query.
+    let ofDatabase = false;
     try {
       await this.driver.verifyConnectivity(this.database === undefined ? {} : { database: this.database });
+      if (this.database !== undefined) {
+        ofDatabase = true;
+        await this.checkDatabase(this.database);
+        ofDatabase = false;
+      }
       for (const query of this.queries) {
         label = { query: query.getId() };
         await this.check(query.cypher, label);
@@ -346,10 +357,16 @@ export class Neo4jConnector implements IConnector<Neo4jConnectorRequest, Neo4jCo
       await this.close().catch(() => undefined);
       const failure = this.failure(error, false);
       const about = 'query' in label ? `the query '${label.query}'` : 'its queries';
+      const database = `'${this.database ?? ''}'`;
+      const unreachable = failure.code === 'NEO4J_CONNECTION' || failure.code === 'NEO4J_TIMEOUT';
       const message =
-        failure.code === 'NEO4J_CONNECTION' || failure.code === 'NEO4J_TIMEOUT'
-          ? `Neo4jConnector '${this.id}' can't check ${about}, since Neo4j can't be reached: ${failure.message}. With verify = false, the service starts without checking them`
-          : `Neo4jConnector '${this.id}': ${about} is not valid: ${failure.message}`;
+        ofDatabase && failure.fields.neo4jCode === DATABASE_NOT_FOUND
+          ? `Neo4jConnector '${this.id}': Neo4j has no database ${database}`
+          : unreachable
+            ? `Neo4jConnector '${this.id}' can't check ${about}, since Neo4j can't be reached: ${failure.message}. With verify = false, the service starts without checking them`
+            : ofDatabase
+              ? `Neo4jConnector '${this.id}' may not use the database ${database}: ${failure.message}`
+              : `Neo4jConnector '${this.id}': ${about} is not valid: ${failure.message}`;
       throw new Neo4jConnectorError(
         message,
         failure.code,
@@ -737,6 +754,19 @@ export class Neo4jConnector implements IConnector<Neo4jConnectorRequest, Neo4jCo
     } finally {
       span.end();
       this.durations.record(since(start), { ...attributes, ...failure, 'tessere.component.id': this.id });
+    }
+  }
+
+  // Runs a query that reads nothing on the database, since
+  // `verifyConnectivity` asks nothing of it, so that a database Neo4j doesn't
+  // have stops the start, with or without queries.
+  private async checkDatabase(database: string): Promise<void> {
+    const options: SessionOptions = { defaultAccessMode: neo4j.session.READ, database };
+    const session = this.driver.session(options);
+    try {
+      await session.run('RETURN 1').summary();
+    } finally {
+      await session.close().catch(() => undefined);
     }
   }
 
