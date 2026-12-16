@@ -269,11 +269,10 @@ describe('fieldSchemaOf and partialSchema', () => {
       type: 'object',
       'x-tessere': { exactlyOne: ['key', 'channel'], atMostOne: ['value', 'fields'], expression: 'runtime' },
     };
+    // A reader that doesn't know atMostOneGroups still checks the first.
     expect(partialSchema(schema)['x-tessere']).toEqual({
-      atMostOneGroups: [
-        ['key', 'channel'],
-        ['value', 'fields'],
-      ],
+      atMostOne: ['key', 'channel'],
+      atMostOneGroups: [['value', 'fields']],
     });
     expect(partialSchema({ 'x-tessere': { atMostOne: ['value', 'fields'] } })['x-tessere']).toEqual({
       atMostOne: ['value', 'fields'],
