@@ -201,15 +201,18 @@ types:
             ignore:
               type: array
               items: { type: string, minLength: 1 }
-              description: Patterns of the files it leaves out, written as in `paths`, such as `inbox/drafts/**`.
+              description: >-
+                Patterns of the files it leaves out, written as in `paths`, such as `inbox/drafts/**`, or `**/*~` for
+                the copies that some editors leave.
             on:
               type: array
               minItems: 1
               items: { enum: [created, changed, deleted] }
               default: [created, changed]
               description: >-
-                The kinds of change it takes. A move is `deleted` at the old path and `created` at the new one, and an
-                editor's save is `changed`.
+                The kinds of change it takes. A move is `deleted` at the old path and `created` at the new one, a file
+                renamed over another is `changed`, and a file removed and written again, however soon, is `deleted`
+                and then `created`, as is an editor's save that moves the old file away first.
             existing:
               type: boolean
               default: false

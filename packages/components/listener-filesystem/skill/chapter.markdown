@@ -51,7 +51,7 @@ FilesystemListener(partner)
 
 ## New, changed, and still being written
 
-`created` is a file that appears, also one renamed or moved into the folder, `changed` one written again, also when another is renamed over it, and `deleted` one removed or moved away. A file removed and written again within about 100 ms is one `changed`. `on` is `created` and `changed` unless you say otherwise.
+`created` is a file that appears, also one renamed or moved into the folder, `changed` one written again, also when another is renamed over it, and `deleted` one removed or moved away. A file removed and written again, however soon, is `deleted` and then `created`, as is a file an editor saves by moving the old one away. An editor's temporary files, such as `orders.csv~`, are files too: leave them out with the pattern or `ignore`. `on` is `created` and `changed` unless you say otherwise.
 
 - **A file is handled once its size has stayed the same for `settle`,** 2 seconds by default. A writer that pauses longer, as a slow upload may, gets a run for half the file, as `created`, and one for the rest, as `changed`.
 - **Files that are there when the service starts don't settle:** with `existing`, one that is still being written is handled at once, half.

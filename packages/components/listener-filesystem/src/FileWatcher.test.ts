@@ -142,6 +142,40 @@ describe('watchFiles', () => {
     ]);
   });
 
+  it('reports a file removed and written again at once as deleted, then created', async () => {
+    const { changes, live } = await watching(['inbox']);
+    await live('inbox');
+    await place('inbox/a.json', 'a');
+    await until(() => changes.length === 1);
+    // Within the 100 ms in which chokidar, with `atomic`, would join the two
+    // into one change.
+    await rm(join(root, 'inbox', 'a.json'));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await place('inbox/a.json', 'again');
+    await until(() => changes.length === 3);
+    expect(summary(changes)).toEqual(['created inbox/a.json', 'deleted inbox/a.json', 'created inbox/a.json']);
+    expect(changes[2]?.size).toBe(5);
+  });
+
+  it('reports a file renamed over another as changed', async () => {
+    const { changes, live } = await watching(['inbox']);
+    await live('inbox');
+    await place('inbox/a.json', 'a');
+    await until(() => changes.length === 1);
+    await place('inbox/a.json', 'again');
+    await until(() => changes.length === 2);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(summary(changes)).toEqual(['created inbox/a.json', 'changed inbox/a.json']);
+  });
+
+  it('reports the files that editors leave behind, as other files', async () => {
+    const { changes, live } = await watching(['inbox']);
+    await live('inbox');
+    await place('inbox/a.json~', 'backup');
+    await until(() => changes.length === 1);
+    expect(summary(changes)).toEqual(['created inbox/a.json~']);
+  });
+
   it('waits for a file being written to settle', async () => {
     const { changes, live } = await watching(['inbox'], { settle: 300 });
     await live('inbox');

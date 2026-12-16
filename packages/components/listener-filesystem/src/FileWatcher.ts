@@ -117,6 +117,12 @@ export const watchFiles: FileWatcherFactory = async ({ sandbox, paths, settle, p
       persistent: true,
       ignoreInitial: false,
       followSymlinks: false,
+      // chokidar would otherwise, unless it polls, hold a deletion back for
+      // 100 ms and join it with the file's creation in that time into one
+      // change, and leave out names that editors give their temporary files,
+      // such as `name~`. Each change is reported as it happened instead,
+      // whether it polls or not.
+      atomic: false,
       awaitWriteFinish:
         settle > 0 ? { stabilityThreshold: settle, pollInterval: Math.min(SETTLE_POLL, settle) } : false,
       ...(poll > 0 ? { backend: 'polling' as const, pollingInterval: poll, pollingBinaryInterval: poll } : {}),
