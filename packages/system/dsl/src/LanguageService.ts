@@ -1,4 +1,4 @@
-import { fieldSchemaOf, linkManifest, propertyOf, selectorsOf } from '@tessere/manifest';
+import { dependenciesOf, fieldSchemaOf, linkManifest, propertyOf, selectorsOf } from '@tessere/manifest';
 import type {
   ComponentSelector,
   Manifest,
@@ -196,7 +196,14 @@ type Entry =
       readonly required: boolean;
       readonly tables: readonly TypeTable[];
     }
-  | { readonly kind: 'attribute'; readonly name: string; readonly schema: ManifestSchema; readonly required: boolean }
+  | {
+      readonly kind: 'attribute';
+      readonly name: string;
+      readonly schema: ManifestSchema;
+      readonly required: boolean;
+      /** The schema of the block, or the object, it belongs to, for the rules it keeps to (CORE-018). */
+      readonly owner?: ManifestSchema;
+    }
   | { readonly kind: 'schema'; readonly name: string; readonly property: ManifestSchema };
 
 // The start of a line: its indentation, the dash of a list's item, and its
@@ -514,6 +521,24 @@ const CHOICES = [
 ] as const;
 
 const LIST = new Intl.ListFormat('en-GB');
+const EITHER = new Intl.ListFormat('en-GB', { type: 'disjunction' });
+
+// When an entry of a block, or a key of an object, may be given or must be,
+// as the schema it belongs to says with `onlyWhen` and `requiredWhen`
+// (CORE-018, DSL-138), such as `only when \`onFailure\` is "skip" or "dead-letter"`.
+function conditionsOf(owner: ManifestSchema | undefined, name: string): string[] {
+  return dependenciesOf(owner?.['x-tessere'])
+    .filter((dependency) => dependency.name === name)
+    .map(
+      ({ rule, on, values }) =>
+        `${rule === 'onlyWhen' ? 'only when' : 'required when'} ${code(on)} is ${EITHER.format(values.map(literal))}`,
+    );
+}
+
+// What a schema says of an attribute, and when it may or must be given.
+function describeAttribute(schema: ManifestSchema, owner: ManifestSchema | undefined, name: string): string {
+  return [describeSchema(schema), ...conditionsOf(owner, name)].filter((part) => part !== '').join(', ');
+}
 
 // What a schema says of a value, as `describeSchema` says it of an attribute,
 // and more, which a hover doesn't: that a value without a type is any value,
@@ -528,10 +553,11 @@ function describeValue(schema: ManifestSchema): string {
 // What a field of those schemas holds, and what the manifest says of it: its
 // value, what each key of an object with keys of any name holds, and which of
 // its fields an object gives in place of each other.
-function describeField(schema: ManifestSchema): string {
+function describeField(schema: ManifestSchema, conditions: readonly string[] = []): string {
   const { additionalProperties: values, properties = {}, 'x-tessere': options } = schema;
   const takes = [
     describeValue(schema),
+    ...conditions,
     typeof values === 'object' ? `each value ${describeValue(values)}` : '',
     values === false && Object.keys(properties).length === 0 ? 'without fields' : '',
     ...CHOICES.map(([rule, words]) => {
@@ -558,7 +584,7 @@ function fieldRows(schema: ManifestSchema, path = '', around: readonly ManifestS
     return {
       name,
       required: schema.required?.includes(key) === true,
-      cells: [describeField(property)],
+      cells: [describeField(property, conditionsOf(schema, key))],
       nested: fieldRows(property, name, [...around, schema]),
     };
   });
@@ -1052,7 +1078,7 @@ export class LanguageService {
         Object.entries(place.schema.properties ?? {}).forEach(([name, property], index) => {
           if (!present.has(name)) {
             const required = place.schema.required?.includes(name) === true;
-            const entry: Entry = { kind: 'attribute', name, schema: property, required };
+            const entry: Entry = { kind: 'attribute', name, schema: property, required, owner: place.schema };
             completions.push(this.entryCompletion(entry, place, required ? 0 : 1, index, range));
           }
         });
@@ -1675,7 +1701,8 @@ export class LanguageService {
         if (property === undefined) {
           return undefined;
         }
-        return { kind: 'attribute', name, schema: property, required: place.schema.required?.includes(name) === true };
+        const required = place.schema.required?.includes(name) === true;
+        return { kind: 'attribute', name, schema: property, required, owner: place.schema };
       }
       case 'collection':
         return this.member(place.property.items, name, place.tables, enterScope(place.scope, place.property.items), {
@@ -1695,7 +1722,7 @@ export class LanguageService {
     const form = formOf(name, property);
     if (property !== undefined) {
       if (form === 'attribute') {
-        return { kind: 'attribute', name, schema: property, required };
+        return { kind: 'attribute', name, schema: property, required, owner: schema };
       }
       if (isSchemaBlock(property)) {
         return { kind: 'schema', name, property };
@@ -1779,7 +1806,7 @@ export class LanguageService {
       }
       case 'attribute': {
         const heading = `**${marked(entry.name, entry.required)}** · attribute${owner === undefined ? '' : ` of ${owner}`}`;
-        return hoverText([heading, describeSchema(entry.schema), entry.schema.description]);
+        return hoverText([heading, describeAttribute(entry.schema, entry.owner, entry.name), entry.schema.description]);
       }
       case 'schema': {
         const heading = `**${entry.name}** · schema block${owner === undefined ? '' : ` of ${owner}`}`;
@@ -1859,7 +1886,7 @@ export class LanguageService {
       const required = schema.required?.includes(name) === true;
       const entryForm = formOf(name, property);
       if (entryForm === 'attribute') {
-        attributes.push({ name, required, cells: [described(describeSchema(property), property)] });
+        attributes.push({ name, required, cells: [described(describeAttribute(property, schema, name), property)] });
         continue;
       }
       let form: string;

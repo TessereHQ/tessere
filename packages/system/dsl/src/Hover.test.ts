@@ -204,6 +204,52 @@ describe('LanguageService.hover', () => {
     );
   });
 
+  it('says when an attribute may be given, or must be, as onlyWhen and requiredWhen say (DSL-138)', () => {
+    const rules = {
+      onlyWhen: { retryCount: { onFailure: ['skip', 'dead-letter'] } },
+      requiredWhen: { deadLetter: { onFailure: ['dead-letter'] } },
+    };
+    const properties = {
+      onFailure: { enum: ['retry', 'skip', 'dead-letter'], default: 'retry' },
+      retryCount: { type: 'integer' },
+      deadLetter: { type: 'string', description: 'The topic.' },
+    };
+    const own = new LanguageService({
+      components: [
+        {
+          manifest: {
+            types: {
+              Route: {
+                kind: 'route',
+                id: 'none',
+                schema: { type: 'object', properties, 'x-tessere': rules },
+              },
+              Queue: {
+                kind: 'connector',
+                id: 'required',
+                schema: { type: 'object' },
+                request: { type: 'object', properties, 'x-tessere': rules },
+              },
+            },
+          },
+        },
+      ],
+    });
+    const hover = own.hover('Route\n  retryCount = 1\n', { line: 0, column: 1 })?.contents;
+    expect(hover).toContain('| **`retryCount?`** | integer, only when `onFailure` is `"skip"` or `"dead-letter"` |');
+    expect(hover).toContain(
+      '| **`deadLetter?`** | string, required when `onFailure` is `"dead-letter"` — The topic. |',
+    );
+    expect(own.hover('Route\n  retryCount = 1\n', { line: 1, column: 3 })?.contents).toBe(
+      '**retryCount?** · attribute of `Route`\n\ninteger, only when `onFailure` is `"skip"` or `"dead-letter"`',
+    );
+    const document = own.document('Queue') ?? '';
+    expect(document).toContain('| **`retryCount?`** | integer, only when `onFailure` is `"skip"` or `"dead-letter"` |');
+    expect(document).toContain(
+      '| **`deadLetter?`** | string, required when `onFailure` is `"dead-letter"` — The topic. |',
+    );
+  });
+
   it('describes a child that declares no attributes by what it takes', () => {
     expect(hoverAt('Service\n  HttpListener(api)\n    |Session\n')).toBe(
       '**Session?** · child of `HttpListener`\n\nany attributes, may be an expression, evaluated as it runs',

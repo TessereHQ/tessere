@@ -1,6 +1,9 @@
 export {
   argumentNames,
+  breaksDependency,
+  dependenciesOf,
   fieldSchemaOf,
+  isConditionValue,
   linkManifest,
   linkManifests,
   partialSchema,
@@ -9,6 +12,9 @@ export {
 } from './Manifest';
 export type {
   ComponentSelector,
+  ConditionValue,
+  Dependency,
+  DependencyCondition,
   ExpressionTiming,
   IdReferenceRule,
   IdRule,

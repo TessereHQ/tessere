@@ -2,7 +2,15 @@ import { dirname, isAbsolute, normalize, resolve, sep } from 'node:path';
 import { matchesEvent, SERVICE_MODEL_VALUE_KEY } from '@tessere/core';
 import type { ExpressionEngines, Schema, SchemaFormats } from '@tessere/core';
 import { checkValue, hasDefault, keyPath, typeNoun } from '@tessere/schema';
-import { fieldSchemaOf, linkManifests, partialSchema, propertyOf, selectorsOf } from '@tessere/manifest';
+import {
+  breaksDependency,
+  dependenciesOf,
+  fieldSchemaOf,
+  linkManifests,
+  partialSchema,
+  propertyOf,
+  selectorsOf,
+} from '@tessere/manifest';
 import type {
   ComponentSelector,
   Manifest,
@@ -168,6 +176,16 @@ function exclusiveGroups(options: SchemaOptions | undefined): { names: readonly 
   }
   return groups;
 }
+
+// Values as a diagnostic lists them, as JSON: `"a"`, `"a" or "b"`, `"a", "b" or "c"`.
+function either(values: readonly unknown[]): string {
+  const shown = values.map((value) => JSON.stringify(value));
+  return shown.length <= 1 ? shown.join('') : `${shown.slice(0, -1).join(', ')} or ${shown.at(-1) ?? ''}`;
+}
+
+// The entries a block, or an object written as a literal, gives, by name:
+// where each is written, and an attribute's value.
+type Given = ReadonlyMap<string, { location: SourceLocation | null; value?: AttributeValue }>;
 
 // Whether a block gives, in place of an entry it leaves out, another of the
 // entries of which it gives exactly one, or at most one, such as a mock
@@ -1095,6 +1113,59 @@ class Validation {
     if (some !== undefined && !some.some((name) => present.has(name)) && complete) {
       this.report('DSL_MISSING_REQUIRED', `${node.name} needs at least one of: ${listOf(some)}`, node.location);
     }
+
+    const given = new Map<string, { location: SourceLocation | null; value?: AttributeValue }>();
+    for (const child of node.children) {
+      given.set(child.name, { location: child.location });
+    }
+    for (const { name, value, location } of node.attributes) {
+      given.set(name, { location, value });
+    }
+    this.checkDependencies(given, schema, node.name, node.location, complete);
+  }
+
+  // Entries, or keys, that may be given only when another attribute has one
+  // of some values (`x-tessere.onlyWhen`), or must be given when it has one
+  // (`x-tessere.requiredWhen`), such as a route's `retryCount` and
+  // `deadLetter` for its `onFailure` (DSL-138). The attribute's value is the
+  // one written, or else its default. One written as an expression or a
+  // placeholder is known only later, and isn't checked, nor is one that has
+  // neither. Of an incomplete block, or object, what it seems to lack isn't
+  // known.
+  private checkDependencies(
+    given: Given,
+    schema: ManifestSchema,
+    owner: string,
+    location: SourceLocation | null,
+    complete: boolean,
+  ): void {
+    for (const dependency of dependenciesOf(schema['x-tessere'])) {
+      const { rule, name, on, values } = dependency;
+      const entry = given.get(name);
+      const other = given.get(on);
+      if (!complete && (entry === undefined || other === undefined)) {
+        continue;
+      }
+      if (other !== undefined && other.value === undefined) {
+        // A block in the place of an attribute.
+        continue;
+      }
+      const written = other?.value;
+      const value = written === undefined ? propertyOf(schema, on)?.default : plainValue(written);
+      if (!breaksDependency(dependency, entry !== undefined, value)) {
+        continue;
+      }
+      const shown = `${JSON.stringify(value)}${written === undefined ? ', its default' : ''}`;
+      if (rule === 'onlyWhen') {
+        this.report(
+          'DSL_EXCLUSIVE',
+          `${owner} takes '${name}' only when '${on}' is ${either(values)}, not ${shown}`,
+          entry?.location ?? location,
+        );
+      } else {
+        this.report('DSL_MISSING_REQUIRED', `${owner} needs '${name}' when '${on}' is ${shown}`, location);
+      }
+    }
   }
 
   // A definition that refers to itself, directly or through others, such as
@@ -1575,6 +1646,10 @@ class Validation {
     if (some !== undefined && !some.some((name) => keys.has(name)) && complete) {
       this.report('DSL_MISSING_REQUIRED', `'${path}' needs at least one of: ${listOf(some)}`, location);
     }
+    const given = new Map(
+      value.entries.map((entry) => [entry.name, { location: entry.location ?? location, value: entry.value }]),
+    );
+    this.checkDependencies(given, schema, `'${path}'`, location, complete);
     for (const entry of value.entries) {
       if (entry.name === SERVICE_MODEL_VALUE_KEY) {
         continue;

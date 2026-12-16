@@ -13,6 +13,16 @@ export type ComponentSelector = {
   type?: string;
 };
 
+/** A value that `onlyWhen` and `requiredWhen` compare an attribute's with. */
+export type ConditionValue = string | number | boolean | null;
+
+/**
+ * The condition of an `onlyWhen` or `requiredWhen` rule: another attribute,
+ * by its name, and the values it may have, such as `{ onFailure: [reject,
+ * skip] }`.
+ */
+export type DependencyCondition = Record<string, ConditionValue[]>;
+
 /** The value of the `x-tessere` keyword (CORE-018). */
 export type SchemaOptions = {
   component?: ComponentSelector | ComponentSelector[];
@@ -110,6 +120,23 @@ export type SchemaOptions = {
    * parts and the `condition` of a validator.
    */
   atLeastOne?: string[];
+  /**
+   * On a type's schema, or an object's: entries of a block, or keys of the
+   * object, that it may give only when another of its attributes has one of
+   * some values, by the entry's name, such as `{ retryCount: { onFailure:
+   * [reject, skip] } }`. The other attribute's value is the one given, or,
+   * when it is left out, its default; with neither, or as an expression or a
+   * placeholder, the rule isn't checked (`dependenciesOf`).
+   */
+  onlyWhen?: Record<string, DependencyCondition>;
+  /**
+   * On a type's schema, or an object's: entries of a block, or keys of the
+   * object, that it must give when another of its attributes has one of some
+   * values, by the entry's name, such as `{ deadLetter: { onFailure:
+   * [dead-letter] } }`. The other attribute's value is found as for
+   * `onlyWhen`.
+   */
+  requiredWhen?: Record<string, DependencyCondition>;
   /**
    * On a collection whose blocks are tried in order, and the first that
    * matches is used, such as a handler's responders: `attribute` says whether
@@ -485,7 +512,9 @@ export function fieldSchemaOf(type: ManifestType | undefined, field: SchemaField
  * any depth, and of the keys an object must give exactly one of, at most one
  * is, as of those it gives at most one of: what an example of a value must
  * match, which gives only what it is about. A schema with both keeps its
- * `atMostOne` too, in `atMostOneGroups`. It says nothing of when expressions are
+ * `atMostOne` too, in `atMostOneGroups`. It keeps `onlyWhen`, which an
+ * example that gives the other attribute must keep to, and drops
+ * `requiredWhen`, as it drops `required`. It says nothing of when expressions are
  * evaluated, or what they read, since an example's are evaluated where the
  * example is written, not where the value it is an example of is made.
  */
@@ -506,6 +535,7 @@ export function partialSchema(
       exactlyOne,
       atMostOne,
       atLeastOne: _atLeastOne,
+      requiredWhen: _requiredWhen,
       expression: _expression,
       scope: _scope,
       ...others
@@ -545,4 +575,67 @@ export function partialSchema(
 export function selectorsOf(schema: ManifestSchema | undefined): ComponentSelector[] | undefined {
   const component = schema?.['x-tessere']?.component;
   return component === undefined ? undefined : [component].flat();
+}
+
+/**
+ * A rule of a schema that makes an entry, or a key, depend on another
+ * attribute's value (CORE-018): with `onlyWhen`, `name` may be given only
+ * when the attribute `on` has one of `values`; with `requiredWhen`, it must
+ * be given when it has one.
+ */
+export type Dependency = {
+  readonly rule: 'onlyWhen' | 'requiredWhen';
+  readonly name: string;
+  readonly on: string;
+  readonly values: readonly ConditionValue[];
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * The `onlyWhen` and `requiredWhen` rules of a schema's options, one for
+ * each attribute a condition names. A part written in another form, which
+ * verification refuses (CORE-031), is left out.
+ */
+export function dependenciesOf(options: SchemaOptions | undefined): Dependency[] {
+  const dependencies: Dependency[] = [];
+  for (const rule of ['onlyWhen', 'requiredWhen'] as const) {
+    const rules: unknown = options?.[rule];
+    if (!isRecord(rules)) {
+      continue;
+    }
+    for (const [name, condition] of Object.entries(rules)) {
+      if (!isRecord(condition)) {
+        continue;
+      }
+      for (const [on, values] of Object.entries(condition)) {
+        if (Array.isArray(values)) {
+          dependencies.push({ rule, name, on, values: values as ConditionValue[] });
+        }
+      }
+    }
+  }
+  return dependencies;
+}
+
+/** Whether a value is one that `onlyWhen` and `requiredWhen` compare. */
+export function isConditionValue(value: unknown): value is ConditionValue {
+  return value === null || ['string', 'number', 'boolean'].includes(typeof value);
+}
+
+/**
+ * Whether a block, or an object, breaks a rule: whether it gives the rule's
+ * entry, and the value of the attribute the rule depends on, the one it
+ * gives, or else that attribute's default. A value that isn't known, such as
+ * that of an expression, or that isn't a string, a number, a boolean or
+ * null, breaks no rule.
+ */
+export function breaksDependency(dependency: Dependency, given: boolean, value: unknown): boolean {
+  if (!isConditionValue(value)) {
+    return false;
+  }
+  const listed = dependency.values.includes(value);
+  return dependency.rule === 'onlyWhen' ? given && !listed : !given && listed;
 }
