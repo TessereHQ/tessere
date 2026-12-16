@@ -349,7 +349,28 @@ describe("checking a request's body", () => {
       allowed: [],
     });
     const ranges = { 'image/*': {}, 'application/*': {}, 'text/*': {}, '*/*': {}, 'multipart/form-data': {} };
-    expect(problemOf(ranges, 'multipart/form-data')?.allowed).toEqual(['application/*', 'text/*', '*/*']);
+    expect(problemOf(ranges, 'multipart/form-data')?.allowed).toEqual([
+      'application/*',
+      'text/*',
+      'application/json',
+      'text/plain',
+    ]);
+    // A range that covers the refused media type offers the JSON or text it covers, not itself.
+    expect(problemOf({ '*/*': {} }, 'multipart/form-data')).toEqual({
+      code: 'contentType',
+      message:
+        "content-type multipart/form-data isn't supported: content-type must be one of application/json, text/plain",
+      allowed: ['application/json', 'text/plain'],
+    });
+    expect(problemOf({ 'application/*': {}, 'text/plain': {} }, 'application/xml')).toEqual({
+      code: 'contentType',
+      message: "content-type application/xml isn't supported: content-type must be one of application/json, text/plain",
+      allowed: ['application/json', 'text/plain'],
+    });
+    expect(problemOf({ 'text/plain': {}, '*/*': {} }, 'image/png')?.allowed).toEqual([
+      'text/plain',
+      'application/json',
+    ]);
     expect(problemOf({ 'image/*': {} }, 'image/png')?.allowed).toEqual([]);
   });
 

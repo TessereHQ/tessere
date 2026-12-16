@@ -128,15 +128,15 @@ function contentTypeProblem(message: string, allowed: readonly string[]): CheckE
 }
 
 // The error of a request's body whose media type the operation doesn't
-// document, or documents but `readable` refuses. Both offer only the
-// documented media types that `readable` accepts.
+// document, or documents but `readable` refuses. Both offer only what
+// `readable` accepts of the documented media types (`offered`).
 function requestTypeError(
   type: string,
   documented: boolean,
   content: readonly { readonly type: string }[],
   readable: (type: string) => boolean,
 ): CheckError {
-  const allowed = content.map((media) => media.type).filter((media) => isOffered(media, readable));
+  const allowed = offered(type, content, readable);
   if (allowed.length > 0) {
     const must = `content-type must be one of ${allowed.join(', ')}`;
     return contentTypeProblem(documented ? `content-type ${type} isn't supported: ${must}` : must, allowed);
@@ -149,16 +149,32 @@ function requestTypeError(
   );
 }
 
-// Whether a documented media type is one to offer a request: one `readable`
-// accepts, or a range, such as `application/*`, that covers JSON or text.
-function isOffered(type: string, readable: (type: string) => boolean): boolean {
-  return (
-    readable(type) ||
-    (type.includes('*') &&
-      ['application/json', 'text/plain'].some(
-        (covered) => matchOf([{ type }], covered) !== undefined && readable(covered),
-      ))
-  );
+// The media types to offer a request whose media type is refused: the
+// documented ones that `readable` accepts, and each range that covers JSON
+// or text, such as `application/*`. A range that covers the refused type too
+// would offer it again, so it gives the JSON or text it covers instead.
+function offered(
+  refused: string,
+  content: readonly { readonly type: string }[],
+  readable: (type: string) => boolean,
+): string[] {
+  const types = content.flatMap(({ type }) => {
+    if (readable(type)) {
+      return [type];
+    }
+    if (!type.includes('*')) {
+      return [];
+    }
+    const range = [{ type }];
+    const covered = ['application/json', 'text/plain'].filter(
+      (candidate) => matchOf(range, candidate) !== undefined && readable(candidate),
+    );
+    if (covered.length === 0) {
+      return [];
+    }
+    return matchOf(range, refused) === undefined ? [type] : covered;
+  });
+  return [...new Set(types)];
 }
 
 /** The error of a value that is required and missing. */
