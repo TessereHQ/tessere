@@ -89,7 +89,6 @@ A message **fails** when its workflow does. It is **rejected** when it isn't JSO
 - **So write `dead-letter`,** unless a message must not overtake the one before. It gives up a rejected message at once, and one that fails after 3 retries, or your `retryCount`. Its partition waits for these too, 7 seconds here. Later messages with the same key are then handled without it.
 - **The first route of a topic gets each message that can't be read,** since no `condition` is tried. Its `onFailure` decides, also for what another route would have taken. If others put text in the topic that isn't JSON, give all its routes `format = "text"`, and the `params` `{{ JSON.parse(message.value).ride }}`, which rejects what isn't JSON.
 - A dead letter is the message as it was, with headers such as `tessere.reason`, `tessere.error` and `tessere.original.offset`. Nothing reads that topic by itself: tell the user.
-- `validate` accepts a `retryCount` with `retry`, and a `deadLetter` without `onFailure = "dead-letter"`. The service doesn't start then, and a test of the listener says why.
 
 ## Handled twice
 

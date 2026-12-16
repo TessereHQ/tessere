@@ -387,7 +387,14 @@ types:
               x-tessere: { component: { type: Agent } }
           required: [topic]
           additionalProperties: false
-          x-tessere: { exactlyOne: [Workflow, Agent] }
+          x-tessere:
+            exactlyOne: [Workflow, Agent]
+            # The route refuses these when it is built; validate reports them too (DSL-138).
+            onlyWhen:
+              retryCount: { onFailure: [skip, dead-letter] }
+              deadLetter: { onFailure: [dead-letter] }
+            requiredWhen:
+              deadLetter: { onFailure: [dead-letter] }
         construct:
           args:
             - $id
