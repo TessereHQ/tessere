@@ -340,3 +340,49 @@ describe('an AMQP listener and connector', () => {
     );
   }, 60_000);
 });
+
+// A route's retryCount counts the retries of reject and skip only, which its
+// manifest says (CORE-018), so that validating a script reports it with
+// retry or requeue (DSL-138), before the service fails to start. requeue
+// ignores the delays, which have defaults, and a script may still give them.
+describe("an AMQP listener's route", () => {
+  const ROUTE = '        onFailure = "reject"\n        retryCount = 0\n';
+  const env = { PORT: '8080', AMQP_BROKERS: '127.0.0.1:5672' };
+
+  const validated = async (route: string) => {
+    if (!SCRIPT.includes(ROUTE)) {
+      throw new Error("The script's route changed");
+    }
+    const file = join(dir, 'route.tess');
+    await writeFile(file, SCRIPT.replace(ROUTE, route));
+    const runtime = await Runtime.create(distribution, { env: { LOG_LEVEL: 'fatal', ...env } });
+    try {
+      return (await runtime.validate(file)).diagnostics.map(({ code, message }) => ({ code, message }));
+    } finally {
+      await runtime.close();
+    }
+  };
+
+  it.each([
+    ['        retryCount = 2\n', '"retry", its default'],
+    ['        onFailure = "retry"\n        retryCount = 2\n', '"retry"'],
+    ['        onFailure = "requeue"\n        retryCount = 0\n', '"requeue"'],
+  ])('refuses retryCount with retry or requeue: %j', async (route, shown) => {
+    expect(await validated(route)).toEqual([
+      {
+        code: 'DSL_EXCLUSIVE',
+        message: `Route takes 'retryCount' only when 'onFailure' is "reject" or "skip", not ${shown}`,
+      },
+    ]);
+  });
+
+  it.each([
+    '        onFailure = "reject"\n        retryCount = 2\n',
+    '        onFailure = "skip"\n        retryCount = 0\n',
+    '        onFailure = "requeue"\n        retryDelay = 500\n        maxRetryDelay = 5000\n',
+    '        onFailure = "retry"\n',
+    '',
+  ])('takes %j', async (route) => {
+    expect(await validated(route)).toEqual([]);
+  });
+});

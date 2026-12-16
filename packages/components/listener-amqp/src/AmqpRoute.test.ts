@@ -40,6 +40,12 @@ describe('AmqpRoute', () => {
     expect(placed.afterRejection()).toBe('reject');
   });
 
+  it('starts with requeue and a retry delay, and ignores the delays', () => {
+    const placed = route({ onFailure: 'requeue', retryDelay: 500, maxRetryDelay: 5_000 });
+    expect(placed.afterFailure(1)).toEqual({ action: 'requeue' });
+    expect(placed.afterFailure(7)).toEqual({ action: 'requeue' });
+  });
+
   it.each(['reject', 'skip'] as const)('gives a message up after retryCount retries, with %s', (onFailure) => {
     const placed = route({ onFailure, retryCount: 2, retryDelay: 10 });
     expect(placed.afterFailure(1)).toEqual({ action: 'retry', delay: 10 });
