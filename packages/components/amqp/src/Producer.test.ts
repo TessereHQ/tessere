@@ -321,6 +321,27 @@ describe('AmqpProducer', () => {
     expect(connections()).toBe(1);
   });
 
+  it('attaches the link to an address whose attach ended the session on a session of its own, whose end fails no other send', async () => {
+    const { port, received, settle, connections } = await broker();
+    const events = producer(port);
+    await expect(events.send('forbidden', [message({ n: 1 })])).rejects.toMatchObject({ code: 'AMQP_NOT_AUTHORIZED' });
+    const sending = events.send('silent', [message({ n: 2 })]).then(
+      () => 'sent',
+      (error: unknown) => error,
+    );
+    await until(() => received.length === 1);
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await expect(events.send('forbidden', [message({ n: 3 })])).rejects.toMatchObject({
+        code: 'AMQP_NOT_AUTHORIZED',
+        message:
+          "AmqpConnector 'events' could not send to 'forbidden': the broker ended the link's session: access to 'forbidden' refused",
+      });
+    }
+    settle('silent');
+    expect(await sending).toBe('sent');
+    expect(connections()).toBe(1);
+  });
+
   it('fails the sends on links whose session the broker ends, those in flight with an outcome not known', async () => {
     const { port, received, attached, connections } = await broker();
     const events = producer(port);

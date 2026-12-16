@@ -60,6 +60,8 @@ type Broker = {
   readonly endSession: (address: string) => void;
   // Ends the session of the next link it attaches, in the same write as its attach.
   readonly endNextAttach: () => void;
+  // Refuses an address from now on, as `forbidden`.
+  readonly forbid: (address: string) => void;
   // How many connections clients opened.
   readonly connections: () => number;
   // Drops every connection, putting back what wasn't settled.
@@ -130,6 +132,7 @@ async function broker(drains: 'at once' | 'late' | 'never' = 'at once'): Promise
   const sent: Sent[] = [];
   const heard: string[] = [];
   const unsettled = new Set<Sent>();
+  const forbidden = new Set(['forbidden']);
   let endNext = false;
   // How many messages each link was given: rhea counts a link's credit down
   // only as it writes a transfer, so what it hasn't written yet counts too.
@@ -212,7 +215,7 @@ async function broker(drains: 'at once' | 'late' | 'never' = 'at once'): Promise
       sender.close({ condition: 'amqp:not-found', description: `no queue '${address}' in vhost '/'` });
       return;
     }
-    if (address === 'forbidden') {
+    if (forbidden.has(address)) {
       sender.session.close({
         condition: 'amqp:unauthorized-access',
         description: `read access to queue '${address}' in vhost '/' refused`,
@@ -321,6 +324,9 @@ async function broker(drains: 'at once' | 'late' | 'never' = 'at once'): Promise
     },
     endNextAttach: () => {
       endNext = true;
+    },
+    forbid: (address) => {
+      forbidden.add(address);
     },
     endSession: (address) => {
       const ended = senders.get(address) ?? [];
@@ -498,6 +504,40 @@ describe('AmqpConsumer', () => {
         }),
       }),
     );
+    expect(connections()).toBe(1);
+  });
+
+  it('attaches a link whose attach ended the session on a session of its own, whose end leaves the others', async () => {
+    const { port, queue, endSession, forbid, connections } = await broker();
+    const entries: Logged[] = [];
+    const orders = consumer(port, entries);
+    const got: AmqpDelivery[] = [];
+    await orders.start(
+      [
+        { address: 'orders', prefetch: 1 },
+        { address: 'returns', prefetch: 1 },
+      ],
+      { message: (delivery) => got.push(delivery) },
+    );
+    const detached = (address: string): number =>
+      entries.filter(
+        ({ message, details }) =>
+          message === 'The AMQP broker detached a receiver, which is attached again' &&
+          (details as { address?: unknown }).address === address,
+      ).length;
+    // The user may no longer read returns: its session ends, and the
+    // attach again of its link ends the one that orders shares with it.
+    forbid('returns');
+    endSession('returns');
+    await until(() => detached('returns') >= 2);
+    const before = detached('orders');
+    queue('orders', order('o-1'));
+    await until(() => got.length === 1);
+    // Each attach after it is refused on a session of its own.
+    await until(() => detached('returns') >= 6);
+    expect(detached('orders')).toBe(before);
+    expect(got).toHaveLength(1);
+    expect(got[0]?.signal.aborted).toBe(false);
     expect(connections()).toBe(1);
   });
 

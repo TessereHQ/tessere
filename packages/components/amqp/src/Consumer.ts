@@ -164,6 +164,9 @@ type LinkHost = {
   running(): boolean;
   deliver(delivery: AmqpDelivery): void;
   reattach(link: ReceiverLink): void;
+  /** A session of its own for a link, if the connection may have another. */
+  session(connection: Rhea.Connection): Rhea.Session | undefined;
+  endSession(session: Rhea.Session): void;
 };
 
 function text(value: unknown): string | null {
@@ -247,6 +250,13 @@ class ReceiverLink {
   // Why the link went while the consumer started, after the broker had
   // attached it, as when its session ended in the same read.
   private early: AmqpError | undefined;
+  // Whether the broker attached the link.
+  private open = false;
+  // Whether its attach made the broker end the session, and the link is
+  // attached on a session of its own from then on, until the connection is
+  // lost; and that session.
+  private alone = false;
+  private session: Rhea.Session | undefined;
 
   constructor(
     private readonly host: LinkHost,
@@ -256,7 +266,9 @@ class ReceiverLink {
   /** Attaches the link: resolves once the broker has, or rejects when it refuses. */
   attach(connection: Rhea.Connection, timeout: number): Promise<void> {
     const { address } = this.subscription;
-    const receiver = connection.open_receiver({
+    this.open = false;
+    this.session = this.alone ? this.host.session(connection) : undefined;
+    const receiver = (this.session ?? connection).open_receiver({
       source: { address },
       credit_window: 0,
       autoaccept: false,
@@ -274,6 +286,7 @@ class ReceiverLink {
           return;
         }
         clearTimeout(timer);
+        this.open = true;
         this.attempts = 0;
         this.credit();
         resolve();
@@ -313,10 +326,18 @@ class ReceiverLink {
    * The broker ended a session, as RabbitMQ does for an address that the
    * user has no right to. When it was the link's, the link is gone, as one
    * the broker detached: an attach that waits fails with the broker's error.
+   * A link whose attach ended it is attached on a session of its own from
+   * then on, so that the next refusal doesn't end the other links too.
    */
   ended(session: Rhea.Session, reason: unknown): void {
     if (this.receiver?.session !== session) {
       return;
+    }
+    if (!this.open) {
+      this.alone = true;
+    }
+    if (this.session === session) {
+      this.session = undefined;
     }
     this.gone?.(toAmqpError(reason ?? 'it gave no reason', `${this.about()}: the broker ended the link's session`));
   }
@@ -328,6 +349,15 @@ class ReceiverLink {
     if (error !== undefined) {
       this.detached(error);
     }
+  }
+
+  /**
+   * The connection was lost: the deliveries in flight are gone, and the
+   * link that went is attached on the session it shares, as it was at first.
+   */
+  disconnected(): void {
+    this.alone = false;
+    this.lost();
   }
 
   /** Every delivery in flight is gone, with its connection or its link. */
@@ -343,6 +373,7 @@ class ReceiverLink {
     this.timer = undefined;
     this.receiver?.close();
     this.receiver = undefined;
+    this.endSession();
     this.lost();
   }
 
@@ -418,6 +449,14 @@ class ReceiverLink {
     });
   }
 
+  // Ends the link's session of its own, which it no longer needs.
+  private endSession(): void {
+    if (this.session !== undefined) {
+      this.host.endSession(this.session);
+      this.session = undefined;
+    }
+  }
+
   private forget(delivery: Rhea.Delivery, inFlight: InFlight): void {
     inFlight.settled = true;
     this.inFlight.delete(delivery);
@@ -437,6 +476,7 @@ class ReceiverLink {
       return;
     }
     this.receiver = undefined;
+    this.endSession();
     const delays = this.host.reconnect;
     const delay = Math.min(delays.initial * 2 ** this.attempts, delays.max);
     this.attempts += 1;
@@ -475,7 +515,7 @@ export class AmqpConsumer {
     this.connection.watch({
       lost: () => {
         for (const link of this.links) {
-          link.lost();
+          link.disconnected();
         }
       },
       restored: () => undefined,
@@ -502,6 +542,10 @@ export class AmqpConsumer {
       },
       reattach: (link) => {
         void this.reattach(link);
+      },
+      session: (connection) => this.connection.session(connection),
+      endSession: (session) => {
+        this.connection.endSession(session);
       },
     };
   }

@@ -76,7 +76,7 @@ class SenderLink {
 
   constructor(
     private readonly sender: Rhea.Sender,
-    private readonly address: string,
+    readonly address: string,
     private readonly what: string,
     timeout: number,
     private readonly onClose: () => void,
@@ -191,17 +191,20 @@ class SenderLink {
    * attach that waits fails with the broker's error; the sends of a link
    * that was attached, whose session may have ended for another link's sake,
    * fail as when the connection is lost.
+   *
+   * @returns whether the link's attach ended it.
    */
-  ended(session: Rhea.Session, reason: unknown): void {
+  ended(session: Rhea.Session, reason: unknown): boolean {
     if (this.sender.session !== session) {
-      return;
+      return false;
     }
     if (!this.open) {
       this.refuse(toAmqpError(reason ?? 'it gave no reason', `${this.about()}: the broker ended the link's session`));
-      return;
+      return true;
     }
     this.lost("the link's session ended");
     this.fail(new AmqpError(`${this.about()}: the broker ended the link's session`, 'AMQP_CONNECTION'));
+    return false;
   }
 
   /**
@@ -301,6 +304,11 @@ export class AmqpProducer {
   // the limit, whose detach, attach or sends the broker may not have
   // answered, which the end of their session or the connection fails.
   private readonly live = new Set<SenderLink>();
+  // The addresses whose attach made the broker end the session, in the
+  // order they did, until the connection is lost: their links are attached
+  // on sessions of their own, so that the next refusal doesn't end the
+  // others' links and fail their sends.
+  private readonly refused = new Set<string>();
   // The sends in progress, which close waits for.
   private readonly sending = new Set<Promise<void>>();
   private closed = false;
@@ -309,6 +317,7 @@ export class AmqpProducer {
     this.connection = new AmqpConnection({ ...options, timeout: this.timeout });
     this.connection.watch({
       lost: () => {
+        this.refused.clear();
         for (const link of [...this.live]) {
           link.lost();
         }
@@ -316,7 +325,17 @@ export class AmqpProducer {
       restored: () => undefined,
       ended: (session, error) => {
         for (const link of [...this.live]) {
-          link.ended(session, error);
+          if (link.ended(session, error)) {
+            this.refused.delete(link.address);
+            this.refused.add(link.address);
+          }
+        }
+        // It remembers as many addresses as it keeps links.
+        for (const oldest of this.refused) {
+          if (this.refused.size <= MAX_LINKS) {
+            break;
+          }
+          this.refused.delete(oldest);
         }
       },
     });
@@ -402,18 +421,23 @@ export class AmqpProducer {
       return known;
     }
     const connection = await this.connection.ready(this.timeout);
+    const session = this.refused.has(address) ? this.connection.session(connection) : undefined;
+    // A modified outcome is the broker's, not rhea's released.
+    const options = {
+      target: { address },
+      autosettle: true,
+      treat_modified_as_released: false,
+    } as Rhea.SenderOptions;
     const link = new SenderLink(
-      // A modified outcome is the broker's, not rhea's released.
-      connection.open_sender({
-        target: { address },
-        autosettle: true,
-        treat_modified_as_released: false,
-      } as Rhea.SenderOptions),
+      (session ?? connection).open_sender(options),
       address,
       this.options.what,
       this.timeout,
       () => {
         this.live.delete(link);
+        if (session !== undefined) {
+          this.connection.endSession(session);
+        }
         if (this.links.get(address) === link) {
           this.links.delete(address);
         }
