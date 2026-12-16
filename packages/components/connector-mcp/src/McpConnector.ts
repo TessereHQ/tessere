@@ -118,6 +118,23 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+// What an event says of a failure: its message, and for an HTTP error
+// status, the status, which also leads the message, such as `HTTP 401
+// Unauthorized: Error POSTing to endpoint: <body>`, so that one without a
+// body still says what happened. The SDK's message is kept as it is, so the
+// event holds no more of the body than it did; one that ends where the body
+// would be is left out.
+function failureOf(error: unknown): { error: string; status?: number } {
+  if (error instanceof SdkHttpError) {
+    const status = error.status;
+    const statusText = error.statusText;
+    const head = `HTTP ${status}${statusText !== undefined && statusText !== '' ? ` ${statusText}` : ''}`;
+    const message = error.message.trim();
+    return { error: message === '' || message.endsWith(':') ? head : `${head}: ${message}`, status };
+  }
+  return { error: messageOf(error) };
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -405,7 +422,7 @@ export class McpConnector implements IConnector<McpConnectorRequest, McpConnecto
           operation: call.operation,
           ...(call.tool !== undefined ? { tool: call.tool } : {}),
           attempt: attempts,
-          error: messageOf(error),
+          ...failureOf(error),
         });
         if (this.retryDelay > 0) {
           await sleep(this.retryDelay);
@@ -415,7 +432,7 @@ export class McpConnector implements IConnector<McpConnectorRequest, McpConnecto
     this.events.emit('call.failed', {
       operation: call.operation,
       ...(call.tool !== undefined ? { tool: call.tool } : {}),
-      error: messageOf(lastError),
+      ...failureOf(lastError),
       duration: since(start),
     });
     const what = call.tool !== undefined ? `call the MCP tool '${call.tool}'` : 'list the MCP tools';

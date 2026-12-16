@@ -2616,13 +2616,14 @@ A tool that reports a failure is an answer, like an HTTP response with an error 
 - if it gets no answer, such as from a server that doesn't answer or takes longer than the timeout. Before it fails, it is tried again up to `retryCount` times, waiting `retryDelay` milliseconds each time, but only if it is safe to repeat: a listing of the tools always is, and a tool's call is when the server's listing marks the tool read-only or idempotent (MCP's `readOnlyHint` and `idempotentHint`). The connector knows that only once it has listed the tools, which it does for an agent that offers them with `Connector(@id)`, never for a step. So a step's call is made once, whatever `retryCount` says, until an agent's run has listed the tools. Each retry emits `call.retried`, and the failure `call.failed`;
 - if `options` name no tool, or `arguments` aren't an object, at once, without calling the server.
 
-| What happens                                                           | The step                                                      | Events                                               |
-| ---------------------------------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------- |
-| The tool answers, also with a failure of its own                       | Stores the answer, with `isError`                             | `call.completed`                                     |
-| The server answers with an error, such as for a tool it doesn't have   | Fails: `Failed to call the MCP tool '<tool>'`                 | `call.failed`, whose `error` is the server's message |
-| No answer: the server is down, drops the connection, or takes too long | Fails with the same message, after the retries it is allowed  | `call.retried` for each retry, then `call.failed`    |
-| `options` give no `tool`, when an expression gives none                | Fails: `An MCP request must name its tool`                    | None: the server isn't called                        |
-| `arguments` aren't an object                                           | Fails: `The arguments of the tool '<tool>' must be an object` | None                                                 |
+| What happens                                                           | The step                                                      | Events                                                               |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------- |
+| The tool answers, also with a failure of its own                       | Stores the answer, with `isError`                             | `call.completed`                                                     |
+| The server answers with an error, such as for a tool it doesn't have   | Fails: `Failed to call the MCP tool '<tool>'`                 | `call.failed`, whose `error` is the server's message                 |
+| No answer: the server is down, drops the connection, or takes too long | Fails with the same message, after the retries it is allowed  | `call.retried` for each retry, then `call.failed`                    |
+| The server answers with an HTTP error status, such as 401              | Fails with the same message, after the retries it is allowed  | `call.retried` for each retry, then `call.failed`, with the `status` |
+| `options` give no `tool`, when an expression gives none                | Fails: `An MCP request must name its tool`                    | None: the server isn't called                                        |
+| `arguments` aren't an object                                           | Fails: `The arguments of the tool '<tool>' must be an object` | None                                                                 |
 
 The `url` must be an http or https URL. `tessere validate` doesn't check that; the service doesn't start: `Cannot build McpConnector '<id>' at <file>:<line>: McpConnector url must be an http or https URL`.
 
@@ -6789,14 +6790,14 @@ The events of an [HttpConnector](#httpconnector-events), with the `operationId` 
 
 None holds a call's arguments or result, and the `url` is without its query string, which can hold secrets. `operation` is `tools/list` or `tools/call`, and `tool` is left out for a listing.
 
-`tools.listed` is emitted when the server was asked for its tools, not when a listing that is still kept was used. A call's `duration` includes opening the connection, for the first call and for one after a connection failed. `error` is the reason as text: the server's message, or, for a server that can't be reached, `fetch failed`. A request that is refused before it is sent, for want of a tool or for `arguments` that aren't an object, emits none of these: its step's `step.failed` says why.
+`tools.listed` is emitted when the server was asked for its tools, not when a listing that is still kept was used. A call's `duration` includes opening the connection, for the first call and for one after a connection failed. `error` is the reason as text: the server's message, or, for a server that can't be reached, `fetch failed`. When the server answers with an HTTP error status, `status` is the status, such as `401`, and `error` starts with it, followed by the body the server sent, if any: `HTTP 401 Unauthorized`, or `HTTP 502 Bad Gateway: Error POSTing to endpoint: <the body>`. Without one, `status` is left out. A request that is refused before it is sent, for want of a tool or for `arguments` that aren't an object, emits none of these: its step's `step.failed` says why.
 
-| Event            | Level   | When                                              | Data                                     |
-| ---------------- | ------- | ------------------------------------------------- | ---------------------------------------- |
-| `tools.listed`   | `debug` | The server's tools were listed                    | `url`, `count`, `duration`               |
-| `call.completed` | `debug` | A tool was called                                 | `tool`, `isError`, `duration`            |
-| `call.retried`   | `info`  | A call got no answer and is tried again           | `operation`, `tool`, `attempt`, `error`  |
-| `call.failed`    | `warn`  | A listing or a call failed for good, or timed out | `operation`, `tool`, `error`, `duration` |
+| Event            | Level   | When                                              | Data                                               |
+| ---------------- | ------- | ------------------------------------------------- | -------------------------------------------------- |
+| `tools.listed`   | `debug` | The server's tools were listed                    | `url`, `count`, `duration`                         |
+| `call.completed` | `debug` | A tool was called                                 | `tool`, `isError`, `duration`                      |
+| `call.retried`   | `info`  | A call got no answer and is tried again           | `operation`, `tool`, `attempt`, `status`, `error`  |
+| `call.failed`    | `warn`  | A listing or a call failed for good, or timed out | `operation`, `tool`, `status`, `error`, `duration` |
 
 ### FilesystemConnector events
 

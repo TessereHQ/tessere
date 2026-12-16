@@ -59,6 +59,9 @@ type ServerState = {
   // How many of the next requests of a method are answered with 503, as if
   // nothing had answered.
   unavailable: Map<string, number>;
+  // The methods whose requests are refused, with the HTTP status and the
+  // body, if any, of the answer.
+  refused: Map<string, { status: number; body?: string }>;
   // With sessions, the session ids it still knows, and the last one given.
   sessions: Set<string> | undefined;
   lastSession: string | undefined;
@@ -134,6 +137,7 @@ async function serve(options: { sessions?: boolean } = {}): Promise<ServerState>
     metas: [],
     headers: {},
     unavailable: new Map(),
+    refused: new Map(),
     sessions: options.sessions === true ? new Set() : undefined,
     lastSession: undefined,
     terminated: [],
@@ -163,6 +167,11 @@ async function serve(options: { sessions?: boolean } = {}): Promise<ServerState>
       if (failures > 0) {
         state.unavailable.set(method, failures - 1);
         res.writeHead(503).end();
+        return;
+      }
+      const refusal = state.refused.get(method);
+      if (refusal !== undefined) {
+        res.writeHead(refusal.status).end(refusal.body);
         return;
       }
       if (state.sessions !== undefined) {
@@ -289,6 +298,39 @@ describe('McpConnector', () => {
       await mcp.close();
     });
 
+    it('gives the HTTP status of a call the server refuses, also when it sends no body', async () => {
+      const server = await serve();
+      const { connector: mcp, events } = connector({ url: server.url });
+      server.refused.set('tools/call', { status: 401 });
+      await expect(mcp.do({ tool: 'echo', arguments: { text: 'x' } })).rejects.toThrow(
+        "Failed to call the MCP tool 'echo'",
+      );
+      expect(events.named('call.failed')).toEqual([
+        {
+          operation: 'tools/call',
+          tool: 'echo',
+          status: 401,
+          error: 'HTTP 401 Unauthorized',
+          duration: expect.any(Number),
+        },
+      ]);
+      await mcp.close();
+    });
+
+    it("gives the HTTP status of a refusal before the SDK's message, with the body", async () => {
+      const server = await serve();
+      const { connector: mcp, events } = connector({ url: server.url });
+      server.refused.set('tools/call', { status: 502, body: 'upstream down' });
+      await expect(mcp.do({ tool: 'echo' })).rejects.toThrow(McpConnectorRequestError);
+      expect(events.named('call.failed')).toEqual([
+        expect.objectContaining({
+          status: 502,
+          error: 'HTTP 502 Bad Gateway: Error POSTing to endpoint: upstream down',
+        }),
+      ]);
+      await mcp.close();
+    });
+
     it.each([
       ['no tool', {}, 'An MCP request must name its tool'],
       ['an empty tool', { tool: '' }, 'An MCP request must name its tool'],
@@ -384,8 +426,8 @@ describe('McpConnector', () => {
       server.unavailable.set('tools/list', 2);
       expect(await mcp.listTools()).toHaveLength(5);
       expect(events.named('call.retried')).toEqual([
-        { operation: 'tools/list', attempt: 1, error: expect.any(String) },
-        { operation: 'tools/list', attempt: 2, error: expect.any(String) },
+        { operation: 'tools/list', attempt: 1, status: 503, error: 'HTTP 503 Service Unavailable' },
+        { operation: 'tools/list', attempt: 2, status: 503, error: 'HTTP 503 Service Unavailable' },
       ]);
       await mcp.close();
     });

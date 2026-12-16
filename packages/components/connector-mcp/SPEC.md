@@ -20,7 +20,7 @@ Its `Config` holds `url`, which is required, `headers`, `timeout` (30000 millise
 - **Failures.** A call that fails for good throws `McpConnectorRequestError`, with the operation, the tool, the reason and the number of attempts: an error the server answers with, such as an unknown tool, or no answer within `timeout` milliseconds per attempt. A caller's signal stops a call, without retries.
 - **Retries** (CONN-003), off by default: a call that gets no answer is tried again up to `retryCount` times, after `retryDelay` milliseconds, if it is a listing, or the call of a tool that the last listing says is read-only or idempotent.
 - **Closing** (CONN-005): `close()` ends a session the server keeps, with a `DELETE`, and closes the connection. A connector that is used again connects again.
-- **Events**: `tools.listed` (debug), `call.completed` (debug), `call.retried` (info) and `call.failed` (warn), as the manifest declares them. None holds a call's arguments or result, and the url is without its query string.
+- **Events**: `tools.listed` (debug), `call.completed` (debug), `call.retried` (info) and `call.failed` (warn), as the manifest declares them. When the server answers with an HTTP error status, `call.retried` and `call.failed` give it as `status`, and their `error` starts with it, such as `HTTP 401 Unauthorized`, followed by the SDK's message, with the body, if the server sent one. None holds a call's arguments or result, and the url is without its query string.
 
 ## 3. Debugging
 
