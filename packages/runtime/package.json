@@ -40,6 +40,7 @@
     "access": "public"
   },
   "dependencies": {
+    "@tessere/cli": "^0",
     "@tessere/core": "^0",
     "@tessere/dsl": "^0",
     "@tessere/manifest": "^0",

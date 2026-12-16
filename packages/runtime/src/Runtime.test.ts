@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -1773,6 +1773,253 @@ describe('Runtime.invoke', () => {
     ]);
     // The session started with the app's places, among them its command.
     expect(recording.services[0]?.places.some(({ kind, id }) => kind === 'command' && id === 'hello')).toBe(true);
+  });
+
+  describe('a line that runs no command, for an app whose Config fails (CLI-016)', () => {
+    // An app whose Config needs a variable that the tests' environment
+    // doesn't set, which a connector and a workflow read.
+    const NEEDY = `App
+  name = "Greeter"
+  command = "greet"
+  version = "1.0.0"
+
+  Config
+    token = %env(NEEDED_TOKEN)%
+    auth = "Bearer {{ config.token }}"
+    greeting = %env(GREETING, "Hello")%
+
+  Options
+    Option(shout)
+      description = "Shout it"
+      type = "switch"
+
+  HttpConnector(api)
+    Config
+      baseUrl = "http://127.0.0.1:1"
+      headers
+        authorization = {{ config.auth }}
+
+  Command(hello)
+    description = "Says hello"
+
+    Arguments
+      Argument(name)
+        description = "Who to greet"
+
+    Workflow(@greet)
+      params
+        name = {{ command.arguments.name }}
+
+    Outputs
+      Output(text)
+        stdout = {{ workflow.message }}
+
+  Workflow(greet)
+    Params
+      name: string
+
+    Result
+      message: string
+
+    Steps
+      DataStep(message)
+        resolver
+          message = "{{ config.greeting }}, {{ params.name }}! ({{ config.token.length }})"`;
+
+    it('answers --help, --version and an empty line without it, and gives 0', async () => {
+      const file = await writeScript(NEEDY);
+      for (const args of [['--help'], ['-h'], []]) {
+        const { exitCode, stdout, stderr } = await invoke(file, args);
+        expect({ args, exitCode, stderr }).toEqual({ args, exitCode: 0, stderr: '' });
+        expect(stdout).toContain('Usage:\n  greet <command> [arguments] [options]');
+        expect(stdout).toMatch(/^ {2}hello +Says hello$/m);
+      }
+      expect(await invoke(file, ['-q', '--help'])).toEqual({ exitCode: 0, codes: [], stdout: '', stderr: '' });
+      const command = await invoke(file, ['hello', '--help']);
+      expect(command.exitCode).toBe(0);
+      expect(command.stdout).toContain('Says hello');
+      expect(command.stdout).toContain('Usage:\n  greet hello [arguments] [options]');
+      for (const args of [['--version'], ['-v']]) {
+        expect(await invoke(file, args)).toEqual({ exitCode: 0, codes: [], stdout: 'Greeter 1.0.0\n', stderr: '' });
+      }
+      // A directive given twice is the mistake it is for an app whose Config works.
+      const twice = await invoke(file, ['-h', '-h']);
+      expect(twice.exitCode).toBe(1);
+      expect(twice.stderr).toContain("Unknown command: '-h'");
+    });
+
+    it('fails a line that runs a command, as before', async () => {
+      const file = await writeScript(NEEDY);
+      for (const args of [['hello', '--name', 'Ann'], ['hello'], ['-V'], ['']]) {
+        await expect(invoke(file, args)).rejects.toThrow(
+          /^Cannot evaluate config\.token in Config at .*: The environment variable 'NEEDED_TOKEN', read at .*, is not set$/,
+        );
+      }
+      // With the variable set, the app runs.
+      const runtime = await Runtime.create(apps, { env: { ...env, NEEDED_TOKEN: 't0ken' } });
+      running.push(runtime);
+      const stdout = recorder();
+      const stderr = recorder();
+      const { exitCode } = await runtime.invoke(file, { args: ['hello', '--name', 'Ann'], stdout, stderr });
+      expect({ exitCode, stdout: stdout.text(), stderr: stderr.text() }).toEqual({
+        exitCode: 0,
+        stdout: 'Hello, Ann! (5)\n',
+        stderr: '',
+      });
+    });
+
+    it('answers --version for a Config whose secret is not set, without a debug session', async () => {
+      const file = await writeScript(NEEDY.replace('token = %env(NEEDED_TOKEN)%', 'token = %secret(NEEDED_TOKEN)%'));
+      const runtime = await Runtime.create(apps, { env });
+      running.push(runtime);
+      const stdout = recorder();
+      const stderr = recorder();
+      const { exitCode } = await runtime.invoke(
+        file,
+        { args: ['--version'], stdout, stderr },
+        { debug: { host: '127.0.0.1', port: 0, wait: true } },
+      );
+      expect({ exitCode, stdout: stdout.text() }).toEqual({ exitCode: 0, stdout: 'Greeter 1.0.0\n' });
+      const recording = runtime.debugger;
+      if (!(recording instanceof RecordingDebugger)) {
+        throw new Error('The distribution has no recording debugger');
+      }
+      expect(recording.services).toEqual([]);
+      await expect(invoke(file, ['hello', '--name', 'Ann'])).rejects.toThrow(
+        /^Cannot evaluate config\.token in Config at .*: The secret 'NEEDED_TOKEN', read at .*, is not set\. /,
+      );
+    });
+
+    it("can't show a key of the Config in an App's help, which the script refuses (DSL-092)", async () => {
+      // What the help and --version show are plain values in an App, so its
+      // lean build never reads a key left out.
+      for (const [from, to] of [
+        ['version = "1.0.0"', 'version = "{{ config.token }}"'],
+        ['name = "Greeter"', 'name = "Greeter {{ config.auth }}"'],
+        ['version = "1.0.0"', 'version = %env(APP_VERSION)%'],
+        ['description = "Shout it"', 'description = "Shout {{ config.token }}"'],
+        ['type = "switch"', 'type = "value"\n      default = {{ config.token }}'],
+        ['description = "Says hello"', 'description = "Says {{ config.token }}"'],
+      ] as const) {
+        const file = await writeScript(NEEDY.replace(from, to));
+        expect({ to, ...(await invoke(file, ['--help'])) }).toEqual({
+          to,
+          exitCode: null,
+          codes: ['DSL_NOT_ALLOWED'],
+          stdout: '',
+          stderr: '',
+        });
+      }
+    });
+
+    describe('of a root whose help may read the Config', () => {
+      // A distribution of the test's own whose root, Tool, an IApp, shows a
+      // version that may hold an expression, evaluated when it is built, with
+      // the real JavaScript engine.
+      async function tools(): Promise<Distribution> {
+        const dir = await writeProject({
+          'services.yaml': [
+            'root: Tool',
+            'components:',
+            '  - tool',
+            "  - '@tessere/config'",
+            'services:',
+            '  Logger:',
+            "    class: '@tessere/logger#Logger'",
+            "    args: ['fatal', $context, []]",
+            '  JavaScriptExpressions:',
+            "    class: '@tessere/expression-javascript#ExpressionEngine'",
+            'expressions:',
+            '  default: js',
+            '  engines:',
+            "    js: '@JavaScriptExpressions'",
+            '',
+          ].join('\n'),
+          'node_modules/tool/package.json': JSON.stringify({
+            name: 'tool',
+            version: '1.0.0',
+            type: 'module',
+            main: 'index.js',
+            tessere: { manifest: 'manifest.yaml' },
+          }),
+          'node_modules/tool/manifest.yaml': [
+            'types:',
+            '  Tool:',
+            '    kind: app',
+            '    export: Tool',
+            '    id: none',
+            '    schema:',
+            '      type: object',
+            '      properties:',
+            '        version: { type: string, x-tessere: { expression: instantiation } }',
+            '        Config: { x-tessere: { component: { kind: config } } }',
+            '      additionalProperties: false',
+            '    construct:',
+            '      args: [{ version }, Config]',
+            '',
+          ].join('\n'),
+          'node_modules/tool/index.js': [
+            'export class Tool {',
+            '  constructor({ version }, config) {',
+            '    this.version = version;',
+            '    this.config = config;',
+            '  }',
+            "  getName() { return 'Tool'; }",
+            '  getConfig() { return this.config; }',
+            '  getConnectors() { return []; }',
+            '  getWorkflows() { return []; }',
+            '  getWorkflow(id) { throw new Error(`No workflow ${id}`); }',
+            '  async run(context, { args, stdout }) {',
+            '    stdout.write(args.includes("--version") ? `Tool ${this.version}\\n` : `Ran ${args.join(" ")}\\n`);',
+            '    return 0;',
+            '  }',
+            '}',
+            '',
+          ].join('\n'),
+        });
+        await mkdir(join(dir, 'node_modules', '@tessere'));
+        for (const name of ['config', 'expression-javascript', 'logger']) {
+          await symlink(
+            fileURLToPath(new URL(`../../components/${name}`, import.meta.url)),
+            join(dir, 'node_modules', '@tessere', name),
+            'dir',
+          );
+        }
+        return { name: 'tools', version: '0.0.0', services: join(dir, 'services.yaml') };
+      }
+
+      async function run(
+        source: string,
+        args: readonly string[],
+      ): Promise<{ exitCode: number | null; stdout: string }> {
+        const runtime = await Runtime.create(await tools(), { env });
+        running.push(runtime);
+        const stdout = recorder();
+        const { exitCode } = await runtime.invoke(await writeScript(source), { args, stdout, stderr: recorder() });
+        return { exitCode, stdout: stdout.text() };
+      }
+
+      const TOOL = `Tool
+  version = "{{ config.release }}"
+
+  Config
+    token = %env(NEEDED_TOKEN)%
+    auth = "Bearer {{ config.token }}"
+    release = "2.0"`;
+
+      it('answers with the keys it can evaluate', async () => {
+        expect(await run(TOOL, ['--version'])).toEqual({ exitCode: 0, stdout: 'Tool 2.0\n' });
+        await expect(run(TOOL, ['build'])).rejects.toThrow(/^Cannot evaluate config\.token in Config at /);
+      });
+
+      it('fails with the error of the whole build when what it shows may read a key left out', async () => {
+        for (const version of ['{{ config.token }}', 'v{{ config.auth }}', '{{ Object.keys(config).join() }}']) {
+          await expect(run(TOOL.replace('{{ config.release }}', version), ['--version'])).rejects.toThrow(
+            /^Cannot evaluate config\.token in Config at .*: The environment variable 'NEEDED_TOKEN', read at .*, is not set$/,
+          );
+        }
+      });
+    });
   });
 });
 

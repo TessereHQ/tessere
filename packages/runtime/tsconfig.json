@@ -19,6 +19,9 @@
       "path": "../system/schema"
     },
     {
+      "path": "../system/cli"
+    },
+    {
       "path": "../components/test"
     },
     {

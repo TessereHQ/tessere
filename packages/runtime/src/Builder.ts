@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import type {
   ExpressionContext,
+  IExpressionEngine,
   IResolver,
   ServiceModelExpression,
   ServiceModelNode,
@@ -23,6 +24,18 @@ export class BuildError extends Error {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
     this.name = 'BuildError';
+  }
+}
+
+/** A key of the model's `Config` cannot be evaluated. */
+export class ConfigError extends BuildError {
+  constructor(
+    message: string,
+    /** The key, as `config` has it. */
+    readonly key: string,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
   }
 }
 
@@ -109,10 +122,19 @@ export class Builder {
    * model's `Config`, and gets the same instance of every node it shares with
    * the model, such as a definition it refers to.
    *
-   * @throws BuildError if the `Config` cannot be evaluated.
+   * @throws ConfigError if a key of the `Config` cannot be evaluated,
+   *   unless `options.partialConfig` is set, and BuildError if the values
+   *   of `process` or those it is given can't be.
    */
   async session(model: ServiceModelNode, options: BuildOptions = {}): Promise<IBuildSession> {
-    const build = new Build(this.locator, this.env, this.read, this.root, options.substitutes ?? new Map());
+    const build = new Build(
+      this.locator,
+      this.env,
+      this.read,
+      this.root,
+      options.substitutes ?? new Map(),
+      options.partialConfig === true,
+    );
     await build.prepare(model, options.given ?? {}, options.process ?? {});
     return build;
   }
@@ -142,6 +164,16 @@ export type BuildOptions = {
    * those a test pins (CORE-045). Each must be one the distribution gives.
    */
   process?: Readonly<Record<string, unknown>>;
+  /**
+   * Leaves out of `config` each key of the `Config` that can't be evaluated,
+   * such as one whose environment variable isn't set, and each key that
+   * reads one left out, rather than fail. An expression evaluated at
+   * instantiation that may read one of them then fails to build, so that
+   * nothing is built with a value missing. A run-time one isn't checked: it
+   * is evaluated only when something runs, which such a build isn't for, as
+   * the runtime's for a line that runs no command (CLI-016).
+   */
+  partialConfig?: boolean;
 };
 
 /** A model being built, node by node (`Builder.session`). */
@@ -188,6 +220,8 @@ class Build implements IBuildSession {
   private given: Record<string, unknown> = {};
   // The values of the secrets read so far (NFR-002).
   readonly secrets: string[] = [];
+  // The keys of the Config left out of it (`BuildOptions.partialConfig`).
+  private readonly unavailable = new Set<string>();
 
   constructor(
     private readonly locator: IServiceLocator,
@@ -195,6 +229,7 @@ class Build implements IBuildSession {
     private readonly read: (path: string) => Promise<string>,
     private readonly root: string | undefined,
     private readonly substitutes: ReadonlyMap<ServiceModelNode, ServiceModelNode>,
+    private readonly partialConfig: boolean,
   ) {}
 
   // Building takes three passes: collect the names each expression may read,
@@ -303,7 +338,7 @@ class Build implements IBuildSession {
 
   // The service's config is evaluated first, top to bottom, so that every
   // other value can read it (DSL-099). Each expression in it sees the keys
-  // above it.
+  // above it. A partial config leaves out the keys that fail.
   private async evaluateConfig(root: ServiceModelNode): Promise<void> {
     this.configNode = Object.values(root.children)
       .flat()
@@ -315,9 +350,15 @@ class Build implements IBuildSession {
       try {
         this.config[key] = await this.convert(value, undefined, []);
       } catch (error) {
-        throw new BuildError(`Cannot evaluate config.${key} in ${describe(this.configNode)}: ${messageOf(error)}`, {
-          cause: error,
-        });
+        if (this.partialConfig) {
+          this.unavailable.add(key);
+          continue;
+        }
+        throw new ConfigError(
+          `Cannot evaluate config.${key} in ${describe(this.configNode)}: ${messageOf(error)}`,
+          key,
+          { cause: error },
+        );
       }
     }
   }
@@ -432,6 +473,7 @@ class Build implements IBuildSession {
       return items;
     }
     if (isMarked(value)) {
+      this.checkAvailable(value);
       // Instantiation expressions read only `config` (DSL-092), and the
       // values the build is given by name, such as a test's fixtures, and
       // `process` (CORE-045).
@@ -554,12 +596,46 @@ class Build implements IBuildSession {
     }
   }
 
-  private expression(expression: ServiceModelExpression, scope: readonly string[]): IResolver {
+  // Refuses a value evaluated at instantiation whose expressions may read a
+  // key that a partial config left out, as the whole `config`, or what the
+  // engine can't tell, would.
+  private checkAvailable(value: Marked): void {
+    if (this.unavailable.size === 0) {
+      return;
+    }
+    const kind = value[SERVICE_MODEL_VALUE_KEY];
+    const expressions =
+      kind === 'expression'
+        ? [value]
+        : kind === 'template'
+          ? value.parts.filter((part): part is ServiceModelExpression => typeof part !== 'string')
+          : [];
+    for (const expression of expressions) {
+      const { reads, readsComplete } = this.engineOf(expression).check(expression.source);
+      const missing = [...this.unavailable].filter(
+        (key) =>
+          !readsComplete ||
+          reads.some((read) => read === 'config' || read === `config.${key}` || read.startsWith(`config.${key}.`)),
+      );
+      if (missing.length > 0) {
+        const where = expression.location === undefined ? '' : ` at ${placeOf(expression.location)}`;
+        const keys = missing.map((key) => `config.${key}`).join(', ');
+        throw new BuildError(`The expression${where} may read ${keys}, which can't be evaluated`);
+      }
+    }
+  }
+
+  private engineOf(expression: ServiceModelExpression): IExpressionEngine {
     const { engines } = this.locator.wiring;
     const engine = Object.hasOwn(engines.engines, expression.engine) ? engines.engines[expression.engine] : undefined;
     if (engine === undefined) {
       throw new Error(`There is no expression engine '${expression.engine}'`);
     }
+    return engine;
+  }
+
+  private expression(expression: ServiceModelExpression, scope: readonly string[]): IResolver {
+    const engine = this.engineOf(expression);
     const names = [...new Set(['config', ...scope])];
     try {
       return engine.compile(expression.source, names);

@@ -9,6 +9,7 @@ testRoot: TestSuite
 components:
   - '@tessere/app'
   - '@tessere/config'
+  - '@tessere/connector-http'
   - '@tessere/workflow'
   - '@tessere/logger'
   - '@tessere/sink-console'
