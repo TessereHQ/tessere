@@ -704,6 +704,68 @@ describe('GrpcListener', () => {
     ]);
   });
 
+  it('says only why a responder of the listener failed, not why the answer it replaced was given', async () => {
+    const responders = [
+      new GrpcResponder({ id: 'invalid-argument', message: failing('broken replacement') }),
+      new GrpcResponder({ id: 'internal', condition: failing('broken replacement') }),
+    ];
+    const { resolve } = resolverOf(() =>
+      Promise.reject(new WorkflowParamsError('get-order', [{ path: '/orderId', message: 'orderId is required' }])),
+    );
+    const rejecting = routeOf('get', 'shop.v1.Orders/GetOrder', [placed()], {
+      workflow: new WorkflowCall('get-order', undefined),
+    });
+    const client = await startOf(listenerOf({}, [placeRoute(), rejecting], { responders }), contextOf(resolve));
+
+    // A request message that can't be read, then parameters the workflow rejects.
+    const place = schema.method('shop.v1.Orders/PlaceOrder', 'The test');
+    await expect(client.call(place, new Uint8Array([0x0a, 0xff]), [], 5_000)).rejects.toMatchObject({
+      code: 'GRPC_INTERNAL',
+      message: expect.stringContaining('INTERNAL: Internal error'),
+    });
+    await expect(call(client, 'shop.v1.Orders/GetOrder', {})).rejects.toMatchObject({ code: 'GRPC_INTERNAL' });
+    expect(events.data('request.failed')).toEqual([
+      {
+        route: 'place',
+        method: 'shop.v1.Orders/PlaceOrder',
+        reason: 'responder',
+        responder: 'invalid-argument',
+        error: 'broken replacement',
+        code: 'INTERNAL',
+        duration: expect.any(Number),
+      },
+      {
+        route: 'get',
+        method: 'shop.v1.Orders/GetOrder',
+        workflow: 'get-order',
+        reason: 'responder',
+        responder: 'internal',
+        error: 'broken replacement',
+        code: 'INTERNAL',
+        duration: expect.any(Number),
+      },
+    ]);
+  });
+
+  it("doesn't keep the error of the answer a responder of the listener replaced when it gives a wrong body", async () => {
+    const responders = [new GrpcResponder({ id: 'internal', code: 'OK', body: expr(() => ({ nope: 1 })) })];
+    const broken = routeOf('get', 'shop.v1.Orders/GetOrder', [
+      new GrpcResponder({ id: 'broken', message: failing('no message') }),
+    ]);
+    const listener = listenerOf({}, [broken], { responders });
+    const context = contextOf(resolverOf(() => Promise.resolve({})).resolve);
+
+    expect(await listener.inject(context, { method: 'shop.v1.Orders/GetOrder' })).toMatchObject({ code: 'INTERNAL' });
+    expect(events.data('request.failed')).toEqual([
+      expect.objectContaining({
+        responder: 'internal',
+        reason: 'response',
+        problems: ["body.nope isn't a field of shop.v1.Order"],
+      }),
+    ]);
+    expect(events.data('request.failed')[0]).not.toHaveProperty('error');
+  });
+
   describe('handlers', () => {
     // Refuses a caller that the metadata names as blocked, and keeps the
     // caller in vars for the handlers after it: a check that runs before the

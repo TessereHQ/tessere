@@ -755,10 +755,13 @@ export class GrpcListener implements IListener, IInjectable {
       };
     } catch (error) {
       await this.failed(override.getSource(), execution, error);
+      // The failure is the replacement's now: the problems or the error of
+      // the one it replaced no longer say why.
+      const { problems: _problems, error: _error, ...rest } = data;
       return {
         event: 'request.failed',
         data: {
-          ...data,
+          ...rest,
           reason: error instanceof ValueError ? 'response' : 'responder',
           responder,
           ...(error instanceof ValueError ? { problems: error.problems } : { error: messageOf(error) }),
