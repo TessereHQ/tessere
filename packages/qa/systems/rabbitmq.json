@@ -1,8 +1,13 @@
 {
   "vhosts": [{ "name": "systems" }],
   "users": [{ "name": "tester", "password": "systems-test", "tags": [] }],
-  "permissions": [{ "user": "tester", "vhost": "systems", "configure": "", "write": ".*", "read": ".*" }],
-  "exchanges": [{ "name": "repairs", "vhost": "systems", "type": "topic" }],
+  "permissions": [
+    { "user": "tester", "vhost": "systems", "configure": "", "write": "^(?!secret$).*", "read": "^(?!secret$).*" }
+  ],
+  "exchanges": [
+    { "name": "repairs", "vhost": "systems", "type": "topic" },
+    { "name": "secret", "vhost": "systems", "type": "topic" }
+  ],
   "queues": [
     {
       "name": "repairs.reported",
@@ -33,7 +38,9 @@
         "x-dead-letter-routing-key": "given up"
       }
     },
-    { "name": "given up", "vhost": "systems", "arguments": { "x-queue-type": "quorum" } }
+    { "name": "given up", "vhost": "systems", "arguments": { "x-queue-type": "quorum" } },
+    { "name": "secret", "vhost": "systems", "arguments": { "x-queue-type": "quorum" } },
+    { "name": "allowed", "vhost": "systems", "arguments": { "x-queue-type": "quorum" } }
   ],
   "bindings": [
     {

@@ -56,6 +56,14 @@ type Broker = {
   readonly takeBack: (sent: Sent) => void;
   // Detaches every link of an address, as when its queue is deleted.
   readonly detach: (address: string) => void;
+  // Ends the sessions of an address's links with an error, as RabbitMQ does.
+  readonly endSession: (address: string) => void;
+  // Ends the session of the next link it attaches, in the same write as its attach.
+  readonly endNextAttach: () => void;
+  // Refuses an address from now on, as `forbidden`.
+  readonly forbid: (address: string) => void;
+  // How many connections clients opened.
+  readonly connections: () => number;
   // Drops every connection, putting back what wasn't settled.
   readonly drop: () => void;
   readonly close: () => Promise<void>;
@@ -95,7 +103,9 @@ type Frame = {
   };
 };
 
-// A broker of queues. `missing` doesn't exist. A delivery that isn't settled
+// A broker of queues. `missing` doesn't exist, and `forbidden` ends the
+// link's session, as RabbitMQ does for an address that the user has no right
+// to. A delivery that isn't settled
 // when its link or connection goes is put back at the head of its queue.
 // The receiver, sender or delivery of an event, which it has.
 function senderOf(context: Rhea.EventContext): Rhea.Sender {
@@ -122,6 +132,8 @@ async function broker(drains: 'at once' | 'late' | 'never' = 'at once'): Promise
   const sent: Sent[] = [];
   const heard: string[] = [];
   const unsettled = new Set<Sent>();
+  const forbidden = new Set(['forbidden']);
+  let endNext = false;
   // How many messages each link was given: rhea counts a link's credit down
   // only as it writes a transfer, so what it hasn't written yet counts too.
   const given = new Map<Rhea.Sender, number>();
@@ -203,7 +215,19 @@ async function broker(drains: 'at once' | 'late' | 'never' = 'at once'): Promise
       sender.close({ condition: 'amqp:not-found', description: `no queue '${address}' in vhost '/'` });
       return;
     }
+    if (forbidden.has(address)) {
+      sender.session.close({
+        condition: 'amqp:unauthorized-access',
+        description: `read access to queue '${address}' in vhost '/' refused`,
+      });
+      return;
+    }
     sender.set_source({ address });
+    if (endNext) {
+      endNext = false;
+      sender.session.close({ condition: 'amqp:internal-error', description: 'the session failed' });
+      return;
+    }
     senders.set(address, [...(senders.get(address) ?? []), sender]);
   });
   container.on('sendable', (context: Rhea.EventContext) => {
@@ -241,6 +265,10 @@ async function broker(drains: 'at once' | 'late' | 'never' = 'at once'): Promise
   });
   container.on('disconnected', () => undefined);
   container.on('sender_error', () => undefined);
+  let connections = 0;
+  container.on('connection_open', () => {
+    connections += 1;
+  });
   const server = container.listen({ port: 0, host: '127.0.0.1' });
   const sockets = new Set<Socket>();
   server.on('connection', (socket: Socket) => {
@@ -294,6 +322,21 @@ async function broker(drains: 'at once' | 'late' | 'never' = 'at once'): Promise
         sender.close({ condition: 'amqp:resource-deleted', description: `queue '${address}' was deleted` });
       }
     },
+    endNextAttach: () => {
+      endNext = true;
+    },
+    forbid: (address) => {
+      forbidden.add(address);
+    },
+    endSession: (address) => {
+      const ended = senders.get(address) ?? [];
+      senders.delete(address);
+      giveBack((record) => ended.includes(record.delivery.link as Rhea.Sender));
+      for (const sender of ended) {
+        sender.session.close({ condition: 'amqp:unauthorized-access', description: 'access refused' });
+      }
+    },
+    connections: () => connections,
     close: () =>
       new Promise<void>((resolve) => {
         for (const socket of sockets) {
@@ -398,6 +441,116 @@ describe('AmqpConsumer', () => {
       condition: 'amqp:not-found',
       message: "AmqpListener 'orders' could not read 'missing': no queue 'missing' in vhost '/'",
     });
+  });
+
+  it('fails at once to start when the broker ends the session of an address, on the one connection', async () => {
+    const { port, connections } = await broker();
+    const start = Date.now();
+    await expect(
+      consumer(port).start(
+        [
+          { address: 'orders', prefetch: 1 },
+          { address: 'forbidden', prefetch: 1 },
+        ],
+        { message: () => undefined },
+      ),
+    ).rejects.toMatchObject({
+      code: 'AMQP_NOT_AUTHORIZED',
+      condition: 'amqp:unauthorized-access',
+      message:
+        "AmqpListener 'orders' could not read 'forbidden': the broker ended the link's session: read access to queue 'forbidden' in vhost '/' refused",
+    });
+    // Well before the timeout of 5 seconds.
+    expect(Date.now() - start).toBeLessThan(1_000);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(connections()).toBe(1);
+    // Another consumer reads the address beside it.
+    await consumer(port).start([{ address: 'orders', prefetch: 1 }], { message: () => undefined });
+  });
+
+  it('attaches the links of a session the broker ends again, on the one connection', async () => {
+    const { port, queue, endSession, connections } = await broker();
+    const entries: Logged[] = [];
+    const orders = consumer(port, entries);
+    const got: AmqpDelivery[] = [];
+    await orders.start(
+      [
+        { address: 'orders', prefetch: 1 },
+        { address: 'returns', prefetch: 1 },
+      ],
+      { message: (delivery) => got.push(delivery) },
+    );
+    queue('orders', order('o-1'));
+    await until(() => got.length === 1);
+    endSession('orders');
+    // The delivery went with its link, and comes again on the link attached again.
+    await until(() => got[0]?.signal.aborted === true);
+    await until(() => got.length === 2);
+    expect(got[1]?.message.messageId).toBe('o-1');
+    queue('returns', order('r-1'));
+    await until(() => got.length === 3);
+    expect(got[2]?.message).toMatchObject({ address: 'returns', messageId: 'r-1' });
+    expect(entries).toContainEqual({
+      level: 'warn',
+      message: 'The AMQP broker ended a session, and the links on it',
+      details: { listener: 'orders', broker: `127.0.0.1:${String(port)}`, error: 'access refused' },
+    });
+    expect(entries).toContainEqual(
+      expect.objectContaining({
+        message: 'The AMQP broker detached a receiver, which is attached again',
+        details: expect.objectContaining({
+          address: 'returns',
+          error: "AmqpListener 'orders' could not read 'returns': the broker ended the link's session: access refused",
+        }),
+      }),
+    );
+    expect(connections()).toBe(1);
+  });
+
+  it('attaches a link whose attach ended the session on a session of its own, whose end leaves the others', async () => {
+    const { port, queue, endSession, forbid, connections } = await broker();
+    const entries: Logged[] = [];
+    const orders = consumer(port, entries);
+    const got: AmqpDelivery[] = [];
+    await orders.start(
+      [
+        { address: 'orders', prefetch: 1 },
+        { address: 'returns', prefetch: 1 },
+      ],
+      { message: (delivery) => got.push(delivery) },
+    );
+    const detached = (address: string): number =>
+      entries.filter(
+        ({ message, details }) =>
+          message === 'The AMQP broker detached a receiver, which is attached again' &&
+          (details as { address?: unknown }).address === address,
+      ).length;
+    // The user may no longer read returns: its session ends, and the
+    // attach again of its link ends the one that orders shares with it.
+    forbid('returns');
+    endSession('returns');
+    await until(() => detached('returns') >= 2);
+    const before = detached('orders');
+    queue('orders', order('o-1'));
+    await until(() => got.length === 1);
+    // Each attach after it is refused on a session of its own.
+    await until(() => detached('returns') >= 6);
+    expect(detached('orders')).toBe(before);
+    expect(got).toHaveLength(1);
+    expect(got[0]?.signal.aborted).toBe(false);
+    expect(connections()).toBe(1);
+  });
+
+  it('attaches again a link whose session the broker ends right after it attached it, as the consumer starts', async () => {
+    const { port, queue, endNextAttach, connections } = await broker();
+    const orders = consumer(port);
+    const got: AmqpDelivery[] = [];
+    endNextAttach();
+    await orders.start([{ address: 'orders', prefetch: 1 }], { message: (delivery) => got.push(delivery) });
+    queue('orders', order('o-1'));
+    await until(() => got.length === 1);
+    expect(got[0]?.message.messageId).toBe('o-1');
+    expect(connections()).toBe(1);
   });
 
   it("ends a delivery the broker takes back, as RabbitMQ's consumer timeout does, and takes another", async () => {

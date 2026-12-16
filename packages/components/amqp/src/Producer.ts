@@ -69,20 +69,28 @@ class SenderLink {
   private readonly waiting = new Set<() => void>();
   private error: AmqpError | undefined;
   private closed = false;
+  // Whether the broker attached the link.
+  private open = false;
+  // Fails the attach that waits.
+  private readonly refuse: (error: AmqpError) => void;
 
   constructor(
     private readonly sender: Rhea.Sender,
-    private readonly address: string,
+    readonly address: string,
     private readonly what: string,
     timeout: number,
     private readonly onClose: () => void,
   ) {
+    let refuse: (error: AmqpError) => void = () => undefined;
     this.attached = new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
-        const error = new AmqpError(`${this.about()}: the broker didn't attach it in time`, 'AMQP_TIMEOUT');
+        refuse(new AmqpError(`${this.about()}: the broker didn't attach it in time`, 'AMQP_TIMEOUT'));
+      }, timeout);
+      refuse = (error) => {
+        clearTimeout(timer);
         this.fail(error);
         reject(this.error ?? error);
-      }, timeout);
+      };
       sender.on('sender_open', (context: Rhea.EventContext) => {
         // A broker that refuses a link attaches it without a target, and
         // detaches it with the error.
@@ -90,15 +98,14 @@ class SenderLink {
           return;
         }
         clearTimeout(timer);
+        this.open = true;
         resolve();
       });
       sender.on('sender_close', (context: Rhea.EventContext) => {
-        clearTimeout(timer);
-        const error = toAmqpError(context.sender?.error ?? 'the broker detached it', this.about());
-        this.fail(error);
-        reject(this.error ?? error);
+        refuse(toAmqpError(context.sender?.error ?? 'the broker detached it', this.about()));
       });
     });
+    this.refuse = refuse;
     // Nobody may wait for the link: its failure is the sends'.
     this.attached.catch(() => undefined);
     sender.on('sender_error', () => undefined);
@@ -143,7 +150,9 @@ class SenderLink {
   async send(message: Rhea.Message, timeout: number): Promise<void> {
     const deadline = Date.now() + timeout;
     await this.attached;
-    while (!this.sender.sendable()) {
+    // The session may have ended right after the broker attached the link,
+    // in the same read: the link is gone, though it seemed attached.
+    while (this.error !== undefined || !this.sender.sendable()) {
       if (this.error !== undefined) {
         throw this.error;
       }
@@ -176,15 +185,44 @@ class SenderLink {
     });
   }
 
-  /** Fails every send in flight: the connection that carried them was lost. */
-  lost(): void {
+  /**
+   * The broker ended a session, as RabbitMQ does for an address that the
+   * user has no right to. When it was the link's, the link is gone: the
+   * attach that waits fails with the broker's error; the sends of a link
+   * that was attached, whose session may have ended for another link's sake,
+   * fail as when the connection is lost.
+   *
+   * @returns whether the link's attach ended it.
+   */
+  ended(session: Rhea.Session, reason: unknown): boolean {
+    if (this.sender.session !== session) {
+      return false;
+    }
+    if (!this.open) {
+      this.refuse(toAmqpError(reason ?? 'it gave no reason', `${this.about()}: the broker ended the link's session`));
+      return true;
+    }
+    this.lost("the link's session ended");
+    this.fail(new AmqpError(`${this.about()}: the broker ended the link's session`, 'AMQP_CONNECTION'));
+    return false;
+  }
+
+  /**
+   * Fails every send in flight: the connection, or the session, that carried
+   * them is gone. A link that the producer closed, whose detach the broker
+   * hasn't answered, is gone with them.
+   */
+  lost(why = 'the connection was lost'): void {
     const error = new AmqpError(
-      `${this.about()}: the connection was lost before the broker settled the message: whether it has it is not known`,
+      `${this.about()}: ${why} before the broker settled the message: whether it has it is not known`,
       'AMQP_CONNECTION',
     );
     for (const [delivery, pending] of this.pending) {
       this.pending.delete(delivery);
       pending.reject(error);
+    }
+    if (this.closed) {
+      this.refuse(new AmqpError(`${this.about()}: ${why}`, 'AMQP_CONNECTION'));
     }
   }
 
@@ -248,9 +286,7 @@ class SenderLink {
     for (const wake of [...this.waiting]) {
       wake();
     }
-    if (!this.closed) {
-      this.onClose();
-    }
+    this.onClose();
   }
 }
 
@@ -264,6 +300,15 @@ export class AmqpProducer {
   private readonly connection: AmqpConnection;
   // The links, in the order they were last used.
   private readonly links = new Map<string, SenderLink>();
+  // Every link that isn't gone yet: those of links, and those closed for
+  // the limit, whose detach, attach or sends the broker may not have
+  // answered, which the end of their session or the connection fails.
+  private readonly live = new Set<SenderLink>();
+  // The addresses whose attach made the broker end the session, in the
+  // order they did, until the connection is lost: their links are attached
+  // on sessions of their own, so that the next refusal doesn't end the
+  // others' links and fail their sends.
+  private readonly refused = new Set<string>();
   // The sends in progress, which close waits for.
   private readonly sending = new Set<Promise<void>>();
   private closed = false;
@@ -272,11 +317,27 @@ export class AmqpProducer {
     this.connection = new AmqpConnection({ ...options, timeout: this.timeout });
     this.connection.watch({
       lost: () => {
-        for (const link of this.links.values()) {
+        this.refused.clear();
+        for (const link of [...this.live]) {
           link.lost();
         }
       },
       restored: () => undefined,
+      ended: (session, error) => {
+        for (const link of [...this.live]) {
+          if (link.ended(session, error)) {
+            this.refused.delete(link.address);
+            this.refused.add(link.address);
+          }
+        }
+        // It remembers as many addresses as it keeps links.
+        for (const oldest of this.refused) {
+          if (this.refused.size <= MAX_LINKS) {
+            break;
+          }
+          this.refused.delete(oldest);
+        }
+      },
     });
   }
 
@@ -320,10 +381,11 @@ export class AmqpProducer {
   async close(): Promise<void> {
     this.closed = true;
     await Promise.allSettled([...this.sending]);
-    for (const link of this.links.values()) {
+    for (const link of this.live) {
       link.close();
     }
     this.links.clear();
+    this.live.clear();
     await this.connection.close();
   }
 
@@ -359,26 +421,34 @@ export class AmqpProducer {
       return known;
     }
     const connection = await this.connection.ready(this.timeout);
+    const session = this.refused.has(address) ? this.connection.session(connection) : undefined;
+    // A modified outcome is the broker's, not rhea's released.
+    const options = {
+      target: { address },
+      autosettle: true,
+      treat_modified_as_released: false,
+    } as Rhea.SenderOptions;
     const link = new SenderLink(
-      // A modified outcome is the broker's, not rhea's released.
-      connection.open_sender({
-        target: { address },
-        autosettle: true,
-        treat_modified_as_released: false,
-      } as Rhea.SenderOptions),
+      (session ?? connection).open_sender(options),
       address,
       this.options.what,
       this.timeout,
       () => {
+        this.live.delete(link);
+        if (session !== undefined) {
+          this.connection.endSession(session);
+        }
         if (this.links.get(address) === link) {
           this.links.delete(address);
         }
       },
     );
     this.links.set(address, link);
+    this.live.add(link);
     if (this.links.size > MAX_LINKS) {
       const [oldest] = this.links.keys();
       if (oldest !== undefined) {
+        // It stays live until the broker answers its detach.
         this.links.get(oldest)?.close();
         this.links.delete(oldest);
       }

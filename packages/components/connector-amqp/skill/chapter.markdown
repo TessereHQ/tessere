@@ -58,7 +58,7 @@ It speaks **AMQP 1.0, not the AMQP 0-9-1 of most RabbitMQ clients**: RabbitMQ fr
 Once it succeeds, the broker has the message, on RabbitMQ in each queue that the exchange routed it to. That says nothing about who reads it: `replyTo` and `correlationId` are only sent, and no step waits for an answer.
 
 - **A message that RabbitMQ routes to no queue fails the step,** with the code `AMQP_RELEASED`, where a client of AMQP 0-9-1 would hear nothing. So an event that nobody listens to yet fails its workflow: tell the user that a queue must be bound first.
-- An address that the broker doesn't have fails it with `AMQP_NOT_FOUND`, and a message that it refuses with `AMQP_REJECTED`.
+- An address that the broker doesn't have fails it with `AMQP_NOT_FOUND`, one that the user has no right to with `AMQP_NOT_AUTHORIZED`, at once, and a message that it refuses with `AMQP_REJECTED`. RabbitMQ refuses such an address by ending the session that the connector's links share, so a step sending to another address at that moment fails too: with that `AMQP_NOT_AUTHORIZED` while its link is still being attached, otherwise with `AMQP_CONNECTION`, after which a message already sent may have arrived or not.
 - **A failed step fails the workflow, and nothing can catch that.** What earlier steps sent or changed stays.
 - **After `AMQP_TIMEOUT` or `AMQP_CONNECTION`, the broker may have the message or not.** The connector never sends it again, so whoever called the workflow has to. Make the `messageId` from what the caller sent: without one, each run makes a new UUID, and a reader can't see that it is the same message.
 - While the broker is down, each step waits for up to `timeout` before it fails.

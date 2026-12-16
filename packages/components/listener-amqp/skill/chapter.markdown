@@ -50,7 +50,7 @@ It speaks **AMQP 1.0, not the AMQP 0-9-1 of most RabbitMQ clients**: RabbitMQ fr
 | ActiveMQ Classic | `queue://print.jobs`                                                                         |
 | ActiveMQ Artemis | `print.jobs`                                                                                 |
 
-- **No block declares a queue, an exchange or a binding.** RabbitMQ refuses a queue that isn't there, and the service doesn't start. So tell the user what must exist: the queue, what is bound to it, and where its dead letters go. ActiveMQ makes a queue when it is first used, if its settings allow it.
+- **No block declares a queue, an exchange or a binding.** RabbitMQ refuses a queue that isn't there, or that the user may not read, and the service doesn't start. So tell the user what must exist: the queue, what is bound to it, and where its dead letters go. ActiveMQ makes a queue when it is first used, if its settings allow it.
 - `brokers` holds `host:port`, or several with commas between them. **An `amqp://` address validates, and stops the service from starting.** The user, the password and RabbitMQ's `vhost` have settings of their own.
 - The connection isn't encrypted unless you say so, with `ssl = "verify"`. `"require"` doesn't check whose certificate it is.
 - The service doesn't wait for a broker that isn't up yet: it ends with an error. Once it has started, a lost connection or a deleted queue is only a warning in the log, and the listener tries until it is back.

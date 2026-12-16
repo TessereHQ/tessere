@@ -30,6 +30,11 @@ export type ConnectionWatcher = {
   lost(): void;
   /** It was opened again, and its links attached again. */
   restored(): void;
+  /**
+   * The broker ended a session, and with it every link on it, without
+   * detaching them: `error` is the broker's reason, if it gave one.
+   */
+  ended?(session: Rhea.Session, error: unknown): void;
 };
 
 const DEFAULT_TIMEOUT = 30_000;
@@ -38,6 +43,9 @@ const DEFAULT_RECONNECT = { initial: 100, max: 60_000 };
 const CLOSE_TIMEOUT = 5_000;
 // The least time between two records of the same problem of a connection.
 const LOG_INTERVAL = 60_000;
+// The sessions of their own that a connection gives links, beside the one
+// they share: RabbitMQ allows a connection 64 sessions by default.
+const MAX_OWN_SESSIONS = 32;
 
 // The parts of a rhea connection that its typings leave out.
 type RheaInternals = {
@@ -70,6 +78,10 @@ export class AmqpConnection {
   private readonly logged = new Map<string, number>();
   // The broker of the latest attempt.
   private broker: AmqpBroker | undefined;
+  // The sessions of their own that links have, and those ended by the
+  // client, whose end the broker answers.
+  private readonly own = new Set<Rhea.Session>();
+  private readonly ending = new WeakSet<Rhea.Session>();
 
   constructor(private readonly config: AmqpConnectionConfig) {}
 
@@ -133,6 +145,32 @@ export class AmqpConnection {
     });
   }
 
+  /**
+   * A session of its own, for a link whose attach made the broker end the
+   * session it shared with others, as RabbitMQ does for an address that the
+   * user has no right to, so that the next refusal ends only that session.
+   * The link attaches on it at once. There are at most 32 such sessions on a
+   * connection: past them, it is undefined, and the link shares the session.
+   */
+  session(connection: Rhea.Connection): Rhea.Session | undefined {
+    if (this.own.size >= MAX_OWN_SESSIONS) {
+      return undefined;
+    }
+    const session = connection.create_session();
+    session.begin();
+    this.own.add(session);
+    return session;
+  }
+
+  /** Ends a session of its own that a link no longer needs. */
+  endSession(session: Rhea.Session): void {
+    if (!this.own.delete(session)) {
+      return;
+    }
+    this.ending.add(session);
+    session.end();
+  }
+
   /** Closes the connection. The next `open` makes another. */
   async close(): Promise<void> {
     const opening = this.opening;
@@ -174,6 +212,7 @@ export class AmqpConnection {
     const container = rhea.create_container({ id: `tessere-${this.config.name}-${randomUUID().slice(0, 8)}` });
     const current = {};
     this.current = current;
+    this.own.clear();
     let attempts = 0;
     const rheaConnection = container.connect({
       // Each attempt goes to the next broker.
@@ -254,6 +293,23 @@ export class AmqpConnection {
         }
       });
       rheaConnection.on('connection_close', () => undefined);
+      // The broker ended a session, as RabbitMQ does, rather than detach the
+      // link, for an address that the user has no right to. rhea tells the
+      // links on it nothing, so the watchers are told. Without a listener,
+      // rhea would throw the error, and the connection would be opened again.
+      rheaConnection.on('session_close', (context: Rhea.EventContext) => {
+        const session = context.session;
+        // The broker answers the end of a session that a link no longer needed.
+        if (this.current !== current || session === undefined || this.ending.has(session)) {
+          return;
+        }
+        this.own.delete(session);
+        const error: unknown = session.error;
+        this.problem('The AMQP broker ended a session, and the links on it', error);
+        for (const watcher of [...this.watchers]) {
+          watcher.ended?.(session, error);
+        }
+      });
       rheaConnection.on('disconnected', (context: Rhea.EventContext) => {
         if (!opened) {
           // A start tries each broker once before it fails.

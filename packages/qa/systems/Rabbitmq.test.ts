@@ -161,6 +161,25 @@ describe('addresses', () => {
     await expect(clients.listen('/queues/missing')).rejects.toMatchObject(missing);
   });
 
+  it('that the user has no right to are refused at once with AMQP_NOT_AUTHORIZED, and others still work', async () => {
+    // RabbitMQ ends the link's session, rather than detach the link.
+    const connector = await clients.connect();
+    const refused = { code: 'AMQP_NOT_AUTHORIZED', condition: 'amqp:unauthorized-access' };
+    await connector.do({ address: '/queues/allowed', value: 1 });
+    const start = Date.now();
+
+    await expect(connector.do({ address: '/exchanges/secret/key', value: 1 })).rejects.toMatchObject(refused);
+    await expect(clients.listen('/queues/secret')).rejects.toMatchObject(refused);
+    // Well before the timeouts, of 20 and 30 seconds.
+    expect(Date.now() - start).toBeLessThan(10_000);
+
+    // The link on the session that ended is attached again.
+    await connector.do({ address: '/queues/allowed', value: 2 });
+    const { messages } = await clients.listen('/queues/allowed');
+    await until(() => messages.length === 2);
+    expect(messages.map(({ value }) => value)).toEqual([1, 2]);
+  });
+
   it('have their names percent-encoded', async () => {
     const connector = await clients.connect();
     const key = 'hold/paint & varnish';
