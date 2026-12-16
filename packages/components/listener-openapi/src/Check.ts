@@ -138,10 +138,18 @@ export class OperationCheck implements IRouteCheck {
   }
 
   private response(response: HttpResponse, origin: ResponseOrigin): ResponseCheckResult {
-    const documented = documentedFor(this.compiled.responses, response.statusCode);
+    // A response that replaces the listener's own is checked only against a
+    // response the operation documents for its status or its range, never
+    // against `default`, which no document writes for the listener's answers.
+    const responses =
+      origin === 'replacement'
+        ? this.compiled.responses.filter(({ key }) => key !== 'DEFAULT')
+        : this.compiled.responses;
+    const documented = documentedFor(responses, response.statusCode);
     if (documented === undefined) {
       // A response the listener gives itself, for a status the operation
-      // doesn't document, isn't the script's to answer for.
+      // documents only with `default`, or not at all, isn't the script's to
+      // answer for.
       if (origin === 'replacement') {
         return { kind: 'accepted' };
       }
