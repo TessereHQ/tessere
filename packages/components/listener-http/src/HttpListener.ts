@@ -216,6 +216,19 @@ function pathOf(request: FastifyRequest): string {
   return request.url.split('?', 1)[0] ?? request.url;
 }
 
+// The message of an error of Fastify's router, such as
+// `'/a/%zz?secret=1' is not a valid url component`, with the query string
+// cut from the URL it quotes, up to the quote that closes it: that URL may
+// differ from the request's, such as when the request names its host.
+function withoutQuery(message: string): string {
+  const end = message.lastIndexOf("'");
+  if (!message.startsWith("'") || end === 0) {
+    return message;
+  }
+  const quoted = message.slice(1, end);
+  return `'${quoted.split('?', 1)[0] ?? quoted}${message.slice(end)}`;
+}
+
 // When each request arrived, from Fastify's first hook, so that a duration
 // includes reading the body.
 const arrivals = new WeakMap<FastifyRequest, number>();
@@ -532,11 +545,11 @@ export class HttpListener implements IListener, IInjectable {
       // which can hold secrets.
       frameworkErrors: (error, request, reply) => {
         arrivals.set(request, performance.now());
-        error.message = error.message.split(request.url).join(pathOf(request));
+        error.message = withoutQuery(error.message);
         this.rejected(execute, error, request, reply).catch((failure: unknown) => {
           this.failedUnexpectedly(undefined, { method: request.method, path: pathOf(request) }, failure);
           if (!reply.sent) {
-            send(reply, statusResponse(500));
+            send(this.closingWhileStopping(reply), statusResponse(500));
           }
         });
       },
@@ -712,8 +725,15 @@ export class HttpListener implements IListener, IInjectable {
         statusCode: outcome.response.statusCode,
         duration: durationOf(request),
       });
-      return send(reply, outcome.response);
+      return send(this.closingWhileStopping(reply), outcome.response);
     });
+  }
+
+  // The reply, which ends its connection while the listener stops
+  // (LHTTP-009), as the `onSend` hook of `start` has every other reply do:
+  // Fastify runs no hooks for a reply to a URL it can't route.
+  private closingWhileStopping(reply: FastifyReply): FastifyReply {
+    return this.stopping ? reply.header('connection', 'close') : reply;
   }
 
   // Counts a request that starts, or ends, on its connection.

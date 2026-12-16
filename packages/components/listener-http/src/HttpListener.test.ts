@@ -1251,6 +1251,24 @@ describe('built-in responses', () => {
     ]);
   });
 
+  it('logs no query string of a path with a bad percent escape whose request target names its host', async () => {
+    const { port, events } = await serve([route()]);
+    const socket = connect(port, '127.0.0.1');
+    let answer = '';
+    socket.setEncoding('utf8');
+    socket.on('data', (chunk: string) => {
+      answer += chunk;
+    });
+    const closed = new Promise((resolve) => socket.once('close', resolve));
+    socket.end('GET http://x/a/%zz?secret=1 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n');
+    await closed;
+    expect(answer).toMatch(/^HTTP\/1\.1 400 /);
+    expect(events.emitted).toMatchObject([
+      { name: 'request.malformed', data: { statusCode: 400, error: "'/a/%zz' is not a valid url component" } },
+    ]);
+    expect(JSON.stringify(events.emitted)).not.toContain('secret');
+  });
+
   it('replies 500 without details when the workflow fails, which reports the error itself', async () => {
     const { url, events, logs } = await serve([route()], () => {
       throw new Error('password=hunter2');
@@ -1946,6 +1964,35 @@ describe('lifecycle', () => {
     // The stop ends once the connection does, long before the drain timeout.
     expect(await Promise.race([stopped.then(() => 'stopped'), delay(2_000, 'still draining')])).toBe('stopped');
     expect(logs.entries).not.toContainEqual(expect.objectContaining({ level: 'warn' }));
+  });
+
+  it('answers a path with a bad percent escape in flight on stop with Connection: close', async () => {
+    let release: () => void = () => undefined;
+    let arrived: () => void = () => undefined;
+    const inFlight = new Promise<void>((resolve) => {
+      arrived = resolve;
+    });
+    // The session mapping holds the request until the listener stops.
+    const session: IResolver = {
+      resolve: async () => {
+        arrived();
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return {};
+      },
+    };
+    const { url, port, listener } = await serve([route()], () => ({}), { drainTimeout: 60_000, session });
+    const response = fetch(`${url}/a/%zz`);
+    await inFlight;
+    const stopped = listener.stop();
+    await refusing(port);
+    release();
+    const answer = await response;
+    expect(answer.status).toBe(400);
+    expect(answer.headers.get('connection')).toBe('close');
+    await answer.text();
+    await stopped;
   });
 
   it('closes a connection that has carried no request when it stops, rather than wait for it', async () => {

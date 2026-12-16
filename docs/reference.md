@@ -1478,7 +1478,7 @@ A responder in the listener's `Responders` whose id is that of one of these resp
 
 A responder that replaces one of these responses is an ordinary responder:
 
-- It reads the names every responder reads. For a request that matched no route, or whose path or body couldn't be read, no handler has run: `workflow` and `agent` are undefined, `vars` is empty and `request.body` is `null`. For a 400 or a 500 of a handler, they hold what the handlers left until then; a workflow that failed leaves `workflow` as it was. It can't read `errors`.
+- It reads the names every responder reads. For a request that matched no route, or whose path or body couldn't be read, no handler has run: `workflow` and `agent` are undefined, `vars` is empty and `request.body` is `null`. For a path that couldn't be decoded, `request.query` and `request.params` are empty too, even when the URL has a query string. For a 400 or a 500 of a handler, they hold what the handlers left until then; a workflow that failed leaves `workflow` as it was. It can't read `errors`.
 - Its `condition` selects the requests it answers. For the others, the listener's own response is sent.
 - Its `statusCode`, if it has one, replaces the status as well. A 405 keeps its `Allow` header.
 - `bad-request` replaces every 400 of the table, and `internal-server-error` every 500.
