@@ -270,7 +270,10 @@ describe('signing in', () => {
     for (const one of all) {
       expect(one).toMatchObject({
         status: 'rejected',
-        reason: { message: expect.stringContaining("KafkaConnector 'trams' could not connect to Kafka") },
+        reason: {
+          code: 'KAFKA_AUTHENTICATION',
+          message: expect.stringContaining("KafkaConnector 'trams' could not connect to Kafka: SASL authentication"),
+        },
       });
     }
   });

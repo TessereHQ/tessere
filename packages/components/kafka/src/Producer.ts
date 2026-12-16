@@ -1,7 +1,7 @@
 import type * as Confluent from '@confluentinc/kafka-javascript';
 import type { ILogger } from '@tessere/core';
 import { loadClient } from './Client';
-import { KafkaError, toKafkaError } from './Errors';
+import { KafkaError, refusedLogin, toKafkaError } from './Errors';
 import type { ClientProperties, KafkaConnection } from './Settings';
 
 /** How a producer compresses what it sends. */
@@ -237,24 +237,38 @@ export class KafkaProducer {
     client.on('event.error', (error) => {
       this.clientError(error);
     });
+    const about = `${this.options.what} could not connect to Kafka`;
+    // The client tries to connect until the timeout when Kafka refuses to
+    // sign it in, and says why only in its log, at once.
+    let watch: (log: { message: string }) => void = () => undefined;
     try {
       await new Promise<void>((resolve, reject) => {
+        watch = ({ message }) => {
+          const refused = refusedLogin(message, about);
+          if (refused !== undefined) {
+            reject(refused);
+          }
+        };
+        client.on('event.log', watch);
         client.connect({ timeout }, (error: unknown) => {
           if (error !== null && error !== undefined) {
-            reject(toKafkaError(error, `${this.options.what} could not connect to Kafka`));
+            reject(toKafkaError(error, about));
           } else {
             resolve();
           }
         });
       });
     } catch (error) {
-      // A client that never connected refuses to disconnect.
+      // A client that never connected refuses to disconnect. One that Kafka
+      // refused to sign in closes once its timeout ends.
       try {
         client.disconnect(() => undefined);
       } catch {
         // Nothing to release.
       }
-      throw toKafkaError(error, `${this.options.what} could not connect to Kafka`);
+      throw toKafkaError(error, about);
+    } finally {
+      client.removeListener('event.log', watch);
     }
     return client;
   }

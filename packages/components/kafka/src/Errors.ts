@@ -99,3 +99,27 @@ export function toKafkaError(error: unknown, about: string): KafkaError {
   const kafkaError = type?.replace(/^ERR_/, '');
   return new KafkaError(`${about}: ${message}`, code, kafkaError, { cause: error });
 }
+
+// librdkafka's texts for a sign-in that failed: Kafka refused the user and
+// password, or the mechanism, or the client could not start it. The client
+// gives no code for these while it connects, only a line of its log, so the
+// text is all there is to go on.
+const REFUSED_LOGIN =
+  /(?:SASL authentication (?:error|failure)|SASL \S+ mechanism handshake failed|Failed to initialize SASL authentication)\b.*/;
+// What librdkafka adds at the end: how long the broker's state lasted.
+const STATE_SUFFIX = / \(after \d+ms in state \w+\)$/;
+
+/**
+ * A `KafkaError` with `KAFKA_AUTHENTICATION`, if a line of the client's log
+ * says that the client could not sign in, or undefined. The message gives
+ * what the client says from there on, after what it was about.
+ *
+ * @param about What failed, such as `KafkaConnector 'events' could not connect to Kafka`.
+ */
+export function refusedLogin(line: string, about: string): KafkaError | undefined {
+  const said = REFUSED_LOGIN.exec(line)?.[0];
+  if (said === undefined) {
+    return undefined;
+  }
+  return new KafkaError(`${about}: ${said.replace(STATE_SUFFIX, '')}`, 'KAFKA_AUTHENTICATION', '_AUTHENTICATION');
+}

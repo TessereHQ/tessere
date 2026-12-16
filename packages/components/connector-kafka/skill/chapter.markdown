@@ -78,7 +78,7 @@ ConnectorStep(sent)
 ## The connection
 
 - It is neither encrypted nor signed in unless you say so: `ssl = "verify"`, and `sasl = "plain"`, `"scram-sha-256"` or `"scram-sha-512"` with `user`, and `password` from a `%secret(NAME)%`. There is no OAuth, Kerberos or IAM.
-- The service doesn't start if Kafka can't be reached, or refuses the password. With `verify = false` it does, and each step tries.
+- The service doesn't start if Kafka can't be reached (`KAFKA_CONNECTION`), or refuses the password (`KAFKA_AUTHENTICATION`, at once). With `verify = false` it does, and each step tries, and fails with the same code.
 
 ## In tests
 
