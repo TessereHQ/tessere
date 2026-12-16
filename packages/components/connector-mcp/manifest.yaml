@@ -39,7 +39,7 @@ types:
               minimum: 0
               default: 0
               description: >-
-                How many times a call that gets no answer is tried again. A listing of the tools is always tried again,
+                How many times a call that gets no answer, or an HTTP error status, is tried again. A listing of the tools is always tried again,
                 a tool's call only if the server marks the tool read-only or idempotent, which the connector learns
                 when an agent lists the tools.
               x-tessere: { expression: instantiation }
@@ -118,14 +118,19 @@ types:
             duration: { type: number, description: Milliseconds }
       call.retried:
         level: info
-        message: The call got no answer and is tried again
+        message: The call got no answer, or an HTTP error status, and is tried again
         data:
           type: object
           properties:
             operation: { enum: [tools/list, tools/call] }
             tool: { type: string }
             attempt: { type: integer, description: 'The attempt that failed, from 1' }
-            error: { type: string }
+            status:
+              type: integer
+              description: The HTTP status the server answered with, such as 401, if it answered with one
+            error:
+              type: string
+              description: 'The reason, led by the HTTP status if there is one, such as `HTTP 503 Service Unavailable`'
       call.failed:
         level: warn
         message: The call failed
@@ -135,7 +140,12 @@ types:
           properties:
             operation: { enum: [tools/list, tools/call] }
             tool: { type: string }
-            error: { type: string }
+            status:
+              type: integer
+              description: The HTTP status the server answered with, such as 401, if it answered with one
+            error:
+              type: string
+              description: 'The reason, led by the HTTP status if there is one, such as `HTTP 401 Unauthorized`'
             duration: { type: number, description: Milliseconds }
     construct:
       args: [$id, description, Config, $events, $telemetry]

@@ -63,7 +63,7 @@ If you can't, say that the names are a guess. A tool with an `outputSchema` give
 
 ## What fails the step
 
-The step fails, and the workflow with it, when the server can't be reached, doesn't answer in time, answers with an error status, such as a 401 for the token, or answers that it has no such tool, which many servers say in a result with `isError` instead. The error only says `Failed to call the MCP tool 'get-tides'`. What the server said is in the log, in `call.failed`, without the status.
+The step fails, and the workflow with it, when the server can't be reached, doesn't answer in time, answers with an error status, such as a 401 for the token, or answers that it has no such tool, which many servers say in a result with `isError` instead. The error only says `Failed to call the MCP tool 'get-tides'`. What went wrong is in the log, in `call.failed`: its `status` is the HTTP status, if the server answered with one, and its `error` starts with it, such as `HTTP 401 Unauthorized`, followed by what the server said.
 
 - **Don't count on `retryCount` for a step.** The connector tries only those tools again that the server marks as read-only or idempotent, and knows the marks only once an agent of this service has listed the tools through it. In a service without such an agent, no call is tried again.
 - **A call that ran out of time may have done its work all the same.** Before a tool that changes something is called again, look whether it did.
