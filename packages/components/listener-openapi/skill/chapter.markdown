@@ -84,6 +84,7 @@ Responders
 - **A replacement is checked against what the operation documents for its status or its range, such as `4XX`,** here each operation's 400, but never against `default`. One that doesn't match turns each refused request into a 500, and the start doesn't warn of it. Where an operation documents only `default`, or nothing, for its status, it is sent as written.
 - Without a `bad-request` responder, the listener's own 400 is sent unchecked, and the start warns of each operation that documents a body for 400 or `4XX`.
 - JSON that can't be read always gets the listener's own `{ "message": "Malformed request body" }`.
+- A path that can't be decoded, such as `/orders/%zz`, gets `{ "message": "Bad Request" }`, or the `bad-request` responder's answer, unchecked, with `errors` undefined.
 
 ## Responses
 

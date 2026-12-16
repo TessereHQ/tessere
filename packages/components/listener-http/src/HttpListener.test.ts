@@ -1230,6 +1230,27 @@ describe('built-in responses', () => {
     ]);
   });
 
+  it('replies its own 400 to a path with a bad percent escape, in an execution of its own', async () => {
+    const { url, events, calls } = await serve([route()]);
+    const response = await fetch(`${url}/a/%zz?secret=1`);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ message: 'Bad Request' });
+    expect(calls.workflows).toEqual([]);
+    expect(events.emitted).toEqual([
+      {
+        name: 'request.malformed',
+        data: {
+          method: 'GET',
+          path: '/a/%zz',
+          statusCode: 400,
+          error: "'/a/%zz' is not a valid url component",
+          duration: expect.any(Number),
+        },
+        session: { id: 's1' },
+      },
+    ]);
+  });
+
   it('replies 500 without details when the workflow fails, which reports the error itself', async () => {
     const { url, events, logs } = await serve([route()], () => {
       throw new Error('password=hunter2');
@@ -1333,6 +1354,17 @@ describe('listener-level responders', () => {
     expect(wrong.status).toBe(404);
     expect(wrong.headers.get('allow')).toBe('POST');
     expect(wrong.headers.get('x-why')).toBe('method');
+  });
+
+  it('replace the 400 for a path with a bad percent escape with bad-request', async () => {
+    const responders = [responder('bad-request', { body: ({ request }) => ({ path: (request as HttpRequest).path }) })];
+    const { url, events } = await serve([route()], () => ({}), { responders });
+    const response = await fetch(`${url}/a/%zz`);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ path: '/a/%zz' });
+    expect(events.emitted).toMatchObject([
+      { name: 'request.malformed', data: { responder: 'bad-request', statusCode: 400 } },
+    ]);
   });
 
   it('replace the 500 for parameters a workflow rejects with internal-server-error, not bad-request', async () => {
@@ -2015,6 +2047,50 @@ describe('a request it is given to handle (inject)', () => {
     expect(await listener.inject(contextOf(), { method: 'POST', path: '/things', body: 'plain' })).toMatchObject({
       statusCode: 204,
       body: null,
+    });
+  });
+
+  it('answers a path with a bad percent escape with its own 400, or the bad-request responder', async () => {
+    const { listener, events } = listenerOf('my-listener', undefined, { port: 9 });
+    listener.setRoutes([route()]);
+    expect(await listener.inject(contextOf(), { method: 'GET', path: '/a/%zz' })).toMatchObject({
+      statusCode: 400,
+      body: { message: 'Bad Request' },
+    });
+    listener.setResponders([responder('bad-request', { body: () => ({ replaced: true }) })]);
+    expect(await listener.inject(contextOf(), { method: 'GET', path: '/a/%zz' })).toMatchObject({
+      statusCode: 400,
+      body: { replaced: true },
+    });
+    expect(events.emitted).toMatchObject([
+      { name: 'request.malformed', data: { method: 'GET', path: '/a/%zz', statusCode: 400 } },
+      { name: 'request.malformed', data: { responder: 'bad-request', statusCode: 400 } },
+    ]);
+  });
+
+  it('answers a path parameter longer than the server takes with its own 414', async () => {
+    const { listener, events } = listenerOf('my-listener', undefined, { port: 9 });
+    listener.setRoutes([route({ method: 'GET', path: '/things/{id}' })]);
+    expect(await listener.inject(contextOf(), { method: 'GET', path: `/things/${'x'.repeat(101)}` })).toMatchObject({
+      statusCode: 414,
+      body: { message: 'URI Too Long' },
+    });
+    expect(events.emitted).toMatchObject([{ name: 'request.malformed', data: { method: 'GET', statusCode: 414 } }]);
+  });
+
+  it('answers 500 to a path with a bad percent escape whose execution fails, with the error in the system log', async () => {
+    const logs = new Logs();
+    const { listener } = listenerOf('my-listener', undefined, { port: 9 }, { logs });
+    listener.setRoutes([route()]);
+    const context = { ...contextOf(), execute: () => Promise.reject(new Error('no execution')) };
+    expect(await listener.inject(context, { method: 'GET', path: '/a/%zz?secret=1' })).toMatchObject({
+      statusCode: 500,
+      body: { message: 'Internal Server Error' },
+    });
+    expect(logs.entries).toContainEqual({
+      level: 'error',
+      message: 'A request failed unexpectedly',
+      event: expect.objectContaining({ listener: 'my-listener', path: '/a/%zz', error: 'no execution' }),
     });
   });
 

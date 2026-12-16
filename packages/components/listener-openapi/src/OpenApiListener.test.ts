@@ -564,6 +564,22 @@ describe('a request that does not match its operation', () => {
     expect(events.named('request.malformed')).toMatchObject([{ statusCode: 400 }]);
   });
 
+  it("is answered with the HTTP listener's own 400, which bad-request replaces, for a path with a bad percent escape", async () => {
+    const { url, events, calls } = await serve(ordersSpec(), ordersRoutes());
+    const response = await fetch(`${url}/orders/%zz`);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ message: 'Bad Request' });
+    expect(calls).toEqual([]);
+    expect(events.named('request.malformed')).toMatchObject([{ method: 'GET', path: '/orders/%zz', statusCode: 400 }]);
+
+    const badRequest = responder({ id: 'bad-request', body: () => ({ replaced: true }) });
+    const replaced = await serve(ordersSpec(), ordersRoutes(), { responders: [badRequest] });
+    const answer = await fetch(`${replaced.url}/orders/%zz`);
+    expect(answer.status).toBe(400);
+    expect(await answer.json()).toEqual({ replaced: true });
+    expect(replaced.events.named('request.malformed')).toMatchObject([{ responder: 'bad-request', statusCode: 400 }]);
+  });
+
   it('answers parameters a workflow rejects with 500, a mistake in the script, which bad-request does not replace', async () => {
     const badRequest = responder({ id: 'bad-request', body: () => ({ title: 'The request is not valid' }) });
     const { url, events } = await serve(ordersSpec(), ordersRoutes(), {
