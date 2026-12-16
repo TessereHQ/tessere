@@ -142,7 +142,7 @@ describe('watchFiles', () => {
     ]);
   });
 
-  it('reports a file removed and written again at once as deleted, then created', async () => {
+  it('reports a file removed and written again within 100 ms as deleted, then created', async () => {
     const { changes, live } = await watching(['inbox']);
     await live('inbox');
     await place('inbox/a.json', 'a');
