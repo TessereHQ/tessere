@@ -95,7 +95,7 @@ The tools of one turn run at once, so two that read a stock and then take from i
 - `tokenBudget` is checked before each call of the model, so the last one can go over it. Every turn counts the whole conversation again.
 - **After `timeout`, a tool's workflow goes on to its end,** and changes what it changes, though the caller has its error. Only the models, agents and prompt steps in it stop.
 - The `timeout` of a model is for one try. Make it shorter than the agent's, or there is no time for another.
-- A `PromptStep` has no limit but its model's, which may hold only until the reply begins. Where that matters, ask an `Agent` without `Tools`.
+- A `PromptStep` has no limit but its model's `timeout`, which is the longest silence, not the whole call: a reply that keeps coming isn't cut off. Where the whole call needs a limit, ask an `Agent` without `Tools`.
 
 ## A conversation
 

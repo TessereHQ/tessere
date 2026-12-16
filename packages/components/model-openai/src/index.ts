@@ -1,4 +1,5 @@
 import OpenAI from 'openai';
+import type { ClientOptions } from 'openai';
 import type { ResponseCreateAndStreamParams } from 'openai/lib/responses/ResponseStream';
 import type { Config, IEventEmitter, ITelemetry } from '@tessere/core';
 import { AbstractModel, outputInstruction, parseJson, toStrict, toStructuredOutput } from '@tessere/agent';
@@ -21,7 +22,10 @@ export type OpenAIModelConfig = Config & {
   effort?: OpenAIEffort;
   /** The most tokens one reply may have. 16000 if not given. */
   maxTokens?: number;
-  /** Milliseconds one call may take. 120000 if not given. */
+  /**
+   * The longest silence, in milliseconds, before the reply begins and within
+   * it, after which a try fails. 120000 if not given.
+   */
   timeout?: number;
   /** How many times a call that fails for a passing reason is tried again. 2 if not given. */
   retryCount?: number;
@@ -77,6 +81,34 @@ function inputOf(messages: readonly ModelMessage[]): InputItem[] {
         return message.results.map(({ id, output }) => ({ type: 'function_call_output', call_id: id, output }));
     }
   });
+}
+
+/** The requests of one call, and what hears each piece of its reply. */
+type Listener = { requests: number; heard: () => void };
+
+// A `fetch` that counts the requests of a call, and tells the call when its
+// reply begins and of each piece of it that comes (MDL-024). A response that
+// is an error isn't timed, since the SDK may wait before it tries again.
+function listening(call: Listener): NonNullable<ClientOptions['fetch']> {
+  return async (input, init) => {
+    call.requests++;
+    const response = await fetch(input, init);
+    if (!response.ok || response.body === null) {
+      return response;
+    }
+    call.heard();
+    const body = response.body.pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, stream) {
+          call.heard();
+          stream.enqueue(chunk);
+        },
+      }),
+    );
+    const timed = new Response(body, response);
+    Object.defineProperty(timed, 'url', { value: response.url });
+    return timed;
+  };
 }
 
 /**
@@ -159,16 +191,70 @@ export class OpenAIModel extends AbstractModel {
       params.parallel_tool_calls = request.parallelTools !== false;
     }
 
-    // Streamed, so that a long reply does not run into an HTTP timeout, and
-    // so that its text can be passed on as it arrives.
-    const stream = this.client.responses.stream(params, request.signal === undefined ? {} : { signal: request.signal });
-    const { onText } = request;
-    if (onText !== undefined) {
-      stream.on('response.output_text.delta', (event) => {
-        onText(event.delta);
+    return this.replyOf(await this.streamed(params, request));
+  }
+
+  // Streamed, so that a long reply does not run into an HTTP timeout, and so
+  // that its text can be passed on as it arrives. The SDK's `timeout` holds
+  // only until the reply begins, so the reply is timed here too: a try fails
+  // once nothing of it has come for `timeout` milliseconds, as a reply that
+  // never began does (MDL-024). What counts is every byte, comments and
+  // events the SDK doesn't pass on among them, since a model that reasons long
+  // may send nothing else meanwhile. A try that stalls before any of its text
+  // was passed on is tried again, while the requests of the call, the SDK's
+  // own retries among them, stay within `retryCount`; one whose text the
+  // caller has seen in part is not, since that text cannot be taken back.
+  private async streamed(
+    params: ResponseCreateAndStreamParams,
+    request: ModelRequest,
+  ): Promise<OpenAI.Responses.Response> {
+    const timeout = this.config.timeout ?? 120_000;
+    const retries = this.config.retryCount ?? 2;
+    const { onText, signal } = request;
+    const call: Listener = { requests: 0, heard: () => undefined };
+    const client = this.client.withOptions({ fetch: listening(call) });
+    for (;;) {
+      const controller = new AbortController();
+      const end = () => {
+        controller.abort(signal?.reason);
+      };
+      if (signal?.aborted === true) {
+        end();
+      }
+      signal?.addEventListener('abort', end, { once: true });
+      const stalled = new Error(`The reply stalled: nothing of it came for ${timeout} ms`);
+      const shown = { text: false };
+      let timer: NodeJS.Timeout | undefined;
+      call.heard = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          controller.abort(stalled);
+        }, timeout);
+      };
+      const stream = client.responses.stream(params, {
+        signal: controller.signal,
+        maxRetries: retries - call.requests,
       });
+      if (onText !== undefined) {
+        stream.on('response.output_text.delta', (event) => {
+          shown.text ||= event.delta !== '';
+          onText(event.delta);
+        });
+      }
+      try {
+        return await stream.finalResponse();
+      } catch (error) {
+        if (controller.signal.reason !== stalled) {
+          throw error;
+        }
+        if (shown.text || call.requests > retries) {
+          throw stalled;
+        }
+      } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', end);
+      }
     }
-    return this.replyOf(await stream.finalResponse());
   }
 
   private replyOf(response: OpenAI.Responses.Response): ModelReply {
