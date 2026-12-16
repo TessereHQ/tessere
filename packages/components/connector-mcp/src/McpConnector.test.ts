@@ -44,6 +44,8 @@ const TOOLS: Tool[] = [
   { name: 'refund', description: 'Refunds an order', inputSchema: { type: 'object' } },
   { name: 'broken', description: 'Always reports a failure', inputSchema: { type: 'object' } },
   { name: 'slow', description: 'Takes its time', inputSchema: { type: 'object' } },
+  { name: 'hang', description: 'Never answers', inputSchema: { type: 'object' } },
+  { name: 'gated', description: 'Answers once the test opens its gate', inputSchema: { type: 'object' } },
 ];
 
 // What the test server received, and what it is to do with the next
@@ -59,9 +61,14 @@ type ServerState = {
   // How many of the next requests of a method are answered with 503, as if
   // nothing had answered.
   unavailable: Map<string, number>;
-  // The methods whose requests are refused, with the HTTP status and the
-  // body, if any, of the answer.
+  // The methods whose requests are refused, or the calls of a tool, as
+  // `tools/call echo`, with the HTTP status and the body, if any, of the
+  // answer.
   refused: Map<string, { status: number; body?: string }>;
+  // Opens the gate that the calls of `gated` wait for.
+  open: () => void;
+  // The names of the tools whose calls it received, in order.
+  called: string[];
   // With sessions, the session ids it still knows, and the last one given.
   sessions: Set<string> | undefined;
   lastSession: string | undefined;
@@ -91,7 +98,7 @@ function body(req: IncomingMessage): Promise<unknown> {
 // The low-level Server, as the MCP listener uses, so that the tests give
 // the client exactly the answers they mean to.
 // eslint-disable-next-line @typescript-eslint/no-deprecated -- the high-level McpServer would shape the answers itself
-function mcpServer(): Server {
+function mcpServer(gate: Promise<void>): Server {
   // eslint-disable-next-line @typescript-eslint/no-deprecated -- as above
   const server = new Server({ name: 'test', version: '1.0.0' }, { capabilities: { tools: {} } });
   server.setRequestHandler('tools/list', () => Promise.resolve({ tools: TOOLS }));
@@ -118,6 +125,11 @@ function mcpServer(): Server {
       case 'slow':
         await new Promise((resolve) => setTimeout(resolve, 500));
         return { content: [{ type: 'text', text: 'Done' }] };
+      case 'hang':
+        return new Promise(() => undefined);
+      case 'gated':
+        await gate;
+        return { content: [{ type: 'text', text: 'Through' }] };
       default:
         throw new ProtocolError(ProtocolErrorCode.InvalidParams, `There is no tool '${name}'`);
     }
@@ -129,7 +141,11 @@ function mcpServer(): Server {
 // also gives each connection a session id, as a stateful server does, and
 // answers 404 for one it no longer knows.
 async function serve(options: { sessions?: boolean } = {}): Promise<ServerState> {
-  const handle = toNodeHandler(createMcpHandler(mcpServer));
+  let open = (): void => undefined;
+  const gate = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  const handle = toNodeHandler(createMcpHandler(() => mcpServer(gate)));
   let next = 0;
   const state: ServerState = {
     url: '',
@@ -138,6 +154,8 @@ async function serve(options: { sessions?: boolean } = {}): Promise<ServerState>
     headers: {},
     unavailable: new Map(),
     refused: new Map(),
+    open,
+    called: [],
     sessions: options.sessions === true ? new Set() : undefined,
     lastSession: undefined,
     terminated: [],
@@ -160,8 +178,12 @@ async function serve(options: { sessions?: boolean } = {}): Promise<ServerState>
       const message = (await body(req)) as { method?: string } | undefined;
       const method = message?.method ?? '';
       state.methods.push(method);
+      const params = (message as { params?: { _meta?: unknown; name?: string } } | undefined)?.params;
       if (method === 'tools/list' || method === 'tools/call') {
-        state.metas.push((message as { params?: { _meta?: unknown } }).params?._meta);
+        state.metas.push(params?._meta);
+      }
+      if (method === 'tools/call') {
+        state.called.push(String(params?.name));
       }
       const failures = state.unavailable.get(method) ?? 0;
       if (failures > 0) {
@@ -169,7 +191,7 @@ async function serve(options: { sessions?: boolean } = {}): Promise<ServerState>
         res.writeHead(503).end();
         return;
       }
-      const refusal = state.refused.get(method);
+      const refusal = state.refused.get(method) ?? state.refused.get(`${method} ${String(params?.name)}`);
       if (refusal !== undefined) {
         res.writeHead(refusal.status).end(refusal.body);
         return;
@@ -353,7 +375,7 @@ describe('McpConnector', () => {
       const server = await serve();
       const { connector: mcp, events } = connector({ url: server.url });
       const tools = await mcp.listTools();
-      expect(tools.map((tool) => tool.name)).toEqual(['echo', 'weigh', 'refund', 'broken', 'slow']);
+      expect(tools.map((tool) => tool.name)).toEqual(['echo', 'weigh', 'refund', 'broken', 'slow', 'hang', 'gated']);
       expect(tools[0]).toEqual({
         name: 'echo',
         description: 'Gives back what it is given',
@@ -365,7 +387,7 @@ describe('McpConnector', () => {
       expect(tools[1]).toMatchObject({ outputSchema: TOOLS[1]?.outputSchema, idempotent: true });
       await mcp.listTools();
       expect(server.methods.filter((method) => method === 'tools/list')).toHaveLength(1);
-      expect(events.named('tools.listed')).toEqual([{ url: reported(server), count: 5, duration: expect.any(Number) }]);
+      expect(events.named('tools.listed')).toEqual([{ url: reported(server), count: 7, duration: expect.any(Number) }]);
       await mcp.close();
     });
 
@@ -425,7 +447,7 @@ describe('McpConnector', () => {
       const server = await serve();
       const { connector: mcp, events } = connector({ url: server.url, retryCount: 2, retryDelay: 5 });
       server.unavailable.set('tools/list', 2);
-      expect(await mcp.listTools()).toHaveLength(5);
+      expect(await mcp.listTools()).toHaveLength(7);
       expect(events.named('call.retried')).toEqual([
         { operation: 'tools/list', attempt: 1, status: 503, error: 'HTTP 503 Service Unavailable' },
         { operation: 'tools/list', attempt: 2, status: 503, error: 'HTTP 503 Service Unavailable' },
@@ -489,8 +511,134 @@ describe('McpConnector', () => {
       const { connector: mcp } = connector({ url: server.url });
       server.unavailable.set('initialize', 1);
       await expect(mcp.listTools()).rejects.toThrow(McpConnectorRequestError);
-      expect(await mcp.listTools()).toHaveLength(5);
+      expect(await mcp.listTools()).toHaveLength(7);
       await mcp.close();
+    });
+  });
+
+  describe('calls that run at the same time', () => {
+    // Waits until the server has received a call of the tool.
+    async function received(server: ServerState, tool: string): Promise<void> {
+      while (!server.called.includes(tool)) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+    }
+
+    // Lets the connector finish what it does after a call has settled.
+    function settled(): Promise<void> {
+      return new Promise((resolve) => setImmediate(resolve));
+    }
+
+    it('lets a call finish while another times out', async () => {
+      const server = await serve();
+      const { connector: mcp } = connector({ url: server.url, timeout: 600 });
+      await mcp.listTools();
+      const hung = mcp.do({ tool: 'hang' }).catch((e: unknown) => e);
+      await received(server, 'hang');
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const gated = mcp.do({ tool: 'gated' });
+      await received(server, 'gated');
+      expect(await hung).toBeInstanceOf(McpConnectorRequestError);
+      server.open();
+      expect(await gated).toMatchObject({ text: 'Through', isError: false });
+      expect(server.methods.filter((method) => method === 'initialize')).toHaveLength(1);
+      await mcp.close();
+    });
+
+    it('lets a call finish while another gets an HTTP error status', async () => {
+      const server = await serve();
+      const { connector: mcp, events } = connector({ url: server.url });
+      await mcp.listTools();
+      const gated = mcp.do({ tool: 'gated' });
+      await received(server, 'gated');
+      server.refused.set('tools/call echo', { status: 502, body: 'upstream down' });
+      await expect(mcp.do({ tool: 'echo', arguments: { text: 'x' } })).rejects.toThrow(McpConnectorRequestError);
+      expect(events.named('call.failed')).toEqual([expect.objectContaining({ tool: 'echo', status: 502 })]);
+      server.open();
+      expect(await gated).toMatchObject({ text: 'Through' });
+      expect(server.methods.filter((method) => method === 'initialize')).toHaveLength(1);
+      await mcp.close();
+    });
+
+    it("lets a call finish while another's caller gives up", async () => {
+      const server = await serve();
+      const { connector: mcp } = connector({ url: server.url });
+      await mcp.listTools();
+      const gated = mcp.do({ tool: 'gated' });
+      await received(server, 'gated');
+      const caller = new AbortController();
+      const hung = mcp.callTool('hang', {}, caller.signal);
+      await received(server, 'hang');
+      caller.abort();
+      await expect(hung).rejects.toThrow(McpConnectorRequestError);
+      server.open();
+      expect(await gated).toMatchObject({ text: 'Through' });
+      await mcp.close();
+    });
+
+    it('opens the connection for the others when the caller that opened it gives up', async () => {
+      const server = await serve();
+      const { connector: mcp } = connector({ url: server.url });
+      const caller = new AbortController();
+      const first = mcp.callTool('echo', { text: 'first' }, caller.signal);
+      const second = mcp.callTool('echo', { text: 'second' });
+      caller.abort();
+      await expect(first).rejects.toThrow(McpConnectorRequestError);
+      expect(await second).toEqual({ output: 'second', isError: false });
+      await mcp.close();
+    });
+
+    it('drops a connection whose session the server forgot, and closes it after its last call', async () => {
+      const server = await serve({ sessions: true });
+      const { connector: mcp } = connector({ url: server.url });
+      const close = jest.spyOn(Client.prototype, 'close');
+      try {
+        await mcp.listTools();
+        const gated = mcp.do({ tool: 'gated' });
+        await received(server, 'gated');
+        server.sessions?.clear();
+        expect(await mcp.do({ tool: 'echo', arguments: { text: 'new' } })).toMatchObject({ text: 'new' });
+        expect(server.methods.filter((method) => method === 'initialize')).toHaveLength(2);
+        await settled();
+        expect(close).not.toHaveBeenCalled();
+        server.open();
+        expect(await gated).toMatchObject({ text: 'Through' });
+        await settled();
+        expect(close).toHaveBeenCalledTimes(1);
+        await mcp.close();
+        expect(close).toHaveBeenCalledTimes(2);
+        expect(server.terminated).toEqual([server.lastSession]);
+      } finally {
+        close.mockRestore();
+      }
+    });
+
+    it('closes a dropped connection that a call still uses when it is closed (CONN-005)', async () => {
+      const server = await serve({ sessions: true });
+      const { connector: mcp } = connector({ url: server.url });
+      const close = jest.spyOn(Client.prototype, 'close');
+      try {
+        await mcp.listTools();
+        let done = false;
+        const gated = mcp.do({ tool: 'gated' }).then(
+          (response) => response,
+          (error: unknown) => error,
+        );
+        void gated.finally(() => {
+          done = true;
+        });
+        await received(server, 'gated');
+        server.sessions?.clear();
+        await mcp.do({ tool: 'echo', arguments: { text: 'new' } });
+        await settled();
+        expect(done).toBe(false);
+        await mcp.close();
+        expect(close).toHaveBeenCalledTimes(2);
+        expect(await gated).toBeInstanceOf(McpConnectorRequestError);
+        expect(server.terminated).toEqual([server.lastSession]);
+      } finally {
+        close.mockRestore();
+      }
     });
   });
 

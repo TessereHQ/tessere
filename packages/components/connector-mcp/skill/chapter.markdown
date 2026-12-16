@@ -67,7 +67,7 @@ The step fails, and the workflow with it, when the server can't be reached, does
 
 - **Don't count on `retryCount` for a step.** The connector tries only those tools again that the server marks as read-only or idempotent, and knows the marks only once an agent of this service has listed the tools through it. In a service without such an agent, no call is tried again.
 - **A call that ran out of time may have done its work all the same.** Before a tool that changes something is called again, look whether it did.
-- **All calls share one connection.** When one of them gets no answer, or an error status, those that run at the same time fail with it, also in other workflows. Give a slow tool a connector of its own, with the same `url`.
+- **All calls share one connection, but each fails alone.** A call that runs out of time, or gets an error status, doesn't fail those that run at the same time, also in other workflows. When the connection itself breaks, the calls after it open another, and those already running finish on the old one.
 
 ## The server
 
