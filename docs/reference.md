@@ -2208,11 +2208,11 @@ The listener answers these requests itself. A responder in its `Responders` with
 
 `errors` can be read only by the responders in the listener's `Responders`; anywhere else, `tessere validate` reports `DSL_UNKNOWN_NAME`. In a responder that replaces one of these responses, `request` is the request as it came in, as in `Session`: its values are texts, it has no `cookies` and no `operation`, and a path parameter whose name isn't a letter or `_` followed by letters, digits or `_`, such as `order-id`, is not under its own name.
 
-With `checkResponses`, the response of a replacing responder is checked like any other when the operation documents its status, by itself, a range or `default`. So if the document gives the `400` of an operation a schema, the `bad-request` responder must produce it, and if it gives the `400` no `content`, the responder must have no `body`: otherwise every refused request ends as a 500.
+With `checkResponses`, the response of a replacing responder is checked like any other when the operation documents its status, by itself or a range such as `4XX`, but never against `default`: where only `default` covers its status, or nothing does, it is sent as written. So if the document gives the `400` of an operation a schema, the `bad-request` responder must produce it, and if it gives the `400` no `content`, the responder must have no `body`: otherwise every refused request ends as a 500.
 
 #### Checked responses
 
-With `checkResponses`, the response of a handler's responder is checked before it is sent, against the response the operation documents for its status: the status itself, or else its range, such as `4XX`, or else `default`.
+With `checkResponses`, the response of a handler's responder is checked before it is sent, against the response the operation documents for its status: the status itself, or else its range, such as `4XX`, or else `default`, which a replacing responder's isn't checked against.
 
 | Part                                       | Rule                                                                                                                                                                                                                 | Problem                                                            |
 | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |

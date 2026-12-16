@@ -949,6 +949,128 @@ describe('the responses responders give', () => {
     // orders.get documents no 400, so its 400 isn't checked.
     expect((await fetch(`${url}/orders/zero`)).status).toBe(400);
   });
+
+  it("are not checked against default where a responder replaces the listener's own, but are where a route's gives it", async () => {
+    const spec = {
+      openapi: '3.1.0',
+      info: { title: 'Items', version: '1.0.0' },
+      paths: {
+        '/items/{id}': {
+          get: {
+            operationId: 'getItem',
+            parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+            responses: {
+              '200': { description: 'The item', content: { 'application/json': { schema: { type: 'object' } } } },
+              default: {
+                description: 'An error',
+                content: {
+                  'application/json': {
+                    schema: {
+                      type: 'object',
+                      required: ['code'],
+                      properties: { code: { type: 'integer' } },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    };
+    const routes = [
+      new OpenApiRoute('getItem', undefined, [
+        handler({
+          responders: [
+            responder({
+              condition: ({ request }) => (request as { params: Record<string, number> }).params.id === 9,
+              statusCode: 404,
+              body: () => ({ message: 'No such item' }),
+            }),
+            responder({ body: () => ({ id: 1 }) }),
+          ],
+        }),
+      ]),
+    ];
+    const badRequest = responder({ id: 'bad-request', body: () => ({ message: 'Not valid' }) });
+    const { url, events } = await serve(spec, routes, { responders: [badRequest] });
+    // The operation documents no 400, only default, whose body this isn't:
+    // the replacement is sent as written.
+    const refused = await fetch(`${url}/items/one`);
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toEqual({ message: 'Not valid' });
+    // A route's responder for a status only default covers is checked against it.
+    expect((await fetch(`${url}/items/9`)).status).toBe(500);
+    expect(events.named('response.invalid')).toMatchObject([{ status: 404 }]);
+  });
+
+  it("are checked against a range where a responder replaces the listener's own", async () => {
+    const spec = {
+      openapi: '3.1.0',
+      info: { title: 'Items', version: '1.0.0' },
+      paths: {
+        '/items/{id}': {
+          get: {
+            operationId: 'getItem',
+            parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+            responses: {
+              '200': { description: 'The item', content: { 'application/json': { schema: { type: 'object' } } } },
+              '4XX': {
+                description: 'An error',
+                content: {
+                  'application/json': {
+                    schema: { type: 'object', required: ['code'], properties: { code: { type: 'integer' } } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    };
+    const routes = [
+      new OpenApiRoute('getItem', undefined, [handler({ responders: [responder({ body: () => ({ id: 1 }) })] })]),
+    ];
+    const badRequest = responder({ id: 'bad-request', body: () => ({ message: 'Not valid' }) });
+    const { url, events } = await serve(spec, routes, { responders: [badRequest] });
+    // 4XX covers the 400, and this body isn't what it says.
+    expect((await fetch(`${url}/items/one`)).status).toBe(500);
+    expect(events.named('response.invalid')).toMatchObject([{ responder: 'bad-request', status: 400 }]);
+  });
+
+  it("are checked against a range where a responder replaces the listener's own", async () => {
+    const spec = {
+      openapi: '3.1.0',
+      info: { title: 'Items', version: '1.0.0' },
+      paths: {
+        '/items/{id}': {
+          get: {
+            operationId: 'getItem',
+            parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+            responses: {
+              '200': { description: 'The item', content: { 'application/json': { schema: { type: 'object' } } } },
+              '4XX': {
+                description: 'An error',
+                content: {
+                  'application/json': {
+                    schema: { type: 'object', required: ['code'], properties: { code: { type: 'integer' } } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    };
+    const routes = [
+      new OpenApiRoute('getItem', undefined, [handler({ responders: [responder({ body: () => ({ id: 1 }) })] })]),
+    ];
+    const badRequest = responder({ id: 'bad-request', body: () => ({ message: 'Not valid' }) });
+    const { url, events } = await serve(spec, routes, { responders: [badRequest] });
+    // 4XX covers the 400, and this body isn't what it says.
+    expect((await fetch(`${url}/items/one`)).status).toBe(500);
+    expect(events.named('response.invalid')).toMatchObject([{ responder: 'bad-request', status: 400 }]);
+  });
 });
 
 describe('a request it is given to handle (inject)', () => {
