@@ -1,6 +1,8 @@
 import { typeNoun } from '@tessere/schema';
 import type { SchemaType } from '@tessere/schema';
-import type { Parameter } from './Operations';
+import { isJson, mediaKey } from './Check';
+import type { Found } from './Explain';
+import type { Encoding, Parameter } from './Operations';
 import { shapeOf, target, typesOf } from './Parameters';
 import type { RawValue } from './Parameters';
 import { isRecord } from './Pointer';
@@ -267,7 +269,13 @@ export function encode(
     const types = typesOf(described);
     const text = textOf(value);
     const refusal = value === null ? nullRefused(described, resolve) : undefined;
-    if (shape === 'array' && !Array.isArray(value)) {
+    if (value === null && shape !== 'value' && refusal === undefined) {
+      // Its schema allows null, which no style writes for a list or an object.
+      encoded = fail(
+        'style',
+        `is null, which can't be written for ${shape === 'array' ? 'a list' : 'an object'}: leave it out instead`,
+      );
+    } else if (shape === 'array' && !Array.isArray(value)) {
       encoded = fail('type', 'must be a list');
     } else if (shape === 'object' && !isRecord(value)) {
       encoded = fail('type', 'must be an object');
@@ -287,6 +295,125 @@ export function encode(
     }
   }
   return (encoded.ok ? refused(parameter, encoded.raw) : undefined) ?? encoded;
+}
+
+/**
+ * A form body as the text it is sent as, or what keeps each of its
+ * properties from being written, as `errorsOf` takes it for the body.
+ */
+export type EncodedForm =
+  { readonly ok: true; readonly text: string } | { readonly ok: false; readonly found: readonly Found[] };
+
+// Whether a value is a list or an object that holds a list or an object,
+// which no style writes.
+function isNested(value: unknown): boolean {
+  const inside = Array.isArray(value) ? value : isRecord(value) ? Object.values(value) : [];
+  return inside.some((entry) => Array.isArray(entry) || isRecord(entry));
+}
+
+// A schema with the properties and `additionalProperties` of its `allOf`,
+// `anyOf` and `oneOf` gathered into its own, through their `$ref`s, so that a
+// property that any of them declares is declared: what a form and the
+// objects in it are written by. The rest of the schema is kept as it is.
+function gathered(schema: unknown, resolve: (ref: string) => unknown, depth = 0): Record<string, unknown> {
+  const described = target(schema, resolve);
+  const parts = (['allOf', 'anyOf', 'oneOf'] as const).flatMap((key) => {
+    const branches = described[key];
+    return depth < 32 && Array.isArray(branches) ? branches.map((branch) => gathered(branch, resolve, depth + 1)) : [];
+  });
+  if (parts.length === 0) {
+    return described;
+  }
+  const properties = Object.assign(
+    {},
+    ...[...parts, described].map((part) => (isRecord(part.properties) ? part.properties : {})),
+  ) as Record<string, unknown>;
+  const additional = [described, ...parts].map((part) => part.additionalProperties).find(isRecord);
+  return { ...described, properties, ...(additional === undefined ? {} : { additionalProperties: additional }) };
+}
+
+/**
+ * Writes a body as `application/x-www-form-urlencoded`, as OpenAPI says:
+ * each property is a query parameter of its name, written as the media
+ * type's `encoding` gives it, by default with the style `form`, exploded.
+ * One whose encoding gives a JSON `contentType`, and no `style` or
+ * `explode`, is written as JSON. A list or an object inside a property is
+ * written only as JSON, and is otherwise refused with the code `style`, as is
+ * whatever else its style can't carry.
+ *
+ * @param value The body, as JSON data, already checked against its schema.
+ * @param encoding The media type's `encoding`, by property.
+ */
+export function encodeForm(
+  value: unknown,
+  schema: unknown,
+  encoding: Readonly<Record<string, Encoding>> | undefined,
+  resolve: (ref: string) => unknown,
+): EncodedForm {
+  if (!isRecord(value)) {
+    return {
+      ok: false,
+      found: [
+        { keys: [], code: 'type', text: 'must be an object, for the media type application/x-www-form-urlencoded' },
+      ],
+    };
+  }
+  const described = gathered(schema, resolve);
+  const properties = isRecord(described.properties) ? described.properties : {};
+  const additional = isRecord(described.additionalProperties) ? described.additionalProperties : undefined;
+  const pairs: [string, string][] = [];
+  const found: Found[] = [];
+  // The property that wrote each key, since an exploded object writes its
+  // own keys, which a server can't tell from another property's.
+  const writers = new Map<string, string>();
+  for (const [name, entry] of Object.entries(value)) {
+    const own = (encoding !== undefined && Object.hasOwn(encoding, name) ? encoding[name] : undefined) ?? {};
+    const styled = own.style !== undefined || own.explode !== undefined;
+    const json = !styled && (own.contentType ?? '').split(',').map(mediaKey).some(isJson);
+    const style = own.style ?? 'form';
+    const parameter: Parameter = {
+      name,
+      in: 'query',
+      required: false,
+      style,
+      explode: own.explode ?? style === 'form',
+      ...(json ? { mediaType: 'application/json' } : {}),
+    };
+    if (!json && isNested(entry)) {
+      found.push({
+        keys: [name],
+        code: 'style',
+        text: 'has a list or an object inside it, which a form only carries as JSON, where its encoding gives it the contentType application/json',
+      });
+      continue;
+    }
+    const propertySchema = Object.hasOwn(properties, name) ? properties[name] : additional;
+    const encoded = encode(
+      parameter,
+      entry,
+      propertySchema === undefined ? undefined : gathered(propertySchema, resolve),
+      resolve,
+    );
+    if (!encoded.ok) {
+      found.push({ keys: [name], code: encoded.code, text: encoded.text });
+      continue;
+    }
+    const written = encoded.raw === undefined ? [] : queryPairs(parameter, encoded.raw);
+    const taken = written
+      .map(([key]) => [key, writers.get(key)] as const)
+      .find(([, by]) => by !== undefined && by !== name);
+    if (taken !== undefined) {
+      found.push({
+        keys: [name],
+        code: 'style',
+        text: `writes the key '${taken[0]}', which '${taken[1]}' writes too, so a server would read them as one`,
+      });
+      continue;
+    }
+    written.forEach(([key]) => writers.set(key, name));
+    pairs.push(...written);
+  }
+  return found.length > 0 ? { ok: false, found } : { ok: true, text: new URLSearchParams(pairs).toString() };
 }
 
 /**

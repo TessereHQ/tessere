@@ -33,6 +33,7 @@ export type { Found, Place } from './Explain';
 export { duplicateIds, nameOf, operationsOf } from './Operations';
 export type {
   DocumentedResponse,
+  Encoding,
   MediaType,
   Operation,
   Parameter,
@@ -43,5 +44,5 @@ export { convert, cookiesOf, decode, rawValueOf } from './Parameters';
 export type { Decoded, RawValue } from './Parameters';
 export { escapeKey, isRecord, parsePointer, toPointer, valueAt } from './Pointer';
 export type { Direction } from './Schemas';
-export { cookieHeader, encode, expandPath, pathNames, queryPairs } from './Serialize';
-export type { Encoded } from './Serialize';
+export { cookieHeader, encode, encodeForm, expandPath, pathNames, queryPairs } from './Serialize';
+export type { Encoded, EncodedForm } from './Serialize';

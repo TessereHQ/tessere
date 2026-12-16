@@ -121,6 +121,42 @@ describe('the operations of a document', () => {
     expect(operations.map(nameOf)).toEqual(["'updateOrder'", 'TRACE /orders/{id}']);
   });
 
+  it("have the encoding of a form's properties", () => {
+    const [operation] = operationsOf({
+      paths: {
+        '/forms': {
+          post: {
+            requestBody: {
+              content: {
+                'application/x-www-form-urlencoded': {
+                  schema: { type: 'object' },
+                  encoding: {
+                    tags: { style: 'pipeDelimited', explode: false, allowReserved: true },
+                    extra: { contentType: 'application/json' },
+                    plain: {},
+                    bad: 1,
+                  },
+                },
+              },
+            },
+            responses: {},
+          },
+        },
+      },
+    });
+    expect(operation?.body?.content).toEqual([
+      {
+        type: 'application/x-www-form-urlencoded',
+        schema: '/paths/~1forms/post/requestBody/content/application~1x-www-form-urlencoded/schema',
+        encoding: {
+          tags: { style: 'pipeDelimited', explode: false },
+          extra: { contentType: 'application/json' },
+          plain: {},
+        },
+      },
+    ]);
+  });
+
   it('are none for a document without paths', () => {
     expect(operationsOf({})).toEqual([]);
     expect(operationsOf({ paths: { '/a': 1 } })).toEqual([]);

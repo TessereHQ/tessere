@@ -52,6 +52,35 @@ const spec = {
     '/upload': {
       post: { operationId: 'upload', requestBody: { content: { 'multipart/form-data': {} } }, responses: ok },
     },
+    '/orders': {
+      post: {
+        operationId: 'placeOrder',
+        requestBody: {
+          content: {
+            'application/x-www-form-urlencoded': {
+              schema: {
+                type: 'object',
+                properties: {
+                  name: { type: 'string' },
+                  tags: { type: 'array', items: { type: 'string' } },
+                  sizes: { type: 'array', items: { type: 'integer' } },
+                  address: { type: 'object', properties: { city: { type: 'string' }, zip: { type: 'string' } } },
+                  filter: { type: 'object', properties: { min: { type: 'integer' } } },
+                  extra: { type: 'object' },
+                  meta: { type: 'object' },
+                },
+              },
+              encoding: {
+                sizes: { style: 'pipeDelimited', explode: false },
+                filter: { style: 'deepObject' },
+                extra: { contentType: 'application/json' },
+              },
+            },
+          },
+        },
+        responses: ok,
+      },
+    },
   },
 };
 
@@ -152,7 +181,7 @@ describe('OpenApiConnector', () => {
     it('reads its document, and reports it', async () => {
       const { connector, events } = connect();
       await connector.checkDocument();
-      expect(events.emitted).toEqual([{ name: 'document.checked', data: { version: '3.1', operations: 3 } }]);
+      expect(events.emitted).toEqual([{ name: 'document.checked', data: { version: '3.1', operations: 4 } }]);
     });
 
     it("refuses a document it can't use, with the reason", async () => {
@@ -248,6 +277,67 @@ describe('OpenApiConnector', () => {
         url: '/stock/tea/reservations',
         headers: { 'content-type': 'application/json' },
         body: '{"quantity":2}',
+      });
+    });
+
+    it('sends a form as its encoding says: a list, an object, and properties with an encoding of their own', async () => {
+      const { connector } = connect();
+
+      const response = await connector.do({
+        operationId: 'placeOrder',
+        body: {
+          name: 'Ada & co',
+          tags: ['green', 'black tea'],
+          sizes: [1, 2],
+          address: { city: 'Leiden', zip: '2311 AB' },
+          filter: { min: 3 },
+          extra: { gift: true, notes: ['a', 'b'] },
+        },
+      });
+
+      expect(response.status).toBe(200);
+      expect(received[0]?.headers['content-type']).toBe('application/x-www-form-urlencoded');
+      // The server reads back what the script gave.
+      const form = new URLSearchParams(received[0]?.body);
+      expect([...form]).toEqual([
+        ['name', 'Ada & co'],
+        ['tags', 'green'],
+        ['tags', 'black tea'],
+        ['sizes', '1|2'],
+        ['city', 'Leiden'],
+        ['zip', '2311 AB'],
+        ['filter[min]', '3'],
+        ['extra', '{"gift":true,"notes":["a","b"]}'],
+      ]);
+    });
+
+    it("doesn't send a form with a list or an object inside a property that its style can't write", async () => {
+      const { connector } = connect();
+
+      const failure = await failureOf(
+        connector.do({
+          operationId: 'placeOrder',
+          body: { tags: ['green'], filter: { min: 3 }, meta: { size: { value: 1 } } },
+        }),
+      );
+
+      expect(received).toEqual([]);
+      expect(failure).toMatchObject({
+        code: 'OPENAPI_INVALID_REQUEST',
+        errors: [
+          {
+            in: 'body',
+            path: 'meta',
+            pointer: '/meta',
+            problems: [
+              {
+                code: 'style',
+                message:
+                  'meta has a list or an object inside it, which a form only carries as JSON, where its encoding gives it the contentType application/json',
+              },
+            ],
+          },
+        ],
       });
     });
 
@@ -389,7 +479,8 @@ describe('OpenApiConnector', () => {
       expect(await failureOf(connector.do({ operationId: 'getStok' }))).toMatchObject({
         code: 'OPENAPI_UNKNOWN_OPERATION',
         operation: 'getStok',
-        message: "OpenApiConnector 'warehouse': The document has no operation 'getStok'. Available: getStock, upload",
+        message:
+          "OpenApiConnector 'warehouse': The document has no operation 'getStok'. Available: getStock, upload, placeOrder",
       });
       expect(await failureOf(connector.do({ params: { item: 'tea' } }))).toMatchObject({
         code: 'OPENAPI_INVALID_REQUEST',
