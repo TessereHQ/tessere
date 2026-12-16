@@ -110,6 +110,7 @@ So let what a workflow changes depend on an id that the sender gave, as a unique
 
 - `brokers` is a list, or a text with commas, each as `host:port`, without `kafka://`.
 - It is neither encrypted nor signed in unless you say so: `ssl = "verify"`, and `sasl = "plain"`, `"scram-sha-256"` or `"scram-sha-512"` with `user`, and `password` from a `%secret(NAME)%`. There is no OAuth, Kerberos or IAM.
+- The service doesn't start if Kafka can't be reached (`KAFKA_CONNECTION`), or refuses the password (`KAFKA_AUTHENTICATION`, at once).
 
 ## In tests
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 import { DomainError } from '@tessere/core';
-import { KafkaError, toKafkaError } from './Errors';
+import { KafkaError, refusedLogin, toKafkaError } from './Errors';
 
 // An error as the client raises it: a code of librdkafka's, with its name.
 function clientError(type: string, message: string, code = -1): Error {
@@ -67,5 +67,58 @@ describe('toKafkaError', () => {
   it('gives back a KafkaError as it is', () => {
     const error = new KafkaError('It failed', 'KAFKA_TIMEOUT');
     expect(toKafkaError(error, 'Something else')).toBe(error);
+  });
+});
+
+describe('refusedLogin', () => {
+  const broker = 'sasl_ssl://kafka-1:9093/bootstrap';
+  // librdkafka's lines for a sign-in that failed, as its log gives them.
+  it.each([
+    [
+      `[thrd:${broker}]: ${broker}: SASL authentication error: Authentication failed: Invalid username or password (after 3ms in state AUTH_REQ)`,
+      'SASL authentication error: Authentication failed: Invalid username or password',
+    ],
+    [
+      `[thrd:${broker}]: ${broker}: SASL authentication error: SASL SCRAM authentication failed: broker responded with invalid-proof`,
+      'SASL authentication error: SASL SCRAM authentication failed: broker responded with invalid-proof',
+    ],
+    [
+      `[thrd:${broker}]: ${broker}: SASL authentication failure: Invalid SCRAM server response`,
+      'SASL authentication failure: Invalid SCRAM server response',
+    ],
+    [
+      `${broker}: SASL SCRAM-SHA-512 mechanism handshake failed: Broker: Unsupported SASL mechanism: broker's supported mechanisms: PLAIN`,
+      "SASL SCRAM-SHA-512 mechanism handshake failed: Broker: Unsupported SASL mechanism: broker's supported mechanisms: PLAIN",
+    ],
+    [
+      `${broker}: Failed to initialize SASL authentication: SASL mechanism not supported`,
+      'Failed to initialize SASL authentication: SASL mechanism not supported',
+    ],
+  ])('gives KAFKA_AUTHENTICATION for %s', (line, said) => {
+    const error = refusedLogin(line, "KafkaConnector 'events' could not connect to Kafka");
+    expect(error).toBeInstanceOf(KafkaError);
+    expect(error).toMatchObject({
+      code: 'KAFKA_AUTHENTICATION',
+      kafkaError: '_AUTHENTICATION',
+      message: `KafkaConnector 'events' could not connect to Kafka: ${said}`,
+    });
+  });
+
+  // A sign-in that failed for a reason of the client's own, which it tries
+  // again, such as a connection that dropped while it signed in.
+  it.each([
+    `[thrd:${broker}]: ${broker}: SASL authentication error: SaslAuthenticateRequest failed: Local: Broker transport failure (after 0ms in state DOWN)`,
+    `[thrd:${broker}]: ${broker}: SASL authentication error: SaslAuthenticateRequest failed: Local: Timed out (after 30001ms in state AUTH_REQ)`,
+    `[thrd:${broker}]: ${broker}: SASL authentication error: SaslAuthenticateResponse parsing failed: Local: Bad message format`,
+    `[thrd:${broker}]: ${broker}: SASL PLAIN mechanism handshake failed: Local: Broker transport failure: broker's supported mechanisms: (n/a) (after 0ms in state DOWN)`,
+    `[thrd:${broker}]: ${broker}: SASL SCRAM-SHA-256 mechanism handshake failed: Local: Timed out: broker's supported mechanisms: (n/a)`,
+    `[thrd:${broker}]: ${broker}: SASL authentication failure: Disconnected: connection reset by peer: check client PLAIN credentials and broker logs`,
+  ])("gives nothing for a reason of the client's own: %s", (line) => {
+    expect(refusedLogin(line, 'It failed')).toBeUndefined();
+  });
+
+  it('gives nothing for any other line', () => {
+    const line = `${broker}: Connect to ipv4#10.0.0.1:9093 failed: Connection refused (after 0ms in state CONNECT)`;
+    expect(refusedLogin(line, 'It failed')).toBeUndefined();
   });
 });

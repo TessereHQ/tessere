@@ -2,7 +2,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import type * as Confluent from '@confluentinc/kafka-javascript';
 import type { ILogger } from '@tessere/core';
 import { loadClient } from './Client';
-import { KafkaError, toKafkaError } from './Errors';
+import { KafkaError, refusedLogin, toKafkaError } from './Errors';
 import { readHeaders } from './Formats';
 import { OffsetsClient, REQUEST_TIMEOUT } from './Offsets';
 import type { ClientProperties, KafkaConnection } from './Settings';
@@ -132,10 +132,17 @@ async function unlessAborted<T>(signal: AbortSignal, ask: () => Promise<T>): Pro
 }
 
 // The client's logger, as the KafkaJS-style API takes it: its warnings and
-// errors go to the system log.
-function clientLogger(logger: ILogger, fields: Readonly<Record<string, string>>): Confluent.KafkaJS.Logger {
+// errors go to the system log, and its errors to `onError` too.
+function clientLogger(
+  logger: ILogger,
+  fields: Readonly<Record<string, string>>,
+  onError: (message: string) => void,
+): Confluent.KafkaJS.Logger {
   const log = (level: 'warn' | 'error') => (message: string) => {
     logger[level]('The Kafka client reported a problem', { ...fields, message });
+    if (level === 'error') {
+      onError(message);
+    }
   };
   const bridge: Confluent.KafkaJS.Logger = {
     info: () => undefined,
@@ -163,6 +170,11 @@ export class KafkaConsumer {
   private leaving = new AbortController();
   // Its partitions for which the group has no offset yet, or may have none.
   private readonly unplaced = new Set<string>();
+  // What Kafka said when it refused to sign in the client of a start, which
+  // is left to close once its attempt to connect ends, as a thread of
+  // Node.js's pool waits for that. Until then, a start fails with it at once,
+  // rather than leave another client behind, and another thread.
+  private refused: KafkaError | undefined;
 
   constructor(private readonly options: KafkaConsumerOptions) {}
 
@@ -173,6 +185,10 @@ export class KafkaConsumer {
    * @throws KafkaError if no broker can be reached, or the credentials are refused.
    */
   async start(topics: readonly string[], handlers: ConsumerHandlers): Promise<void> {
+    if (this.refused !== undefined) {
+      const { message, code, kafkaError } = this.refused;
+      throw new KafkaError(message, code, kafkaError);
+    }
     const { KafkaJS } = loadClient();
     const { options } = this;
     const classic = (options.groupProtocol ?? 'classic') === 'classic';
@@ -186,8 +202,25 @@ export class KafkaConsumer {
     // The KafkaJS-style API takes the brokers in its own block, and the
     // rest of the connection as librdkafka's properties.
     const { 'bootstrap.servers': _brokers, ...connection } = options.connection.properties;
+    const about = `${options.what} could not connect to Kafka`;
+    // The client tries again to connect, for a minute or more, when Kafka
+    // refuses to sign it in, and says why only in its log, at once.
+    let refuse: (error: KafkaError) => void = () => undefined;
+    const refused = new Promise<never>((_, reject) => {
+      refuse = reject;
+    });
+    let refusal: KafkaError | undefined;
+    const onError = (message: string) => {
+      refusal ??= refusedLogin(message, about);
+      if (refusal !== undefined) {
+        refuse(refusal);
+      }
+    };
     const kafka = new KafkaJS.Kafka({
-      kafkaJS: { brokers: [...options.connection.brokers], logger: clientLogger(options.logger, options.logFields) },
+      kafkaJS: {
+        brokers: [...options.connection.brokers],
+        logger: clientLogger(options.logger, options.logFields, onError),
+      },
     });
     const consumer = kafka.consumer({
       ...connection,
@@ -243,11 +276,25 @@ export class KafkaConsumer {
       },
       ...options.properties,
     });
+    const connecting = consumer.connect();
+    connecting.catch(() => undefined);
     try {
-      await consumer.connect();
+      await Promise.race([connecting, refused]);
     } catch (error) {
-      throw toKafkaError(error, `${options.what} could not connect to Kafka`);
+      // The client gives up the attempt it is in only once it ends, so it is
+      // left to close by itself.
+      const closing = consumer.disconnect().catch(() => undefined);
+      if (error === refusal) {
+        this.refused = refusal;
+        void closing.then(() => {
+          if (this.refused === refusal) {
+            this.refused = undefined;
+          }
+        });
+      }
+      throw toKafkaError(error, about);
     }
+    refuse = () => undefined;
     this.consumer = consumer;
     await consumer.subscribe({ topics: [...topics] });
     await consumer.run({
