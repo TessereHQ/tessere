@@ -1018,7 +1018,7 @@ export class MysqlConnector implements IConnector<MysqlConnectorRequest, MysqlCo
   // utf8mb4_general_ci, while MySQL 8's tables have utf8mb4_0900_ai_ci, so a
   // text of the session's, such as one of JSON_TABLE, couldn't be compared
   // with a column. SET NAMES without COLLATE takes each server's default:
-  // 0900_ai_ci on MySQL 8, general_ci on MySQL 5.7 and MariaDB.
+  // 0900_ai_ci on MySQL 8, general_ci on MySQL 5.7.
   private async setUp(connection: PoolConnection): Promise<void> {
     if (this.ready.has(connection)) {
       return;

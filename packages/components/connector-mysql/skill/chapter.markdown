@@ -58,7 +58,7 @@ Query(cancel-bookings)
 
 - **A date-time that ends in `Z` can't be stored,** in a `datetime` or in a `timestamp`. Send `{{ params.at.replace("Z", "+00:00") }}`: MySQL converts any offset to UTC. Without an offset it counts as UTC. `NOW()` and `CURDATE()` are in UTC here, whatever the server's time zone.
 - `LIMIT :n` can be a parameter too. An object goes into a `json` column as it is.
-- **`||` is "or", not a concatenation:** `LIKE '%' || :text || '%'` matches every row. Write `LIKE CONCAT('%', :text, '%')`. With the usual collations, `=`, `LIKE` and a unique index ignore case and accents: `COLLATE utf8mb4_bin` compares exactly. Texts from `JSON_TABLE` have the server's default collation, as its tables do unless made otherwise.
+- **`||` is "or", not a concatenation:** `LIKE '%' || :text || '%'` matches every row. Write `LIKE CONCAT('%', :text, '%')`. With the usual collations, `=`, `LIKE` and a unique index ignore case and accents: `COLLATE utf8mb4_bin` compares exactly. Texts from `JSON_TABLE` have the server's default collation, as its tables do unless made otherwise; to compare one with a column of another collation, such as `utf8mb4_general_ci`, name the column's: `wanted.email COLLATE utf8mb4_general_ci`.
 
 ## What a step stores
 
