@@ -1032,6 +1032,16 @@ describe('MongodbConnector.checkQueries', () => {
     expect(client.closed).toBe(1);
   });
 
+  it('says that its queries are not valid when the driver refuses the request for their collections', async () => {
+    server.listError = driverError('MongoInvalidArgumentError', 'Option nameOnly must be a boolean');
+    const { connector } = connectorOf({}, [byId()]);
+    await expect(connector.checkQueries()).rejects.toMatchObject({
+      code: 'MONGODB_INVALID_QUERY',
+      query: undefined,
+      message: "MongodbConnector 'shop': its queries are not valid: Option nameOnly must be a boolean",
+    });
+  });
+
   it("says that it can't check the queries when the user may not list the collections", async () => {
     server.listError = serverError(
       13,

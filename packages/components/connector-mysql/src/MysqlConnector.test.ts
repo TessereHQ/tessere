@@ -724,6 +724,36 @@ describe('MysqlConnector.checkQueries', () => {
     expect(pool.ended).toBe(1);
   });
 
+  it("says that the check failed unexpectedly, not that the database can't be reached, when the driver fails", async () => {
+    server.prepareError = () => new TypeError('packet.readInt8 is not a function');
+    const { connector, pool } = connectorOf({}, [byId()]);
+    const error = await connector.checkQueries().then(
+      () => undefined,
+      (failed: unknown) => failed,
+    );
+    expect(error).toMatchObject({
+      code: 'MYSQL_ERROR',
+      query: 'order-by-id',
+      message:
+        "MysqlConnector 'shop': the check of the query 'order-by-id' failed unexpectedly: packet.readInt8 is not a function",
+    });
+    expect((error as Error).message).not.toContain('verify = false');
+    expect(pool.ended).toBe(1);
+  });
+
+  it('says that its queries are not valid when MySQL refuses the SQL that sets up the connection', async () => {
+    server.queryError = (sql) =>
+      sql.startsWith('SET NAMES')
+        ? serverError(1064, '42000', "You have an error in your SQL syntax near 'max_execution_time' at line 1")
+        : undefined;
+    const { connector } = connectorOf({}, [byId()]);
+    await expect(connector.checkQueries()).rejects.toMatchObject({
+      code: 'MYSQL_INVALID_QUERY',
+      query: undefined,
+      message: containing("MysqlConnector 'shop': its queries are not valid: You have an error in your SQL syntax"),
+    });
+  });
+
   it("says that it can't check a query that the user may not read", async () => {
     server.prepareError = () =>
       serverError(1142, '42000', "SELECT command denied to user 'shop'@'%' for table 'orders'");
