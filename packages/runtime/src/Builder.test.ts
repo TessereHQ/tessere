@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@jest/globals';
 import type { ExpressionEngines, IResolver, ServiceModelNode, ServiceModelValue } from '@tessere/core';
 import type { ManifestType } from '@tessere/manifest';
-import { Builder, BuildError } from './Builder';
+import { Builder, BuildError, ConfigError } from './Builder';
 import { ServiceLocator } from './ServiceLocator';
 
 // An engine that evaluates JavaScript, and records the names it compiled with.
@@ -11,11 +11,15 @@ const engines: ExpressionEngines = {
   engines: {
     js: {
       scan: 'code',
-      check: () => ({
+      // What it reads of config, by name. It can't tell for one that reads
+      // config by a key it computes.
+      check: (source: string) => ({
         errors: [],
         warnings: [],
-        reads: [],
-        readsComplete: true,
+        reads: [...source.matchAll(/\bconfig(?:\.(\w+))?/g)].map(([, key]) =>
+          key === undefined ? 'config' : `config.${key}`,
+        ),
+        readsComplete: !source.includes('config['),
         deterministic: true,
       }),
       compile(source: string, scope: readonly string[]): IResolver {
@@ -776,9 +780,68 @@ describe('Builder substitutes and sessions', () => {
 
   it('refuses a session whose Config can not be evaluated', async () => {
     const config = node('Config', { attributes: { token: placeholder('NOT_SET') } });
-    await expect(new Builder(locator, {}).session(node('Root', { children: { Config: config } }))).rejects.toThrow(
-      "The environment variable 'NOT_SET' is not set",
-    );
+    const failure = new Builder(locator, {}).session(node('Root', { children: { Config: config } }));
+    await expect(failure).rejects.toThrow("The environment variable 'NOT_SET' is not set");
+    await expect(failure).rejects.toThrow(BuildError);
+    await expect(failure).rejects.toMatchObject({ key: 'token' });
+    await expect(failure).rejects.toBeInstanceOf(ConfigError);
+  });
+
+  describe('with a partial Config (CLI-016)', () => {
+    const config = node('Config', {
+      attributes: {
+        name: '"shop"',
+        token: placeholder('NOT_SET'),
+        header: {
+          $__value__: 'template',
+          parts: ['Bearer ', { $__value__: 'expression', source: 'config.token', engine: 'js' }],
+        },
+        limit: expression('10'),
+        level: expression('config.limit * 2'),
+      },
+    });
+
+    it('leaves out the keys that fail, and those that read them', async () => {
+      const session = await new Builder(locator, {}).session(node('Root', { children: { Config: config } }), {
+        partialConfig: true,
+      });
+      expect(session.config).toEqual({ name: '"shop"', limit: 10, level: 20 });
+      await session.close();
+    });
+
+    it('builds what reads only the keys it has, and nothing that may read one left out', async () => {
+      const builder = new Builder(locator, {});
+      const rootWith = (title: ServiceModelValue) =>
+        node('Root', { attributes: { title }, children: { Config: config } });
+      const built = await builder.build(rootWith(expression('config.limit + 1')), { partialConfig: true });
+      expect((built as Thing).args[0]).toBe(11);
+      // Run-time expressions are compiled, not evaluated, so they may read it.
+      const runTime = node('Thing', { attributes: { mapping: expression('config.token') } });
+      const withRunTime = node('Root', { children: { Config: config, Child: runTime } });
+      await expect(builder.build(withRunTime, { partialConfig: true })).resolves.toBeInstanceOf(Thing);
+      for (const source of ['config.token', 'config.header.length', 'Object.keys(config)', 'config["lim" + "it"]']) {
+        await expect(builder.build(rootWith(expression(source)), { partialConfig: true })).rejects.toThrow(
+          /The expression may read config\.(token|header)(, config\.\w+)*, which can't be evaluated/,
+        );
+      }
+      await expect(
+        builder.build(
+          rootWith({
+            $__value__: 'template',
+            parts: ['v', { $__value__: 'expression', source: 'config.token', engine: 'js' }],
+          }),
+          {
+            partialConfig: true,
+          },
+        ),
+      ).rejects.toThrow(BuildError);
+    });
+
+    it('fails as before without it', async () => {
+      await expect(new Builder(locator, {}).session(node('Root', { children: { Config: config } }))).rejects.toThrow(
+        "Cannot evaluate config.token in Config: The environment variable 'NOT_SET' is not set",
+      );
+    });
   });
 });
 

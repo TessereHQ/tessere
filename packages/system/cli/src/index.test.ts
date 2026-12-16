@@ -1,7 +1,7 @@
 import { jest } from '@jest/globals';
 import Console from '@tessere/console';
 
-import { Interpreter, ParameterType, runProgram, standardOptions } from '.';
+import { answersWithoutCommand, Interpreter, ParameterType, runProgram, standardOptions } from '.';
 import type { Command, CommandGroup, CommandLine, ICommand, Parameters, Program } from '.';
 
 function requireCommand(interpreter: Interpreter): Command {
@@ -1197,6 +1197,44 @@ describe('runProgram', () => {
     } finally {
       info.mockRestore();
     }
+  });
+
+  describe('answersWithoutCommand (CLI-016)', () => {
+    const answering: string[][] = [
+      [],
+      ['-h'],
+      ['--help'],
+      ['quote', '--help'],
+      ['-v'],
+      ['-q', '--version'],
+      ['quote', '--country', 'NL', '-v'],
+      ['-h', '-h'],
+      ['--version', '--version'],
+      ['qoute', '--help'],
+      ['quote', '--weight', '--help'],
+    ];
+
+    it.each(answering.map((args) => [args]))('holds for a line that runs no command: %j', async (args: string[]) => {
+      expect(answersWithoutCommand(args)).toBe(true);
+      const { ran } = await answer(args, () => Promise.reject(new Error('Nothing runs')));
+      expect(ran).toEqual([]);
+    });
+
+    it.each(
+      [[''], ['quote'], ['quote', '--country', 'NL'], ['-V'], ['--helpx'], ['help'], ['quote', '-H']].map((args) => [
+        args,
+      ]),
+    )("doesn't hold for any other line: %j", (args: string[]) => {
+      expect(answersWithoutCommand(args)).toBe(false);
+    });
+
+    it('holds for a program with groups too', async () => {
+      for (const args of [['export'], ['export', 'skills', '--help'], ['export', '-v']]) {
+        const { ran } = await answer(args, () => Promise.reject(new Error('Nothing runs')), shop);
+        expect(ran).toEqual([]);
+      }
+      expect(answersWithoutCommand(['export', 'skills', '--help'])).toBe(true);
+    });
   });
 
   describe('with groups of commands (CLI-015)', () => {

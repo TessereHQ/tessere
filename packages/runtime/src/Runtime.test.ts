@@ -1774,6 +1774,122 @@ describe('Runtime.invoke', () => {
     // The session started with the app's places, among them its command.
     expect(recording.services[0]?.places.some(({ kind, id }) => kind === 'command' && id === 'hello')).toBe(true);
   });
+
+  describe('a line that runs no command, for an app whose Config fails (CLI-016)', () => {
+    // An app whose Config needs a variable that the tests' environment
+    // doesn't set, which a connector and a workflow read.
+    const NEEDY = `App
+  name = "Greeter"
+  command = "greet"
+  version = "1.0.0"
+
+  Config
+    token = %env(NEEDED_TOKEN)%
+    auth = "Bearer {{ config.token }}"
+    greeting = %env(GREETING, "Hello")%
+
+  Options
+    Option(shout)
+      description = "Shout it"
+      type = "switch"
+
+  HttpConnector(api)
+    Config
+      baseUrl = "http://127.0.0.1:1"
+      headers
+        authorization = {{ config.auth }}
+
+  Command(hello)
+    description = "Says hello"
+
+    Arguments
+      Argument(name)
+        description = "Who to greet"
+
+    Workflow(@greet)
+      params
+        name = {{ command.arguments.name }}
+
+    Outputs
+      Output(text)
+        stdout = {{ workflow.message }}
+
+  Workflow(greet)
+    Params
+      name: string
+
+    Result
+      message: string
+
+    Steps
+      DataStep(message)
+        resolver
+          message = "{{ config.greeting }}, {{ params.name }}! ({{ config.token.length }})"`;
+
+    it('answers --help, --version and an empty line without it, and gives 0', async () => {
+      const file = await writeScript(NEEDY);
+      for (const args of [['--help'], ['-h'], []]) {
+        const { exitCode, stdout, stderr } = await invoke(file, args);
+        expect({ args, exitCode, stderr }).toEqual({ args, exitCode: 0, stderr: '' });
+        expect(stdout).toContain('Usage:\n  greet <command> [arguments] [options]');
+        expect(stdout).toMatch(/^ {2}hello +Says hello$/m);
+      }
+      expect(await invoke(file, ['-q', '--help'])).toEqual({ exitCode: 0, codes: [], stdout: '', stderr: '' });
+      const command = await invoke(file, ['hello', '--help']);
+      expect(command.exitCode).toBe(0);
+      expect(command.stdout).toContain('Says hello');
+      expect(command.stdout).toContain('Usage:\n  greet hello [arguments] [options]');
+      for (const args of [['--version'], ['-v']]) {
+        expect(await invoke(file, args)).toEqual({ exitCode: 0, codes: [], stdout: 'Greeter 1.0.0\n', stderr: '' });
+      }
+      // A directive given twice is the mistake it is for an app whose Config works.
+      const twice = await invoke(file, ['-h', '-h']);
+      expect(twice.exitCode).toBe(1);
+      expect(twice.stderr).toContain("Unknown command: '-h'");
+    });
+
+    it('fails a line that runs a command, as before', async () => {
+      const file = await writeScript(NEEDY);
+      for (const args of [['hello', '--name', 'Ann'], ['hello'], ['-V'], ['']]) {
+        await expect(invoke(file, args)).rejects.toThrow(
+          /^Cannot evaluate config\.token in Config at .*: The environment variable 'NEEDED_TOKEN', read at .*, is not set$/,
+        );
+      }
+      // With the variable set, the app runs.
+      const runtime = await Runtime.create(apps, { env: { ...env, NEEDED_TOKEN: 't0ken' } });
+      running.push(runtime);
+      const stdout = recorder();
+      const stderr = recorder();
+      const { exitCode } = await runtime.invoke(file, { args: ['hello', '--name', 'Ann'], stdout, stderr });
+      expect({ exitCode, stdout: stdout.text(), stderr: stderr.text() }).toEqual({
+        exitCode: 0,
+        stdout: 'Hello, Ann! (5)\n',
+        stderr: '',
+      });
+    });
+
+    it('answers --version for a Config whose secret is not set, without a debug session', async () => {
+      const file = await writeScript(NEEDY.replace('token = %env(NEEDED_TOKEN)%', 'token = %secret(NEEDED_TOKEN)%'));
+      const runtime = await Runtime.create(apps, { env });
+      running.push(runtime);
+      const stdout = recorder();
+      const stderr = recorder();
+      const { exitCode } = await runtime.invoke(
+        file,
+        { args: ['--version'], stdout, stderr },
+        { debug: { host: '127.0.0.1', port: 0, wait: true } },
+      );
+      expect({ exitCode, stdout: stdout.text() }).toEqual({ exitCode: 0, stdout: 'Greeter 1.0.0\n' });
+      const recording = runtime.debugger;
+      if (!(recording instanceof RecordingDebugger)) {
+        throw new Error('The distribution has no recording debugger');
+      }
+      expect(recording.services).toEqual([]);
+      await expect(invoke(file, ['hello', '--name', 'Ann'])).rejects.toThrow(
+        /^Cannot evaluate config\.token in Config at .*: The secret 'NEEDED_TOKEN', read at .*, is not set\. /,
+      );
+    });
+  });
 });
 
 describe('Runtime.close', () => {

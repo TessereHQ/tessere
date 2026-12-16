@@ -17,12 +17,13 @@ import type {
   ServiceModelNode,
 } from '@tessere/core';
 import { isApp, isService } from '@tessere/core';
+import { answersWithoutCommand } from '@tessere/cli';
 import { Dsl, EXPORT_FORMAT } from '@tessere/dsl';
 import type { DistributionExport, DslResult, SourceReader } from '@tessere/dsl';
 import { readPackage } from '@tessere/manifest';
 import { isMock, LogRecorder, planTests } from '@tessere/test';
 import type { FileResult, Plan, PlannedTest, Test, TestResult } from '@tessere/test';
-import { Builder } from './Builder';
+import { Builder, ConfigError } from './Builder';
 import type { IBuildSession } from './Builder';
 import { debugPlaces } from './DebugPlaces';
 import type { Distribution } from './Distribution';
@@ -254,6 +255,10 @@ function listenerNodes(model: ServiceModelNode): ServiceModelNode[] {
     .flat()
     .filter(({ kind }) => kind === 'listener');
 }
+
+// The kinds of an app's blocks that only its commands use, which a line that
+// runs no command is answered without (CLI-016).
+const LEFT_OUT: ReadonlySet<string> = new Set(['connector', 'model', 'workflow', 'agent', 'logger']);
 
 // The system log, with the number of the worker that writes it on each
 // record, for a service that runs on several workers.
@@ -577,7 +582,17 @@ export class Runtime {
       // they are built is traced too (FW-017).
       await this.startTelemetry(model, { worker: { number: 1, count: 1 } });
       const builder = new Builder(this.serviceLocator, this.env, this.read, rootOf(script, options));
-      const session = await builder.session(model);
+      let session: IBuildSession;
+      try {
+        session = await builder.session(model);
+      } catch (error) {
+        // A line that runs no command, such as `--help`, doesn't need what
+        // the commands do (CLI-016).
+        if (error instanceof ConfigError && answersWithoutCommand(invocation.args)) {
+          return { diagnostics, exitCode: await this.answerWithoutConfig(builder, model, invocation, error) };
+        }
+        throw error;
+      }
       let app: unknown;
       try {
         app = await session.instance(model);
@@ -608,6 +623,51 @@ export class Runtime {
       }
     } finally {
       this.invoking = false;
+    }
+  }
+
+  // Answers a line that runs no command, such as `--help`, for an app whose
+  // Config can't be evaluated (CLI-016): with what the line reads, the app's
+  // options, outputs and commands, built with the keys of the Config that
+  // can be evaluated, and without its definitions and its Logger, which only
+  // a command uses. No debug session starts, since nothing runs. If the app
+  // can't be built so, as when a value of it evaluated at instantiation may
+  // read a key left out, the line fails with the error of the whole build,
+  // `failure`.
+  private async answerWithoutConfig(
+    builder: Builder,
+    model: ServiceModelNode,
+    invocation: Invocation,
+    failure: ConfigError,
+  ): Promise<number> {
+    const children: ServiceModelNode['children'] = {};
+    for (const [name, child] of Object.entries(model.children)) {
+      if (Array.isArray(child)) {
+        children[name] = child.filter((each) => !LEFT_OUT.has(each.kind));
+      } else if (!LEFT_OUT.has(child.kind)) {
+        children[name] = child;
+      }
+    }
+    const lean: ServiceModelNode = { ...model, children };
+    let session: IBuildSession;
+    try {
+      session = await builder.session(lean, { partialConfig: true });
+    } catch {
+      throw failure;
+    }
+    try {
+      const app = await session.instance(lean);
+      if (!isApp(app)) {
+        throw failure;
+      }
+      this.log.debug('The app answers a line that runs no command without its whole Config', {
+        error: failure.message,
+      });
+      return await app.run(listenerContext(app, this.serviceLocator.context), invocation);
+    } catch {
+      throw failure;
+    } finally {
+      await session.close();
     }
   }
 

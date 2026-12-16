@@ -127,7 +127,7 @@ Logger
 
 A `ConsoleSink` of the app's own needs `output = "stderr"`, or the log is mixed with what the app writes.
 
-A variable that `Config` needs and isn't set stops every line, `--help` included, so give it a default if not every command needs it.
+A variable that `Config` needs and isn't set stops every line that runs a command, so give it a default if not every command needs it. `--help`, `--version` and an empty line answer without it.
 
 ## Test the line
 

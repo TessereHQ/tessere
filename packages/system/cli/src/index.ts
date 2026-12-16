@@ -573,6 +573,26 @@ export function standardOptions(subject: string): Option[] {
   ];
 }
 
+// The directives of `--version` and `--help`, as `standardOptions` gives them.
+const ANSWERS = new Set(
+  standardOptions('')
+    .filter(({ name }) => name === 'version' || name === 'help')
+    .flatMap(({ directives }) => directives),
+);
+
+/**
+ * Whether `runProgram` answers a line without running a command, whatever
+ * the program, as long as it has the options of `standardOptions` and no
+ * command or group named as one of their directives (CLI-016): an empty
+ * line, and one that has an item that is a directive of `--version` or
+ * `--help`, such as `greet --help` or `-v`. Such a line gives the help or
+ * the version, or, given twice, a mistake, so that a program can answer it
+ * without what its commands need.
+ */
+export function answersWithoutCommand(args: readonly string[]): boolean {
+  return args.length === 0 || args.some((item) => ANSWERS.has(item));
+}
+
 /** A command line that names a command, with what it gives, read. */
 export type CommandLine = {
   /** The command the line names. */
@@ -628,7 +648,8 @@ function messageOf(error: unknown): string {
  *   error it throws is written to stderr, and gives 1.
  *
  * The global options are those whose names are `quiet`, `nocolor`, `version`
- * and `help`, as `standardOptions` gives them.
+ * and `help`, as `standardOptions` gives them. It never calls `run` for a
+ * line that `answersWithoutCommand` holds (CLI-016).
  */
 export async function runProgram(
   program: Program,
