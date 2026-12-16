@@ -596,7 +596,7 @@ export function callOf(request: unknown, context: CallContext): Call {
       throw new Problem('REDIS_INVALID_REQUEST', `${command} needs ${name}`);
     }
   }
-  const format = request.format ?? 'text';
+  const format = request.format === undefined ? 'text' : request.format;
   if (!REDIS_FORMATS.includes(format as RedisFormat)) {
     throw new Problem('REDIS_INVALID_REQUEST', `format must be one of ${REDIS_FORMATS.join(', ')}`);
   }

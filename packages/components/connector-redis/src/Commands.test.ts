@@ -111,10 +111,14 @@ describe('callOf', () => {
       ]);
     });
 
-    it('refuses a format it does not know', () => {
+    it('refuses a format it does not know, and a null one', () => {
       expect(problem(() => call({ command: 'GET', key: 'k', format: 'xml' })).message).toBe(
         'format must be one of text, json',
       );
+      expect(problem(() => call({ command: 'GET', key: 'k', format: null }))).toEqual({
+        code: 'REDIS_INVALID_REQUEST',
+        message: 'format must be one of text, json',
+      });
     });
 
     it('names the commands it runs, and those that write', () => {
