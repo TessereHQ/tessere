@@ -143,6 +143,11 @@ export class GrpcConnector implements IConnector<GrpcConnectorRequest, GrpcConne
     if (typeof config.address !== 'string' || config.address === '') {
       throw new Error(`${this.what} has no address`);
     }
+    // grpc-js would read `http` as a resolver it doesn't have, and each call
+    // would fail without saying why.
+    if (/^https?:\/\//i.test(config.address)) {
+      throw new Error(`${this.what}: address must be host:port, not the URL '${config.address}'`);
+    }
     if (typeof config.service !== 'string' || config.service === '') {
       throw new Error(`${this.what} has no service`);
     }

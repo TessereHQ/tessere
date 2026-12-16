@@ -102,7 +102,7 @@ So start the service once with `tessere run` and make it run each step. The firs
 - **Only a method that the `.proto` marks is tried again,** with `idempotency_level` `NO_SIDE_EFFECTS` or `IDEMPOTENT`, and only for `UNAVAILABLE`. If it doesn't say so of a method that is safe to repeat, add the option to your copy. A call of any other, such as the charge above, may have been done although it failed, so it needs an id that stays the same when the caller tries again.
 - **By default, the retries bridge an absence of 600 ms.** For a server that takes longer to restart, raise `retryCount` or `retryDelay`, so that the delays, each twice the one before, add up to 2 seconds more than the restart takes: by then, the connector tries to connect only every 2 seconds or so, and calls fail at once in between.
 - `timeout`, 30 seconds by default, holds for each attempt. When it has passed, the call isn't tried again.
-- A wrong `address`, such as one with `http://`, and TLS where the server has none show only as `GRPC_UNAVAILABLE` at the first call. With `verify = true`, the service doesn't start then, nor while the server is down.
+- An `address` is `host:port`, never a URL: one with `http://` or `https://` keeps the service from starting. A wrong host or port, and TLS where the server has none, show only as `GRPC_UNAVAILABLE` at the first call. With `verify = true`, the service doesn't start then, nor while the server is down.
 
 ## In tests
 

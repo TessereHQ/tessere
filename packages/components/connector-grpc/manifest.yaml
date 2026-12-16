@@ -21,7 +21,9 @@ types:
             address:
               type: string
               minLength: 1
-              description: 'The server, as `host:port`, or any target gRPC takes, such as `dns:///orders.internal:443`.'
+              description: >-
+                The server, as `host:port`, or any target gRPC takes, such as `dns:///orders.internal:443`, but not a URL
+                such as `http://orders.internal:443`.
               x-tessere: { expression: instantiation }
             # Never an expression, so that it is the same on every start.
             proto:
