@@ -339,10 +339,14 @@ export class Neo4jConnector implements IConnector<Neo4jConnectorRequest, Neo4jCo
     }
     const start = performance.now();
     let label: Label = {};
+    // Whether what failed was the check of the database, not of a query.
+    let ofDatabase = false;
     try {
       await this.driver.verifyConnectivity(this.database === undefined ? {} : { database: this.database });
       if (this.database !== undefined) {
+        ofDatabase = true;
         await this.checkDatabase(this.database);
+        ofDatabase = false;
       }
       for (const query of this.queries) {
         label = { query: query.getId() };
@@ -353,12 +357,16 @@ export class Neo4jConnector implements IConnector<Neo4jConnectorRequest, Neo4jCo
       await this.close().catch(() => undefined);
       const failure = this.failure(error, false);
       const about = 'query' in label ? `the query '${label.query}'` : 'its queries';
+      const database = `'${this.database ?? ''}'`;
+      const unreachable = failure.code === 'NEO4J_CONNECTION' || failure.code === 'NEO4J_TIMEOUT';
       const message =
-        failure.fields.neo4jCode === DATABASE_NOT_FOUND && this.database !== undefined
-          ? `Neo4jConnector '${this.id}': Neo4j has no database '${this.database}'`
-          : failure.code === 'NEO4J_CONNECTION' || failure.code === 'NEO4J_TIMEOUT'
+        ofDatabase && failure.fields.neo4jCode === DATABASE_NOT_FOUND
+          ? `Neo4jConnector '${this.id}': Neo4j has no database ${database}`
+          : unreachable
             ? `Neo4jConnector '${this.id}' can't check ${about}, since Neo4j can't be reached: ${failure.message}. With verify = false, the service starts without checking them`
-            : `Neo4jConnector '${this.id}': ${about} is not valid: ${failure.message}`;
+            : ofDatabase
+              ? `Neo4jConnector '${this.id}' may not use the database ${database}: ${failure.message}`
+              : `Neo4jConnector '${this.id}': ${about} is not valid: ${failure.message}`;
       throw new Neo4jConnectorError(
         message,
         failure.code,

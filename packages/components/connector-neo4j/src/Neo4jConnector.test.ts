@@ -726,6 +726,39 @@ describe('Neo4jConnector.checkQueries', () => {
     expect(events.named('queries.checked')).toHaveLength(1);
   });
 
+  it('names the database that the user may not use', async () => {
+    fake.answer = (query): Answer =>
+      query === 'RETURN 1'
+        ? {
+            failure: {
+              code: 'Neo.ClientError.Security.Forbidden',
+              message: "Database access is not allowed for user 'neo4j' with roles [PUBLIC].",
+            },
+          }
+        : {};
+    const error = await failure(connector({ database: 'shop' }, []).checkQueries());
+    expect(error.code).toBe('NEO4J_PERMISSION');
+    expect(error.query).toBeUndefined();
+    expect(error.message).toBe(
+      "Neo4jConnector 'graph' may not use the database 'shop': Database access is not allowed for user '…' with roles [PUBLIC].",
+    );
+    expect(fake.named('RUN')).toHaveLength(1);
+  });
+
+  it("doesn't take a database that a query's own Cypher names for the connector's", async () => {
+    fake.plan = () => ({
+      failure: {
+        code: 'Neo.ClientError.Database.DatabaseNotFound',
+        message: "Database does not exist. Database name: 'archive'.",
+      },
+    });
+    const error = await failure(connector({ database: 'shop' }, [customer]).checkQueries());
+    expect(error.code).toBe('NEO4J_CONNECTION');
+    expect(error.query).toBe('customer');
+    expect(error.message).toContain("the query 'customer'");
+    expect(error.message).not.toContain('no database');
+  });
+
   it('checks nothing with verify = false', async () => {
     await connector({ verify: false }).checkQueries();
     expect(fake.messages).toEqual([]);
