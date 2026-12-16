@@ -347,16 +347,27 @@ export class FilesystemListener implements IListener, IInjectable {
   }
 
   // What a change starts: the first watcher that handles it, and the change
-  // as `file`. Undefined if no watcher handles it.
+  // as `file`. Undefined if no watcher handles it. A file there at start that
+  // changed before it settled is `changed` for a watcher that doesn't take
+  // the files there at start, as its changes would have been.
   private taskOf(change: Change, time: string): Task | undefined {
-    const watcher = this.watchers.find((candidate) => candidate.handles(change.kind, change.path, change.existing));
-    if (watcher === undefined) {
+    const kindFor = (candidate: Watcher): ChangeKind | undefined => {
+      if (candidate.handles(change.kind, change.path, change.existing)) {
+        return change.kind;
+      }
+      return change.changedSinceStart === true && candidate.handles('changed', change.path, false)
+        ? 'changed'
+        : undefined;
+    };
+    const watcher = this.watchers.find((candidate) => kindFor(candidate) !== undefined);
+    const kind = watcher === undefined ? undefined : kindFor(watcher);
+    if (watcher === undefined || kind === undefined) {
       return undefined;
     }
     const name = posix.basename(change.path);
     const file: FileValue = {
       watcher: watcher.getId(),
-      event: change.kind,
+      event: kind,
       path: change.path,
       name,
       dir: posix.dirname(change.path),

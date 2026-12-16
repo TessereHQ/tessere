@@ -16,6 +16,12 @@ export type Change = {
   readonly modified?: string;
   /** Whether the file was there when the file watcher started. */
   readonly existing: boolean;
+  /**
+   * For a file there at start that was still being written, reported once it
+   * settled: true when it changed after the start, so that it is a `changed`
+   * for those who don't take the files there at start.
+   */
+  readonly changedSinceStart?: boolean;
 };
 
 /** What a file watcher watches. */
@@ -52,7 +58,8 @@ export interface IFileWatcher {
  * reported, each as `created` and `existing`, except those still being
  * written, whose size hasn't stayed the same for `settle` milliseconds: it
  * doesn't wait for those, which may never settle, and reports each, still as
- * `existing`, once it has settled.
+ * `existing`, once it has settled, with `changedSinceStart` if it changed
+ * meanwhile.
  */
 export type FileWatcherFactory = (options: FileWatcherOptions, handlers: FileWatcherHandlers) => Promise<IFileWatcher>;
 
@@ -149,7 +156,14 @@ export const watchFiles: FileWatcherFactory = async ({ sandbox, paths, settle, p
     chain = chain.then(() => (closed ? undefined : step())).catch(handlers.error);
   };
 
-  const handle = async (event: 'add' | 'change' | 'unlink', absolute: string, existing: boolean): Promise<void> => {
+  // `atStart` is the fingerprint of a file there at start that was waited
+  // for, to tell whether it changed meanwhile.
+  const handle = async (
+    event: 'add' | 'change' | 'unlink',
+    absolute: string,
+    existing: boolean,
+    atStart?: string,
+  ): Promise<void> => {
     const path = sandbox.relative(absolute);
     if (path === undefined || path === '.') {
       return;
@@ -181,7 +195,14 @@ export const watchFiles: FileWatcherFactory = async ({ sandbox, paths, settle, p
     }
     const kind: ChangeKind = previous === undefined ? 'created' : 'changed';
     known.set(path, seen);
-    handlers.change({ kind, path, size: stats.size, modified: stats.mtime.toISOString(), existing });
+    handlers.change({
+      kind,
+      path,
+      size: stats.size,
+      modified: stats.mtime.toISOString(),
+      existing,
+      ...(atStart !== undefined && atStart !== seen ? { changedSinceStart: true } : {}),
+    });
   };
 
   // Resolves with whether the file is still there once its size and
@@ -213,7 +234,8 @@ export const watchFiles: FileWatcherFactory = async ({ sandbox, paths, settle, p
   // Reports a file there at start, as `existing`: at once if it has settled,
   // and otherwise once it has, without holding up the changes after it, so
   // that starting doesn't wait for a file that is still being written, which
-  // may never settle.
+  // may never settle. A file that changed meanwhile is reported with
+  // `changedSinceStart`, which stands for the changes left to the wait.
   const existingFile = async (absolute: string): Promise<void> => {
     const path = sandbox.relative(absolute);
     let stats;
@@ -228,6 +250,7 @@ export const watchFiles: FileWatcherFactory = async ({ sandbox, paths, settle, p
       return;
     }
     const wait = {};
+    const atStart = fingerprint(stats);
     unsettled.set(path, wait);
     settled(absolute, stats)
       .then((there) => {
@@ -237,7 +260,7 @@ export const watchFiles: FileWatcherFactory = async ({ sandbox, paths, settle, p
           }
           unsettled.delete(path);
           if (there) {
-            await handle('add', absolute, true);
+            await handle('add', absolute, true, atStart);
           }
         });
       })
