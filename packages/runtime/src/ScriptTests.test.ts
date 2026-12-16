@@ -626,6 +626,66 @@ describe('Runtime.test', () => {
     });
   });
 
+  it('builds the workflows that the fields of one request run at once, and what they share, as the service does', async () => {
+    const dir = await writeProject({
+      'schema.graphql': `type Query {
+  greet: String!
+  hello: String!
+}
+`,
+      'index.tess': `Service
+  name = "Greetings"
+
+  GraphqlListener(api)
+    Config
+      port = 4000
+      schema = %file("schema.graphql")%
+    Queries
+      Query(greet)
+        Workflow(@greet)
+      Query(hello)
+        Workflow(@hello)
+
+  Workflow(greet)
+    Result: string
+      resolver = {{ "Hi " + state.name }}
+    Steps
+      WorkflowStep(name)
+        workflow = @name
+
+  Workflow(hello)
+    Result: string
+      resolver = {{ "Hello " + state.name }}
+    Steps
+      WorkflowStep(name)
+        workflow = @name
+
+  Workflow(name)
+    Result: string
+    Steps
+      DataStep(name)
+        resolver = {{ "Ada" }}
+`,
+      'index.test.tess': `TestSuite
+  Test(at-once)
+    Listener(@api)
+      event
+        query = "{ a: greet b: greet c: hello }"
+    Expect
+      reply
+        status = 200
+        data
+          a = "Hi Ada"
+          b = "Hi Ada"
+          c = "Hello Ada"
+`,
+    });
+    const result = await (await runtime()).test(join(dir, 'index.test.tess'));
+    expect(result.diagnostics.map(({ message }) => message)).toEqual([]);
+    expect(result.files[0]?.problems).toEqual([]);
+    expect(failuresOf(result.files)).toEqual({ 'at-once': [] });
+  });
+
   it('refuses to run while it runs a service', async () => {
     const [, { created, dir }] = await onFreePort(async (port) => {
       const dir = await writeProject({

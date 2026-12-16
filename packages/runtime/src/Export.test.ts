@@ -89,6 +89,7 @@ describe('Runtime.export', () => {
       '@tessere/config',
       '@tessere/workflow',
       '@tessere/listener-http',
+      '@tessere/listener-graphql',
       '@tessere/listener-schedule',
       '@tessere/connector-http',
       '@tessere/logger',
