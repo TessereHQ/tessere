@@ -46,11 +46,6 @@ export class EventStream {
     return this.opened;
   }
 
-  /** Whether the client went away before the stream ended. */
-  isClosed(): boolean {
-    return this.closed;
-  }
-
   /**
    * A channel for one call's run, which sends what the call's `Stream` block
    * lets the client see.

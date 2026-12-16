@@ -1391,6 +1391,131 @@ describe('listener-level responders', () => {
       { name: 'request.failed', data: { reason: 'responder', responder: 'not-found', error: 'oops', statusCode: 500 } },
     ]);
   });
+
+  it('fail the request for themselves, without the problems or the methods of the response they replace', async () => {
+    const broken = (id: string) =>
+      responder(id, {
+        condition: () => {
+          throw new Error('broken replacement');
+        },
+      });
+    const { url, events } = await serve(
+      [route({ handlers: [handler('first', { id: 'h' })] })],
+      () => {
+        throw new WorkflowParamsError('first', [{ path: 'id', message: 'is missing' }]);
+      },
+      { responders: [broken('internal-server-error'), broken('method-not-allowed')] },
+    );
+    expect((await post(`${url}/things`, {})).status).toBe(500);
+    expect((await fetch(`${url}/things`)).status).toBe(500);
+    expect(events.outcomes().map(({ data }) => data)).toEqual([
+      {
+        route: 'my-route',
+        handler: 'h',
+        workflow: 'first',
+        reason: 'responder',
+        responder: 'internal-server-error',
+        error: 'broken replacement',
+        method: 'POST',
+        path: '/things',
+        statusCode: 500,
+        duration: expect.any(Number),
+      },
+      {
+        reason: 'responder',
+        responder: 'method-not-allowed',
+        error: 'broken replacement',
+        method: 'GET',
+        path: '/things',
+        statusCode: 500,
+        duration: expect.any(Number),
+      },
+    ]);
+  });
+});
+
+describe('a client that goes away before it is answered (LHTTP-021)', () => {
+  // Posts to the listener, and closes the connection once `closing` has
+  // resolved, without waiting for the answer.
+  function postAndLeave(url: string, closing: Promise<void>): void {
+    const request = httpRequest(`${url}/things`, { method: 'POST', headers: { 'content-type': 'application/json' } });
+    request.on('error', () => undefined);
+    request.end('{}');
+    void closing.then(() => request.destroy());
+  }
+
+  // Resolves once the request's outcome has been reported.
+  async function ended(events: Events): Promise<Emitted> {
+    for (;;) {
+      const outcome = events.outcomes()[0];
+      if (outcome !== undefined) {
+        return outcome;
+      }
+      await delay(5, undefined);
+    }
+  }
+
+  it('starts no further handler, sends nothing, and ends the request as cancelled', async () => {
+    let arrived: () => void = () => undefined;
+    const arrival = new Promise<void>((resolve) => (arrived = resolve));
+    let release: () => void = () => undefined;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const first = handler('first', {
+      id: 'check',
+      responders: [responder('denied', { condition: () => false, statusCode: 401 })],
+    });
+    const telemetry = new RecordingTelemetry();
+    const { url, calls, events } = await serve(
+      [route({ handlers: [first, handler('second')] })],
+      async (_params, id) => {
+        if (id === 'first') {
+          arrived();
+          await released;
+        }
+        return {};
+      },
+      { telemetry: telemetry.handle('HttpListener', 'my-listener') },
+    );
+    postAndLeave(url, arrival);
+    await arrival;
+    // The listener sees the connection close while the first workflow runs.
+    await delay(50, undefined);
+    release();
+    expect(await ended(events)).toEqual({
+      name: 'request.cancelled',
+      data: {
+        route: 'my-route',
+        handler: 'check',
+        workflow: 'first',
+        method: 'POST',
+        path: '/things',
+        duration: expect.any(Number),
+      },
+      session: { id: 's1' },
+    });
+    expect(calls.workflows.map(({ id }) => id)).toEqual(['first']);
+    // Nothing was sent, so the span has no status, and doesn't fail.
+    const [span] = telemetry.spans;
+    expect(span?.attributes).toMatchObject({ 'tessere.outcome': 'cancelled' });
+    expect(span?.attributes).not.toHaveProperty(['http.response.status_code']);
+    expect(span?.failure).toBeUndefined();
+  });
+
+  it("starts no handler's call once it has gone, as while the call's point is paused", async () => {
+    const recording = new RecordingDebugger();
+    recording.pauseAt(({ name }) => name === 'call');
+    const { url, calls, events } = await serve([route({ handlers: [handler('first')] })], () => ({}), {
+      debug: recording.handle('HttpListener', 'my-listener'),
+    });
+    let leave: () => void = () => undefined;
+    postAndLeave(url, new Promise<void>((resolve) => (leave = resolve)));
+    const paused = await recording.nextPause();
+    leave();
+    await delay(50, undefined);
+    recording.resume(paused);
+    expect(await ended(events)).toMatchObject({ name: 'request.cancelled', data: { workflow: 'first' } });
+    expect(calls.workflows).toEqual([]);
+  });
 });
 
 // An error of a route's check, with one problem.
@@ -1592,6 +1717,9 @@ describe("a route's check of responses", () => {
     expect(events.outcomes()).toMatchObject([
       { name: 'request.failed', data: { reason: 'responder', responder: 'internal-server-error', error: 'oops' } },
     ]);
+    // What the response it was replacing was invalid for is not the reason.
+    expect(events.outcomes()[0]?.data).not.toHaveProperty('problems');
+    expect(events.outcomes()[0]?.data).not.toHaveProperty('status');
   });
 
   it('fails the request unexpectedly when it fails itself', async () => {

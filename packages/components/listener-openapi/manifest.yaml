@@ -257,7 +257,9 @@ types:
       request.cancelled:
         level: info
         message: The client went away
-        description: The connection of a request answered with a stream closed before its run finished, which was cancelled.
+        description: >-
+          The client went away before the response ended: nothing more was sent, and no further handler, workflow or
+          agent was started. An agent streaming to it was cancelled; a workflow already running went on to its end.
         data:
           type: object
           properties:
