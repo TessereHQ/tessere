@@ -82,15 +82,28 @@ export type SchemaOptions = {
   /**
    * On a type's schema, or an object's: entries of which a block, or keys of
    * which the object, gives exactly one, such as a handler's `Workflow` or
-   * `Agent`.
+   * `Agent`. A schema may have `atMostOne` too, and each is checked.
    */
   exactlyOne?: string[];
   /**
    * On a type's schema, or an object's: entries of which a block, or keys of
    * which the object, gives at most one, such as a handler's `Workflow` or
-   * `Agent`, of which it may also give none.
+   * `Agent`, of which it may also give none. A schema may have `exactlyOne`
+   * too, and each is checked.
    */
   atMostOne?: string[];
+  /**
+   * Not written in a manifest: further groups of entries, or keys, of each
+   * of which a value gives at most one, beside `atMostOne`. `partialSchema`
+   * writes it for a schema with both `exactlyOne` and `atMostOne`: the
+   * example's `atMostOne` is the schema's `exactlyOne`, as for a schema with
+   * only that, and this holds the schema's `atMostOne`, so that an example
+   * may give one of each, and a reader that doesn't know it still checks the
+   * first.
+   *
+   * @internal
+   */
+  atMostOneGroups?: string[][];
   /**
    * On a type's schema, or an object's: entries of which a block, or keys of
    * which the object, gives at least one, and may give several, such as the
@@ -470,10 +483,11 @@ export function fieldSchemaOf(type: ManifestType | undefined, field: SchemaField
 /**
  * A copy of a schema in which no property is required or has a default, at
  * any depth, and of the keys an object must give exactly one of, at most one
- * is: what an example of a value must match, which gives only what it is
- * about. It says nothing of when expressions are evaluated, or what they
- * read, since an example's are evaluated where the example is written, not
- * where the value it is an example of is made.
+ * is, as of those it gives at most one of: what an example of a value must
+ * match, which gives only what it is about. A schema with both keeps its
+ * `atMostOne` too, in `atMostOneGroups`. It says nothing of when expressions are
+ * evaluated, or what they read, since an example's are evaluated where the
+ * example is written, not where the value it is an example of is made.
  */
 export function partialSchema(
   schema: ManifestSchema,
@@ -488,8 +502,24 @@ export function partialSchema(
   copies.set(schema, copy);
   const options = schema['x-tessere'];
   if (options !== undefined) {
-    const { exactlyOne, atLeastOne: _atLeastOne, expression: _expression, scope: _scope, ...others } = options;
-    const kept = exactlyOne === undefined ? others : { ...others, atMostOne: exactlyOne };
+    const {
+      exactlyOne,
+      atMostOne,
+      atLeastOne: _atLeastOne,
+      expression: _expression,
+      scope: _scope,
+      ...others
+    } = options;
+    // Each group becomes one of which an example gives at most one, and a
+    // schema with two keeps both.
+    const kept: SchemaOptions = { ...others };
+    const group = exactlyOne ?? atMostOne;
+    if (group !== undefined) {
+      kept.atMostOne = group;
+    }
+    if (exactlyOne !== undefined && atMostOne !== undefined) {
+      kept.atMostOneGroups = [atMostOne];
+    }
     if (Object.keys(kept).length === 0) {
       delete copy['x-tessere'];
     } else {

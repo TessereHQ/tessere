@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 import type { ExpressionCheck, ExpressionEngines, IExpressionEngine, IResolver } from '@tessere/core';
-import type { Manifest } from '@tessere/manifest';
+import type { Manifest, ManifestSchema } from '@tessere/manifest';
 import type { Node } from './Node';
 import { Parser } from './Parser';
 import { ParserLoader } from './ParserLoader';
@@ -570,5 +570,134 @@ describe('source locations', () => {
 
   it('prints a diagnostic without a location', () => {
     expect(new Diagnostic('error', 'DSL_UNKNOWN_NAME', 'nope', null).toString()).toBe('error DSL_UNKNOWN_NAME: nope');
+  });
+});
+
+// A type may have both `exactlyOne` and `atMostOne`, as the Redis
+// connector's request does, and each is checked on its own (DSL-112).
+describe('exactlyOne and atMostOne on one schema', () => {
+  const choices = { exactlyOne: ['key', 'channel'], atMostOne: ['value', 'fields'] };
+  const request: ManifestSchema = {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      key: { type: 'string' },
+      channel: { type: 'string' },
+      value: { type: 'string' },
+      fields: { type: 'object' },
+    },
+    'x-tessere': choices,
+  };
+  const both: Manifest = {
+    types: {
+      Service: {
+        kind: 'service',
+        id: 'none',
+        schema: {
+          type: 'object',
+          properties: {
+            Workflows: { type: 'array', items: { 'x-tessere': { component: { kind: 'workflow' } } } },
+            Connectors: { type: 'array', items: { 'x-tessere': { component: { kind: 'connector' } } } },
+            Mocks: { type: 'array', items: { 'x-tessere': { component: { kind: 'mock' } } } },
+          },
+        },
+      },
+      Workflow: {
+        kind: 'workflow',
+        id: 'required',
+        schema: { type: 'object', properties: { Result: { 'x-tessere': { schema: true } } } },
+      },
+      Kv: { kind: 'connector', id: 'required', schema: { type: 'object' }, request },
+      // A block with both groups, the second of which holds a result in
+      // place of an error, and an object with both.
+      Call: {
+        kind: 'mock',
+        id: { reference: 'workflow' },
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            key: { type: 'string' },
+            channel: { type: 'string' },
+            result: { 'x-tessere': { keysOf: { reference: '$id', schema: 'Result' } } },
+            error: { type: 'string' },
+            options: request,
+          },
+          'x-tessere': { exactlyOne: ['key', 'channel'], atMostOne: ['result', 'error'] },
+        },
+      },
+      // A mock of the connector, whose request is an example of the
+      // connector's.
+      Mock: {
+        kind: 'mock',
+        id: { reference: 'connector' },
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            request: { type: 'object', 'x-tessere': { schemaOf: { field: 'request', partial: true } } },
+          },
+        },
+      },
+    },
+  };
+  const validator = new Validator([both], engines, 'Service');
+  const run = (mocks: string) =>
+    validator
+      .validate(
+        parse(`Service
+  Workflows
+    Workflow(flow)
+      Result
+        total: number
+  Connectors
+    Kv(kv)
+  Mocks
+${indent(mocks, 4)}`),
+      )
+      .map(({ code, message }) => `${code}: ${message}`);
+
+  it('takes one of the first group and none or one of the second, in a block', () => {
+    expect(run('Call(@flow)\n  key = "k"\n  result\n    total = 1')).toEqual([]);
+    expect(run('Call(@flow)\n  channel = "c"\n  error = "e"')).toEqual([]);
+  });
+
+  it('reports several of either group of a block, and none of the first', () => {
+    expect(run('Call(@flow)\n  key = "k"\n  error = "e"\n  result\n    total = 1')).toEqual([
+      'DSL_EXCLUSIVE: Call takes only one of result, error, not result and error',
+    ]);
+    expect(run('Call(@flow)\n  error = "e"')).toEqual(['DSL_MISSING_REQUIRED: Call needs one of: key, channel']);
+    expect(run('Call(@flow)\n  key = "k"\n  channel = "c"\n  error = "e"\n  result\n    total = 1')).toEqual([
+      'DSL_EXCLUSIVE: Call takes only one of key, channel, not key and channel',
+      'DSL_EXCLUSIVE: Call takes only one of result, error, not result and error',
+    ]);
+  });
+
+  it('leaves out an entry of the second group for another, when the first group is given too', () => {
+    expect(run('Call(@flow)\n  key = "k"\n  error = "e"')).toEqual([]);
+    // Without the error, the result left out is checked as empty.
+    expect(run('Call(@flow)\n  key = "k"')).toEqual([
+      "DSL_MISSING_REQUIRED: 'total' is required by the Result of @flow",
+    ]);
+  });
+
+  it('reports several of either group of an object, and none of the first', () => {
+    const options = (body: string) => run(`Call(@flow)\n  key = "k"\n  error = "e"\n  options\n${indent(body, 4)}`);
+    expect(options('key = "k"\nvalue = "v"')).toEqual([]);
+    expect(options('key = "k"\nvalue = "v"\nfields\n  a = 1')).toEqual([
+      "DSL_EXCLUSIVE: 'options' takes only one of value, fields, not value and fields",
+    ]);
+    expect(options('value = "v"')).toEqual(["DSL_MISSING_REQUIRED: 'options' needs one of: key, channel"]);
+  });
+
+  it('checks both groups of an example, of each of which it gives at most one', () => {
+    const mock = (body: string) => run(`Mock(@kv)\n  request\n${indent(body, 4)}`);
+    expect(mock('value = "v"')).toEqual([]);
+    expect(mock('key = "k"\nchannel = "c"')).toEqual([
+      "DSL_EXCLUSIVE: 'request' takes only one of key, channel, not key and channel",
+    ]);
+    expect(mock('key = "k"\nvalue = "v"\nfields\n  a = 1')).toEqual([
+      "DSL_EXCLUSIVE: 'request' takes only one of value, fields, not value and fields",
+    ]);
   });
 });
