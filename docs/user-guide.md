@@ -1240,16 +1240,18 @@ In some cases the listener answers on its own, with a body such as `{ "message":
 | Status | When                                                                                                                          |
 | ------ | ----------------------------------------------------------------------------------------------------------------------------- |
 | 400    | The body is JSON that isn't valid, or is empty                                                                                |
+| 400    | The path isn't validly percent-encoded, as in `/orders/%zz`                                                                   |
 | 404    | No route matches the request                                                                                                  |
 | 405    | A route matches the path, with another method. The `Allow` header lists the methods it takes                                  |
 | 413    | The request body is larger than 1 MiB                                                                                         |
+| 414    | A path parameter's value is longer than 100 characters                                                                        |
 | 415    | The request has a body whose `Content-Type` is neither `application/json` nor `text/plain`                                    |
 | 500    | A handler can't build valid parameters for its workflow, a mistake in the script                                              |
 | 500    | A workflow, an agent or a `store` fails, a responder fails, a validator's condition can't be evaluated, or no handler answers |
 
-The HTTP server refuses a few requests before the listener sees them, in a form of its own and without a record in the log: a path that isn't validly encoded (400), a path parameter longer than 100 characters (414), and headers over 16 KiB (431).
+The HTTP server refuses a few requests before the listener sees them, in a form of its own and without a record in the log: a request that can't be parsed as HTTP (400), and headers over 16 KiB (431).
 
-To answer with your own response instead, give the listener a responder whose id is the response's: `bad-request`, `not-found`, `method-not-allowed`, `payload-too-large`, `unsupported-media-type` or `internal-server-error`. Without a `statusCode` of its own, it keeps the response's status:
+To answer with your own response instead, give the listener a responder whose id is the response's: `bad-request`, `not-found`, `method-not-allowed`, `payload-too-large`, `unsupported-media-type` or `internal-server-error`; the 414 has none. Without a `statusCode` of its own, it keeps the response's status:
 
 ```text
 HttpListener(api)

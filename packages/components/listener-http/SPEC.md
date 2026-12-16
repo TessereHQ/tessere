@@ -75,10 +75,11 @@ Core defines no interfaces for routes, handlers or responders (CORE-019), and th
   | 404    | No route matches the path (LSN-004).                                                                                                                        | info      |
   | 405    | A route matches the path, with another method (LHTTP-014).                                                                                                  | info      |
   | 400    | The body cannot be parsed, such as invalid JSON. Other 4xx errors of the HTTP server keep their own status, such as 415 for an unsupported content type.    | info      |
+  | 400    | The path cannot be decoded, such as `/a/%zz`, a bad percent escape. A path parameter longer than the HTTP server takes keeps its own status, 414.           | info      |
   | 500    | A handler cannot map the request to its workflow's parameters, or the workflow rejects them with a `WorkflowParamsError`, mistakes in the script (LSN-009). | error     |
   | 500    | A workflow or a store fails, a responder fails, no responder of the handler that called answers, or no handler answers the request.                         | error     |
 
-  Beyond a body it cannot parse, the listener doesn't judge a request: one that isn't valid is answered with 400 by a check of the request, a handler's validators ([Validators](#validators)) or a handler's responder that answers with 400. A workflow's `Params` don't check a request: they are the contract between the script and the workflow.
+  Beyond a body it cannot parse, or a path it cannot decode, the listener doesn't judge a request: one that isn't valid is answered with 400 by a check of the request, a handler's validators ([Validators](#validators)) or a handler's responder that answers with 400. A workflow's `Params` don't check a request: they are the contract between the script and the workflow.
 
 - **LHTTP-007** _Withdrawn._ Previously required a route's validators to be called before its workflow. A handler's validators do that work now, before its call ([Validators](#validators)).
 - **LHTTP-014** (MUST) A request that matches no route, but whose path matches a route of another method, MUST be answered with 405, with an `Allow` header that lists the methods the path allows, and `HEAD` when it allows `GET`.

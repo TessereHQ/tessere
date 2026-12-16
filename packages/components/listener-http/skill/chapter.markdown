@@ -117,7 +117,7 @@ This stands beside `Routes`, and a route names it above the handler that answers
 
 ## What the listener answers itself
 
-- **Before any handler or validator runs:** a 404 for a path that no route has, a 405 for another method, a 400 for JSON that can't be read, a 415 for a form or another type of body, and a 413 for one above 1 MiB. So a client without your key gets these too, and not the 401 of the route.
+- **Before any handler or validator runs:** a 404 for a path that no route has, a 405 for another method, a 400 for JSON that can't be read or a path that can't be decoded, such as `/a/%zz`, a 415 for a form or another type of body, and a 413 for one above 1 MiB. So a client without your key gets these too, and not the 401 of the route.
 - **A 500 for whatever fails:** a step, an expression here, or another system that doesn't answer. The route's responders and later handlers don't run then, and the reason is only in the log.
 
 Each has a body such as `{ "message": "Bad Request" }`. A responder in the listener's `Responders` replaces one by its id: `not-found`, `method-not-allowed`, `bad-request`, `unsupported-media-type`, `payload-too-large` or `internal-server-error`. It may have another `statusCode`, and a `condition` that reads `request`, such as its `headers` or `path`: if that doesn't hold, the listener's own answer stands.

@@ -216,6 +216,19 @@ function pathOf(request: FastifyRequest): string {
   return request.url.split('?', 1)[0] ?? request.url;
 }
 
+// The message of an error of Fastify's router, such as
+// `'/a/%zz?secret=1' is not a valid url component`, with the query string
+// cut from the URL it quotes, up to the quote that closes it: that URL may
+// differ from the request's, such as when the request names its host.
+function withoutQuery(message: string): string {
+  const end = message.lastIndexOf("'");
+  if (!message.startsWith("'") || end === 0) {
+    return message;
+  }
+  const quoted = message.slice(1, end);
+  return `'${quoted.split('?', 1)[0] ?? quoted}${message.slice(end)}`;
+}
+
 // When each request arrived, from Fastify's first hook, so that a duration
 // includes reading the body.
 const arrivals = new WeakMap<FastifyRequest, number>();
@@ -523,7 +536,24 @@ export class HttpListener implements IListener, IInjectable {
   // execution of its own, and `outcome` gives its response and how it ended.
   private createServer(context: ListenerContext): FastifyInstance {
     const { workflowResolver, execute } = context;
-    const server = Fastify({ logger: false });
+    const server = Fastify({
+      logger: false,
+      // A URL that Fastify can't route, such as one with a bad percent escape
+      // like `/a/%zz`, gets the listener's own answer too, as the error
+      // handler gives it. Fastify calls this before any hook, so the request
+      // arrives here. Its error names the URL, without the query string,
+      // which can hold secrets.
+      frameworkErrors: (error, request, reply) => {
+        arrivals.set(request, performance.now());
+        error.message = withoutQuery(error.message);
+        this.rejected(execute, error, request, reply).catch((failure: unknown) => {
+          this.failedUnexpectedly(undefined, { method: request.method, path: pathOf(request) }, failure);
+          if (!reply.sent) {
+            send(this.closingWhileStopping(reply), statusResponse(500));
+          }
+        });
+      },
+    });
     server.addHook('onRequest', (request, _reply, done) => {
       arrivals.set(request, performance.now());
       done();
@@ -655,37 +685,55 @@ export class HttpListener implements IListener, IInjectable {
     // A request Fastify rejects before any route handles it, such as one with
     // a body that is not valid JSON, keeps the 4xx status Fastify gives it.
     // Anything else is unexpected.
-    server.setErrorHandler((error, request, reply) =>
-      this.inExecution(execute, request, toHttpRequest(request), undefined, {}, async (execution, span) => {
-        const status = (error as { statusCode?: unknown }).statusCode;
-        const statusCode = typeof status === 'number' && status >= 400 && status < 500 ? status : 500;
-        const fields = { method: request.method, path: pathOf(request) };
-        let outcome: Outcome;
-        if (statusCode === 500) {
-          this.failedUnexpectedly(undefined, fields, error);
-          outcome = await this.builtIn(500, execution, 'request.failed', { reason: 'internal' });
-        } else if (isMalformedBody(error, statusCode) && this.extension.malformedBodyMessage !== undefined) {
-          // A body that can't be read gets the listener's own answer, which
-          // no responder replaces.
-          outcome = {
-            event: 'request.malformed',
-            data: { error: messageOf(error) },
-            response: statusResponse(400, undefined, this.extension.malformedBodyMessage),
-          };
-        } else {
-          outcome = await this.builtIn(statusCode, execution, 'request.malformed', { error: messageOf(error) });
-        }
-        this.answered(span, request, undefined, outcome.response.statusCode, outcome.data);
-        this.events.emit(outcome.event, {
-          ...outcome.data,
-          ...fields,
-          statusCode: outcome.response.statusCode,
-          duration: durationOf(request),
-        });
-        return send(reply, outcome.response);
-      }),
-    );
+    server.setErrorHandler((error, request, reply) => this.rejected(execute, error, request, reply));
     return server;
+  }
+
+  // Answers a request that Fastify rejects before any route handles it, in an
+  // execution of its own: one whose body can't be read, or whose URL it can't
+  // route, such as `/a/%zz`, which keeps the 4xx status Fastify gives it, or
+  // anything else, which is unexpected.
+  private rejected(
+    execute: ExecutionStarter,
+    error: unknown,
+    request: FastifyRequest,
+    reply: FastifyReply,
+  ): Promise<FastifyReply> {
+    return this.inExecution(execute, request, toHttpRequest(request), undefined, {}, async (execution, span) => {
+      const status = (error as { statusCode?: unknown }).statusCode;
+      const statusCode = typeof status === 'number' && status >= 400 && status < 500 ? status : 500;
+      const fields = { method: request.method, path: pathOf(request) };
+      let outcome: Outcome;
+      if (statusCode === 500) {
+        this.failedUnexpectedly(undefined, fields, error);
+        outcome = await this.builtIn(500, execution, 'request.failed', { reason: 'internal' });
+      } else if (isMalformedBody(error, statusCode) && this.extension.malformedBodyMessage !== undefined) {
+        // A body that can't be read gets the listener's own answer, which
+        // no responder replaces.
+        outcome = {
+          event: 'request.malformed',
+          data: { error: messageOf(error) },
+          response: statusResponse(400, undefined, this.extension.malformedBodyMessage),
+        };
+      } else {
+        outcome = await this.builtIn(statusCode, execution, 'request.malformed', { error: messageOf(error) });
+      }
+      this.answered(span, request, undefined, outcome.response.statusCode, outcome.data);
+      this.events.emit(outcome.event, {
+        ...outcome.data,
+        ...fields,
+        statusCode: outcome.response.statusCode,
+        duration: durationOf(request),
+      });
+      return send(this.closingWhileStopping(reply), outcome.response);
+    });
+  }
+
+  // The reply, which ends its connection while the listener stops
+  // (LHTTP-009), as the `onSend` hook of `start` has every other reply do:
+  // Fastify runs no hooks for a reply to a URL it can't route.
+  private closingWhileStopping(reply: FastifyReply): FastifyReply {
+    return this.stopping ? reply.header('connection', 'close') : reply;
   }
 
   // Counts a request that starts, or ends, on its connection.
