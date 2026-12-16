@@ -30,6 +30,11 @@ export type ConnectionWatcher = {
   lost(): void;
   /** It was opened again, and its links attached again. */
   restored(): void;
+  /**
+   * The broker ended a session, and with it every link on it, without
+   * detaching them: `error` is the broker's reason, if it gave one.
+   */
+  ended?(session: Rhea.Session, error: unknown): void;
 };
 
 const DEFAULT_TIMEOUT = 30_000;
@@ -254,6 +259,21 @@ export class AmqpConnection {
         }
       });
       rheaConnection.on('connection_close', () => undefined);
+      // The broker ended a session, as RabbitMQ does, rather than detach the
+      // link, for an address that the user has no right to. rhea tells the
+      // links on it nothing, so the watchers are told. Without a listener,
+      // rhea would throw the error, and the connection would be opened again.
+      rheaConnection.on('session_close', (context: Rhea.EventContext) => {
+        const session = context.session;
+        if (this.current !== current || session === undefined) {
+          return;
+        }
+        const error: unknown = session.error;
+        this.problem('The AMQP broker ended a session, and the links on it', error);
+        for (const watcher of [...this.watchers]) {
+          watcher.ended?.(session, error);
+        }
+      });
       rheaConnection.on('disconnected', (context: Rhea.EventContext) => {
         if (!opened) {
           // A start tries each broker once before it fails.

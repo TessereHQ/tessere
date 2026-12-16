@@ -66,7 +66,7 @@ An address is the broker's: on RabbitMQ 4, `/exchanges/<exchange>/<routing key>`
 ## How messages are sent
 
 - **Accepted, or failed.** A step completes once the broker has accepted each message: on RabbitMQ, once every queue it was routed to has it. A message the broker rejects fails the step with `AMQP_REJECTED`, and one it routed to no queue with `AMQP_RELEASED`, since nobody would get it.
-- **To addresses that exist.** The connector creates nothing: on RabbitMQ, a step that sends to an exchange or a queue that doesn't exist fails with `AMQP_NOT_FOUND`.
+- **To addresses that exist.** The connector creates nothing: on RabbitMQ, a step that sends to an exchange or a queue that doesn't exist fails with `AMQP_NOT_FOUND`, and one that sends to an address its user has no right to with `AMQP_NOT_AUTHORIZED`.
 - **Not sent again.** A step that fails with `AMQP_TIMEOUT`, or with `AMQP_CONNECTION` after a connection lost before the outcome, may have sent its message, so the connector doesn't send it again.
 - **With the trace.** With telemetry on, each message carries the trace of its step on, in its application properties `traceparent` and `tracestate`.
 

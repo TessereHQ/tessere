@@ -242,6 +242,11 @@ class ReceiverLink {
   private readonly inFlight = new Map<Rhea.Delivery, InFlight>();
   private attempts = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  // Ends the link as one the broker detached.
+  private gone: ((error: AmqpError) => void) | undefined;
+  // Why the link went while the consumer started, after the broker had
+  // attached it, as when its session ended in the same read.
+  private early: AmqpError | undefined;
 
   constructor(
     private readonly host: LinkHost,
@@ -273,11 +278,14 @@ class ReceiverLink {
         this.credit();
         resolve();
       });
-      receiver.on('receiver_close', (context: Rhea.EventContext) => {
+      const gone = (error: AmqpError): void => {
         clearTimeout(timer);
-        const error = toAmqpError(context.receiver?.error ?? 'the broker detached it', this.about());
         reject(error);
         this.detached(error);
+      };
+      this.gone = gone;
+      receiver.on('receiver_close', (context: Rhea.EventContext) => {
+        gone(toAmqpError(context.receiver?.error ?? 'the broker detached it', this.about()));
       });
     });
     receiver.on('receiver_error', () => undefined);
@@ -299,6 +307,27 @@ class ReceiverLink {
       this.credit();
     });
     return attached;
+  }
+
+  /**
+   * The broker ended a session, as RabbitMQ does for an address that the
+   * user has no right to. When it was the link's, the link is gone, as one
+   * the broker detached: an attach that waits fails with the broker's error.
+   */
+  ended(session: Rhea.Session, reason: unknown): void {
+    if (this.receiver?.session !== session) {
+      return;
+    }
+    this.gone?.(toAmqpError(reason ?? 'it gave no reason', `${this.about()}: the broker ended the link's session`));
+  }
+
+  /** The consumer has started: a link that went meanwhile is attached again. */
+  started(): void {
+    const error = this.early;
+    this.early = undefined;
+    if (error !== undefined) {
+      this.detached(error);
+    }
   }
 
   /** Every delivery in flight is gone, with its connection or its link. */
@@ -399,7 +428,12 @@ class ReceiverLink {
   // attached again, after a delay that grows, while the consumer runs.
   private detached(error: AmqpError): void {
     this.lost();
-    if (this.receiver === undefined || !this.host.running()) {
+    if (this.receiver === undefined) {
+      return;
+    }
+    if (!this.host.running()) {
+      // As the consumer starts: once it has, the link is attached again.
+      this.early = error;
       return;
     }
     this.receiver = undefined;
@@ -445,6 +479,11 @@ export class AmqpConsumer {
         }
       },
       restored: () => undefined,
+      ended: (session, error) => {
+        for (const link of [...this.links]) {
+          link.ended(session, error);
+        }
+      },
     });
     this.host = {
       what: options.what,
@@ -489,6 +528,9 @@ export class AmqpConsumer {
       }
       await Promise.all(this.links.map((link) => link.attach(connection, this.timeout)));
       this.started = true;
+      for (const link of this.links) {
+        link.started();
+      }
     } catch (error) {
       await this.stop();
       throw error;

@@ -37,6 +37,8 @@ type Broker = {
   // How many messages of an address it keeps unsettled.
   readonly held: (address: string) => number;
   readonly sockets: Set<Socket>;
+  // How many connections clients opened.
+  readonly connections: () => number;
   readonly close: () => Promise<void>;
 };
 
@@ -49,9 +51,10 @@ afterEach(async () => {
 });
 
 // A broker that takes every message, but those of a few addresses:
-// `missing` doesn't exist, `full` rejects, `nowhere` releases, `odd`
-// modifies, `silent` never settles, and `stingy` gives no credit until the
-// test gives it.
+// `missing` doesn't exist, `forbidden` ends the link's session, as RabbitMQ
+// does for an address that the user has no right to, `full` rejects, `nowhere` releases, `odd`
+// modifies, `silent` never settles, `deaf` never settles nor answers a
+// detach, and `stingy` gives no credit until the test gives it.
 // The receiver, sender or delivery of an event, which it has.
 function receiverOf(context: Rhea.EventContext): Rhea.Receiver {
   if (context.receiver === undefined) {
@@ -82,7 +85,15 @@ async function broker(): Promise<Broker> {
       receiver.close({ condition: 'amqp:not-found', description: `no exchange '${address}'` });
       return;
     }
+    if (address === 'forbidden') {
+      context.session?.close({ condition: 'amqp:unauthorized-access', description: `access to '${address}' refused` });
+      return;
+    }
     receiver.set_target({ address });
+    if (address === 'deaf') {
+      // rhea answers a detach by closing the link: this one stays open.
+      Object.assign(receiver, { close: () => receiver });
+    }
     attached.push(address);
     receivers.set(address, [...(receivers.get(address) ?? []), receiver]);
     if (address !== 'stingy') {
@@ -103,13 +114,17 @@ async function broker(): Promise<Broker> {
       delivery.release();
     } else if (address === 'odd') {
       delivery.modified({ delivery_failed: true });
-    } else if (address === 'silent' || address === 'flaky') {
+    } else if (address === 'silent' || address === 'flaky' || address === 'deaf') {
       unsettled.set(address, [...(unsettled.get(address) ?? []), delivery]);
     } else {
       delivery.accept();
     }
   });
   container.on('disconnected', () => undefined);
+  let connections = 0;
+  container.on('connection_open', () => {
+    connections += 1;
+  });
   const server = container.listen({ port: 0, host: '127.0.0.1' });
   const sockets = new Set<Socket>();
   server.on('connection', (socket: Socket) => {
@@ -137,6 +152,7 @@ async function broker(): Promise<Broker> {
       unsettled.delete(address);
     },
     held: (address) => unsettled.get(address)?.length ?? 0,
+    connections: () => connections,
     close: () =>
       new Promise<void>((resolve) => {
         for (const socket of sockets) {
@@ -282,6 +298,95 @@ describe('AmqpProducer', () => {
     }
     expect(received).toEqual([]);
   });
+
+  it('fails at once for an address whose session the broker ends, on the one connection, and sends to others', async () => {
+    const { port, received, connections } = await broker();
+    const events = producer(port);
+    await events.send('/queues/orders', [message({ n: 1 })]);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const start = Date.now();
+      await expect(events.send('forbidden', [message({ n: 2 })])).rejects.toMatchObject({
+        code: 'AMQP_NOT_AUTHORIZED',
+        condition: 'amqp:unauthorized-access',
+        message:
+          "AmqpConnector 'events' could not send to 'forbidden': the broker ended the link's session: access to 'forbidden' refused",
+      });
+      // Well before the timeout of 5 seconds.
+      expect(Date.now() - start).toBeLessThan(1_000);
+    }
+    // The link to orders ended with the session: it is attached again.
+    await events.send('/queues/orders', [message({ n: 3 })]);
+    await events.send('/queues/other', [message({ n: 4 })]);
+    expect(received.map(({ address }) => address)).toEqual(['/queues/orders', '/queues/orders', '/queues/other']);
+    expect(connections()).toBe(1);
+  });
+
+  it('fails the sends on links whose session the broker ends, those in flight with an outcome not known', async () => {
+    const { port, received, attached, connections } = await broker();
+    const events = producer(port);
+    const sending = events.send('silent', [message({ n: 1 })]);
+    const waiting = events.send('stingy', [message({ n: 2 })]);
+    await until(() => received.length === 1 && attached.includes('stingy'));
+    await expect(events.send('forbidden', [message({ n: 3 })])).rejects.toMatchObject({ code: 'AMQP_NOT_AUTHORIZED' });
+    await expect(sending).rejects.toMatchObject({
+      code: 'AMQP_CONNECTION',
+      message:
+        "AmqpConnector 'events' could not send to 'silent': the link's session ended before the broker settled the message: whether it has it is not known",
+    });
+    await expect(waiting).rejects.toMatchObject({
+      code: 'AMQP_CONNECTION',
+      message: "AmqpConnector 'events' could not send to 'stingy': the broker ended the link's session",
+    });
+    await events.send('/queues/orders', [message({ n: 4 })]);
+    expect(connections()).toBe(1);
+  });
+
+  it('fails at once a send whose link the broker attached just before it ended the session', async () => {
+    const { port } = await broker();
+    const events = producer(port);
+    await events.connect();
+    // Both attaches go in one write; the broker attaches the first link, and
+    // ends the session for the second, and both answers come in one read.
+    const allowed = events.send('/queues/good', [message({ n: 1 })]);
+    const refused = events.send('forbidden', [message({ n: 2 })]);
+    const start = Date.now();
+    const results = await Promise.allSettled([allowed, refused]);
+    expect(Date.now() - start).toBeLessThan(1_000);
+    expect(results).toEqual([
+      { status: 'rejected', reason: expect.objectContaining({ code: 'AMQP_CONNECTION' }) },
+      { status: 'rejected', reason: expect.objectContaining({ code: 'AMQP_NOT_AUTHORIZED' }) },
+    ]);
+    await events.send('/queues/good', [message({ n: 3 })]);
+  });
+
+  it.each([
+    ['its session ends', 'AMQP_NOT_AUTHORIZED', "the link's session ended"],
+    ['the connection is lost', 'AMQP_CONNECTION', 'the connection was lost'],
+  ])(
+    'fails the sends in flight on a link detached for the limit, which the broker never answered, when %s',
+    async (_, code, why) => {
+      const { port, received, sockets } = await broker();
+      const events = producer(port);
+      const sending = events.send('deaf', [message({ n: 0 })]);
+      await until(() => received.length === 1);
+      for (let index = 1; index <= 100; index += 1) {
+        await events.send(`/queues/q-${String(index)}`, [message({ index })]);
+      }
+      const start = Date.now();
+      if (code === 'AMQP_NOT_AUTHORIZED') {
+        await expect(events.send('forbidden', [message({ n: 1 })])).rejects.toMatchObject({ code });
+      } else {
+        for (const socket of sockets) {
+          socket.destroy();
+        }
+      }
+      await expect(sending).rejects.toMatchObject({
+        code: 'AMQP_CONNECTION',
+        message: `AmqpConnector 'events' could not send to 'deaf': ${why} before the broker settled the message: whether it has it is not known`,
+      });
+      expect(Date.now() - start).toBeLessThan(1_000);
+    },
+  );
 
   it('waits for credit to send, and fails when the broker gives none in time', async () => {
     const { port, received, give } = await broker();
