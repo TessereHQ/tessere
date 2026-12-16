@@ -46,13 +46,13 @@ HaltStep(used)
 - **`validate` doesn't compare the options with the command.** `INCRBY` with a `ttl`, and `SADD` with a `value`, pass, and fail when they run:
   - `HSET` and `XADD` take `fields`, an object. `HMGET` and `HDEL` take `fields`, a list of names.
   - `LPUSH`, `RPUSH`, `SADD`, `SREM` and `ZREM` take `values`, a list that isn't empty. `SISMEMBER`, `ZSCORE` and `ZINCRBY` take one `value`.
-- **An option that is `undefined` counts as left out, without a word:** a `ttl` that you misspelt in `state` gives a key that never expires, and such a `by` adds 1. A `value`, or a part of a key, fails the step.
+- **An option that is `undefined` counts as left out, without a word:** a `ttl` that you misspelt in `state` gives a key that never expires, and such a `by` adds 1. A `value`, or a part of a key, fails the step, and so does an option that is `null`.
 - A `ttl` is in milliseconds, and a number: write `{{ Number(config.ttl) }}` for one from the environment.
 
 ## Values
 
 - **Redis keeps text.** With the default `format`, `"text"`, what was written as `5` comes back as `"5"`, also in a hash, and an object, a list or `null` fails the step. The answers of `INCRBY`, `PTTL` and the like are numbers.
-- **`format = "json"` writes any data, and must stand on the step that reads it too.** Without it there, `value` is the JSON's text, and a text that isn't JSON fails the step that reads it as such. A key that is `undefined` in the object fails the step too, where other blocks leave it out: write `{{ params.note ?? null }}`.
+- **`format = "json"` writes any data, and must stand on the step that reads it too.** Without it there, `value` is the JSON's text, and a text that isn't JSON fails the step that reads it as such. A key that is `undefined` in an object is left out, as JSON leaves it out; `undefined` in a list, or as a field of `fields` itself, fails the step, naming where, such as `value.items.2` or `fields.note`.
 
 | Command                                   | `value`                                                                |
 | ----------------------------------------- | ---------------------------------------------------------------------- |
