@@ -3311,7 +3311,7 @@ McpListener(shipping-tools)
         events = ["turn.completed"]
 ```
 
-A client finds the tools at `http://<host>:8090/mcp`. There is nothing else to define: a tool's name is the id of its workflow or agent, its description is the workflow's or agent's `description`, and its input is the `Params` schema. So write those for the agent that will read them: say what the tool does and when to call it, describe each parameter, and give the tool a `description` of its own where clients need other words. A `Result` that is an object is the tool's output schema, and the result is given to the client as JSON.
+A client finds the tools at `http://<host>:8090/mcp`. There is nothing else to define: a tool's name is the id of its workflow or agent, its description is the workflow's or agent's `description`, and its input is the `Params` schema. So write those for the agent that will read them: say what the tool does and when to call it, describe each parameter, and give the tool a `description` of its own where clients need other words. A `Result` that is an object, and isn't nullable, is the tool's output schema, and the result is given to the client as JSON.
 
 As for an agent's own tools, the script can fix a parameter, so that a client neither sees nor chooses it:
 

@@ -113,7 +113,9 @@ export class McpTool {
   /**
    * The tool as clients see it, in JSON Schema (SCH-040): its input without
    * the parameters the script binds, and its output when the result is an
-   * object, as MCP requires.
+   * object, as MCP requires. A nullable object has none: MCP's SDK wraps an
+   * output schema that isn't only an object in `result`, which the answers
+   * don't have, so that its clients would refuse every one of them.
    */
   definition(bound: Readonly<Record<string, unknown>>): McpToolDefinition {
     const { description, params, result, formats } = this.target.getSignature();
@@ -130,7 +132,7 @@ export class McpTool {
       name: this.id,
       description: this.description ?? description ?? '',
       inputSchema,
-      ...(result?.type === 'object' ? { outputSchema: toJsonSchema(result, formats) } : {}),
+      ...(result?.type === 'object' && result.nullable !== true ? { outputSchema: toJsonSchema(result, formats) } : {}),
     };
   }
 

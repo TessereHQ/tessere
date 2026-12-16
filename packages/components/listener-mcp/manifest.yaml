@@ -200,7 +200,7 @@ types:
         export: McpTool
         description: >-
           A workflow that clients may call as a tool. Clients see its id, `description` and `Params` as the tool's
-          name, description and input, and a `Result` that is an object as its output.
+          name, description and input, and a `Result` that is an object, and isn't nullable, as its output schema.
         id: { reference: workflow }
         schema: { $ref: '#/$defs/tool' }
         construct:
@@ -211,7 +211,7 @@ types:
         export: McpTool
         description: >-
           An agent that clients may call as a tool. Clients see its id, `description` and `Params` as the tool's name,
-          description and input, and a `Result` that is an object as its output.
+          description and input, and a `Result` that is an object, and isn't nullable, as its output schema.
         id: { reference: agent }
         schema: { $ref: '#/$defs/tool' }
         construct:
