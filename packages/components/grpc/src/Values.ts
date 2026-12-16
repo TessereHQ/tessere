@@ -131,7 +131,12 @@ export class MessageType {
    */
   encode(value: unknown, path = ''): Uint8Array {
     const problems: string[] = [];
-    const written = value === undefined || value === null ? {} : writeMessage(this.type, value, path, problems);
+    let written: Record<string, unknown> = {};
+    if (value === undefined || value === null) {
+      requireFields(this.type, written, path, problems);
+    } else {
+      written = writeMessage(this.type, value, path, problems);
+    }
     if (problems.length > 0) {
       throw new ValueError(problems);
     }
@@ -424,7 +429,20 @@ function writeMessage(type: Type, value: unknown, path: string, problems: string
       problems.push(`${child(path, lowerCamel(oneof.name))} names ${choice}, but ${jsonName(chosen)} is set`);
     }
   }
+  requireFields(type, written, path, problems);
   return written;
+}
+
+// A problem for each required field of a proto2 message that isn't written:
+// not given, or given as null, which leaves it unset.
+function requireFields(type: Type, written: Record<string, unknown>, path: string, problems: string[]): void {
+  for (const field of type.fieldsArray) {
+    if (field.required && !Object.hasOwn(written, field.name)) {
+      problems.push(
+        `${child(path, jsonName(field))} must be given: it is a required field of ${type.fullName.replace(/^\./, '')}`,
+      );
+    }
+  }
 }
 
 function fieldByKey(type: Type, key: string): Field | undefined {

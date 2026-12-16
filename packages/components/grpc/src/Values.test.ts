@@ -288,3 +288,70 @@ describe('MessageType', () => {
     expect(type.decode(bytes)).toMatchObject({ text: 'hi', int64Value: '-1' });
   });
 });
+
+const PROTO2 = `
+syntax = "proto2";
+package test.v2;
+
+message Line {
+  required string sku = 1;
+  optional int32 quantity = 2;
+}
+
+message Order {
+  required string id = 1;
+  required Line first = 2;
+  repeated Line lines = 3;
+  optional string note = 4;
+}
+
+service Orders {
+  rpc Place(Order) returns (Order);
+}
+`;
+
+describe('MessageType of proto2', () => {
+  const order: MessageType = loadProtos(PROTO2, 'The test').method('test.v2.Orders/Place', 'The test').requestType;
+
+  function problemsOfOrder(value: unknown, path?: string): readonly string[] {
+    try {
+      order.encode(value, path);
+    } catch (error) {
+      if (error instanceof ValueError) {
+        return error.problems;
+      }
+      throw error;
+    }
+    return [];
+  }
+
+  it('writes and reads a message with its required fields', () => {
+    const value = { id: 'o-1', first: { sku: 'A', quantity: 2 }, lines: [{ sku: 'B' }] };
+    expect(order.decode(order.encode(value))).toMatchObject(value);
+  });
+
+  it('refuses a required field that is not given, or is null, at its path, nested too', () => {
+    expect(problemsOfOrder({ id: null, first: {}, lines: [{ quantity: 1 }], note: 'x' }, 'body')).toEqual([
+      'body.first.sku must be given: it is a required field of test.v2.Line',
+      'body.lines[0].sku must be given: it is a required field of test.v2.Line',
+      'body.id must be given: it is a required field of test.v2.Order',
+    ]);
+  });
+
+  it('refuses null and undefined as the whole message when it has required fields', () => {
+    const problems = [
+      'body.id must be given: it is a required field of test.v2.Order',
+      'body.first must be given: it is a required field of test.v2.Order',
+    ];
+    expect(problemsOfOrder(null, 'body')).toEqual(problems);
+    expect(problemsOfOrder(undefined, 'body')).toEqual(problems);
+    expect(problemsOfOrder(undefined)).toEqual([
+      'id must be given: it is a required field of test.v2.Order',
+      'first must be given: it is a required field of test.v2.Order',
+    ]);
+  });
+
+  it('refuses bytes that lack a required field', () => {
+    expect(() => order.decode(new Uint8Array([0x0a, 0x01, 0x78]))).toThrow(ValueError);
+  });
+});
