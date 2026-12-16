@@ -250,6 +250,10 @@ types:
           # The request message, as a value, which must fit the method's
           # request type. The empty message if not given.
           body: {}
+          # The call's metadata, by name: a text, or a list of texts, which
+          # the route reads joined with ", ", as it would a call's that sent
+          # the name more than once; under a name that ends in -bin, Base64,
+          # whose list stays a list.
           metadata:
             type: object
             additionalProperties: { type: [string, array], items: { type: string } }
@@ -264,7 +268,9 @@ types:
           message: { type: string }
           # The response message, as a value, for OK.
           body: {}
-          # The headers with OK, the trailers otherwise.
+          # The headers with OK, the trailers otherwise, as a client reads
+          # them: a name sent twice is one text, its values joined with ", ",
+          # and a list under a name that ends in -bin.
           metadata: { type: object }
         additionalProperties: false
     construct:

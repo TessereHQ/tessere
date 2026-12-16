@@ -97,7 +97,7 @@ The handlers of the route run from top to bottom, until one answers. Each runs i
 | The same, a message or a timestamp         | `null`, which an optional property of `Params` refuses: write `?? undefined`                          |
 | The same, `optional` in proto3 or in oneof | `undefined`. The oneof's own name holds the name of the field that is set                             |
 
-`metadata` has names in lower case, with text, or Base64 for a name that ends in `-bin`. A name that was sent twice gives one text, `"a, b"`. The caller's deadline, address and certificate aren't there: with `requireClientCert`, whoever has a certificate that `tlsCa` signed gets in, and the script can't tell one from another.
+`metadata` has names in lower case, with text, or Base64 for a name that ends in `-bin`. A name that was sent twice gives one text, `"a, b"`, but one that ends in `-bin` a list. The caller's deadline, address and certificate aren't there: with `requireClientCert`, whoever has a certificate that `tlsCa` signed gets in, and the script can't tell one from another.
 
 ## Checking a call
 

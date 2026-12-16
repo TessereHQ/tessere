@@ -1282,6 +1282,39 @@ describe('GrpcListener', () => {
       });
     });
 
+    // Node's HTTP/2 joins a text name's values, and grpc-js splits a binary
+    // name's, so an injected call joins and splits them as a call would.
+    it('gives a name sent twice as a call would, both ways', async () => {
+      const { resolve } = resolverOf(() => Promise.resolve({ orderId: 'o-3' }));
+      const echo = placed({
+        metadata: expr((values) => {
+          const metadata = (values as Values).metadata ?? {};
+          return { 'x-seen': metadata['x-tag'], 'seen-bin': metadata['trace-bin'], 'x-out': ['c', 'd'] };
+        }),
+      });
+      const answered = {
+        'x-seen': 'a, b',
+        'seen-bin': ['AQ==', 'Ag=='],
+        'x-out': 'c, d',
+      };
+      const listener = listenerOf({}, [placeRoute([echo])]);
+      const client = await startOf(listener, contextOf(resolve));
+
+      const reply = await call(client, 'shop.v1.Orders/PlaceOrder', ORDER, [
+        ['x-tag', 'a'],
+        ['x-tag', 'b'],
+        ['trace-bin', Buffer.from([1])],
+        ['trace-bin', Buffer.from([2])],
+      ]);
+      expect(reply.metadata).toEqual(answered);
+      const injected = await listener.inject(contextOf(resolve), {
+        method: 'shop.v1.Orders/PlaceOrder',
+        body: ORDER,
+        metadata: { 'x-tag': ['a', 'b'], 'trace-bin': ['AQ==', 'Ag=='] },
+      });
+      expect(injected.metadata).toEqual(answered);
+    });
+
     it.each([
       [undefined, 'takes a call with its method'],
       [{ body: {} }, 'takes a call with its method'],

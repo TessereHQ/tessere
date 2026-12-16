@@ -3,9 +3,10 @@ import type { Grpc } from './Libraries';
 import { grpc } from './Libraries';
 
 /**
- * A call's metadata as a script reads it: by lower-case name, a text, or a
- * list of texts for a name given more than once. A binary value, whose name
- * ends in `-bin`, is its Base64.
+ * A call's metadata as a script reads it: by lower-case name, a text. A name
+ * given more than once has one text, its values joined with `, `, as HTTP/2
+ * gives them to a server or a client. A binary value, whose name ends in
+ * `-bin`, is its Base64, and a list of them for a name given more than once.
  */
 export type MetadataValues = Readonly<Record<string, string | readonly string[]>>;
 
@@ -19,7 +20,12 @@ function isReserved(name: string): boolean {
   return RESERVED.has(name) || name.startsWith('grpc-') || name.startsWith(':');
 }
 
-/** Reads metadata that grpc-js gives, leaving out gRPC's own headers. */
+/**
+ * Reads metadata that grpc-js gives, leaving out gRPC's own headers. The
+ * values of a text name are joined with `, `, as a call's are when they
+ * arrive, since Node's HTTP/2 joins them, so that metadata that didn't come
+ * through a call, such as an injected call's, reads as a call's would.
+ */
 export function readMetadata(metadata: Grpc.Metadata | undefined): MetadataValues {
   const values: Record<string, string | string[]> = {};
   for (const [name, list] of Object.entries(metadata?.toJSON() ?? {})) {
@@ -27,8 +33,8 @@ export function readMetadata(metadata: Grpc.Metadata | undefined): MetadataValue
       continue;
     }
     const texts = list.map((value) => (typeof value === 'string' ? value : Buffer.from(value).toString('base64')));
-    const [only, ...more] = texts;
-    values[name] = only !== undefined && more.length === 0 ? only : texts;
+    // grpc-js splits a binary name's values, which joined would not be Base64.
+    values[name] = name.endsWith('-bin') && texts.length > 1 ? texts : texts.join(', ');
   }
   return values;
 }

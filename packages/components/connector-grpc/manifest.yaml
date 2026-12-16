@@ -170,7 +170,10 @@ types:
           default: null
         metadata:
           type: object
-          description: "The response's headers and trailers, by lower-case name: a text, or a list of texts."
+          description: >-
+            The response's headers and trailers, by lower-case name: a text, one that the server sent more than once
+            joined with `, `, such as `"a, b"`; under a name that ends in `-bin`, its bytes in Base64, and a list of
+            them for one sent more than once.
           additionalProperties: { type: [string, array], items: { type: string } }
           default: {}
       additionalProperties: false
