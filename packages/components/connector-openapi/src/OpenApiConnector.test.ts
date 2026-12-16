@@ -23,6 +23,10 @@ const spec = {
           { name: 'tags', in: 'query', schema: { type: 'array', items: { type: 'string' } } },
           { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1 } },
           { name: 'session', in: 'cookie', schema: { type: 'string' } },
+          { name: 'q', in: 'query', schema: { type: 'string' } },
+          { name: 'note', in: 'query', schema: { type: ['string', 'null'] } },
+          { name: 'X-Filter', in: 'header', schema: { type: 'string' } },
+          { name: 'X-Note', in: 'header', schema: { type: ['string', 'null'] } },
         ],
         responses: ok,
       },
@@ -324,6 +328,58 @@ describe('OpenApiConnector', () => {
         data: { operationId: 'getStock', method: 'GET', url: `${baseUrl}/stock/{item}` },
       });
       expect(received).toEqual([]);
+    });
+
+    it("doesn't send a null for a parameter whose schema doesn't allow it, as an empty text", async () => {
+      const { connector } = connect();
+      const failure = await failureOf(
+        connector.do({
+          operationId: 'getStock',
+          params: { item: 'tea' },
+          query: { q: null },
+          headers: { 'X-Filter': null },
+        }),
+      );
+      expect(received).toEqual([]);
+      expect(failure).toMatchObject({
+        code: 'OPENAPI_INVALID_REQUEST',
+        errors: [
+          { in: 'query', name: 'q', problems: [{ code: 'type', message: 'q must be a string' }] },
+          { in: 'header', name: 'X-Filter', problems: [{ code: 'type', message: 'X-Filter must be a string' }] },
+        ],
+      });
+    });
+
+    it('sends a null as an empty text for a parameter whose schema allows it, also as 3.0 writes it', async () => {
+      const { connector } = connect();
+      await connector.do({
+        operationId: 'getStock',
+        params: { item: 'tea' },
+        query: { note: null },
+        headers: { 'X-Note': null },
+      });
+      expect(received[0]).toMatchObject({ url: '/stock/tea?note=', headers: { 'x-note': '' } });
+
+      const nullable = { type: 'string', nullable: true };
+      const parameters = [
+        { name: 'item', in: 'path', required: true, schema: { type: 'string' } },
+        { name: 'q', in: 'query', schema: nullable },
+        { name: 'X-Filter', in: 'header', schema: nullable },
+      ];
+      const { connector: older } = connect({
+        spec: {
+          openapi: '3.0.3',
+          info: spec.info,
+          paths: { '/stock/{item}': { get: { operationId: 'getStock', parameters, responses: ok } } },
+        },
+      });
+      await older.do({
+        operationId: 'getStock',
+        params: { item: 'tea' },
+        query: { q: null },
+        headers: { 'X-Filter': null },
+      });
+      expect(received[1]).toMatchObject({ url: '/stock/tea?q=', headers: { 'x-filter': '' } });
     });
 
     it("fails for an operation the document doesn't have, or the request doesn't name, or it can't call", async () => {
