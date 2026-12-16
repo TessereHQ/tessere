@@ -595,7 +595,7 @@ describe('the documentation of a type', () => {
       '| **`id!`** | Its id, as in `NamedStep(id)`: none in `EachStep.Step` and `SwitchStep.Case.Step` |',
     );
     expect(parameters('QuietStep')).toContain(
-      '| **`id?`** | Its id, as in `QuietStep(id)`: required in `Flow.Steps` |',
+      '| **`id?`** | Its id, as in `QuietStep(id)`: required in `Flow.Steps`, none elsewhere |',
     );
     expect(parameters('CallStep')).toContain(
       '| **`@id!`** | The id of the workflow it refers to, as in `CallStep(@id)` |',

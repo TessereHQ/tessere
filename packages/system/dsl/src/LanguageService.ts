@@ -1833,6 +1833,8 @@ export class LanguageService {
       const where = [
         required.length === 0 ? '' : `required in ${LIST.format(required.map(code))}`,
         refused.length === 0 ? '' : `none in ${LIST.format(refused.map(code))}`,
+        // A type that takes none has one only where a collection requires it.
+        required.length > 0 && type.id === 'none' ? 'none elsewhere' : '',
       ]
         .filter((part) => part !== '')
         .join(', ');
