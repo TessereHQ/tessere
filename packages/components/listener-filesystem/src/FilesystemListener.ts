@@ -212,7 +212,9 @@ export class FilesystemListener implements IListener, IInjectable {
 
   /**
    * Starts watching (LSN-001), and resolves once the files there have been
-   * looked at, and those its watchers take as existing are on their way.
+   * looked at, and those its watchers take as existing are on their way,
+   * except those still being written: it doesn't wait for them to settle,
+   * and they follow once they have.
    *
    * @throws Error if the listener is already started, its root doesn't
    *   exist, unless it is to be created, or isn't a directory, two of its

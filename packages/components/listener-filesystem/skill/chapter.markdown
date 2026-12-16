@@ -54,7 +54,7 @@ FilesystemListener(partner)
 `created` is a file that appears, also one renamed or moved into the folder, `changed` one written again, also when another is renamed over it, and `deleted` one removed or moved away. A file removed and written again is `deleted` and then `created` once the listener has seen it go, but one replaced faster than that, by a program that removes and writes it at once or an editor that moves the old one away first, may be one `changed`: a watcher that must not miss a replaced file takes `changed` too. An editor's temporary files, such as `orders.csv~`, are files too: leave them out with the pattern or `ignore`. `on` is `created` and `changed` unless you say otherwise.
 
 - **A file is handled once its size has stayed the same for `settle`,** 2 seconds by default. A writer that pauses longer, as a slow upload may, gets a run for half the file, as `created`, and one for the rest, as `changed`.
-- **Files that are there when the service starts don't settle:** with `existing`, one that is still being written is handled at once, half.
+- **Files that are there when the service starts settle too:** with `existing`, one that is still being written is handled once it has settled, after the service has started.
 - **So ask the partner to upload under another name,** such as `monday.csv.part` or a hidden one, and to rename the file when it is whole. The rename is a `created` of the whole file, and the pattern leaves the other name out.
 - A file that goes away before it has settled is never handled.
 

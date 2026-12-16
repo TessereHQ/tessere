@@ -49,7 +49,10 @@ export interface IFileWatcher {
 
 /**
  * Starts watching, and resolves once the files that are there have been
- * reported, each as `created` and `existing`.
+ * reported, each as `created` and `existing`, except those still being
+ * written, whose size hasn't stayed the same for `settle` milliseconds: it
+ * doesn't wait for those, which may never settle, and reports each, still as
+ * `existing`, once it has settled.
  */
 export type FileWatcherFactory = (options: FileWatcherOptions, handlers: FileWatcherHandlers) => Promise<IFileWatcher>;
 
@@ -106,9 +109,10 @@ async function scan(absolute: string, found: Map<string, Stats>, directories: st
  * reported only for a file that was reported before, and a change only when
  * the file's size or modification time differs from those last reported.
  * Changes are reported one after another, in the order they were seen.
- * Unless it polls, it looks at the files once more `rescan` milliseconds after
- * starting and after a directory appears, and reports the changes it finds
- * that chokidar did not.
+ * chokidar waits for files to settle only once it is ready, so the files there
+ * at start are waited for here. Unless it polls, it looks at the files once
+ * more `rescan` milliseconds after starting and after a directory appears, and
+ * reports the changes it finds that chokidar did not.
  */
 export const watchFiles: FileWatcherFactory = async ({ sandbox, paths, settle, poll, rescan = RESCAN }, handlers) => {
   const chokidar = watch(
@@ -133,6 +137,11 @@ export const watchFiles: FileWatcherFactory = async ({ sandbox, paths, settle, p
   // by path, so that only their deletions are reported, a file seen again is
   // changed, not created, and a file seen again as it was is left out.
   const known = new Map<string, string>();
+  // The files there at start that are waited for until they settle, by path,
+  // each with a token of its wait, so that a wait ended by the file's deletion
+  // reports nothing. Changes to them are left to the wait, which reports what
+  // they are once settled.
+  const unsettled = new Map<string, object>();
   let started = false;
   let closed = false;
   let chain = Promise.resolve();
@@ -146,6 +155,8 @@ export const watchFiles: FileWatcherFactory = async ({ sandbox, paths, settle, p
       return;
     }
     if (event === 'unlink') {
+      // A file there at start that hasn't settled is no longer waited for.
+      unsettled.delete(path);
       if (known.delete(path)) {
         handlers.change({ kind: 'deleted', path, existing });
       }
@@ -199,6 +210,40 @@ export const watchFiles: FileWatcherFactory = async ({ sandbox, paths, settle, p
     return true;
   };
 
+  // Reports a file there at start, as `existing`: at once if it has settled,
+  // and otherwise once it has, without holding up the changes after it, so
+  // that starting doesn't wait for a file that is still being written, which
+  // may never settle.
+  const existingFile = async (absolute: string): Promise<void> => {
+    const path = sandbox.relative(absolute);
+    let stats;
+    try {
+      stats = await lstat(absolute);
+    } catch {
+      // Gone again before it could be looked at: there is nothing to report.
+      return;
+    }
+    if (path === undefined || !stats.isFile() || Date.now() - Math.min(stats.mtimeMs, Date.now()) >= settle) {
+      await handle('add', absolute, true);
+      return;
+    }
+    const wait = {};
+    unsettled.set(path, wait);
+    settled(absolute, stats)
+      .then((there) => {
+        enqueue(async () => {
+          if (unsettled.get(path) !== wait) {
+            return;
+          }
+          unsettled.delete(path);
+          if (there) {
+            await handle('add', absolute, true);
+          }
+        });
+      })
+      .catch(handlers.error);
+  };
+
   // The directories and files that chokidar has reported, by path, to tell
   // which ones it missed.
   const reported = new Set<string>();
@@ -247,7 +292,9 @@ export const watchFiles: FileWatcherFactory = async ({ sandbox, paths, settle, p
     await Promise.all(
       [...found].map(async ([absolute, stats]) => {
         const path = sandbox.relative(absolute);
-        if (path === undefined || known.get(path) === fingerprint(stats)) {
+        // A file there at start that is still waited for is reported by
+        // that wait.
+        if (path === undefined || known.get(path) === fingerprint(stats) || unsettled.has(path)) {
           return;
         }
         if (await settled(absolute, stats)) {
@@ -303,7 +350,16 @@ export const watchFiles: FileWatcherFactory = async ({ sandbox, paths, settle, p
       return;
     }
     const existing = !started;
-    enqueue(() => handle(event, absolute, existing));
+    if (event === 'add' && existing && settle > 0) {
+      enqueue(() => existingFile(absolute));
+      return;
+    }
+    enqueue(async () => {
+      if (event !== 'unlink' && path !== undefined && unsettled.has(path)) {
+        return;
+      }
+      await handle(event, absolute, existing);
+    });
   });
   chokidar.on('error', handlers.error);
 

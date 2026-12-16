@@ -90,7 +90,7 @@ A name that starts with a dot is matched only by a pattern that names the dot, s
 
 ## How changes are handled
 
-- **Files still being written** aren't handled until their size has stayed the same for `settle` milliseconds. A file that is renamed into place whole, as the connector writes them, needs no wait: when every writer does that, `settle = 0` handles files at once.
+- **Files still being written** aren't handled until their size has stayed the same for `settle` milliseconds, also those there when the listener starts, which it doesn't wait for to start. A file that is renamed into place whole, as the connector writes them, needs no wait: when every writer does that, `settle = 0` handles files at once.
 - **The changes to one file** are handled in order, one after another. A `changed` that is waiting absorbs any later `changed`.
 - **At most `concurrency` runs** happen at once; the rest wait, in the order they were seen.
 - **A move** within the root is `deleted` at its old path and `created` at its new one. A file renamed over another, as an editor's save may be, is `changed`. A file removed and written again is `deleted` and then `created` once the listener has seen it go. One replaced faster than that, by a program that removes and writes it at once or an editor's save that moves the old file away first, may be one `changed`, so a watcher that must not miss a replaced file takes `changed` too. An editor's temporary files, such as `orders.csv~`, are reported as any other file: `ignore = ["**/*~"]` leaves them out.

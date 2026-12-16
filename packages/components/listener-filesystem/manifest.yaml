@@ -50,7 +50,8 @@ types:
               default: 2000
               description: >-
                 Milliseconds a file's size must stay the same before a change to it is handled, so that a file still
-                being written isn't; 0 for at once.
+                being written isn't; 0 for at once. The files there at start are waited for too, without holding up
+                the start.
               x-tessere: { expression: instantiation }
             poll:
               type: integer
