@@ -386,17 +386,71 @@ describe("a request that doesn't match the document", () => {
   });
 
   it("refuses a media type the operation doesn't document, or the connector can't send", () => {
-    for (const type of ['text/csv', 'application/xml']) {
-      expect(
-        refused({
-          method: 'POST',
-          path: '/stock/{item}/reservations',
-          params: { item: 'tea' },
-          headers: { 'content-type': type },
-          body: '<a/>',
-        }),
-      ).toEqual(['header content-type contentType: content-type must be one of application/xml, application/json']);
-    }
+    const reserve = (type: string) =>
+      refused({
+        method: 'POST',
+        path: '/stock/{item}/reservations',
+        params: { item: 'tea' },
+        headers: { 'content-type': type },
+        body: '<a/>',
+      });
+    expect(reserve('text/csv')).toEqual([
+      'header content-type contentType: content-type must be one of application/json',
+    ]);
+    expect(reserve('application/xml')).toEqual([
+      "header content-type contentType: content-type application/xml isn't supported: content-type must be one of application/json",
+    ]);
+  });
+
+  it("names, for a media type it can't send, only the documented ones it can", () => {
+    const uploads = new Operations({
+      version: '3.1',
+      data: {
+        openapi: '3.1.0',
+        info: { title: 'Uploads', version: '1' },
+        paths: {
+          '/files': {
+            post: {
+              operationId: 'onlyMultipart',
+              requestBody: { content: { 'multipart/form-data': {} } },
+              responses: ok,
+            },
+            put: {
+              operationId: 'jsonOrMultipart',
+              requestBody: { content: { 'application/json': {}, 'multipart/form-data': {} } },
+              responses: ok,
+            },
+          },
+        },
+      },
+    });
+    const messagesOf = (operationId: string, type: string) => {
+      const request = { operationId, headers: { 'content-type': type }, body: { file: 'x' } };
+      const call = uploads.prepare(uploads.find(request), request);
+      return 'errors' in call ? call.errors.flatMap(({ problems }) => problems) : [];
+    };
+    expect(messagesOf('onlyMultipart', 'multipart/form-data')).toEqual([
+      {
+        code: 'contentType',
+        message:
+          "content-type multipart/form-data isn't supported, nor is any other media type the document has for the request",
+        allowed: [],
+      },
+    ]);
+    expect(messagesOf('jsonOrMultipart', 'multipart/form-data')).toEqual([
+      {
+        code: 'contentType',
+        message: "content-type multipart/form-data isn't supported: content-type must be one of application/json",
+        allowed: ['application/json'],
+      },
+    ]);
+    expect(messagesOf('onlyMultipart', 'text/csv')).toEqual([
+      {
+        code: 'contentType',
+        message: 'content-type must be a media type the document has for the request, and none of them is supported',
+        allowed: [],
+      },
+    ]);
   });
 
   it('refuses a body that its media type or JSON can not hold', () => {

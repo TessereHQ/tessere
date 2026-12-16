@@ -111,22 +111,70 @@ export function documentedFor<T extends { readonly key: string }>(
  * @param where How a message names what has the body, such as `The request`.
  */
 export function contentTypeError(types: readonly string[], where: string): CheckError {
+  return contentTypeProblem(
+    types.length === 0 ? `${where} has no body in the document` : `content-type must be one of ${types.join(', ')}`,
+    types,
+  );
+}
+
+function contentTypeProblem(message: string, allowed: readonly string[]): CheckError {
   return {
     in: 'header',
     name: 'content-type',
     path: '',
     pointer: '/content-type',
-    problems: [
-      {
-        code: 'contentType',
-        message:
-          types.length === 0
-            ? `${where} has no body in the document`
-            : `content-type must be one of ${types.join(', ')}`,
-        allowed: types,
-      },
-    ],
+    problems: [{ code: 'contentType', message, allowed }],
   };
+}
+
+// The error of a request's body whose media type the operation doesn't
+// document, or documents but `readable` refuses. Both offer only what
+// `readable` accepts of the documented media types (`offered`).
+function requestTypeError(
+  type: string,
+  documented: boolean,
+  content: readonly { readonly type: string }[],
+  readable: (type: string) => boolean,
+): CheckError {
+  const allowed = offered(type, content, readable);
+  if (allowed.length > 0) {
+    const must = `content-type must be one of ${allowed.join(', ')}`;
+    return contentTypeProblem(documented ? `content-type ${type} isn't supported: ${must}` : must, allowed);
+  }
+  return contentTypeProblem(
+    documented
+      ? `content-type ${type} isn't supported, nor is any other media type the document has for the request`
+      : 'content-type must be a media type the document has for the request, and none of them is supported',
+    allowed,
+  );
+}
+
+// The media types to offer a request whose media type is refused: the
+// documented ones that `readable` accepts, and each range that covers JSON
+// or text, such as `application/*`. A range that covers the refused type too
+// would offer it again, so it gives the JSON or text it covers instead.
+function offered(
+  refused: string,
+  content: readonly { readonly type: string }[],
+  readable: (type: string) => boolean,
+): string[] {
+  const types = content.flatMap(({ type }) => {
+    if (readable(type)) {
+      return [type];
+    }
+    if (!type.includes('*')) {
+      return [];
+    }
+    const range = [{ type }];
+    const covered = ['application/json', 'text/plain'].filter(
+      (candidate) => matchOf(range, candidate) !== undefined && readable(candidate),
+    );
+    if (covered.length === 0) {
+      return [];
+    }
+    return matchOf(range, refused) === undefined ? [type] : covered;
+  });
+  return [...new Set(types)];
 }
 
 /** The error of a value that is required and missing. */
@@ -265,12 +313,7 @@ export function checkBody(
   const media = matchOf(body.content, type);
   if (media === undefined || !readable(type)) {
     return {
-      errors: [
-        contentTypeError(
-          body.content.map(({ type: documented }) => documented),
-          'The request',
-        ),
-      ],
+      errors: [requestTypeError(type, media !== undefined && type !== '', body.content, readable)],
       unsupported: true,
     };
   }

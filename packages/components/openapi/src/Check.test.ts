@@ -291,17 +291,87 @@ describe("checking a request's body", () => {
 
   it("says which media types the operation takes, for one it doesn't, and for one that can't be read", () => {
     const { body, compiler } = bodyOf({ content: { ...json, 'application/xml': {} } });
-    const allowed = ['application/json', 'application/xml'];
-    for (const type of ['text/csv', 'application/xml', undefined]) {
-      const checked = checkBody(body, '<a/>', type, compiler);
+    const problemOf = (type: string | undefined, readable?: (type: string) => boolean) => {
+      const checked = checkBody(body, '<a/>', type, compiler, readable);
       expect(checked.unsupported).toBe(true);
-      expect(checked.errors.map(({ problems }) => problems[0]?.allowed)).toEqual([allowed]);
+      return checked.errors.map(({ problems }) => problems);
+    };
+    for (const type of ['text/csv', undefined]) {
+      expect(problemOf(type)).toEqual([
+        [
+          {
+            code: 'contentType',
+            message: 'content-type must be one of application/json',
+            allowed: ['application/json'],
+          },
+        ],
+      ]);
     }
+    expect(problemOf('application/xml')).toEqual([
+      [
+        {
+          code: 'contentType',
+          message: "content-type application/xml isn't supported: content-type must be one of application/json",
+          allowed: ['application/json'],
+        },
+      ],
+    ]);
     // A caller that can read other media types says which.
     expect(checkBody(body, '<a/>', 'application/xml', compiler, () => true)).toEqual({
       errors: [],
       unsupported: false,
     });
+    expect(problemOf('text/csv', (type) => type !== 'application/json')[0]?.[0]?.allowed).toEqual(['application/xml']);
+  });
+
+  it('offers only the media types that can be read, and the ranges that cover JSON or text', () => {
+    const problemOf = (content: Record<string, unknown>, type: string) => {
+      const { body, compiler } = bodyOf({ content });
+      return checkBody(body, 'a', type, compiler).errors[0]?.problems[0];
+    };
+    // The operation documents only the media type that can't be read.
+    expect(problemOf({ 'multipart/form-data': {} }, 'multipart/form-data')).toEqual({
+      code: 'contentType',
+      message:
+        "content-type multipart/form-data isn't supported, nor is any other media type the document has for the request",
+      allowed: [],
+    });
+    // It documents one that can be read too.
+    expect(problemOf({ ...json, 'multipart/form-data': {} }, 'multipart/form-data')).toEqual({
+      code: 'contentType',
+      message: "content-type multipart/form-data isn't supported: content-type must be one of application/json",
+      allowed: ['application/json'],
+    });
+    // The media type isn't documented, and none that is can be read.
+    expect(problemOf({ 'multipart/form-data': {} }, 'text/csv')).toEqual({
+      code: 'contentType',
+      message: 'content-type must be a media type the document has for the request, and none of them is supported',
+      allowed: [],
+    });
+    const ranges = { 'image/*': {}, 'application/*': {}, 'text/*': {}, '*/*': {}, 'multipart/form-data': {} };
+    expect(problemOf(ranges, 'multipart/form-data')?.allowed).toEqual([
+      'application/*',
+      'text/*',
+      'application/json',
+      'text/plain',
+    ]);
+    // A range that covers the refused media type offers the JSON or text it covers, not itself.
+    expect(problemOf({ '*/*': {} }, 'multipart/form-data')).toEqual({
+      code: 'contentType',
+      message:
+        "content-type multipart/form-data isn't supported: content-type must be one of application/json, text/plain",
+      allowed: ['application/json', 'text/plain'],
+    });
+    expect(problemOf({ 'application/*': {}, 'text/plain': {} }, 'application/xml')).toEqual({
+      code: 'contentType',
+      message: "content-type application/xml isn't supported: content-type must be one of application/json, text/plain",
+      allowed: ['application/json', 'text/plain'],
+    });
+    expect(problemOf({ 'text/plain': {}, '*/*': {} }, 'image/png')?.allowed).toEqual([
+      'text/plain',
+      'application/json',
+    ]);
+    expect(problemOf({ 'image/*': {} }, 'image/png')?.allowed).toEqual([]);
   });
 
   it("says what is wrong with a body that doesn't match the schema, at each place", () => {
