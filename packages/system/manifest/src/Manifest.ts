@@ -126,7 +126,8 @@ export type SchemaOptions = {
    * some values, by the entry's name, such as `{ retryCount: { onFailure:
    * [reject, skip] } }`. The other attribute's value is the one given, or,
    * when it is left out, its default; with neither, or as an expression or a
-   * placeholder, the rule isn't checked (`dependenciesOf`).
+   * placeholder, the rule isn't checked (`dependenciesOf`). The entry has no
+   * default, or the rule isn't checked either.
    */
   onlyWhen?: Record<string, DependencyCondition>;
   /**
@@ -134,7 +135,7 @@ export type SchemaOptions = {
    * object, that it must give when another of its attributes has one of some
    * values, by the entry's name, such as `{ deadLetter: { onFailure:
    * [dead-letter] } }`. The other attribute's value is found as for
-   * `onlyWhen`.
+   * `onlyWhen`, and the entry has no default either.
    */
   requiredWhen?: Record<string, DependencyCondition>;
   /**
@@ -595,19 +596,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * The `onlyWhen` and `requiredWhen` rules of a schema's options, one for
- * each attribute a condition names. A part written in another form, which
- * verification refuses (CORE-031), is left out.
+ * The `onlyWhen` and `requiredWhen` rules of a type's schema, or an
+ * object's, one for each attribute a condition names. A part written in
+ * another form, which verification refuses (CORE-031), is left out, and so
+ * is a rule whose entry has a default, which CORE-018 refuses: a component
+ * is built with the default where the script leaves the entry out, so the
+ * DSL and the build would disagree on whether it is given.
  */
-export function dependenciesOf(options: SchemaOptions | undefined): Dependency[] {
+export function dependenciesOf(schema: ManifestSchema | undefined): Dependency[] {
   const dependencies: Dependency[] = [];
   for (const rule of ['onlyWhen', 'requiredWhen'] as const) {
-    const rules: unknown = options?.[rule];
+    const rules: unknown = schema?.['x-tessere']?.[rule];
     if (!isRecord(rules)) {
       continue;
     }
     for (const [name, condition] of Object.entries(rules)) {
-      if (!isRecord(condition)) {
+      if (!isRecord(condition) || propertyOf(schema, name)?.default !== undefined) {
         continue;
       }
       for (const [on, values] of Object.entries(condition)) {

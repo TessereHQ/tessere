@@ -252,10 +252,11 @@ function either(values: readonly unknown[]): string {
 // retry, or left out while that attribute has one of the values that
 // require it (`x-tessere.requiredWhen`). The attribute's value is the one
 // given, or else its default. A run-time value is a resolver by now, which
-// is not checked, as the DSL doesn't check an expression.
+// is not checked, as the DSL doesn't check an expression. Nor is a rule
+// whose entry has a default, which the values always give (`dependenciesOf`).
 function dependencyProblems(schema: ManifestSchema, values: Readonly<Record<string, unknown>>): string[] {
   const problems: string[] = [];
-  for (const dependency of dependenciesOf(schema['x-tessere'])) {
+  for (const dependency of dependenciesOf(schema)) {
     const { rule, name, on, values: listed } = dependency;
     const given = values[on];
     const value = given === undefined ? propertyOf(schema, on)?.default : given;

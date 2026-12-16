@@ -527,7 +527,7 @@ const EITHER = new Intl.ListFormat('en-GB', { type: 'disjunction' });
 // as the schema it belongs to says with `onlyWhen` and `requiredWhen`
 // (CORE-018, DSL-138), such as `only when \`onFailure\` is "skip" or "dead-letter"`.
 function conditionsOf(owner: ManifestSchema | undefined, name: string): string[] {
-  return dependenciesOf(owner?.['x-tessere'])
+  return dependenciesOf(owner)
     .filter((dependency) => dependency.name === name)
     .map(
       ({ rule, on, values }) =>

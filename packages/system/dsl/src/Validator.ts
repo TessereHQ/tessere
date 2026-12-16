@@ -1131,7 +1131,8 @@ class Validation {
   // one written, or else its default. One written as an expression or a
   // placeholder is known only later, and isn't checked, nor is one that has
   // neither. Of an incomplete block, or object, what it seems to lack isn't
-  // known.
+  // known. A rule whose entry has a default isn't checked, as the runtime
+  // doesn't check it either (`dependenciesOf`).
   private checkDependencies(
     given: Given,
     schema: ManifestSchema,
@@ -1139,7 +1140,7 @@ class Validation {
     location: SourceLocation | null,
     complete: boolean,
   ): void {
-    for (const dependency of dependenciesOf(schema['x-tessere'])) {
+    for (const dependency of dependenciesOf(schema)) {
       const { rule, name, on, values } = dependency;
       const entry = given.get(name);
       const other = given.get(on);

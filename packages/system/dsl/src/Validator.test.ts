@@ -809,4 +809,31 @@ describe('onlyWhen and requiredWhen', () => {
       `DSL_MISSING_REQUIRED: 'options' needs 'deadLetter' when 'onFailure' is "dead-letter"`,
     ]);
   });
+
+  it('checks no rule whose entry has a default, which the runtime would count as given', () => {
+    const withDefaults: Manifest = {
+      types: {
+        ...manifest.types,
+        Route: {
+          kind: 'route',
+          id: 'none',
+          schema: {
+            type: 'object',
+            properties: {
+              ...properties,
+              retryCount: { type: 'integer', default: 3 },
+              deadLetter: { type: 'string', default: 'dlq' },
+            },
+            'x-tessere': rules,
+          },
+        },
+      },
+    };
+    const check = (route: string) =>
+      new Validator([withDefaults], engines, 'Service')
+        .validate(parse(`Service\n  Routes\n${indent(route, 4)}`))
+        .map(({ code, message }) => `${code}: ${message}`);
+    expect(check('Route\n  onFailure = "retry"\n  retryCount = 2')).toEqual([]);
+    expect(check('Route\n  onFailure = "dead-letter"')).toEqual([]);
+  });
 });
