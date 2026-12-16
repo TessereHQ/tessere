@@ -90,7 +90,7 @@ Responders
 `checkResponses` is on unless you set it to `false`. Each response of a route's responder is then checked against what its operation documents for its status, its range or `default`: the headers that it requires, such as `location` here, the media type, which is the responder's `content-type`, or else JSON for an object and `text/plain` for a text, and the body. One that doesn't match isn't sent: the client gets a 500, and the log has `response.invalid`, an error, with each problem.
 
 - **A workflow's `Result` isn't the document.** A product named Rye, with a capital, fits the `Result` of `find-order`, and not the document's pattern, as the test below shows. Test each responder with what its workflow can give.
-- The listener's own answers, such as 404, 415 and 501, aren't checked, but the responders that replace them are, as above. With `checkResponses = false`, a response that doesn't match is sent as it is.
+- The listener's own answers, such as 404, 415 and 501, aren't checked, and neither is a `not-found` responder that replaces one, which has no route. A responder that replaces an answer for an operation, such as `bad-request`, is checked, as above. With `checkResponses = false`, a response that doesn't match is sent as it is.
 
 ## When the document changes
 
