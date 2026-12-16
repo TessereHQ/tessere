@@ -79,6 +79,11 @@ export class KafkaProducer {
   private next = 0;
   private closed = false;
   private readonly errorsLogged = new Map<string, number>();
+  // What Kafka said when it refused to sign in a client, which is left to
+  // close once its attempt to connect ends, as a thread of Node.js's pool
+  // waits for that until the timeout. Until then, each call fails with it at
+  // once, rather than leave another client behind, and another thread.
+  private refused: KafkaError | undefined;
 
   constructor(private readonly options: KafkaProducerOptions) {}
 
@@ -210,6 +215,10 @@ export class KafkaProducer {
   }
 
   private async open(): Promise<Confluent.Producer> {
+    if (this.refused !== undefined) {
+      const { message, code, kafkaError } = this.refused;
+      throw new KafkaError(message, code, kafkaError);
+    }
     const { Producer } = loadClient();
     const timeout = this.timeout;
     const client = new Producer({
@@ -241,17 +250,23 @@ export class KafkaProducer {
     // The client tries to connect until the timeout when Kafka refuses to
     // sign it in, and says why only in its log, at once.
     let watch: (log: { message: string }) => void = () => undefined;
+    let refusal: KafkaError | undefined;
     try {
       await new Promise<void>((resolve, reject) => {
         watch = ({ message }) => {
-          const refused = refusedLogin(message, about);
-          if (refused !== undefined) {
-            reject(refused);
+          if (refusal === undefined) {
+            refusal = refusedLogin(message, about);
+            if (refusal !== undefined) {
+              this.refused = refusal;
+              reject(refusal);
+            }
           }
         };
         client.on('event.log', watch);
         client.connect({ timeout }, (error: unknown) => {
-          if (error !== null && error !== undefined) {
+          if (refusal !== undefined) {
+            this.closeRefused(client, refusal, error);
+          } else if (error !== null && error !== undefined) {
             reject(toKafkaError(error, about));
           } else {
             resolve();
@@ -259,18 +274,41 @@ export class KafkaProducer {
         });
       });
     } catch (error) {
-      // A client that never connected refuses to disconnect. One that Kafka
-      // refused to sign in closes once its timeout ends.
-      try {
-        client.disconnect(() => undefined);
-      } catch {
-        // Nothing to release.
+      // A client that never connected refuses to disconnect.
+      if (refusal === undefined) {
+        try {
+          client.disconnect(() => undefined);
+        } catch {
+          // Nothing to release.
+        }
       }
       throw toKafkaError(error, about);
     } finally {
       client.removeListener('event.log', watch);
     }
     return client;
+  }
+
+  // Closes a client that Kafka refused to sign in, once its attempt to
+  // connect has ended. Disconnecting it before then would take another thread
+  // of the pool, to wait for the attempt.
+  private closeRefused(client: Confluent.Producer, refusal: KafkaError, error: unknown): void {
+    const closed = () => {
+      if (this.refused === refusal) {
+        this.refused = undefined;
+      }
+    };
+    if (error !== null && error !== undefined) {
+      // The client has closed itself.
+      closed();
+      return;
+    }
+    // It connected after all, as a broker signed it in.
+    try {
+      client.disconnect(closed);
+    } catch {
+      closed();
+    }
   }
 
   private produce(client: Confluent.Producer, topic: string, record: ProducedRecord): Promise<RecordPosition> {

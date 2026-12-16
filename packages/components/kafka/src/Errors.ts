@@ -103,9 +103,20 @@ export function toKafkaError(error: unknown, about: string): KafkaError {
 // librdkafka's texts for a sign-in that failed: Kafka refused the user and
 // password, or the mechanism, or the client could not start it. The client
 // gives no code for these while it connects, only a line of its log, so the
-// text is all there is to go on.
-const REFUSED_LOGIN =
-  /(?:SASL authentication (?:error|failure)|SASL \S+ mechanism handshake failed|Failed to initialize SASL authentication)\b.*/;
+// text is all there is to go on. The same texts also tell of a sign-in that
+// failed for a reason of the client's own, such as a connection that dropped
+// or a request that timed out, which the client tries again and may still
+// win; those are left out: a request that failed or an answer it could not
+// read, a handshake whose reason is local (librdkafka's `Local: ...`), and,
+// with a broker before Kafka 1.0, a connection that closed.
+const REFUSED_LOGIN = new RegExp(
+  `(?:${[
+    'SASL authentication error: (?!SaslAuthenticateRequest failed:|SaslAuthenticateResponse parsing failed:)',
+    'SASL authentication failure: (?!Disconnected)',
+    'SASL \\S+ mechanism handshake failed: (?!Local:)',
+    'Failed to initialize SASL authentication:',
+  ].join('|')}).*`,
+);
 // What librdkafka adds at the end: how long the broker's state lasted.
 const STATE_SUFFIX = / \(after \d+ms in state \w+\)$/;
 

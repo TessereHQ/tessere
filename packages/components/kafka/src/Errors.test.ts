@@ -79,6 +79,10 @@ describe('refusedLogin', () => {
       'SASL authentication error: Authentication failed: Invalid username or password',
     ],
     [
+      `[thrd:${broker}]: ${broker}: SASL authentication error: SASL SCRAM authentication failed: broker responded with invalid-proof`,
+      'SASL authentication error: SASL SCRAM authentication failed: broker responded with invalid-proof',
+    ],
+    [
       `[thrd:${broker}]: ${broker}: SASL authentication failure: Invalid SCRAM server response`,
       'SASL authentication failure: Invalid SCRAM server response',
     ],
@@ -98,6 +102,19 @@ describe('refusedLogin', () => {
       kafkaError: '_AUTHENTICATION',
       message: `KafkaConnector 'events' could not connect to Kafka: ${said}`,
     });
+  });
+
+  // A sign-in that failed for a reason of the client's own, which it tries
+  // again, such as a connection that dropped while it signed in.
+  it.each([
+    `[thrd:${broker}]: ${broker}: SASL authentication error: SaslAuthenticateRequest failed: Local: Broker transport failure (after 0ms in state DOWN)`,
+    `[thrd:${broker}]: ${broker}: SASL authentication error: SaslAuthenticateRequest failed: Local: Timed out (after 30001ms in state AUTH_REQ)`,
+    `[thrd:${broker}]: ${broker}: SASL authentication error: SaslAuthenticateResponse parsing failed: Local: Bad message format`,
+    `[thrd:${broker}]: ${broker}: SASL PLAIN mechanism handshake failed: Local: Broker transport failure: broker's supported mechanisms: (n/a) (after 0ms in state DOWN)`,
+    `[thrd:${broker}]: ${broker}: SASL SCRAM-SHA-256 mechanism handshake failed: Local: Timed out: broker's supported mechanisms: (n/a)`,
+    `[thrd:${broker}]: ${broker}: SASL authentication failure: Disconnected: connection reset by peer: check client PLAIN credentials and broker logs`,
+  ])("gives nothing for a reason of the client's own: %s", (line) => {
+    expect(refusedLogin(line, 'It failed')).toBeUndefined();
   });
 
   it('gives nothing for any other line', () => {

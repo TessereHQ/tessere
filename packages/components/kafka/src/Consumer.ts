@@ -170,6 +170,11 @@ export class KafkaConsumer {
   private leaving = new AbortController();
   // Its partitions for which the group has no offset yet, or may have none.
   private readonly unplaced = new Set<string>();
+  // What Kafka said when it refused to sign in the client of a start, which
+  // is left to close once its attempt to connect ends, as a thread of
+  // Node.js's pool waits for that. Until then, a start fails with it at once,
+  // rather than leave another client behind, and another thread.
+  private refused: KafkaError | undefined;
 
   constructor(private readonly options: KafkaConsumerOptions) {}
 
@@ -180,6 +185,10 @@ export class KafkaConsumer {
    * @throws KafkaError if no broker can be reached, or the credentials are refused.
    */
   async start(topics: readonly string[], handlers: ConsumerHandlers): Promise<void> {
+    if (this.refused !== undefined) {
+      const { message, code, kafkaError } = this.refused;
+      throw new KafkaError(message, code, kafkaError);
+    }
     const { KafkaJS } = loadClient();
     const { options } = this;
     const classic = (options.groupProtocol ?? 'classic') === 'classic';
@@ -200,10 +209,11 @@ export class KafkaConsumer {
     const refused = new Promise<never>((_, reject) => {
       refuse = reject;
     });
+    let refusal: KafkaError | undefined;
     const onError = (message: string) => {
-      const error = refusedLogin(message, about);
-      if (error !== undefined) {
-        refuse(error);
+      refusal ??= refusedLogin(message, about);
+      if (refusal !== undefined) {
+        refuse(refusal);
       }
     };
     const kafka = new KafkaJS.Kafka({
@@ -273,7 +283,15 @@ export class KafkaConsumer {
     } catch (error) {
       // The client gives up the attempt it is in only once it ends, so it is
       // left to close by itself.
-      void consumer.disconnect().catch(() => undefined);
+      const closing = consumer.disconnect().catch(() => undefined);
+      if (error === refusal) {
+        this.refused = refusal;
+        void closing.then(() => {
+          if (this.refused === refusal) {
+            this.refused = undefined;
+          }
+        });
+      }
       throw toKafkaError(error, about);
     }
     refuse = () => undefined;
