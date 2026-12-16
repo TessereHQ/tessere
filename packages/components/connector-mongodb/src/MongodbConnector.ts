@@ -476,7 +476,11 @@ export class MongodbConnector implements IConnector<MongodbConnectorRequest, Mon
       const message =
         failure.code === 'MONGODB_CONNECTION' || failure.code === 'MONGODB_TIMEOUT'
           ? `MongodbConnector '${this.id}' can't check ${about}, since the database can't be reached: ${failure.message}. With verify = false, the service starts without checking them`
-          : `MongodbConnector '${this.id}': ${about} is not valid: ${failure.message}`;
+          : failure.code === 'MONGODB_INVALID_QUERY'
+            ? `MongodbConnector '${this.id}': ${about} ${failed !== undefined ? 'is' : 'are'} not valid: ${failure.message}`
+            : failure.code === 'MONGODB_ERROR'
+              ? `MongodbConnector '${this.id}': the check of ${about} failed unexpectedly: ${failure.message}`
+              : `MongodbConnector '${this.id}' can't check ${about}: ${failure.message}`;
       throw new MongodbConnectorError(message, failure.code, this.id, failed?.getId(), failure.fields, {
         cause: error,
       });

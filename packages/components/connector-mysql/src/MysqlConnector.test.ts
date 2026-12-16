@@ -713,6 +713,28 @@ describe('MysqlConnector.checkQueries', () => {
     expect(pool.ended).toBe(1);
   });
 
+  it('says that the check failed unexpectedly, not that the query is not valid, for an error it has no code for', async () => {
+    server.prepareError = () => serverError(1105, 'HY000', 'Unknown error');
+    const { connector, pool } = connectorOf({}, [byId()]);
+    await expect(connector.checkQueries()).rejects.toMatchObject({
+      code: 'MYSQL_ERROR',
+      query: 'order-by-id',
+      message: "MysqlConnector 'shop': the check of the query 'order-by-id' failed unexpectedly: Unknown error",
+    });
+    expect(pool.ended).toBe(1);
+  });
+
+  it("says that it can't check a query that the user may not read", async () => {
+    server.prepareError = () =>
+      serverError(1142, '42000', "SELECT command denied to user 'shop'@'%' for table 'orders'");
+    const { connector } = connectorOf({}, [byId()]);
+    await expect(connector.checkQueries()).rejects.toMatchObject({
+      code: 'MYSQL_PERMISSION',
+      message:
+        "MysqlConnector 'shop' can't check the query 'order-by-id': SELECT command denied to user 'shop'@'%' for table 'orders'",
+    });
+  });
+
   it("stops the start when the database can't be reached, saying how to start without it", async () => {
     server.connectError = () => Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
     const { connector } = connectorOf({}, [byId()]);

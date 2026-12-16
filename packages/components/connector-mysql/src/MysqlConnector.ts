@@ -395,13 +395,18 @@ export class MysqlConnector implements IConnector<MysqlConnectorRequest, MysqlCo
         error instanceof WaitTimeout ? new AttemptError('connect', true, { cause: error }) : error,
         false,
       );
-      const about = 'query' in label ? `the query '${label.query}'` : 'its queries';
+      const one = 'query' in label;
+      const about = one ? `the query '${label.query}'` : 'its queries';
       // Without the check, a user that needs TLS would fail each step instead.
       const message = needsTls(error)
         ? `MysqlConnector '${this.id}' can't check ${about}: ${failure.message}`
         : failure.code === 'MYSQL_CONNECTION' || failure.code === 'MYSQL_TIMEOUT'
           ? `MysqlConnector '${this.id}' can't check ${about}, since the database can't be reached: ${failure.message}. With verify = false, the service starts without checking them`
-          : `MysqlConnector '${this.id}': ${about} is not valid: ${failure.message}`;
+          : failure.code === 'MYSQL_INVALID_QUERY'
+            ? `MysqlConnector '${this.id}': ${about} ${one ? 'is' : 'are'} not valid: ${failure.message}`
+            : failure.code === 'MYSQL_ERROR'
+              ? `MysqlConnector '${this.id}': the check of ${about} failed unexpectedly: ${failure.message}`
+              : `MysqlConnector '${this.id}' can't check ${about}: ${failure.message}`;
       throw new MysqlConnectorError(
         message,
         failure.code,
