@@ -126,9 +126,9 @@ Listener(@telescope)
     tool = "book-night"
     arguments
       date = "2027-03-14"
-    // In lower case, as the listener reads it.
+    // Read as x-member-key: names are in lower case, as over HTTP.
     headers
-      x-member-key = "key-of-ada"
+      X-Member-Key = "key-of-ada"
 Expect
   reply
     structuredContent
@@ -136,7 +136,6 @@ Expect
       number = "T-81"
 ```
 
-- **Write the headers in lower case:** here they arrive as you write them, and `X-Member-Key` isn't found.
 - A refusal and a failure are replies too, with `isError = true` and the reason as JSON in `reply.content[0].text`. A reply that went well has no `isError`, so don't expect `false`.
 - Test that a key among the `arguments` counts for nothing, and the call without a key.
 - **No test shows what a client sees,** or which hosts are let in. Start the service, and read its list of tools as an agent would:
