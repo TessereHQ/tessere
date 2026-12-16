@@ -145,9 +145,9 @@ export const watchFiles: FileWatcherFactory = async ({ sandbox, paths, settle, p
   // changed, not created, and a file seen again as it was is left out.
   const known = new Map<string, string>();
   // The files there at start that are waited for until they settle, by path,
-  // each with a token of its wait, so that a wait ended by the file's deletion
-  // reports nothing. Changes to them are left to the wait, which reports what
-  // they are once settled.
+  // each with a token of its wait, so that a wait that the file's deletion
+  // ended reports nothing more. Changes to them are left to the wait, which
+  // reports what they are once settled, or their deletion.
   const unsettled = new Map<string, object>();
   let started = false;
   let closed = false;
@@ -169,9 +169,10 @@ export const watchFiles: FileWatcherFactory = async ({ sandbox, paths, settle, p
       return;
     }
     if (event === 'unlink') {
-      // A file there at start that hasn't settled is no longer waited for.
-      unsettled.delete(path);
-      if (known.delete(path)) {
+      // A file there at start that hasn't settled is no longer waited for,
+      // and is deleted, as it would be had it been reported.
+      const waited = unsettled.delete(path);
+      if (known.delete(path) || waited) {
         handlers.change({ kind: 'deleted', path, existing });
       }
       return;
@@ -258,9 +259,12 @@ export const watchFiles: FileWatcherFactory = async ({ sandbox, paths, settle, p
           if (unsettled.get(path) !== wait) {
             return;
           }
-          unsettled.delete(path);
           if (there) {
+            unsettled.delete(path);
             await handle('add', absolute, true, atStart);
+          } else {
+            // Gone, as chokidar may not have reported yet.
+            await handle('unlink', absolute, !started);
           }
         });
       })

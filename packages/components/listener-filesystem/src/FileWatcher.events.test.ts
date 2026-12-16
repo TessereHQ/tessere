@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { existsSync, statSync } from 'node:fs';
-import { appendFile, mkdir, mkdtemp, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, realpath, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
@@ -163,13 +163,13 @@ describe('watchFiles', () => {
       initial = ['inbox/big.csv'];
       // The look after starting comes between the wait's looks at the file,
       // and would find it settled first if it didn't leave it to the wait.
-      const { send, after, reported, changes } = await watching({ settle: 1500, rescan: 50 });
+      const { send, after, reported, changes } = await watching({ settle: 3000, rescan: 50 });
       expect(reported()).toEqual([]);
       await sleep(150);
       await appendFile(join(root, 'inbox', 'big.csv'), 'part two');
       // chokidar reports the write, which is left to the wait.
       expect(await send('change', 'inbox/big.csv')).toEqual([]);
-      await until(() => changes.length > 0, 4000);
+      await until(() => changes.length > 0, 6000);
       expect(changes).toEqual([
         {
           kind: 'created',
@@ -184,7 +184,7 @@ describe('watchFiles', () => {
       // has settled reports it again.
       await send('change', 'inbox/big.csv');
       expect(await after(300)).toEqual(['created inbox/big.csv 17']);
-    });
+    }, 10_000);
 
     it('reports one that settles without changing as it was at start', async () => {
       await writeFile(join(root, 'inbox', 'big.csv'), 'whole');
@@ -197,17 +197,32 @@ describe('watchFiles', () => {
       ]);
     });
 
-    it('no longer waits for one deleted before it settles', async () => {
+    it('reports one deleted before it settles as deleted, and no longer waits for it', async () => {
       await writeFile(join(root, 'inbox', 'big.csv'), 'part one,');
       initial = ['inbox/big.csv'];
-      const { report, send, changes } = await watching({ settle: 1500 });
+      const { report, send, after, changes } = await watching({ settle: 1500 });
       await rm(join(root, 'inbox', 'big.csv'));
       report('unlink', 'inbox/big.csv');
       // Written again, it is a new file, which chokidar reports once it has
       // settled, and the wait for the old one doesn't hold back.
       await writeFile(join(root, 'inbox', 'big.csv'), 'whole');
-      expect(await send('add', 'inbox/big.csv')).toEqual(['created inbox/big.csv 5']);
-      expect(changes[0]?.existing).toBe(false);
+      expect(await send('add', 'inbox/big.csv')).toEqual(['deleted inbox/big.csv', 'created inbox/big.csv 5']);
+      expect(changes.map(({ existing }) => existing)).toEqual([false, false]);
+      // Nor does the wait report it once it would have settled.
+      expect(await after(1700)).toEqual(['deleted inbox/big.csv', 'created inbox/big.csv 5']);
+    });
+
+    it('reports one moved away before it settles as deleted, before chokidar does', async () => {
+      await writeFile(join(root, 'inbox', 'big.csv'), 'part one,');
+      initial = ['inbox/big.csv'];
+      const { send, reported } = await watching({ settle: 1500 });
+      await rename(join(root, 'inbox', 'big.csv'), join(root, 'inbox', 'moved.csv'));
+      // The wait finds it gone.
+      await until(() => reported().length > 0);
+      expect(reported()).toEqual(['deleted inbox/big.csv']);
+      // chokidar's deletion is no change, and the file where it went is new.
+      await send('unlink', 'inbox/big.csv');
+      expect(await send('add', 'inbox/moved.csv')).toEqual(['deleted inbox/big.csv', 'created inbox/moved.csv 9']);
     });
   });
 

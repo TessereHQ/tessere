@@ -340,30 +340,34 @@ export class FilesystemListener implements IListener, IInjectable {
     if (this.started === undefined || queue === undefined) {
       return;
     }
-    const task = this.taskOf(change, new Date().toISOString());
-    if (task !== undefined) {
+    for (const task of this.tasksOf(change, new Date().toISOString())) {
       queue.add(change.path, task, absorb);
     }
   }
 
-  // What a change starts: the first watcher that handles it, and the change
-  // as `file`. Undefined if no watcher handles it. A file there at start that
-  // changed before it settled is `changed` for a watcher that doesn't take
-  // the files there at start, as its changes would have been.
-  private taskOf(change: Change, time: string): Task | undefined {
-    const kindFor = (candidate: Watcher): ChangeKind | undefined => {
-      if (candidate.handles(change.kind, change.path, change.existing)) {
-        return change.kind;
-      }
-      return change.changedSinceStart === true && candidate.handles('changed', change.path, false)
-        ? 'changed'
-        : undefined;
-    };
-    const watcher = this.watchers.find((candidate) => kindFor(candidate) !== undefined);
-    const kind = watcher === undefined ? undefined : kindFor(watcher);
-    if (watcher === undefined || kind === undefined) {
-      return undefined;
+  // What a change starts: the first watcher that handles it, with the change
+  // as `file`. None if no watcher handles it. A file there at start that
+  // changed before it settled is also a `changed` that isn't `existing`, as
+  // its changes after the start would have been: the first watcher that
+  // handles that handles it too, unless it is the same watcher, which handles
+  // it once, as `created`.
+  private tasksOf(change: Change, time: string): Task[] {
+    const tasks: Task[] = [];
+    const first = this.watchers.find((candidate) => candidate.handles(change.kind, change.path, change.existing));
+    if (first !== undefined) {
+      tasks.push(this.taskOf(first, change.kind, change, time));
     }
+    if (change.changedSinceStart === true) {
+      const changed = this.watchers.find((candidate) => candidate.handles('changed', change.path, false));
+      if (changed !== undefined && changed !== first) {
+        tasks.push(this.taskOf(changed, 'changed', change, time));
+      }
+    }
+    return tasks;
+  }
+
+  // What a change starts for a watcher, as `kind`: the change as `file`.
+  private taskOf(watcher: Watcher, kind: ChangeKind, change: Change, time: string): Task {
     const name = posix.basename(change.path);
     const file: FileValue = {
       watcher: watcher.getId(),
@@ -405,7 +409,7 @@ export class FilesystemListener implements IListener, IInjectable {
       ...(typeof modified === 'string' ? { modified } : {}),
       existing: false,
     };
-    const task = this.taskOf(change, typeof time === 'string' ? time : new Date().toISOString());
+    const [task] = this.tasksOf(change, typeof time === 'string' ? time : new Date().toISOString());
     if (task === undefined) {
       return {};
     }
