@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@jest/globals';
 import type { Parameter } from './Operations';
 import { cookiesOf, decode } from './Parameters';
-import { cookieHeader, encode, expandPath, pathNames, queryPairs } from './Serialize';
+import { cookieHeader, encode, encodeForm, expandPath, pathNames, queryPairs } from './Serialize';
 
 const none = () => undefined;
 
@@ -239,6 +239,115 @@ describe('a path with its parameters', () => {
   it('names its parameters in the order it writes them', () => {
     expect(pathNames('/orders/{id}/items/{item-id}')).toEqual(['id', 'item-id']);
     expect(pathNames('/orders')).toEqual([]);
+  });
+});
+
+describe('writing a form', () => {
+  const FORM = {
+    type: 'object',
+    properties: {
+      name: TEXT,
+      tags: { type: 'array', items: TEXT },
+      address: { type: 'object', properties: { city: TEXT } },
+      note: { type: ['string', 'null'] },
+    },
+    additionalProperties: { $ref: '#/integer' },
+  };
+  const resolve = (ref: string) => (ref === '#/integer' ? INTEGER : undefined);
+
+  // The pairs a server reads back from a form's text.
+  const pairsOf = (value: unknown, encoding?: Parameters<typeof encodeForm>[2]): [string, string][] => {
+    const form = encodeForm(value, FORM, encoding, resolve);
+    if (!form.ok) {
+      throw new Error(JSON.stringify(form.found));
+    }
+    return [...new URLSearchParams(form.text)];
+  };
+
+  it('writes each property as a query parameter, by default as an exploded form', () => {
+    expect(
+      pairsOf({ name: 'Ada & co', tags: ['a', 'b c'], address: { city: 'Leiden' }, note: null, count: 2 }),
+    ).toEqual([
+      ['name', 'Ada & co'],
+      ['tags', 'a'],
+      ['tags', 'b c'],
+      ['city', 'Leiden'],
+      ['note', ''],
+      ['count', '2'],
+    ]);
+    expect(encodeForm({ name: 'a+b=c', tags: [] }, FORM, undefined, resolve)).toEqual({
+      ok: true,
+      text: 'name=a%2Bb%3Dc',
+    });
+  });
+
+  it('writes a property as its own encoding says: its style and explode, or as JSON for a JSON contentType', () => {
+    expect(
+      pairsOf(
+        { tags: ['a', 'b'], address: { city: 'Leiden' }, name: 'x' },
+        {
+          tags: { style: 'spaceDelimited', explode: false },
+          address: { style: 'deepObject' },
+          name: { contentType: 'text/plain' },
+        },
+      ),
+    ).toEqual([
+      ['tags', 'a b'],
+      ['address[city]', 'Leiden'],
+      ['name', 'x'],
+    ]);
+    expect(pairsOf({ address: { city: 'Leiden' } }, { address: { contentType: 'application/json' } })).toEqual([
+      ['address', '{"city":"Leiden"}'],
+    ]);
+    // A style given beside it decides.
+    expect(pairsOf({ tags: ['a', 'b'] }, { tags: { contentType: 'application/json', explode: false } })).toEqual([
+      ['tags', 'a,b'],
+    ]);
+  });
+
+  it("refuses a list or an object inside a property, and what a property's style can't carry", () => {
+    expect(
+      encodeForm(
+        { tags: [['a']], address: { city: { name: 'Leiden' } }, name: 'x', extra: { size: 1 } },
+        FORM,
+        { name: { style: 'form' }, extra: { style: 'form', explode: true } },
+        resolve,
+      ),
+    ).toEqual({
+      ok: false,
+      found: [
+        {
+          keys: ['tags'],
+          code: 'style',
+          text: 'has a list or an object inside it, which a form only carries as JSON, where its encoding gives it the contentType application/json',
+        },
+        {
+          keys: ['address'],
+          code: 'style',
+          text: 'has a list or an object inside it, which a form only carries as JSON, where its encoding gives it the contentType application/json',
+        },
+        {
+          keys: ['extra'],
+          code: 'type',
+          text: 'must be an integer',
+        },
+      ],
+    });
+    expect(encodeForm({ tags: ['a,b'] }, FORM, { tags: { explode: false } }, resolve)).toEqual({
+      ok: false,
+      found: [
+        { keys: ['tags'], code: 'style', text: "has a value with ',' in it, which its style separates values with" },
+      ],
+    });
+  });
+
+  it('refuses a body that is not an object', () => {
+    expect(encodeForm(['a'], FORM, undefined, resolve)).toEqual({
+      ok: false,
+      found: [
+        { keys: [], code: 'type', text: 'must be an object, for the media type application/x-www-form-urlencoded' },
+      ],
+    });
   });
 });
 

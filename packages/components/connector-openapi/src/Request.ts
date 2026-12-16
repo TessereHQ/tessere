@@ -7,6 +7,7 @@ import {
   Compiler,
   cookieHeader,
   encode,
+  encodeForm,
   errorsOf,
   expandPath,
   isJson,
@@ -431,7 +432,20 @@ export class Operations {
     }
     const checked = checkBody(documented, body, type, this.compiler, isSendable);
     add(checked.errors);
-    return given && checked.errors.length === 0 ? { type, value: body } : undefined;
+    if (!given || checked.errors.length > 0) {
+      return undefined;
+    }
+    if (type === FORM) {
+      // Written here as its media type's encoding says, and sent as text.
+      const media = matchOf(documented.content, type);
+      const form = encodeForm(body, media?.schema, media?.encoding, this.compiler.resolve);
+      if (!form.ok) {
+        add(errorsOf(form.found, { in: 'body', what: 'The body' }));
+        return undefined;
+      }
+      return { type, value: form.text };
+    }
+    return { type, value: body };
   }
 
   private compiledFor(operation: Operation): CompiledOperation {

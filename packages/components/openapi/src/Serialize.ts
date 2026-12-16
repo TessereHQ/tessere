@@ -1,6 +1,8 @@
 import { typeNoun } from '@tessere/schema';
 import type { SchemaType } from '@tessere/schema';
-import type { Parameter } from './Operations';
+import { isJson, mediaKey } from './Check';
+import type { Found } from './Explain';
+import type { Encoding, Parameter } from './Operations';
 import { shapeOf, target, typesOf } from './Parameters';
 import type { RawValue } from './Parameters';
 import { isRecord } from './Pointer';
@@ -287,6 +289,82 @@ export function encode(
     }
   }
   return (encoded.ok ? refused(parameter, encoded.raw) : undefined) ?? encoded;
+}
+
+/**
+ * A form body as the text it is sent as, or what keeps each of its
+ * properties from being written, as `errorsOf` takes it for the body.
+ */
+export type EncodedForm =
+  { readonly ok: true; readonly text: string } | { readonly ok: false; readonly found: readonly Found[] };
+
+// Whether a value is a list or an object that holds a list or an object,
+// which no style writes.
+function isNested(value: unknown): boolean {
+  const inside = Array.isArray(value) ? value : isRecord(value) ? Object.values(value) : [];
+  return inside.some((entry) => Array.isArray(entry) || isRecord(entry));
+}
+
+/**
+ * Writes a body as `application/x-www-form-urlencoded`, as OpenAPI says:
+ * each property is a query parameter of its name, written as the media
+ * type's `encoding` gives it, by default with the style `form`, exploded.
+ * One whose encoding gives a JSON `contentType`, and no `style` or
+ * `explode`, is written as JSON. A list or an object inside a property is
+ * written only as JSON, and is otherwise refused with the code `style`, as is
+ * whatever else its style can't carry.
+ *
+ * @param value The body, as JSON data, already checked against its schema.
+ * @param encoding The media type's `encoding`, by property.
+ */
+export function encodeForm(
+  value: unknown,
+  schema: unknown,
+  encoding: Readonly<Record<string, Encoding>> | undefined,
+  resolve: (ref: string) => unknown,
+): EncodedForm {
+  if (!isRecord(value)) {
+    return {
+      ok: false,
+      found: [
+        { keys: [], code: 'type', text: 'must be an object, for the media type application/x-www-form-urlencoded' },
+      ],
+    };
+  }
+  const described = target(schema, resolve);
+  const properties = isRecord(described.properties) ? described.properties : {};
+  const additional = isRecord(described.additionalProperties) ? described.additionalProperties : undefined;
+  const pairs: [string, string][] = [];
+  const found: Found[] = [];
+  for (const [name, entry] of Object.entries(value)) {
+    const own = (encoding !== undefined && Object.hasOwn(encoding, name) ? encoding[name] : undefined) ?? {};
+    const styled = own.style !== undefined || own.explode !== undefined;
+    const json = !styled && (own.contentType ?? '').split(',').map(mediaKey).some(isJson);
+    const style = own.style ?? 'form';
+    const parameter: Parameter = {
+      name,
+      in: 'query',
+      required: false,
+      style,
+      explode: own.explode ?? style === 'form',
+      ...(json ? { mediaType: 'application/json' } : {}),
+    };
+    if (!json && isNested(entry)) {
+      found.push({
+        keys: [name],
+        code: 'style',
+        text: 'has a list or an object inside it, which a form only carries as JSON, where its encoding gives it the contentType application/json',
+      });
+      continue;
+    }
+    const encoded = encode(parameter, entry, Object.hasOwn(properties, name) ? properties[name] : additional, resolve);
+    if (!encoded.ok) {
+      found.push({ keys: [name], code: encoded.code, text: encoded.text });
+    } else if (encoded.raw !== undefined) {
+      pairs.push(...queryPairs(parameter, encoded.raw));
+    }
+  }
+  return found.length > 0 ? { ok: false, found } : { ok: true, text: new URLSearchParams(pairs).toString() };
 }
 
 /**

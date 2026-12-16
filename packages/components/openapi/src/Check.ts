@@ -19,7 +19,7 @@ export type Compiled = { readonly schema?: unknown; readonly validate?: Validate
 export type CompiledParameter = Compiled & { readonly parameter: Parameter };
 
 /** A media type of a body, with its schema compiled. */
-export type CompiledMedia = Compiled & { readonly type: string };
+export type CompiledMedia = Compiled & { readonly type: string; readonly encoding?: MediaType['encoding'] };
 
 /** A header of a documented response, with its schema compiled. */
 export type CompiledHeader = Compiled & { readonly header: ResponseHeader };
@@ -231,7 +231,11 @@ export function compileOperation(
     }
   };
   const media = (direction: Direction, content: readonly MediaType[]): CompiledMedia[] =>
-    content.map(({ type, schema }) => ({ type, ...place(direction, schema) }));
+    content.map(({ type, schema, encoding }) => ({
+      type,
+      ...place(direction, schema),
+      ...(encoding === undefined ? {} : { encoding }),
+    }));
   return {
     parameters: operation.parameters.map((parameter) => ({ parameter, ...place('request', parameter.schema) })),
     body:

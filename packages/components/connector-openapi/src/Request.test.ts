@@ -291,7 +291,7 @@ describe('a request that matches the document', () => {
     });
     expect(prepared({ operationId: 'sendForm', body: { name: 'Ada' } }).request).toMatchObject({
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: { name: 'Ada' },
+      body: 'name=Ada',
     });
     expect(prepared({ operationId: 'sendAny', body: [1] }).request).toMatchObject({
       headers: { 'content-type': 'application/json' },

@@ -16,10 +16,23 @@ export type Parameter = {
   readonly mediaType?: string | undefined;
 };
 
+/**
+ * How a property of a form body is written, as the `encoding` of its media
+ * type gives it. Each is undefined where the document doesn't give it.
+ */
+export type Encoding = {
+  /** The media type, or types, as the document writes it. */
+  readonly contentType?: string | undefined;
+  readonly style?: string | undefined;
+  readonly explode?: boolean | undefined;
+};
+
 /** A media type of a body: its type or range, in lower case, and where its schema is. */
 export type MediaType = {
   readonly type: string;
   readonly schema?: string | undefined;
+  /** How its properties are written, by name. Undefined for a media type without `encoding`. */
+  readonly encoding?: Readonly<Record<string, Encoding>> | undefined;
 };
 
 /** A header of a documented response. */
@@ -75,6 +88,26 @@ function mediaKey(type: string): string {
   return (type.split(';', 1)[0] ?? '').trim().toLowerCase();
 }
 
+// The `encoding` of a media type, by property.
+function encodingOf(value: Record<string, unknown>): Record<string, Encoding> {
+  return Object.fromEntries(
+    Object.entries(value).flatMap(([name, entry]): [string, Encoding][] =>
+      isRecord(entry)
+        ? [
+            [
+              name,
+              {
+                ...(typeof entry.contentType === 'string' ? { contentType: entry.contentType } : {}),
+                ...(typeof entry.style === 'string' ? { style: entry.style } : {}),
+                ...(typeof entry.explode === 'boolean' ? { explode: entry.explode } : {}),
+              },
+            ],
+          ]
+        : [],
+    ),
+  );
+}
+
 function contentOf(data: unknown, value: Record<string, unknown>, pointer: string): MediaType[] | undefined {
   if (!isRecord(value.content)) {
     return undefined;
@@ -84,6 +117,7 @@ function contentOf(data: unknown, value: Record<string, unknown>, pointer: strin
     ...(isRecord(entry) && entry.schema !== undefined
       ? { schema: `${pointer}${toPointer(['content', type, 'schema'])}` }
       : {}),
+    ...(isRecord(entry) && isRecord(entry.encoding) ? { encoding: encodingOf(entry.encoding) } : {}),
   }));
 }
 
