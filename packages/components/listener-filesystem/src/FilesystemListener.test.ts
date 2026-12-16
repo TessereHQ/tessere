@@ -394,6 +394,71 @@ describe('FilesystemListener', () => {
     expect(calls).toEqual([['import-order', { path: 'inbox/old.json', name: 'old.json' }]]);
   });
 
+  describe('a file there at the start that changed before it settled', () => {
+    const settledLater: Change = {
+      kind: 'created',
+      path: 'inbox/monday.csv',
+      existing: true,
+      changedSinceStart: true,
+      size: 17,
+      modified: '2026-11-22T10:00:00.000Z',
+    };
+
+    // The `file` of each run, as watcher, event and path.
+    async function runsFor(watchers: Watcher[], change: Change): Promise<string[]> {
+      const { resolve } = resolverOf();
+      const { context, runs } = contextOf(resolve);
+      const { listener, fileWatcher } = listenerOf(watchers);
+      await listener.start(context);
+      fileWatcher.handlers?.change(change);
+      await flush();
+      return runs.map((run) => {
+        const { watcher, event, path } = run.values.file as FileValue;
+        return `${watcher} ${event} ${path}`;
+      });
+    }
+
+    it('is changed for a watcher that does not take the files there at the start', async () => {
+      expect(await runsFor([watcherOf('orders', ['inbox/*'])], settledLater)).toEqual([
+        'orders changed inbox/monday.csv',
+      ]);
+      expect(await runsFor([watcherOf('orders', ['inbox/*'], { on: ['created'] })], settledLater)).toEqual([]);
+    });
+
+    it('is created for one that does, and changed for the first one after it that does not', async () => {
+      const backlog = (): Watcher => watcherOf('backlog', ['inbox/*'], { existing: true, on: ['created'] });
+      const orders = (): Watcher => watcherOf('orders', ['inbox/*']);
+      expect(await runsFor([backlog(), orders()], settledLater)).toEqual([
+        'backlog created inbox/monday.csv',
+        'orders changed inbox/monday.csv',
+      ]);
+      expect(await runsFor([orders(), backlog()], settledLater)).toEqual([
+        'backlog created inbox/monday.csv',
+        'orders changed inbox/monday.csv',
+      ]);
+    });
+
+    it('is created only, for a watcher that takes it both ways', async () => {
+      expect(
+        await runsFor(
+          [watcherOf('backlog', ['inbox/*'], { existing: true }), watcherOf('orders', ['inbox/*'])],
+          settledLater,
+        ),
+      ).toEqual(['backlog created inbox/monday.csv']);
+    });
+
+    it('is changed for one that takes the files there at the start but not created', async () => {
+      expect(
+        await runsFor([watcherOf('updates', ['inbox/*'], { existing: true, on: ['changed'] })], settledLater),
+      ).toEqual(['updates changed inbox/monday.csv']);
+    });
+
+    it('is not changed when it did not change', async () => {
+      const { changedSinceStart: _, ...unchanged } = settledLater;
+      expect(await runsFor([watcherOf('orders', ['inbox/*'])], unchanged)).toEqual([]);
+    });
+  });
+
   it('handles the changes to one file in order, a waiting change absorbing the next', async () => {
     const gate = deferred();
     const { calls, resolve } = resolverOf(async (_, params) => {

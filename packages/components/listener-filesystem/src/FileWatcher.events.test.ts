@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { existsSync, statSync } from 'node:fs';
-import { appendFile, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, realpath, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
@@ -34,10 +34,13 @@ class FakeChokidar extends EventEmitter {
 }
 
 let chokidar: FakeChokidar;
+// The files, relative to the root, that the stand-in reports before it is
+// ready, as chokidar reports those there at start.
+let initial: string[];
 
 jest.unstable_mockModule('chokidar', () => ({
   // Reports the watched directories that are there, as chokidar does, and
-  // nothing below them.
+  // nothing below them but the `initial` files.
   watch: (paths: string[]) => {
     chokidar = new FakeChokidar();
     setImmediate(() => {
@@ -45,6 +48,9 @@ jest.unstable_mockModule('chokidar', () => ({
         if (existsSync(path) && statSync(path).isDirectory()) {
           chokidar.emit('all', 'addDir', path);
         }
+      }
+      for (const path of initial) {
+        chokidar.emit('all', 'add', join(root, path));
       }
       chokidar.emit('ready');
     });
@@ -62,6 +68,7 @@ beforeEach(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), 'tessere-watcher-events-')));
   await mkdir(join(root, 'inbox'));
   errors = [];
+  initial = [];
 });
 
 afterEach(async () => {
@@ -113,6 +120,15 @@ async function until(condition: () => boolean, timeout = 2000): Promise<void> {
   }
 }
 
+// Gives a file a modification time in the future, which the file watcher
+// takes as now: however long it takes to start, the file hasn't settled when
+// it is first looked at, and settles `settle` milliseconds after that unless
+// it changes.
+async function unsettledAtStart(path: string): Promise<void> {
+  const future = new Date(Date.now() + 60_000);
+  await utimes(join(root, path), future, future);
+}
+
 describe('watchFiles', () => {
   it('reports no change for a file seen again as it was', async () => {
     const { send } = await watching();
@@ -138,6 +154,89 @@ describe('watchFiles', () => {
       'deleted inbox/a.json',
       'created inbox/a.json 1',
     ]);
+  });
+
+  describe('the files there at start', () => {
+    it('reports one that has settled before it resolves', async () => {
+      await writeFile(join(root, 'inbox', 'old.csv'), 'old');
+      const past = new Date(Date.now() - 10_000);
+      await utimes(join(root, 'inbox', 'old.csv'), past, past);
+      initial = ['inbox/old.csv'];
+      const { reported, changes } = await watching({ settle: 400 });
+      expect(reported()).toEqual(['created inbox/old.csv 3']);
+      expect(changes[0]?.existing).toBe(true);
+    });
+
+    it('reports one still being written once it has settled, without waiting for it to start', async () => {
+      await writeFile(join(root, 'inbox', 'big.csv'), 'part one,');
+      await unsettledAtStart('inbox/big.csv');
+      initial = ['inbox/big.csv'];
+      // The look after starting comes between the wait's looks at the file,
+      // and would find it settled first if it didn't leave it to the wait.
+      const { send, after, reported, changes } = await watching({ settle: 3000, rescan: 50 });
+      expect(reported()).toEqual([]);
+      await sleep(150);
+      await appendFile(join(root, 'inbox', 'big.csv'), 'part two');
+      // chokidar reports the write, which is left to the wait.
+      expect(await send('change', 'inbox/big.csv')).toEqual([]);
+      await until(() => changes.length > 0, 6000);
+      expect(changes).toEqual([
+        {
+          kind: 'created',
+          path: 'inbox/big.csv',
+          size: 17,
+          modified: expect.stringMatching(/Z$/),
+          existing: true,
+          changedSinceStart: true,
+        },
+      ]);
+      // Neither the look after starting nor chokidar's change once the file
+      // has settled reports it again.
+      await send('change', 'inbox/big.csv');
+      expect(await after(300)).toEqual(['created inbox/big.csv 17']);
+    }, 10_000);
+
+    it('reports one that settles without changing as it was at start', async () => {
+      await writeFile(join(root, 'inbox', 'big.csv'), 'whole');
+      await unsettledAtStart('inbox/big.csv');
+      initial = ['inbox/big.csv'];
+      const { reported, changes } = await watching({ settle: 1500 });
+      expect(reported()).toEqual([]);
+      await until(() => changes.length > 0, 4000);
+      expect(changes).toEqual([
+        { kind: 'created', path: 'inbox/big.csv', size: 5, modified: expect.stringMatching(/Z$/), existing: true },
+      ]);
+    });
+
+    it('reports one deleted before it settles as deleted, and no longer waits for it', async () => {
+      await writeFile(join(root, 'inbox', 'big.csv'), 'part one,');
+      await unsettledAtStart('inbox/big.csv');
+      initial = ['inbox/big.csv'];
+      const { report, send, after, changes } = await watching({ settle: 1500 });
+      await rm(join(root, 'inbox', 'big.csv'));
+      report('unlink', 'inbox/big.csv');
+      // Written again, it is a new file, which chokidar reports once it has
+      // settled, and the wait for the old one doesn't hold back.
+      await writeFile(join(root, 'inbox', 'big.csv'), 'whole');
+      expect(await send('add', 'inbox/big.csv')).toEqual(['deleted inbox/big.csv', 'created inbox/big.csv 5']);
+      expect(changes.map(({ existing }) => existing)).toEqual([false, false]);
+      // Nor does the wait report it once it would have settled.
+      expect(await after(1700)).toEqual(['deleted inbox/big.csv', 'created inbox/big.csv 5']);
+    });
+
+    it('reports one moved away before it settles as deleted, before chokidar does', async () => {
+      await writeFile(join(root, 'inbox', 'big.csv'), 'part one,');
+      await unsettledAtStart('inbox/big.csv');
+      initial = ['inbox/big.csv'];
+      const { send, reported } = await watching({ settle: 1500 });
+      await rename(join(root, 'inbox', 'big.csv'), join(root, 'inbox', 'moved.csv'));
+      // The wait finds it gone.
+      await until(() => reported().length > 0);
+      expect(reported()).toEqual(['deleted inbox/big.csv']);
+      // chokidar's deletion is no change, and the file where it went is new.
+      await send('unlink', 'inbox/big.csv');
+      expect(await send('add', 'inbox/moved.csv')).toEqual(['deleted inbox/big.csv', 'created inbox/moved.csv 9']);
+    });
   });
 
   describe('looking at the files once more after starting', () => {
