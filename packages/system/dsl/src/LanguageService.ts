@@ -20,7 +20,7 @@ import {
   placeOf,
 } from './Context';
 import type { Place as Scope } from './Context';
-import { findType } from './Definitions';
+import { findType, isReferenceRule } from './Definitions';
 import type { ScriptDefinition } from './Definitions';
 import type { DistributionExport } from './Export';
 import { inlineCollections, isInline, SCHEMA_BLOCK } from './Inline';
@@ -334,6 +334,10 @@ type Row = {
   readonly cells: readonly string[];
   readonly nested?: readonly Row[];
 };
+
+// The collections, by their paths, that require an id of each block of a
+// type they hold, and those that refuse one, whatever its type's rule (DSL-109).
+type IdRules = { readonly required: string[]; readonly refused: string[] };
 
 // Rows in the order a table shows them: the required ones first, each
 // followed by those nested in it.
@@ -797,7 +801,9 @@ export class LanguageService {
    * path for one nested in another, such as `HttpListener.Handler`. A name
    * that several have is that of the top-level one, or else of the first
    * nested one, the least nested first, and the others are named at the end.
-   * Undefined for a type that the distribution doesn't have.
+   * Its id is described with the collections that require one of each block
+   * they hold, or refuse one, whatever its type's rule (DSL-109). Undefined
+   * for a type that the distribution doesn't have.
    */
   document(name: string): string | undefined {
     const [found, ...others] = this.allTypes().filter(({ path, place }) => path === name || place.name === name);
@@ -808,7 +814,7 @@ export class LanguageService {
     const shown = path === name ? '' : `This is ${code(path)}. `;
     const paths = LIST.format(others.map((other) => code(other.path)));
     return hoverText(
-      [this.describeType(place)],
+      [this.describeType(place, undefined, undefined, undefined, this.idRules(place.type))],
       [
         ...fieldTitles(place.type).map(([field, title]) => {
           const schema = fieldSchemaOf(place.type, field);
@@ -1590,6 +1596,37 @@ export class LanguageService {
     return found;
   }
 
+  // The collections that decide the id of a block of a type that they hold,
+  // whatever its type's id rule (DSL-109), by their paths, such as
+  // `Workflow.Steps`: those that require one, unless its type does, and those
+  // that refuse one, unless its type takes none. None for a block that refers
+  // to a definition.
+  private idRules(type: ManifestType): IdRules {
+    const rules: IdRules = { required: [], refused: [] };
+    if (isReferenceRule(type.id)) {
+      return rules;
+    }
+    for (const { path, place } of this.allTypes()) {
+      for (const [name, property] of Object.entries(place.type.schema.properties ?? {})) {
+        const options = property.items?.['x-tessere'];
+        const list =
+          options?.id === 'required' && type.id !== 'required'
+            ? rules.required
+            : options?.noId === true && type.id !== 'none'
+              ? rules.refused
+              : undefined;
+        const holds = (): boolean =>
+          this.acceptedNames(selectorsOf(property.items) ?? [], place.tables).some(
+            (accepted) => findType(place.tables, accepted) === type,
+          );
+        if (list !== undefined && holds()) {
+          list.push(`${path}.${name}`);
+        }
+      }
+    }
+    return rules;
+  }
+
   // The place an entry leads into, for the entries below it.
   // Its scope is the validator's there: what the properties around it allow.
   private enter(place: Place, name: string): Place | undefined {
@@ -1760,6 +1797,7 @@ export class LanguageService {
     owner?: string,
     inline?: string,
     ids?: string,
+    rules?: IdRules,
   ): string {
     const { name, type } = place;
     const source = this.packages.get(type);
@@ -1770,15 +1808,19 @@ export class LanguageService {
       owner !== undefined && inline !== undefined ? `Written in ${owner}, as one of its ${code(inline)}.` : undefined;
     return hoverText(
       [heading, type.description, where],
-      [this.parameters(name, type, ids), ...this.tables(type.schema, place.tables)],
+      [this.parameters(name, type, ids, rules), ...this.tables(type.schema, place.tables)],
     );
   }
 
   // What a block's parentheses take, as a table: its id, as its type's id
   // rule says (DSL-040, DSL-107), or as the collection that holds it requires
-  // (DSL-109). Empty for a block that takes none.
-  private parameters(name: string, type: ManifestType, ids: string | undefined): string {
-    const taken = idTakenBy(type, ids !== undefined);
+  // (DSL-109), or, where it isn't known which collection holds it, as each
+  // collection that requires or refuses one does. Empty for a block that
+  // takes none.
+  private parameters(name: string, type: ManifestType, ids: string | undefined, rules?: IdRules): string {
+    const required = rules?.required ?? [];
+    const refused = rules?.refused ?? [];
+    const taken = idTakenBy(type, ids !== undefined || required.length > 0);
     const rows: Row[] = [];
     if (taken.kind === 'reference') {
       rows.push({
@@ -1788,7 +1830,20 @@ export class LanguageService {
       });
     } else if (taken.kind === 'id') {
       const because = ids !== undefined && type.id !== 'required' ? `, which ${code(ids)} requires` : '';
-      rows.push({ name: 'id', required: taken.required, cells: [`Its id, as in ${code(`${name}(id)`)}${because}`] });
+      const where = [
+        required.length === 0 ? '' : `required in ${LIST.format(required.map(code))}`,
+        refused.length === 0 ? '' : `none in ${LIST.format(refused.map(code))}`,
+        // A type that takes none has one only where a collection requires it.
+        required.length > 0 && type.id === 'none' ? 'none elsewhere' : '',
+      ]
+        .filter((part) => part !== '')
+        .join(', ');
+      rows.push({
+        name: 'id',
+        // Required only where its type, or the collection known to hold it, requires one.
+        required: type.id === 'required' || ids !== undefined,
+        cells: [`Its id, as in ${code(`${name}(id)`)}${because}${where === '' ? '' : `: ${where}`}`],
+      });
     }
     return tableOf(['Parameters', 'Description'], rows);
   }

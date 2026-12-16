@@ -550,6 +550,61 @@ describe('the documentation of a type', () => {
     ]);
   });
 
+  it('says which collections require an id of a block, and which refuse one, whatever its type says (DSL-109)', () => {
+    const step = (id: ManifestType['id'], properties: Record<string, ManifestSchema> = {}): ManifestType => ({
+      kind: 'step',
+      id,
+      schema: { additionalProperties: false, properties },
+    });
+    const steps = (rule: 'required' | 'none'): ManifestSchema => ({
+      type: 'array',
+      items: { 'x-tessere': { component: { kind: 'step' }, ...(rule === 'required' ? { id: rule } : { noId: true }) } },
+      'x-tessere': { inline: true },
+    });
+    const flows = new LanguageService({
+      components: [
+        {
+          manifest: {
+            types: {
+              Flow: { kind: 'workflow', id: 'required', schema: { properties: { Steps: steps('required') } } },
+              LogStep: step('optional'),
+              NamedStep: step('required'),
+              QuietStep: step('none'),
+              CallStep: step({ reference: 'workflow' }),
+              EachStep: step('optional', { Step: steps('none') }),
+              SwitchStep: {
+                ...step('optional', {
+                  Cases: { type: 'array', items: { 'x-tessere': { component: { type: 'Case' } } } },
+                }),
+                types: { Case: { kind: 'case', id: 'none', schema: { properties: { Step: steps('none') } } } },
+              },
+            },
+          },
+        },
+      ],
+    });
+    const parameters = (name: string): string | undefined =>
+      flows
+        .document(name)
+        ?.split('\n\n---\n\n&nbsp;\n\n')
+        .find((section) => section.startsWith('| Parameters'));
+    expect(parameters('LogStep')).toContain(
+      '| **`id?`** | Its id, as in `LogStep(id)`: required in `Flow.Steps`, none in `EachStep.Step` and `SwitchStep.Case.Step` |',
+    );
+    expect(parameters('NamedStep')).toContain(
+      '| **`id!`** | Its id, as in `NamedStep(id)`: none in `EachStep.Step` and `SwitchStep.Case.Step` |',
+    );
+    expect(parameters('QuietStep')).toContain(
+      '| **`id?`** | Its id, as in `QuietStep(id)`: required in `Flow.Steps`, none elsewhere |',
+    );
+    expect(parameters('CallStep')).toContain(
+      '| **`@id!`** | The id of the workflow it refers to, as in `CallStep(@id)` |',
+    );
+    // A hover over a block in the collection knows which collection holds it.
+    const { contents } = flows.hover('Flow(f) {\n  LogStep(log)\n}', { line: 1, column: 4 }) ?? {};
+    expect(contents).toContain('| **`id!`** | Its id, as in `LogStep(id)`, which `Steps` requires |');
+  });
+
   it('is more than a hover shows, which is the block alone', () => {
     const { contents } = documented.hover('StoreConnector(store)', { line: 0, column: 2 }) ?? {};
     expect(contents).toContain('Calls a system.');
