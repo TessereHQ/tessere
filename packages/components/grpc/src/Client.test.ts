@@ -209,10 +209,19 @@ describe('GrpcClient', () => {
 
   it('connects again soon after a connection it could not make, and every 2 seconds or so in a long outage', async () => {
     // Five minutes of a fake clock, without a network: each connection is
-    // refused at once.
+    // refused at once. `net.connect` is the process's own, which other
+    // connections call too: grpc-js keeps the subchannel of a closed client
+    // of an earlier test, which may connect again once more on a timer of
+    // the real clock, so the test takes only those to its own address, and
+    // lets the others connect as they would.
     jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] });
     const tried: number[] = [];
-    const connecting = jest.spyOn(net, 'connect').mockImplementation(() => {
+    const connect = net.connect;
+    const connecting = jest.spyOn(net, 'connect').mockImplementation((...args: unknown[]) => {
+      const [options] = args as [net.TcpNetConnectOpts | undefined];
+      if (options?.host !== '127.0.0.1' || options.port !== 1) {
+        return (connect as (...args: unknown[]) => net.Socket)(...args);
+      }
       tried.push(Date.now());
       const socket = new net.Socket();
       process.nextTick(() => socket.destroy(new Error('connect ECONNREFUSED')));
