@@ -473,7 +473,7 @@ describe('the documentation of a type', () => {
         '| Fields | Description |',
         '| :--- | :--- |',
         `| **\`command!\`** | one of ${commands.map((command) => `\`"${command}"\``).join(', ')} |`,
-        '| **`key?`** | string or a list of (string or number, at least 1 characters), at least 1 — A text, or a list of parts. |',
+        '| **`key?`** | string or a list of (string, at least 1 characters, or number), at least 1 — A text, or a list of parts. |',
         '| **`value?`** | any value, may be an expression, evaluated as it runs — What to store. |',
         '| **`members?`** | a list of object |',
         '| **`members[].value!`** | any value |',

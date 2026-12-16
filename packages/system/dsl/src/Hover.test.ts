@@ -369,4 +369,31 @@ describe('describeSchema', () => {
       'one of `1`, `2`, `3`, `4`, `5`, `6`, `7`, `8`, …',
     );
   });
+
+  // As the brokers of a KafkaConnector, which take a list or one text.
+  const brokers = { minItems: 1, minLength: 1, items: { type: 'string', minLength: 1 } };
+
+  it.each([[['array', 'string']], [['string', 'array']]])(
+    'names each type of a value that is a text or a list, %j, with the limits beside what they limit',
+    (type) => {
+      expect(describeSchema({ type, ...brokers, 'x-tessere': { expression: 'instantiation' } })).toBe(
+        'string, at least 1 characters, or a list of (string, at least 1 characters), at least 1, ' +
+          'may be an expression, evaluated when the service starts',
+      );
+    },
+  );
+
+  it('gives each type of a value its own limits', () => {
+    expect(describeSchema({ type: ['string', 'array'], items: { type: 'string' } })).toBe('string or a list of string');
+    expect(describeSchema({ type: ['string', 'array'], items: { type: ['string', 'number'] } })).toBe(
+      'string or a list of (string or number)',
+    );
+    expect(describeSchema({ type: ['array', 'null'], maxItems: 3, items: { type: 'string' } })).toBe(
+      'null or a list of string, at most 3',
+    );
+    expect(
+      describeSchema({ type: ['integer', 'string'], minimum: 1, maximum: 9, maxLength: 2, pattern: '^\\d+$' }),
+    ).toBe('integer, 1 to 9, or string, at most 2 characters, matching `^\\d+$`');
+    expect(describeSchema({ type: ['string', 'array'], format: 'uri' })).toBe('string, format uri, or a list');
+  });
 });
