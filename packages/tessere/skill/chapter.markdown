@@ -60,7 +60,7 @@ DataStep(late)
   }}
 ```
 
-- **A `util.date` is an object, not text.** In a result, or in the `params` of a call, a schema refuses it, or its insides come out as JSON. `validate` doesn't see it, and the log shows text all the same. End with `.format("YYYY-MM-DD")` or `.toISOString()`, also in a template.
+- **A `util.date` is an object, not text.** As a step's value, or in a workflow's result or `params`, it becomes its whole ISO text, `2026-03-10T00:00:00.000Z`, which a schema that asks for a `date` refuses, and the steps after it read that text from `state`: `util.date(state.order.at)` makes it a date again. `validate` doesn't see it. End with `.format("YYYY-MM-DD")` where a day is meant, also in a template.
 - **Compare it with another `util.date`,** in `isBefore`, `isSame` and `diff`. They read text in the time zone of the machine, so that a test passes on one and fails on the next. Two dates are never `===`.
 - **It is in UTC,** without other time zones: half past midnight on 1 March in Amsterdam is 28 February. It reads ISO text and milliseconds, and makes `Invalid Date` of `31-12-2026` without an error, so let a schema ask for a `date` first.
 - **`util.lodash` is for what JavaScript lacks here:** `groupBy`, `keyBy`, `sumBy`, `minBy`, `uniqBy`, `orderBy`, `chunk`, `cloneDeep`, `isEqual`, and `round(1.005, 2)`, which is 1.01 where `Math.round` makes it 1. A list has its own `map`, `filter` and `find`. `set`, `merge` and `assign` can't change what an expression is given, and don't say so: start from a new object, `util.lodash.merge({}, params, more)`. There is no `util.lodash(list)`.

@@ -47,8 +47,9 @@ export type StepItem = {
  * the result as they were, as a log step does; or did not run, because its
  * condition did not hold. The runner gives the last one: a skipped step
  * stores `null`, unless it never stores a value, and is not the workflow's
- * result. A value of `undefined` is stored as `null`, so that the state holds
- * only what JSON can.
+ * result. A value of `undefined` is stored as `null`, and a value that has a
+ * `toJSON` method, such as a date, at any depth, as what that method gives
+ * (WF-025), so that the state holds only what JSON can.
  */
 export type StepOutcome =
   | {

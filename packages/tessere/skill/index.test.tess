@@ -75,7 +75,7 @@ TestSuite
       reply
         outcome = "completed"
 
-  // A date is an object, which params and a result that ask for a date refuse.
+  // A date as a value is its whole ISO text, which params and a result that ask for a date refuse.
   Test(a-date-is-not-text)
     Workflow(@remind-customers)
       params
