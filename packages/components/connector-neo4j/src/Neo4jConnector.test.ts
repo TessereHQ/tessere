@@ -279,6 +279,8 @@ class FakeNeo4j {
   readonly messages: Message[] = [];
   // The password LOGON must give, if any.
   password: string | undefined;
+  // The databases it has, if not every one that is named.
+  databases: readonly string[] | undefined;
   // The answer to a query that runs, by its text; to EXPLAIN, `plan`.
   answer: (query: string, params: Record<string, Value>) => Answer = () => ({});
   plan: (query: string) => Answer = (query) => ({ type: typeOf(query) });
@@ -327,6 +329,20 @@ class FakeNeo4j {
     return this.named('RUN')
       .map(({ fields }) => fields[0] as string)
       .filter((query) => !query.startsWith('EXPLAIN '));
+  }
+
+  // Neo4j's failure for a database it doesn't have, if the extra map of a
+  // message names one.
+  private missing(extra: Value | undefined): Failure | undefined {
+    const db = (extra as Record<string, Value> | undefined)?.db;
+    if (this.databases === undefined || typeof db !== 'string' || this.databases.includes(db)) {
+      return undefined;
+    }
+    return {
+      code: 'Neo.ClientError.Database.DatabaseNotFound',
+      message: `Database does not exist. Database name: '${db}'.`,
+      gqlStatus: '22N51',
+    };
   }
 
   private serve(socket: Socket): void {
@@ -443,7 +459,15 @@ class FakeNeo4j {
         ]);
         return;
       }
-      case 'BEGIN':
+      case 'BEGIN': {
+        const missing = this.missing(request.fields[0]);
+        if (missing !== undefined) {
+          fail(missing);
+          return;
+        }
+        reply(SUCCESS, [{}]);
+        return;
+      }
       case 'LOGOFF':
       case 'TELEMETRY':
         reply(SUCCESS, [{}]);
@@ -469,6 +493,11 @@ class FakeNeo4j {
       case 'RUN': {
         const query = request.fields[0] as string;
         const params = (request.fields[1] ?? {}) as Record<string, Value>;
+        const missing = this.missing(request.fields[2]);
+        if (missing !== undefined) {
+          fail(missing);
+          return;
+        }
         const answer = query.startsWith('EXPLAIN ') ? this.plan(query.slice(8)) : this.answer(query, params);
         if ('hang' in answer) {
           state.hung = true;
@@ -669,10 +698,32 @@ describe('Neo4jConnector.checkQueries', () => {
     expect(fake.named('LOGON')[0]?.fields[0]).toEqual({ scheme: 'basic', principal: 'neo4j', credentials: 'secret' });
     const explains = fake.named('RUN').map(({ fields }) => [fields[0], fields[2]]);
     expect(explains).toEqual([
+      ['RETURN 1', expect.objectContaining({ db: 'shop', mode: 'r' })],
       [`EXPLAIN ${customer.cypher.text}`, expect.objectContaining({ db: 'shop' })],
       [`EXPLAIN ${addPurchase.cypher.text}`, expect.objectContaining({ db: 'shop' })],
     ]);
     expect(events.named('queries.checked')).toEqual([{ count: 2, duration: expect.any(Number) }]);
+  });
+
+  it.each([
+    ['without queries', []],
+    ['before its queries', [customer, addPurchase]],
+  ])('stops the start at a database Neo4j does not have, %s, and closes the driver', async (_, queries) => {
+    fake.databases = ['neo4j', 'shop'];
+    const error = await failure(connector({ database: 'nope' }, queries).checkQueries());
+    expect(error.code).toBe('NEO4J_CONNECTION');
+    expect(error.neo4jCode).toBe('Neo.ClientError.Database.DatabaseNotFound');
+    expect(error.query).toBeUndefined();
+    expect(error.message).toBe("Neo4jConnector 'graph': Neo4j has no database 'nope'");
+    expect(fake.runs()).toEqual(['RETURN 1']);
+    expect(fake.named('RUN')).toHaveLength(1);
+    expect(events.named('queries.checked')).toEqual([]);
+    for (let waited = 0; fake.open() > 0 && waited < 2000; waited += 20) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect(fake.open()).toBe(0);
+    await connector({ database: 'shop' }, queries).checkQueries();
+    expect(events.named('queries.checked')).toHaveLength(1);
   });
 
   it('checks nothing with verify = false', async () => {
