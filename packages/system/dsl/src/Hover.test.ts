@@ -385,6 +385,9 @@ describe('describeSchema', () => {
 
   it('gives each type of a value its own limits', () => {
     expect(describeSchema({ type: ['string', 'array'], items: { type: 'string' } })).toBe('string or a list of string');
+    expect(describeSchema({ type: ['string', 'array'], items: { type: ['string', 'number'] } })).toBe(
+      'string or a list of (string or number)',
+    );
     expect(describeSchema({ type: ['array', 'null'], maxItems: 3, items: { type: 'string' } })).toBe(
       'null or a list of string, at most 3',
     );

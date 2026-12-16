@@ -435,7 +435,7 @@ function describeTypes(schema: ManifestSchema, item: (items: ManifestSchema) => 
       return 'a list';
     }
     const items = item(schema.items);
-    return `a list of ${items.includes(', ') ? `(${items})` : items}`;
+    return `a list of ${items.includes(', ') || items.includes(' or ') ? `(${items})` : items}`;
   };
   if (types.length <= 1) {
     const kinds = types.length === 1 ? types.map(name) : schema.properties === undefined ? [] : ['object'];
