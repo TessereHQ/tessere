@@ -15,16 +15,32 @@ function problemsOf(value: unknown): readonly string[] {
 }
 
 describe('readMetadata', () => {
-  it("reads names in lower case, a list for a name given twice, bytes as Base64, and leaves out gRPC's own", () => {
+  it("reads names in lower case, bytes as Base64, and leaves out gRPC's own", () => {
     const metadata = new grpc.Metadata();
     metadata.add('X-Request-Id', 'r1');
-    metadata.add('tag', 'a');
-    metadata.add('tag', 'b');
     metadata.add('trace-bin', Buffer.from([1, 2, 3]));
     metadata.add('content-type', 'application/grpc');
     metadata.add('user-agent', 'grpc-node-js');
     metadata.add('grpc-timeout', '1S');
-    expect(readMetadata(metadata)).toEqual({ 'x-request-id': 'r1', tag: ['a', 'b'], 'trace-bin': 'AQID' });
+    expect(readMetadata(metadata)).toEqual({ 'x-request-id': 'r1', 'trace-bin': 'AQID' });
+  });
+
+  // As a call gives them: Node's HTTP/2 joins a text name's values, and
+  // grpc-js splits a binary name's.
+  it('joins the values of a text name given twice with ", ", and keeps those of a binary name a list', () => {
+    const metadata = new grpc.Metadata();
+    metadata.add('tag', 'a');
+    metadata.add('tag', 'b, c');
+    metadata.add('trace-bin', Buffer.from([1]));
+    metadata.add('trace-bin', Buffer.from([2]));
+    expect(readMetadata(metadata)).toEqual({ tag: 'a, b, c', 'trace-bin': ['AQ==', 'Ag=='] });
+  });
+
+  it('joins the values of a repeated cookie with "; ", as Node\'s HTTP/2 does', () => {
+    const metadata = new grpc.Metadata();
+    metadata.add('cookie', 'a=1');
+    metadata.add('cookie', 'b=2');
+    expect(readMetadata(metadata)).toEqual({ cookie: 'a=1; b=2' });
   });
 
   it('reads no metadata as none', () => {
@@ -50,7 +66,7 @@ describe('writeMetadata', () => {
       'x-tenant': 'acme',
       retries: '2',
       debug: 'true',
-      tag: ['a', 'b'],
+      tag: 'a, b',
       'key-bin': 'AQID',
     });
   });

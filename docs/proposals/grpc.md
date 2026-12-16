@@ -161,10 +161,10 @@ service Orders {
 
 Each call is handled in an execution of its own (LSN-007), with:
 
-| Name       | Value                                                                                                                                                                                                                                            |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `request`  | The request message, as a value (section 14): its fields by their JSON names, such as `customerId` for `customer_id`                                                                                                                             |
-| `metadata` | The call's metadata, by lower-case name: a text, or a list of texts for a name given more than once. A binary value, whose name ends in `-bin`, is its Base64. gRPC's own headers, such as `content-type`, `te` and `grpc-timeout`, are left out |
+| Name       | Value                                                                                                                                                                                                                                                                                                                             |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `request`  | The request message, as a value (section 14): its fields by their JSON names, such as `customerId` for `customer_id`                                                                                                                                                                                                              |
+| `metadata` | The call's metadata, by lower-case name: a text, one given more than once joined with `, `, such as `"a, b"`, as HTTP/2 gives it. A binary value, whose name ends in `-bin`, is its Base64, and a list of them for a name given more than once. gRPC's own headers, such as `content-type`, `te` and `grpc-timeout`, are left out |
 
 `Session` reads `config`, `request` and `metadata`; a route's handlers read `session` too, and `vars`, what the handlers before them kept with their `store`, and `workflow` or `agent`, the result of the handler's own call. A run never sees grpc-js's own objects (LSN-008).
 

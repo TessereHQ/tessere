@@ -2,6 +2,7 @@ import { connect as netConnect } from 'node:net';
 import type { Socket } from 'node:net';
 import type { Grpc } from './Libraries';
 import { grpc } from './Libraries';
+import { readMetadata } from './Metadata';
 import { loadProtos } from './Protos';
 import type { GrpcMethod } from './Protos';
 import type { ServerAnswer, ServerCall } from './Server';
@@ -161,6 +162,34 @@ describe('GrpcServer', () => {
     expect(received?.metadata).toEqual({ 'x-request-id': 'r1' });
     expect(received?.signal.aborted).toBe(false);
     expect(received?.arrivedAt).toBeLessThanOrEqual(Date.now());
+  });
+
+  // Node's HTTP/2 joins a text name's values, and grpc-js splits a binary
+  // name's, both ways.
+  it('gives a name sent twice as one text, its values joined, and a binary one as a list, both ways', async () => {
+    const calls: ServerCall[] = [];
+    const port = await serve((received) => {
+      calls.push(received);
+      return {
+        status: 'OK',
+        metadata: [
+          ['x-out', 'c'],
+          ['x-out', 'd'],
+          ['out-bin', Buffer.from([3])],
+          ['out-bin', Buffer.from([4])],
+        ],
+      } satisfies ServerAnswer;
+    });
+    const metadata = new grpc.Metadata();
+    metadata.add('x-tag', 'a');
+    metadata.add('x-tag', 'b');
+    metadata.add('trace-bin', Buffer.from([1]));
+    metadata.add('trace-bin', Buffer.from([2]));
+    const reply = await call(connect(port), greet, new Uint8Array(), metadata);
+
+    expect(reply.error).toBeNull();
+    expect(calls[0]?.metadata).toEqual({ 'x-tag': 'a, b', 'trace-bin': ['AQ==', 'Ag=='] });
+    expect(readMetadata(reply.headers)).toEqual({ 'x-out': 'c, d', 'out-bin': ['Aw==', 'BA=='] });
   });
 
   it('sends the empty message for an OK without a body', async () => {
