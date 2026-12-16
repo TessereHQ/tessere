@@ -37,27 +37,27 @@ The request message is written as a value, by the local names of its elements, a
 
 ## The connector
 
-| Entry                                    | Default  | Meaning                                                                                                |
-| ---------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------ |
-| `description`                            |          | A description                                                                                          |
-| `Config.wsdl`                            |          | Required: the WSDL, `%file("crm.wsdl")%`, or a list of it and the WSDLs and schemas it imports         |
-| `Config.service`                         |          | The WSDL's service, by name, when it has more than one                                                 |
-| `Config.endpoint`                        |          | The service's port to call, by name, when it has more than one of SOAP over HTTP                       |
-| `Config.address`                         |          | The URL to call, in place of the endpoint's `soap:address`. `https:` connects with TLS                 |
-| `Config.headers`                         |          | SOAP header blocks for every call, by local name                                                       |
-| `Config.httpHeaders`                     |          | HTTP headers for every call, by name                                                                   |
-| `Config.security.usernameToken`          |          | A username token: `username`, `password`, and `passwordType`, `text`, the default, or `digest`         |
-| `Config.security.timestamp`              |          | A timestamp, with `ttl`, milliseconds until it expires, 300000 if not given                            |
-| `Config.auth`                            |          | HTTP authentication: `type`, `basic`, the only one for now, `username` and `password`                  |
-| `Config.addressing`                      | `false`  | Whether each call carries WS-Addressing's headers, as WCF's `wsHttpBinding` needs                      |
-| `Config.tlsCa`                           |          | The certificate of the authority to trust, in PEM                                                      |
-| `Config.tlsCert`, `Config.tlsKey`        |          | The client's certificate and its key, in PEM, for a server that asks for one                           |
-| `Config.serverName`                      |          | The name to check the server's certificate against, in place of the address's host                     |
-| `Config.timeout`                         | `30000`  | Milliseconds each call may take                                                                        |
-| `Config.retryCount`, `Config.retryDelay` | `2`, 200 | Retries of a call that got no answer, after `retryDelay` milliseconds, doubled for each retry after it |
-| `Config.idempotent`                      | `[]`     | The operations safe to repeat, by name                                                                 |
-| `Config.maxBodySize`                     | 16 MiB   | The largest response it reads, in bytes                                                                |
-| `Config.maxDepth`                        | `64`     | How deep a response may nest elements                                                                  |
+| Entry                                    | Default  | Meaning                                                                                                                                 |
+| ---------------------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `description`                            |          | A description                                                                                                                           |
+| `Config.wsdl`                            |          | Required: the WSDL, `%file("crm.wsdl")%`, or a list of it and the WSDLs and schemas it imports                                          |
+| `Config.service`                         |          | The WSDL's service, by name, when it has more than one                                                                                  |
+| `Config.endpoint`                        |          | The service's port to call, by name, when it has more than one of SOAP over HTTP                                                        |
+| `Config.address`                         |          | The URL to call, in place of the endpoint's `soap:address`. `https:` connects with TLS                                                  |
+| `Config.headers`                         |          | SOAP header blocks for every call, by local name                                                                                        |
+| `Config.httpHeaders`                     |          | HTTP headers for every call, by name                                                                                                    |
+| `Config.security.usernameToken`          |          | A username token: `username`, `password`, and `passwordType`, `text`, the default, or `digest`                                          |
+| `Config.security.timestamp`              |          | A timestamp, with `ttl`, milliseconds until it expires, 300000 if not given                                                             |
+| `Config.auth`                            |          | HTTP authentication: `type`, `basic`, the only one for now, `username` and `password`                                                   |
+| `Config.addressing`                      | `false`  | Whether each call carries WS-Addressing's headers, as WCF's `wsHttpBinding` needs                                                       |
+| `Config.tlsCa`                           |          | The certificate of the authority to trust, in PEM                                                                                       |
+| `Config.tlsCert`, `Config.tlsKey`        |          | The client's certificate and its key, in PEM, for a server that asks for one                                                            |
+| `Config.serverName`                      |          | The name to check the server's certificate against, in place of the address's host                                                      |
+| `Config.timeout`                         | `30000`  | Milliseconds each call may take                                                                                                         |
+| `Config.retryCount`, `Config.retryDelay` | `2`, 200 | Retries of a call that got no answer, but never of one that times out, after `retryDelay` milliseconds, doubled for each retry after it |
+| `Config.idempotent`                      | `[]`     | The operations safe to repeat, by name                                                                                                  |
+| `Config.maxBodySize`                     | 16 MiB   | The largest response it reads, in bytes                                                                                                 |
+| `Config.maxDepth`                        | `64`     | How deep a response may nest elements                                                                                                   |
 
 ## A step's options
 
@@ -87,12 +87,12 @@ HaltStep(unknown_customer)
   resolver = {{ ({ found: false, id: state.customer.fault.detail.customerId }) }}
 ```
 
-An answer without an envelope, such as a proxy's `401` or a `404` in HTML, is stored too, with `headers`, `body` and `fault` `null`. Redirects are not followed. Only a call that gets no answer fails the step: `SOAP_UNAVAILABLE`, when the server can't be reached, the connection drops, or a proxy answers `502`, `503` or `504` without an envelope, after any retries; `SOAP_TIMEOUT`, when it takes longer than its `timeout`; or `SOAP_CANCELLED`, when the service stops while it's going.
+An answer without an envelope, such as a proxy's `401` or a `404` in HTML, is stored too, with `headers`, `body` and `fault` `null`. Redirects are not followed. Only a call that gets no answer fails the step: `SOAP_UNAVAILABLE`, when the server can't be reached, the connection drops, or a proxy answers `502`, `503` or `504` without an envelope, after any retries; `SOAP_TIMEOUT`, when it takes longer than its `timeout`, which is never tried again; or `SOAP_CANCELLED`, when the service stops while it's going.
 
 ## How calls are made
 
 - **As the schema says.** A message is a value: elements and attributes by their local names, a list for an element that may repeat, `null` for `xsi:nil`, a text for `long`, `decimal` and dates, so that none loses its precision, and a number for `int` and `double`. A response's element or attribute that the schema doesn't declare is left out, since a server may add one in a later version.
-- **Tried again only when safe.** A call that couldn't connect is tried again for any operation. One that may have reached the server is tried again only for an operation in `idempotent`, since WSDL can't say which are safe to repeat.
+- **Tried again only when safe.** A call that couldn't connect is tried again for any operation. One that may have reached the server is tried again only for an operation in `idempotent`, since WSDL can't say which are safe to repeat. A call that times out is never tried again, whatever `retryCount` and `idempotent` say.
 - **With WS-Security and WS-Addressing.** Each attempt gets a fresh nonce, timestamp and message id.
 - **With the trace.** With telemetry on, each call carries the trace of its step on, in its HTTP headers `traceparent` and `tracestate`.
 

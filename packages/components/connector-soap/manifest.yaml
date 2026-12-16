@@ -129,7 +129,7 @@ types:
               minimum: 0
               description: >-
                 Retries of a call that got no answer, 2 if not given: of any operation when the call surely wasn't
-                sent, and only of those in `idempotent` when it may have been.
+                sent, and only of those in `idempotent` when it may have been. Never of a call that times out.
               x-tessere: { expression: instantiation }
             retryDelay:
               type: integer

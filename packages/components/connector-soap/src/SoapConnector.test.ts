@@ -780,6 +780,19 @@ describe('SoapConnector', () => {
     expect((await failure(quick.do({ operation: 'GetCustomer', body: { customerId: 7 } }))).code).toBe('SOAP_TIMEOUT');
   });
 
+  it('never tries a call again that times out, whatever retryCount and idempotent say', async () => {
+    const { port, received } = await serve(() => undefined);
+    const error = await failure(
+      connector({ address: at(port), timeout: 50, retryCount: 2, retryDelay: 1, idempotent: ['GetCustomer'] }).do({
+        operation: 'GetCustomer',
+        body: { customerId: 7 },
+      }),
+    );
+    expect(error.code).toBe('SOAP_TIMEOUT');
+    expect(emitted.map(([name]) => name)).toEqual(['call.failed']);
+    expect(received.length).toBeLessThanOrEqual(1);
+  });
+
   it('ends the calls still going with SOAP_CANCELLED when it closes', async () => {
     const { port, received } = await serve(() => undefined);
     const made_ = connector({ address: at(port) });
