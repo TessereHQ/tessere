@@ -6,21 +6,28 @@
 
 ## PLANNING MODE
 
-- Always ask clarifying questions.
+- Always ask clarifying questions, never assume.
 - Use deep-dive sub-agents to assist with research.
-- Use deep-dive sub-agents to review the different aspects of your plan before presenting to the user.
-- After a planning task, always get two agents with a clean context to verify the plan.
+- Use deep-dive sub-agents to review the different aspects of your plan before presenting it.
+- After a planning task, always get two sub-agents with a clean context to verify the plan.
 
 ## CHANGE / EDIT MODE
 
-- Never implement features yourself when possible - use sub-agents instead!
+- Never implement changes yourself when possible but use sub-agents instead.
 - Identify changes from the plan that can be implemented in parallel, and use sub-agents to implement those changes efficiently.
 - When using sub-agents to implement changes, act as a coordinator only.
-- Use the best model for the task, premium models for complex tasks such as coding and planning, and mid-tier models for simpler tasks such as documentation.
+- Use the best model for the task, premium models for complex coding and planning tasks and mid-tier models for simpler coding tasks and documentation.
 - After a commit for a coding task, always get one agent with a clean context to review the work before pushing the change for human code review.
-- After completing changes (large or small), always run the project's dedicated QA commands like lint, type check and next to check code quality.
+- After completing changes (large or small), always run the project's dedicated QA commands like lint, type check, etc. to check code quality.
 - Provide clear and concise instructions to the operator (human) when you need specific commands to be run, reiterate instructions rather than letting the operator read back through previous instructions.
 - Provide safe `!` commands so you can monitor the output.
+
+## GIT GUIDELINES
+
+- Differentiate between feature (feat), chore (chore) and fix (fix) change types.
+- Name the branch in the format of `<change type>/a-short-description-of-the-change`.
+- In the PR title use the context, as in `<change type>(<context>): A short description of the change`.
+- Don't add yourself as an author to the change history.
 
 # Project guidance
 
