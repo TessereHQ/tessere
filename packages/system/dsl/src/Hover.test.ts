@@ -132,7 +132,9 @@ function hoverAt(script: string): string | undefined {
   const lines = script.split('\n');
   const line = lines.findIndex((text) => text.includes('|'));
   const column = lines[line]?.indexOf('|') ?? -1;
-  return service.hover(script.replace('|', ''), { line, column })?.contents;
+  const offset = script.indexOf('|');
+  const source = script.slice(0, offset) + script.slice(offset + 1);
+  return service.hover(source, { line, column })?.contents;
 }
 
 const SCRIPT = `Service
