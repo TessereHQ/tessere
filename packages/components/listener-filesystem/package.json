@@ -50,6 +50,6 @@
   "dependencies": {
     "@tessere/connector-filesystem": "^0",
     "@tessere/core": "^0",
-    "chokidar": "^6.0.0"
+    "chokidar": "^6.0.1"
   }
 }
