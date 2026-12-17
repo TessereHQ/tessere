@@ -49,11 +49,11 @@
   },
   "dependencies": {
     "@modelcontextprotocol/node": "^2.1.2",
-    "@modelcontextprotocol/server": "^2.4.0",
+    "@modelcontextprotocol/server": "^2.5.0",
     "@tessere/core": "^0",
     "@tessere/schema": "^0"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "^2.4.0"
+    "@modelcontextprotocol/client": "^2.5.0"
   }
 }

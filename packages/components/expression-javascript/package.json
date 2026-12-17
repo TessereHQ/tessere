@@ -47,7 +47,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@babel/core": "^8.1.5",
+    "@babel/core": "^8.1.7",
     "@babel/parser": "^8.1.2",
     "@tessere/core": "^0"
   }
