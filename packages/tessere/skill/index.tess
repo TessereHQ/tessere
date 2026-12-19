@@ -12,7 +12,7 @@ Service
     Config
       baseUrl = "https://books.example.com"
       headers
-        authorization = "Basic {{ util.base64.encode(config.user + ':' + config.password) }}"
+        authorization = "Basic {{ util.std.base64.encode(config.user + ':' + config.password) }}"
 
   ScheduleListener(mornings)
     Schedules

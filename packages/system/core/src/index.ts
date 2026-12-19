@@ -14,6 +14,7 @@ export * from './App';
 export * from './Resolver';
 export * from './Expression';
 export * from './Util';
+export * from './Std';
 export * from './ProcessValues';
 export * from './ServiceModel';
 export * from './Telemetry';

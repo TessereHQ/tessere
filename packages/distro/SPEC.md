@@ -24,7 +24,7 @@ A distribution chooses its components twice: as dependencies in its `package.jso
 
   Run again, it MUST change nothing. It MUST refuse, before it writes anything, a folder without a `package.json`; a `package.json` without a `name` or a `version` that is a string that isn't empty, which the distribution reports (DIST-004) and without which its command can't run, naming the file and what it lacks and saying how to set it; a package of type `commonjs` that has a `.js` file of its own, naming the first and saying what to do; and a bin whose file isn't there and has a name that Node.js doesn't run as an ES module, such as `acme.cjs`.
 
-- **DIST-012** (MUST) The `services.yaml` that `init` writes MUST mount one helper on the JavaScript engine (CORE-051), `uuid`, Node.js's `node:crypto#randomUUID`, marked `varies: true`, and no library, so that the bare minimum has no dependency for its helpers, and MUST say in its comments how to mount others: an export of Node.js, of a package or of a file of the distribution's own. What else is on `util`, and the libraries it comes from, are the maintainer's choice.
+- **DIST-012** (MUST) The `services.yaml` that `init` writes MUST mount one helper on the JavaScript engine (CORE-051), `uuid`, Node.js's `node:crypto#randomUUID`, marked `varies: true`, and no library, so that the bare minimum has no dependency for its helpers, and MUST say in its comments how to mount others: an export of Node.js, of a package or of a file of the distribution's own, and that none can be named `std`, Tessere's own (CORE-053). What else is on `util`, and the libraries it comes from, are the maintainer's choice.
 
 ## 3. Keeping services.yaml in step
 
@@ -121,7 +121,7 @@ The skill is composed from the distribution's export (DIST-005), the base, [skil
 2. The comment that marks a file as exported, such as `<!-- Exported by tessere export skills from @tessere/tessere 0.6.0. Don't edit it: export it again. -->`.
 3. The distribution's name (DIST-011), its package, version and command, where to find the command, how to run a script, by the kind of its root block, as `run` does (CLI-002), the chapters to read first, the distribution's own and that of the root block's package, and when to export the skill again (SKILL-005).
 4. The base.
-5. The chapters, each as its title, a link to its file, its description and the blocks of its package; the blocks that no chapter is about, by kind; the expression engines with their selectors; and the helpers on each engine's `util` (CORE-051), with their descriptions and whether they vary.
+5. The chapters, each as its title, a link to its file, its description and the blocks of its package; the blocks that no chapter is about, by kind; the expression engines with their selectors; and the helpers on each engine's `util` (CORE-051), with their descriptions, those of their members that are described, and whether they vary, Tessere's own, `util.std` (CORE-053), apart from the distribution's, so that each is said once for the engines that share it.
 
 So it names every block that a script can use at its top level, and what the distribution excludes is nowhere in it. A chapter's file is the comment, then the chapter without its frontmatter. In the base and the chapters, `tessere` before one of the command's own commands or groups, such as `export`, or before an option, becomes the distribution's command (DIST-014), as in `tessere-cli test`, and stays what it is anywhere else, such as in `@tessere/workflow`.
 

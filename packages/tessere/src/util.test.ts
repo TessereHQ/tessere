@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
-import { base64, date, jsonpath, lodash, uuid } from './util';
+import { date, jsonpath, lodash, uuid } from './util';
 
 // The Standard Distribution's helpers (RT-020 to RT-025), which its
 // services.yaml mounts on util. How the engines check and call them is tested
@@ -64,18 +64,6 @@ describe('date (RT-023)', () => {
 
   it.each([undefined, null])('refuses %s, for the current time', (value) => {
     expect(() => date(value)).toThrow('util.date needs a value: the current time would differ on every run');
-  });
-});
-
-describe('base64 (RT-024)', () => {
-  it('encodes and decodes strings', () => {
-    expect(base64.encode('hi')).toBe('aGk=');
-    expect(base64.decode('aGk=')).toBe('hi');
-  });
-
-  it('refuses anything but a string', () => {
-    expect(() => base64.encode(1)).toThrow('util.base64.encode needs a string');
-    expect(() => base64.decode(null)).toThrow('util.base64.decode needs a string');
   });
 });
 

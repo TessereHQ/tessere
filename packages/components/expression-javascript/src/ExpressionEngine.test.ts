@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
-import { ExpressionError } from '@tessere/core';
+import { ExpressionError, withStd } from '@tessere/core';
 import type { Util } from '@tessere/core';
 import { ExpressionEngine } from './ExpressionEngine';
 
@@ -167,6 +167,39 @@ describe('util (CORE-051, EXJS-012)', () => {
   it('refuses helpers that it cannot mount', () => {
     expect(() => engine.withUtil({ find: { value: async () => Promise.resolve(1), varies: false } })).toThrow(
       'util.find is an async function',
+    );
+  });
+});
+
+describe("util.std, Tessere's own helpers (CORE-053)", () => {
+  // As the runtime gives them to every engine, also one with no helpers of
+  // the distribution's.
+  const std = engine.withUtil(withStd({}));
+
+  it('encodes and decodes a part of a URL, and builds a query', async () => {
+    await expect(evaluate('util.std.url.encode("a b&c/é")', std)).resolves.toBe('a%20b%26c%2F%C3%A9');
+    await expect(evaluate('util.std.url.decode(util.std.url.encode("a b&c/é"))', std)).resolves.toBe('a b&c/é');
+    await expect(evaluate('util.std.url.query({ a: "x y", b: undefined, c: [1, 2] })', std)).resolves.toBe(
+      'a=x%20y&c=1&c=2',
+    );
+    await expect(evaluate('util.std.base64.decode(util.std.base64.encode("Grüße"))', std)).resolves.toBe('Grüße');
+  });
+
+  it('fails an expression that decodes malformed text with an expression error', async () => {
+    const decoding = evaluate('util.std.url.decode("%E0%A4%A")', std);
+    await expect(decoding).rejects.toThrow(ExpressionError);
+    await expect(evaluate('util.std.url.decode("%E0%A4%A")', std)).rejects.toThrow(
+      "util.std.url.decode can't decode the text: it has a % that doesn't start an escape of UTF-8",
+    );
+  });
+
+  it('checks what an expression reads of it, and it never varies', () => {
+    expect(std.check('util.std.url.encode(config.env)')).toMatchObject({ errors: [], deterministic: true });
+    expect(std.check('util.std.url.escape(config.env)').errors[0]?.message).toBe(
+      "util.std.url has no 'escape'. It has: decode, encode, query",
+    );
+    expect(engine.withUtil(withStd(helpers)).check('util.nope').errors[0]?.message).toBe(
+      "util has no 'nope'. It has: count, lookup, set, std, text, uuid",
     );
   });
 });

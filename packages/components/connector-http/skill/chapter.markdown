@@ -80,7 +80,7 @@ Steps
 
 ## What is sent
 
-- **`path` goes after `baseUrl` as it is,** and expressions have no `encodeURIComponent`. With `path = "/books/{{ params.id }}"`, an id such as `..` or `1?all=1` calls another address, with your credentials. Put such a value in `query`, or where the API wants it in the path, let a `pattern` refuse it where it comes in, such as `pattern = "[A-Za-z0-9_-]+"` in the validator of a route. The whole text must match it.
+- **`path` goes after `baseUrl` as it is.** With `path = "/books/{{ params.id }}"`, an id such as `1?all=1` or `a/b` calls another address, with your credentials. Put such a value in `query`, or where the API wants it in the path, encode it: `path = "/books/{{ util.std.url.encode(params.id) }}"`. Encoding leaves `..` as it is, so also let a `pattern` refuse what isn't an id where it comes in, such as `pattern = "[A-Za-z0-9_-]+"` in the validator of a route. The whole text must match it.
 - **In a `query`, `undefined` and `null` are sent as those words,** and a list as `1,2`: write `page = {{ params.page ?? 1 }}`. In a `body` and in `headers`, what is `undefined` is left out.
 - **Give `body` the value itself,** not what `JSON.stringify` gives, which is sent as plain text, or as a JSON string with a JSON `content-type`.
 - For a form, give the step the header `content-type = "application/x-www-form-urlencoded"`, and an object as `body`. Any other type needs a text.

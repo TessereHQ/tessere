@@ -310,41 +310,67 @@ function expressionsOf({ exported }: SkillParts): string[] {
         ? `- ${code('{{ }}')}, or ${code(`(${selector}){{ }}`)}: ${of}, the default`
         : `- ${code(`(${selector}){{ }}`)}: ${of}`;
     });
+  // Tessere's own helpers, `util.std`, which every engine that takes helpers
+  // has (CORE-053), are said apart from the distribution's.
   const shared = new Map<string, string[]>();
   for (const [selector, { util = {} }] of Object.entries(engines)) {
-    if (Object.keys(util).length > 0) {
-      const helpers = helpersOf(util);
-      shared.set(helpers, [...(shared.get(helpers) ?? []), code(selector)]);
+    const { std, ...own } = util;
+    for (const part of [std === undefined ? {} : { std }, own]) {
+      if (Object.keys(part).length > 0) {
+        const helpers = helpersOf(part);
+        shared.set(helpers, [...(shared.get(helpers) ?? []), code(selector)]);
+      }
     }
   }
+  const said = new Set<string>();
   return [
     '## Expressions',
     lines.join('\n'),
-    ...[...shared].flatMap(([helpers, selectors]) => [
-      `${listOf(selectors)} ${selectors.length === 1 ? 'has' : 'have'} these helpers:`,
-      helpers,
-    ]),
+    ...[...shared].flatMap(([helpers, selectors]) => {
+      const also = selectors.some((selector) => said.has(selector)) ? ' also' : '';
+      selectors.forEach((selector) => said.add(selector));
+      return [`${listOf(selectors)}${also} ${selectors.length === 1 ? 'has' : 'have'} these helpers:`, helpers];
+    }),
   ];
 }
 
 type Util = NonNullable<DistributionExport['expressions']['engines'][string]['util']>;
+type UtilMember = Util[string];
+
+// What the distribution says of a helper or a member, as sentences.
+function saidOf({ description, varies }: UtilMember): string[] {
+  return [
+    ...(description === undefined ? [] : [sentenceOf(description)]),
+    ...(varies === true ? ["It varies, so a workflow's steps and result can't use it."] : []),
+  ];
+}
+
+const nameOf = (path: string, { kind }: UtilMember): string => code(`${path}${kind === 'function' ? '()' : ''}`);
+
+// A line for each member of a helper, at any depth, that has a description.
+function describedMembersOf(path: string, { members = {} }: UtilMember): string[] {
+  return Object.entries(members).flatMap(([name, member]) => [
+    ...(member.description === undefined
+      ? []
+      : [`- ${nameOf(`${path}.${name}`, member)}: ${saidOf(member).join(' ')}`]),
+    ...describedMembersOf(`${path}.${name}`, member),
+  ]);
+}
 
 // The helpers of an engine: those that only have a name on one line, and a
-// line for each that the distribution says something of.
+// line for each, or each of its members, that the distribution says
+// something of.
 function helpersOf(util: Util): string {
   const named: string[] = [];
   const described: string[] = [];
-  for (const [name, { kind, description, varies }] of Object.entries(util)) {
-    const helper = code(`util.${name}${kind === 'function' ? '()' : ''}`);
-    const said = [
-      ...(description === undefined ? [] : [sentenceOf(description)]),
-      ...(varies === true ? ["It varies, so a workflow's steps and result can't use it."] : []),
-    ];
+  for (const [name, member] of Object.entries(util)) {
+    const said = saidOf(member);
     if (said.length === 0) {
-      named.push(helper);
+      named.push(nameOf(`util.${name}`, member));
     } else {
-      described.push(`- ${helper}: ${said.join(' ')}`);
+      described.push(`- ${nameOf(`util.${name}`, member)}: ${said.join(' ')}`);
     }
+    described.push(...describedMembersOf(`util.${name}`, member));
   }
   return [...(named.length === 0 ? [] : [`- ${named.join(', ')}`]), ...described].join('\n');
 }

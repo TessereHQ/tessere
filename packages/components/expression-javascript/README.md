@@ -52,7 +52,8 @@ adults = {{
 
 - The names in its scope, such as `config`, `params` and `state`. They are read-only.
 - `Math`, `JSON`, `Number`, `String`, `Boolean`, `parseInt` and `parseFloat`, and `Object` and `Array` with their data helpers, such as `Object.keys`.
-- On `util`, the helpers that the distribution mounts on the engine, and nothing else. `@tessere/tessere` mounts helpers of its own: `util.lodash`, `util.jsonpath`, `util.date`, `util.base64` and `util.uuid`. A helper the distribution marks as varying, such as `util.uuid()`, can only be used where an expression runs once, such as in `Config`. An engine without helpers gives its expressions no `util`.
+- On `util`, Tessere's own helpers, which every distribution gives the engine: `util.std.url.encode(text)` and `util.std.url.decode(text)`, as `encodeURIComponent` and `decodeURIComponent`, `util.std.url.query(object)`, a query string, and `util.std.base64.encode(text)` and `util.std.base64.decode(text)`.
+- On `util` too, the helpers that the distribution mounts on the engine, and nothing else. `@tessere/tessere` mounts helpers of its own: `util.lodash`, `util.jsonpath`, `util.date` and `util.uuid`. A helper the distribution marks as varying, such as `util.uuid()`, can only be used where an expression runs once, such as in `Config`. An engine given no helpers, as when it is created without a distribution, gives its expressions no `util`.
 
 ## What an expression cannot use
 

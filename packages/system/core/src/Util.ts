@@ -19,6 +19,12 @@ export type UtilEntry = {
    * can't replay (DUR-005). False if none does.
    */
   readonly varies: boolean | readonly string[];
+  /**
+   * What its members are for, by their dotted paths, such as `url.encode`,
+   * for the export and an editor, as `description` says what the helper is
+   * for.
+   */
+  readonly descriptions?: Readonly<Record<string, string>> | undefined;
 };
 
 /** The helpers of an engine's `util`, by the name that expressions write after `util.`. */
@@ -227,6 +233,19 @@ class Mounter {
   }
 }
 
+// The member of a helper at a dotted path, such as `url.encode`.
+function memberAt(name: string, member: MutableMember, path: string, purpose: string): MutableMember {
+  let current: MutableMember | undefined = member;
+  for (const part of path.split('.')) {
+    current =
+      current?.members !== undefined && Object.hasOwn(current.members, part) ? current.members[part] : undefined;
+  }
+  if (current === undefined) {
+    throw new Error(`util.${name} has no member '${path}' to ${purpose}`);
+  }
+  return current;
+}
+
 // Marks the members that `varies` names, by their dotted paths.
 function markVaries(name: string, member: MutableMember, varies: UtilEntry['varies']): void {
   if (varies === true) {
@@ -237,15 +256,14 @@ function markVaries(name: string, member: MutableMember, varies: UtilEntry['vari
     return;
   }
   for (const path of varies) {
-    let current: MutableMember | undefined = member;
-    for (const part of path.split('.')) {
-      current =
-        current?.members !== undefined && Object.hasOwn(current.members, part) ? current.members[part] : undefined;
-    }
-    if (current === undefined) {
-      throw new Error(`util.${name} has no member '${path}' to mark as varying`);
-    }
-    current.varies = true;
+    memberAt(name, member, path, 'mark as varying').varies = true;
+  }
+}
+
+// Describes the members that `descriptions` names, by their dotted paths.
+function describeMembers(name: string, member: MutableMember, descriptions: UtilEntry['descriptions']): void {
+  for (const [path, description] of Object.entries(descriptions ?? {})) {
+    memberAt(name, member, path, 'describe').description = description;
   }
 }
 
@@ -261,7 +279,7 @@ function markVaries(name: string, member: MutableMember, varies: UtilEntry['vari
  *
  * @throws Error for a name that an expression couldn't write after `util.`,
  *   a helper that is the instance of a class, an async function, or a path
- *   in `varies` that the helper doesn't have.
+ *   in `varies` or `descriptions` that the helper doesn't have.
  */
 export function mountUtil(util: Util): MountedUtil {
   const mounter = new Mounter();
@@ -280,6 +298,7 @@ export function mountUtil(util: Util): MountedUtil {
     }
     const mounted = mounter.mount(entry.value, `util.${name}`);
     markVaries(name, mounted.member, entry.varies);
+    describeMembers(name, mounted.member, entry.descriptions);
     if (entry.description !== undefined) {
       mounted.member.description = entry.description;
     }

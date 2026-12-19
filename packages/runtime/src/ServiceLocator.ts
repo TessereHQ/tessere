@@ -15,7 +15,14 @@ import type {
   Util,
   UtilEntry,
 } from '@tessere/core';
-import { isDebuggerProvider, isTelemetryProvider, NOOP_DEBUGGER, NOOP_TELEMETRY } from '@tessere/core';
+import {
+  isDebuggerProvider,
+  isTelemetryProvider,
+  NOOP_DEBUGGER,
+  NOOP_TELEMETRY,
+  STD_UTIL,
+  withStd,
+} from '@tessere/core';
 import { argumentNames, linkManifest, readManifest, readPackage, selectorsOf, ValuesChecker } from '@tessere/manifest';
 import { BUILT_IN_FORMATS, formatOf } from '@tessere/schema';
 import type { Manifest, ManifestArgument, ManifestType } from '@tessere/manifest';
@@ -209,6 +216,11 @@ async function utilOf(definitions: unknown, load: (specifier: string) => Promise
   }
   const util: Record<string, UtilEntry> = {};
   for (const [name, definition] of Object.entries(definitions)) {
+    if (name === STD_UTIL) {
+      throw new Error(
+        `util.${STD_UTIL} is Tessere's own, with the helpers every distribution has (CORE-053): give the helper another name`,
+      );
+    }
     const { from, description, varies = false } = utilDefinitionOf(name, definition);
     if (description !== undefined && typeof description !== 'string') {
       throw new Error(`util.${name}'s description must be text`);
@@ -233,15 +245,26 @@ async function utilOf(definitions: unknown, load: (specifier: string) => Promise
   return util;
 }
 
-// The engine with the helpers mounted on it, which is what the shared service
-// is then (CORE-051).
+// Whether a service is an expression engine that takes helpers (CORE-051).
+function takesUtil(service: unknown): service is IExpressionEngine & Required<Pick<IExpressionEngine, 'withUtil'>> {
+  return isEngine(service) && typeof service.withUtil === 'function';
+}
+
+// The engine with the helpers mounted on it, Tessere's own, `std`, among them
+// (CORE-053), which is what the shared service is then (CORE-051).
 function withUtil(service: unknown, util: Util): unknown {
-  if (!isEngine(service) || typeof service.withUtil !== 'function') {
+  if (!takesUtil(service)) {
     throw new Error(
       'it takes no util: only an expression engine that takes helpers does, such as the JavaScript engine',
     );
   }
-  return service.withUtil(util);
+  return service.withUtil(withStd(util));
+}
+
+// A shared service as the definition declares it, with no `util`: an engine
+// that takes helpers still gets Tessere's own, `util.std` (CORE-053).
+function withOwnUtil(service: unknown): unknown {
+  return takesUtil(service) ? service.withUtil(withStd({})) : service;
 }
 
 // Reads a service definition, which must give the distribution a name as
@@ -372,8 +395,9 @@ function processValuesOf(
 // engine for it and the service's scope, and anything else is passed as it
 // is. An environment variable that is not set is passed as undefined, so
 // that a service can default it, as the logger does for LOG_LEVEL. An
-// expression engine with `util` is given its helpers, and is the shared
-// service with them (CORE-051), so that `@Name` gives that one. With
+// expression engine that takes helpers is given those of its `util`, and
+// Tessere's own, `std`, and is the shared service with them (CORE-051,
+// CORE-053), so that `@Name` gives that one. With
 // `names`, only those services are created, with the services they name.
 async function createServices(
   definitions: NonNullable<ServiceDefinition['services']>,
@@ -461,7 +485,8 @@ async function createServices(
         args.push(await argument(arg, definition.scope ?? []));
       }
       const created: unknown = new (implementation as Implementation)(...args);
-      const instance = definition.util === undefined ? created : withUtil(created, await utilOf(definition.util, load));
+      const instance =
+        definition.util === undefined ? withOwnUtil(created) : withUtil(created, await utilOf(definition.util, load));
       services.set(name, instance);
       return instance;
     } catch (error) {

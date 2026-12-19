@@ -136,9 +136,10 @@ describe('the CLI Distribution', () => {
   it('mounts its own helpers on the JavaScript engine, which CoffeeScript shares, and none on Mustache (RT-020)', async () => {
     const { expressions } = await Runtime.export(distribution, { env: { LOG_LEVEL: 'fatal' } });
     const { js, pour, mus } = expressions.engines;
-    expect(Object.keys(js?.util ?? {})).toEqual(['lodash', 'jsonpath', 'date', 'base64', 'uuid']);
+    // Each engine has Tessere's own, std, too (CORE-053).
+    expect(Object.keys(js?.util ?? {})).toEqual(['std', 'lodash', 'jsonpath', 'date', 'uuid']);
     expect(pour?.util).toEqual(js?.util);
-    expect(mus?.util).toEqual({});
+    expect(mus?.util).toEqual({ std: js?.util?.std });
   });
 
   it('debugs apps with the debug session of @tessere/debugger-dap, once asked to (DBG-008, DBG-012)', async () => {

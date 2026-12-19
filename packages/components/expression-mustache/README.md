@@ -53,7 +53,7 @@ title = (mus){{
 }}
 ```
 
-An engine without helpers, as in `@tessere/tessere`, gives its templates no `util`.
+In a distribution, the engine also has `util.std`, Tessere's own helpers, as every engine has. Its functions take their values as arguments, which a tag can't give, so compute such a value in JavaScript first. `@tessere/tessere` mounts no helpers of its own on Mustache. An engine given no helpers, as when it is created without a distribution, gives its templates no `util`.
 
 ## License
 

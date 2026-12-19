@@ -83,9 +83,6 @@ services:
       date:
         from: '@tessere/tessere/util#date'
         description: A Day.js date in UTC, as in util.date(day).add(30, "day").format("YYYY-MM-DD"). It needs a value, and is text only once formatted.
-      base64:
-        from: '@tessere/tessere/util#base64'
-        description: Base64 of text, as util.base64.encode(text) and util.base64.decode(text).
       uuid:
         from: '@tessere/tessere/util#uuid'
         varies: true

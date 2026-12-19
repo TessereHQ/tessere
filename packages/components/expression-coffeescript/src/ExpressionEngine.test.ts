@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
-import { ExpressionError } from '@tessere/core';
+import { ExpressionError, withStd } from '@tessere/core';
 import type { Util } from '@tessere/core';
 import { ExpressionEngine as JavaScriptEngine } from '@tessere/expression-javascript';
 import { ExpressionEngine } from './ExpressionEngine';
@@ -243,6 +243,17 @@ describe('the JavaScript engine it runs on (EXCS-001)', () => {
     const plain = new ExpressionEngine(new JavaScriptEngine());
     expect(plain.check('util.uuid()', scope).reads).toEqual(['util.uuid']);
     expect(() => plain.compile('util.uuid()', scope)).toThrow("'util' is not available here");
+  });
+
+  it("shares Tessere's own helpers, util.std, which the runtime gives the JavaScript engine (CORE-053)", async () => {
+    const std = new ExpressionEngine(new JavaScriptEngine().withUtil(withStd({})));
+    const encode = std.compile('util.std.url.encode "a b&c/é"', scope);
+    await expect(encode.resolve(createContext())).resolves.toBe('a%20b%26c%2F%C3%A9');
+    const query = std.compile('util.std.url.query a: "x y", b: undefined, c: [1, 2]', scope);
+    await expect(query.resolve(createContext())).resolves.toBe('a=x%20y&c=1&c=2');
+    expect(std.check('util.std.url.escape "a"', scope).errors[0]?.message).toBe(
+      "util.std.url has no 'escape'. It has: decode, encode, query",
+    );
   });
 
   it.each([undefined, {}, new ExpressionEngine(new JavaScriptEngine())])('refuses to run without it: %p', (given) => {
