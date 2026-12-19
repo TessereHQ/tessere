@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
-import { ExpressionError } from '@tessere/core';
+import { ExpressionError, withStd } from '@tessere/core';
 import type { Util } from '@tessere/core';
 import { ExpressionEngine } from './ExpressionEngine';
 
@@ -183,5 +183,26 @@ describe('util (CORE-051, EXMU-004)', () => {
   it('describes its helpers, and none without them', () => {
     expect(engine.util).toEqual({});
     expect(helped.util.uuid).toEqual({ kind: 'function', varies: true });
+  });
+});
+
+describe("util.std, Tessere's own helpers (CORE-053)", () => {
+  // As the runtime gives them to every engine, also one with no helpers of
+  // the distribution's, as Mustache has in the Standard Distribution.
+  const std = engine.withUtil(withStd({}));
+
+  it('checks what a template reads of it', () => {
+    expect(std.check('{{util.std.url.encode}}')).toMatchObject({ errors: [], reads: [], deterministic: true });
+    expect(std.check('{{util.std.url.escape}}').errors[0]?.message).toBe(
+      "util.std.url has no 'escape'. It has: decode, encode, query",
+    );
+    expect(std.check('{{util.uuid}}').errors[0]?.message).toBe("util has no 'uuid'. It has: std");
+  });
+
+  it('fails a tag that calls one of its functions, which a tag gives no text', async () => {
+    const resolver = std.compile('{{util.std.url.encode}}', scope);
+    await expect(Promise.resolve().then(() => resolver.resolve(context))).rejects.toThrow(
+      'util.std.url.encode needs text, a number or a boolean',
+    );
   });
 });

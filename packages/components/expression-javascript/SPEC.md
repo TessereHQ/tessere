@@ -17,9 +17,9 @@ The engine scans `code` (DSL-090). A source that parses as one JavaScript expres
 
 ## 2. Helpers
 
-The engine offers the language's own helpers, `Math`, `JSON`, `Object`, `Array`, `Number`, `String`, `Boolean`, `parseInt` and `parseFloat`, and on `util` those the distribution mounts on it (CORE-051), such as the Standard Distribution's (RT-020).
+The engine offers the language's own helpers, `Math`, `JSON`, `Object`, `Array`, `Number`, `String`, `Boolean`, `parseInt` and `parseFloat`, and on `util` those the distribution mounts on it (CORE-051), such as the Standard Distribution's (RT-020), with Tessere's own, `util.std`, which the runtime gives every engine (CORE-053).
 
-- **EXJS-010** (MUST) The engine MUST offer copies of the language's helpers rather than the real objects, without those that differ between runs, such as `Math.random` (DUR-005). `util` MUST hold only the helpers that the distribution mounts on the engine, and an engine without any MUST give its expressions no `util`.
+- **EXJS-010** (MUST) The engine MUST offer copies of the language's helpers rather than the real objects, without those that differ between runs, such as `Math.random` (DUR-005). `util` MUST hold only the helpers that the engine is given: in a distribution, always `std`, Tessere's own (CORE-053), and those that the distribution mounts on it. An engine given none, such as one created without a distribution, MUST give its expressions no `util`.
 - **EXJS-011** (MUST) The engine MUST report an expression that uses a helper the distribution marks as varying, or that uses `util` in a way that could reach one, such as reading it whole or by a key known only at run time, as not deterministic, so that the DSL can refuse it where an expression runs more than once (DSL-102).
 - **EXJS-012** (MUST) The engine MUST take helpers (CORE-051): `withUtil` MUST give an engine with them, and `util` describe them. An expression that reads a member of `util` that isn't mounted MUST be an error, which lists those that are, and a scope that holds `util` MUST be refused while the engine has helpers. In the mode of EXJS-005, the engine MUST keep the helpers it has (`compiled()`), so that an engine that runs on it, such as CoffeeScript's, shares them.
 

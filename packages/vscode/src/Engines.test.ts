@@ -1,4 +1,5 @@
 import { describe, expect, it, jest } from '@jest/globals';
+import { mountUtil, withStd } from '@tessere/core';
 import type { ExpressionCheck, IExpressionEngine, IResolver } from '@tessere/core';
 import { readExport } from '@tessere/dsl';
 import { CachingEngine, enginesFor, UncheckedEngine } from './Engines';
@@ -88,6 +89,18 @@ describe('enginesFor', () => {
     expect(engines.pour?.check('util.slugify "A"').errors).toHaveLength(1);
     expect(engines.mus?.check('{{#util.upper}}a{{/util.upper}}').errors).toEqual([]);
     expect(engines.mus?.check('{{util.lower}}').errors).toHaveLength(1);
+  });
+
+  it("checks util.std, Tessere's own helpers, as the export describes them (CORE-053)", () => {
+    const { description } = mountUtil(withStd({}));
+    const { engines } = enginesFor(exportWith(description, description));
+    expect(engines.js?.check('util.std.url.encode(name)').errors).toEqual([]);
+    expect(engines.js?.check('util.std.url.escape(name)').errors[0]?.message).toBe(
+      "util.std.url has no 'escape'. It has: decode, encode, query",
+    );
+    expect(engines.pour?.check('util.std.base64.encode "a"').errors).toEqual([]);
+    expect(engines.mus?.check('{{util.std.url.query}}').errors).toEqual([]);
+    expect(engines.mus?.check('{{util.uuid}}').errors[0]?.message).toBe("util has no 'uuid'. It has: std");
   });
 
   it('checks no util for engines that the export says have no helpers', () => {

@@ -65,11 +65,11 @@ DataStep(late)
 - **It is in UTC,** without other time zones: half past midnight on 1 March in Amsterdam is 28 February. It reads ISO text and milliseconds, and makes `Invalid Date` of `31-12-2026` without an error, so let a schema ask for a `date` first.
 - **`util.lodash` is for what JavaScript lacks here:** `groupBy`, `keyBy`, `sumBy`, `minBy`, `uniqBy`, `orderBy`, `chunk`, `cloneDeep`, `isEqual`, and `round(1.005, 2)`, which is 1.01 where `Math.round` makes it 1. A list has its own `map`, `filter` and `find`. `set`, `merge` and `assign` can't change what an expression is given, and don't say so: start from a new object, `util.lodash.merge({}, params, more)`. There is no `util.lodash(list)`.
 - **`util.jsonpath(data, "$..sku")`** finds a key at any depth. It gives a list, also of one match, and `[]` for a query with a mistake.
-- **`util.base64.encode`** takes only text, so `JSON.stringify` an object first. A connector that logs in encodes the user and the password together:
+- **`util.std.base64.encode`**, Tessere's own, takes only text, so `JSON.stringify` an object first. A connector that logs in encodes the user and the password together:
 
 ```tess
 headers
-  authorization = "Basic {{ util.base64.encode(config.user + ':' + config.password) }}"
+  authorization = "Basic {{ util.std.base64.encode(config.user + ':' + config.password) }}"
 ```
 
 ## HTML, and the other engines

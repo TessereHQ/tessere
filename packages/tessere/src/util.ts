@@ -62,19 +62,6 @@ export function date(value: ConfigType): Dayjs {
   return dayjs.utc(value);
 }
 
-function text(helper: string, value: unknown): string {
-  if (typeof value !== 'string') {
-    throw new Error(`util.${helper} needs a string`);
-  }
-  return value;
-}
-
-/** `util.base64`: Base64 for strings (RT-024). */
-export const base64 = Object.freeze({
-  encode: (value: unknown): string => Buffer.from(text('base64.encode', value)).toString('base64'),
-  decode: (value: unknown): string => Buffer.from(text('base64.decode', value), 'base64').toString(),
-});
-
 /**
  * `util.uuid`: a random UUID, version 4. It differs on every run, so
  * services.yaml mounts it with `varies: true` (RT-025).

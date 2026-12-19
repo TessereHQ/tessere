@@ -52,8 +52,10 @@ export interface IExpressionEngine {
 
   /**
    * This engine, with the helpers that a distribution mounts on it, which
-   * its expressions find on `util` (CORE-051). An engine without it takes
-   * none. `mountUtil` gives what to offer them.
+   * its expressions find on `util` (CORE-051). The runtime gives every
+   * engine that implements it Tessere's own helpers too, as `std`
+   * (CORE-053). An engine without it takes none. `mountUtil` gives what to
+   * offer them.
    *
    * @throws Error if the helpers can't be mounted, such as an async function.
    */

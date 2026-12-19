@@ -576,15 +576,25 @@ Each name holds this:
 
 ### What a JavaScript expression can use
 
-Besides the names in scope, an expression can use `Math`, `JSON`, `Number`, `String`, `Boolean`, `parseInt`, `parseFloat`, and `Object` and `Array` with a few data helpers each, such as `Object.keys` and `Array.isArray`. That is all: there is no `Date`, `RegExp`, `Error`, `Map` or `encodeURIComponent`, and the [Reference](reference.md#javascript) lists exactly what each name has. It also has `util`, the helpers your distribution mounts. The Standard Distribution's are these; a distribution of your organization's may have others of its own:
+Besides the names in scope, an expression can use `Math`, `JSON`, `Number`, `String`, `Boolean`, `parseInt`, `parseFloat`, and `Object` and `Array` with a few data helpers each, such as `Object.keys` and `Array.isArray`. That is all: there is no `Date`, `RegExp`, `Error`, `Map` or `encodeURIComponent`, and the [Reference](reference.md#javascript) lists exactly what each name has. It also has `util`, with Tessere's own helpers on `util.std`, which every distribution has:
 
-| Helper                                      | What it does                                                      |
-| ------------------------------------------- | ----------------------------------------------------------------- |
-| `util.lodash`                               | [lodash](https://lodash.com), such as `util.lodash.groupBy`       |
-| `util.jsonpath(data, path)`                 | A JSONPath query, which returns a list of matches                 |
-| `util.date(value)`                          | A [Day.js](https://day.js.org) date in UTC                        |
-| `util.base64.encode(text)`, `.decode(text)` | Base64 for strings                                                |
-| `util.uuid()`                               | A random UUID. It is an error in a workflow's `Steps` or `Result` |
+| Helper                                          | What it does                                                                                                     |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `util.std.url.encode(text)`                     | Percent-encodes a value for a part of a URL, such as a path segment, as `encodeURIComponent` does                |
+| `util.std.url.decode(text)`                     | The text that percent-encoded text holds                                                                         |
+| `util.std.url.query(object)`                    | A query string, such as `q=a%20b&tag=1&tag=2`, without `undefined` and `null`, and with a key for each of a list |
+| `util.std.base64.encode(text)`, `.decode(text)` | Base64 for strings                                                                                               |
+
+The rest of `util` is the helpers your distribution mounts. The Standard Distribution's are these; a distribution of your organization's may have others of its own:
+
+| Helper                      | What it does                                                      |
+| --------------------------- | ----------------------------------------------------------------- |
+| `util.lodash`               | [lodash](https://lodash.com), such as `util.lodash.groupBy`       |
+| `util.jsonpath(data, path)` | A JSONPath query, which returns a list of matches                 |
+| `util.date(value)`          | A [Day.js](https://day.js.org) date in UTC                        |
+| `util.uuid()`               | A random UUID. It is an error in a workflow's `Steps` or `Result` |
+
+A value in the path of a URL needs encoding, or a value such as `x&other=1` changes what the URL says: `path = "/people/{{ util.std.url.encode(params.name) }}"`. The values of an `HttpConnector`'s `query` are encoded for you.
 
 Calling a helper the distribution doesn't have is an error when you validate, which lists those it has.
 
@@ -618,7 +628,7 @@ body = (mus){{
 }}
 ```
 
-`{{name}}` escapes HTML, and `{{{name}}}` doesn't. A template can't compute: in the Standard Distribution, it has no `util`. Compute in JavaScript first, in a step or in `Config`, and render the result. A distribution may mount helpers on Mustache, which a template calls as lambdas, as `{{#util.upper}}…{{/util.upper}}`. The [Reference](reference.md#mustache) lists the tags.
+`{{name}}` escapes HTML, and `{{{name}}}` doesn't. A template can't compute: in the Standard Distribution, its `util` has only `util.std`, whose functions a tag can't give a value. Compute in JavaScript first, in a step or in `Config`, and render the result. A distribution may mount helpers on Mustache, which a template calls as lambdas, as `{{#util.upper}}…{{/util.upper}}`. The [Reference](reference.md#mustache) lists the tags.
 
 ### CoffeeScript
 

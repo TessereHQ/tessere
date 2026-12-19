@@ -20,13 +20,13 @@ An author debugs a script with `tessere debug` and VS Code (DBG-001, CLI-005). T
 
 ### Helpers
 
-What expressions find on `util` is the distribution's (CORE-051), and so are the libraries it comes from. The Standard Distribution's are in [src/util.ts](src/util.ts), built on lodash, Day.js and jsonpath-plus, which are its own dependencies, and its `services.yaml` mounts them by its own name, from `@tessere/tessere/util`, a subpath that its `package.json` exports, as it names a component's class. They are a curated choice: what a script needs to reshape data, without what would run text as code, reach outside the expression, or give a different value on every run unmarked.
+What expressions find on `util` is the distribution's (CORE-051), apart from `util.std`, Tessere's own, which every engine has (CORE-053), and so are the libraries it comes from. The Standard Distribution's are in [src/util.ts](src/util.ts), built on lodash, Day.js and jsonpath-plus, which are its own dependencies, and its `services.yaml` mounts them by its own name, from `@tessere/tessere/util`, a subpath that its `package.json` exports, as it names a component's class. They are a curated choice: what a script needs to reshape data, without what would run text as code, reach outside the expression, or give a different value on every run unmarked.
 
-- **RT-020** (MUST) The Standard Distribution MUST mount `lodash`, `jsonpath`, `date`, `base64` and `uuid` on its JavaScript engine, which CoffeeScript shares (EXCS-001), with `uuid` marked `varies: true`, and nothing on Mustache.
+- **RT-020** (MUST) The Standard Distribution MUST mount `lodash`, `jsonpath`, `date` and `uuid` on its JavaScript engine, which CoffeeScript shares (EXCS-001), with `uuid` marked `varies: true`, and nothing on Mustache, whose templates find only `util.std` (CORE-053).
 - **RT-021** (MUST) `util.lodash` MUST be a frozen object of lodash 4's functions, without `template`, `templateSettings`, `runInContext`, `mixin`, `noConflict` and `chain`, which compile text to code or reach lodash's internals, `debounce`, `throttle`, `delay` and `defer`, which run later, and `random`, `shuffle`, `sample`, `sampleSize`, `now` and `uniqueId`, which give a different value on every run.
 - **RT-022** (MUST) `util.jsonpath(data, path)` MUST give the values that a JSONPath query matches, as a list, and MUST evaluate a filter safely, never as code.
 - **RT-023** (MUST) `util.date(value)` MUST give a Day.js date in UTC, and MUST fail without a value, or with `null`, with `util.date needs a value: the current time would differ on every run`.
-- **RT-024** (MUST) `util.base64.encode` and `util.base64.decode` MUST take a string only, and fail on anything else with `util.base64.encode needs a string` or `util.base64.decode needs a string`.
+- **RT-024** _Withdrawn._ Previously required the Standard Distribution's own `util.base64`. Base64 is `util.std.base64`, Tessere's own, in every distribution (CORE-053).
 - **RT-025** (MUST) `util.uuid()` MUST give a random UUID of version 4.
 
 ## 2. The package

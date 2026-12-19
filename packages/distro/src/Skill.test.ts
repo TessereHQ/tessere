@@ -246,6 +246,40 @@ describe('composeSkill', () => {
     );
   });
 
+  it("says Tessere's own helpers, util.std, apart from the distribution's, with what it describes of their members", () => {
+    const std = {
+      kind: 'object',
+      description: "Tessere's own helpers",
+      members: {
+        url: {
+          kind: 'object',
+          members: {
+            encode: { kind: 'function', description: 'Percent-encodes text' },
+            raw: { kind: 'function' },
+          },
+        },
+      },
+    } as const;
+    const uuid = { kind: 'function', description: 'A random UUID', varies: true } as const;
+    const engines = {
+      js: { package: '@acme/engine', scan: 'code', util: { std, uuid } },
+      mus: { package: '@acme/mustache', scan: 'text', util: { std } },
+      pour: { package: '@acme/coffee', scan: 'text', util: { std, uuid } },
+    } as const;
+    const skill = skillOf({ exported: { ...exported, expressions: { default: 'js', engines } } });
+    expect(sectionOf(skill, 'Expressions').split('\n').slice(3)).toEqual([
+      '',
+      '`js`, `mus` and `pour` have these helpers:',
+      '',
+      "- `util.std`: Tessere's own helpers.",
+      '- `util.std.url.encode()`: Percent-encodes text.',
+      '',
+      '`js` and `pour` also have these helpers:',
+      '',
+      "- `util.uuid()`: A random UUID. It varies, so a workflow's steps and result can't use it.",
+    ]);
+  });
+
   it("puts the distribution's command for tessere only where it is the command", () => {
     const text = [
       'Run `tessere validate --script a.tess`, then npx tessere test --path .',

@@ -840,6 +840,16 @@ describe('update and check', () => {
     await expect(update(dir)).rejects.toThrow("The service definition doesn't load");
   });
 
+  it("fail for a definition that mounts a helper named std, which is Tessere's own (CORE-053)", async () => {
+    const dir = await distribution();
+    const source = await services(dir);
+    expect(source).toContain('    util:\n      uuid:\n');
+    await writeFile(join(dir, 'services.yaml'), source.replace('    util:\n      uuid:\n', '    util:\n      std:\n'));
+    await expect(check(dir)).rejects.toThrow(
+      "The service definition doesn't load: Cannot create the shared service 'JavaScriptExpressions': util.std is Tessere's own",
+    );
+  });
+
   it('work on the folder they are given, the working folder by default', async () => {
     const dir = await distribution();
     const cwd = process.cwd();

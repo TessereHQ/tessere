@@ -122,15 +122,138 @@ describe('helpers on util', () => {
     [
       '{{#util.shout}}hello {{params.name}}{{/util.shout}}',
       '{{#util.whisper}}hello {{params.name}}{{/util.whisper}}',
-      "DSL_INVALID_EXPRESSION: Invalid expression: util has no 'whisper'. It has: shout",
+      "DSL_INVALID_EXPRESSION: Invalid expression: util has no 'whisper'. It has: shout, std",
     ],
     [
       '{{ util.uuid() }}',
       '{{ util.uid() }}',
-      "DSL_INVALID_EXPRESSION: Invalid expression: util has no 'uid'. It has: lodash, uuid",
+      "DSL_INVALID_EXPRESSION: Invalid expression: util has no 'uid'. It has: lodash, std, uuid",
     ],
   ])('are checked: %s as %s is %s', async (from, to, expected) => {
     const dir = await project(SCRIPT.replace(from, to));
+    const { diagnostics } = await (await runtime()).validate(join(dir, 'index.tess'));
+    expect(diagnostics.map(String).join('\n')).toContain(expected);
+  });
+});
+
+// Tessere's own helpers, util.std, which the runtime gives every engine
+// (CORE-053), in a resolver, in a template string and in a Config
+// expression.
+const STD_SCRIPT = `Service
+  name = "Links"
+
+  Config
+    home = {{ "https://example.com/?" + util.std.url.query({ q: "a b", tag: [1, 2] }) }}
+
+  HttpListener(web)
+    Config
+      port = 8080
+    Routes
+      Route(link)
+        method = "POST"
+        path = "/link"
+        Handlers
+          Handler
+            Workflow(@link)
+              params
+                name = {{ request.body?.name }}
+            Responders
+              Responder
+                body = {{ workflow }}
+
+  Workflow(link)
+    Params
+      name: string
+    Result
+      js: string
+      pour: string
+      back: string
+      query: string
+      path: string
+      basic: string
+      home: string
+      resolver = {{ ({ ...state, home: config.home }) }}
+    Steps
+      DataStep(js)
+        resolver = {{ util.std.url.encode(params.name) }}
+      DataStep(pour)
+        resolver = (pour){{ util.std.url.encode params.name }}
+      DataStep(back)
+        resolver = {{ util.std.url.decode(state.js) }}
+      DataStep(query)
+        resolver = {{ util.std.url.query({ a: "x y", b: undefined, c: [1, 2] }) }}
+      DataStep(path)
+        resolver = "/people/{{ util.std.url.encode(params.name) }}"
+      DataStep(basic)
+        resolver = {{ util.std.base64.decode(util.std.base64.encode(params.name)) }}
+
+  Workflow(decode)
+    Params
+      text: string
+    Result
+      decoded: string
+      resolver = {{ state }}
+    Steps
+      DataStep(decoded)
+        resolver = {{ util.std.url.decode(params.text) }}
+`;
+
+const STD_TESTS = `TestSuite
+  Test(links)
+    Workflow(@link)
+      params
+        name = "a b&c/é"
+    Expect
+      result
+        js = "a%20b%26c%2F%C3%A9"
+        pour = "a%20b%26c%2F%C3%A9"
+        back = "a b&c/é"
+        query = "a=x%20y&c=1&c=2"
+        path = "/people/a%20b%26c%2F%C3%A9"
+        basic = "a b&c/é"
+        home = "https://example.com/?q=a%20b&tag=1&tag=2"
+  Test(malformed)
+    Workflow(@decode)
+      params
+        text = "%E0%A4%A"
+    Expect
+      outcome = "failed"
+      that = {{ error.message.includes("util.std.url.decode can't decode the text") }}
+`;
+
+describe("Tessere's own helpers on util.std (CORE-053)", () => {
+  it('are called by JavaScript and CoffeeScript, and fail a step with malformed text', async () => {
+    const dir = await project(STD_SCRIPT, STD_TESTS);
+    const result = await (await runtime()).test(join(dir, 'index.test.tess'));
+    expect(result.diagnostics.map(String)).toEqual([]);
+    expect(
+      result.files.flatMap(({ tests }) =>
+        tests.map(({ id, failures }) => [id, failures.map(({ message }) => message)]),
+      ),
+    ).toEqual([
+      ['links', []],
+      ['malformed', []],
+    ]);
+  });
+
+  it.each([
+    [
+      '{{ util.std.url.encode(params.name) }}',
+      '{{ util.std.url.escape(params.name) }}',
+      "DSL_INVALID_EXPRESSION: Invalid expression: util.std.url has no 'escape'. It has: decode, encode, query",
+    ],
+    [
+      '(pour){{ util.std.url.encode params.name }}',
+      '(pour){{ util.std.uri.encode params.name }}',
+      "DSL_INVALID_EXPRESSION: Invalid expression: util.std has no 'uri'. It has: base64, url",
+    ],
+    [
+      '(pour){{ util.std.url.encode params.name }}',
+      '(mus){{ {{util.std.base64.encode}}{{util.std.base64.encrypt}} }}',
+      "DSL_INVALID_EXPRESSION: Invalid expression: util.std.base64 has no 'encrypt'. It has: decode, encode",
+    ],
+  ])('are checked: %s as %s is %s', async (from, to, expected) => {
+    const dir = await project(STD_SCRIPT.replace(from, to), STD_TESTS);
     const { diagnostics } = await (await runtime()).validate(join(dir, 'index.tess'));
     expect(diagnostics.map(String).join('\n')).toContain(expected);
   });

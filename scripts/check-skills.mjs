@@ -25,7 +25,8 @@
  * - for a block, in a fence or in inline code, that no manifest has, or that a distribution with the
  *   chapter may not have: one of another package than the chapter's own and `ALWAYS`. A
  *   distribution's own chapter may name each block that it wires. And for `util` in a `tess` fence
- *   of any other chapter, since its helpers are the distribution's choice;
+ *   of any other chapter, since its helpers are the distribution's choice, apart from `util.std`,
+ *   Tessere's own, which every distribution has (CORE-053);
  * - for a link that isn't absolute, since a chapter is exported without the files around it, and for
  *   one to this repository whose file or heading doesn't exist.
  *
@@ -355,11 +356,14 @@ function checkText(file, { fences, prose, frontmatter = [] }, { allowed, scope, 
       );
     } else if (label in EXCERPTS) {
       checkExcerpt(`${where}:${number}`, label, lines, dirname(file));
-      const helper = lines.find(({ text }) => /(?<![\w.$-])util\b/.test(text.replace(/(?:^|\s)\/\/.*$/, '')));
+      // `util.std` is Tessere's own, in every distribution (CORE-053).
+      const helper = lines.find(({ text }) =>
+        /(?<![\w.$-])util\b(?!\s*\.\s*std\b)/.test(text.replace(/(?:^|\s)\/\/.*$/, '')),
+      );
       if (label === 'tess' && !util && helper !== undefined) {
         report(
           `${where}:${helper.number}`,
-          'the code uses util, whose helpers are the choice of each distribution: write it without them, or leave the line out with "// ...".',
+          'the code uses util, whose helpers, apart from util.std, are the choice of each distribution: write it without them, or leave the line out with "// ...".',
         );
       }
     }

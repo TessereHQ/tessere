@@ -132,6 +132,29 @@ describe('mountUtil', () => {
     );
   });
 
+  it('describes the members that descriptions names, at any depth', () => {
+    const text = { upper: (value: string) => value.toUpperCase(), case: { lower: (value: string) => value } };
+    const { description } = mountUtil({
+      text: { value: text, varies: false, descriptions: { upper: 'In capitals.', 'case.lower': 'In lower case.' } },
+    });
+
+    expect(description.text).toEqual({
+      kind: 'object',
+      members: {
+        upper: { kind: 'function', description: 'In capitals.' },
+        case: { kind: 'object', members: { lower: { kind: 'function', description: 'In lower case.' } } },
+      },
+    });
+    // Stand-ins keep them, as an editor's engine mounts them.
+    expect(mountUtil(standInUtil(description)).description).toEqual(description);
+  });
+
+  it('refuses a path in descriptions that the helper does not have', () => {
+    expect(() =>
+      mountUtil({ text: { value: { upper: () => '' }, varies: false, descriptions: { lower: 'No' } } }),
+    ).toThrow("util.text has no member 'lower' to describe");
+  });
+
   it('mounts a helper that refers to itself once, without describing it twice', () => {
     const lodash: Record<string, unknown> = { map: () => [] };
     lodash.self = lodash;

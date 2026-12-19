@@ -1203,7 +1203,8 @@ describe('ServiceLocator.create', () => {
       try {
         const locator = await ServiceLocator.create(join(folder, 'services.yaml'), {});
         const { helpers } = locator.getService('Helpers') as { helpers: Record<string, { value: unknown }> };
-        expect(Object.keys(helpers)).toEqual(['upper', 'text', 'slugify', 'random', 'seed', 'uuid']);
+        // Tessere's own come first (CORE-053).
+        expect(Object.keys(helpers)).toEqual(['std', 'upper', 'text', 'slugify', 'random', 'seed', 'uuid']);
         expect((helpers.upper?.value as (text: string) => string)('ada')).toBe('ADA');
         expect(helpers.text?.value).toEqual({ trim: expect.any(Function) });
         expect((helpers.slugify?.value as (text: string) => string)('ADA')).toBe('ada');
@@ -1229,7 +1230,7 @@ describe('ServiceLocator.create', () => {
         const locator = await ServiceLocator.create(file, {});
         const helpers = locator.getService('Helpers');
         expect((locator.getService('Coffee') as { engine: unknown }).engine).toBe(helpers);
-        expect(Object.keys((helpers as { helpers: object }).helpers)).toEqual(['upper']);
+        expect(Object.keys((helpers as { helpers: object }).helpers)).toEqual(['std', 'upper']);
       } finally {
         await rm(folder, { recursive: true, force: true });
       }
@@ -1252,7 +1253,37 @@ describe('ServiceLocator.create', () => {
         );
         const { wiring } = await loadWiring(file, {});
         const coffee = wiring.engines.engines.pour as unknown as { engine: { helpers: object } };
-        expect(Object.keys(coffee.engine.helpers)).toEqual(['upper']);
+        expect(Object.keys(coffee.engine.helpers)).toEqual(['std', 'upper']);
+      } finally {
+        await rm(folder, { recursive: true, force: true });
+      }
+    });
+
+    it("gives every engine that takes helpers Tessere's own, std, also one with no util (CORE-053)", async () => {
+      const folder = await withHelpers([
+        "  Helpers: { class: 'test-component#HelperEngine' }",
+        "  Coffee: { class: 'test-component#OnEngine', args: ['@Helpers'] }",
+      ]);
+      try {
+        const file = join(folder, 'services.yaml');
+        const locator = await ServiceLocator.create(file, {});
+        const { helpers } = locator.getService('Helpers') as {
+          helpers: Record<string, { value: { url: { encode: (text: string) => string } }; description: string }>;
+        };
+        expect(Object.keys(helpers)).toEqual(['std']);
+        expect(helpers.std?.value.url.encode('a b&c/é')).toBe('a%20b%26c%2F%C3%A9');
+        expect(helpers.std?.description).toBe("Tessere's own helpers, which every engine of every distribution has.");
+        expect((locator.getService('Coffee') as { engine: unknown }).engine).toBe(locator.getService('Helpers'));
+        // An engine that takes no helpers is created as it is.
+        expect(locator.getService('Engine')).not.toHaveProperty('helpers');
+        // And the tools that check scripts load it so too.
+        const source = await readFile(file, 'utf8');
+        await writeFile(
+          file,
+          source.replace("engines: { js: '@Engine' }", "engines: { js: '@Engine', h: '@Helpers' }"),
+        );
+        const { wiring } = await loadWiring(file, {});
+        expect(Object.keys((wiring.engines.engines.h as unknown as { helpers: object }).helpers)).toEqual(['std']);
       } finally {
         await rm(folder, { recursive: true, force: true });
       }
@@ -1302,6 +1333,11 @@ describe('ServiceLocator.create', () => {
         ["  Helpers: { class: 'test-component#HelperEngine', util: { lower: './lib/util.js#lower' } }"],
         'Helpers',
         "util.lower: './lib/util.js' does not export 'lower'",
+      ],
+      [
+        ["  Helpers: { class: 'test-component#HelperEngine', util: { std: './lib/util.js#default' } }"],
+        'Helpers',
+        "util.std is Tessere's own, with the helpers every distribution has (CORE-053): give the helper another name",
       ],
     ])('refuses %j', async (extra, service, message) => {
       const folder = await withHelpers(extra);

@@ -85,8 +85,8 @@ TestSuite
           - ["7F0C1D0A"]
           - []
       Check(base64-takes-text)
-        value = {{ try { return util.base64.encode({ a: 1 }) } catch (error) { return error.message } }}
-        equals = "util.base64.encode needs a string"
+        value = {{ try { return util.std.base64.encode({ a: 1 }) } catch (error) { return error.message } }}
+        equals = "util.std.base64.encode needs a string"
       // Why Mustache isn't for a terminal.
       Check(mustache-escapes-and-keeps-indentation)
         value = (mus){{
