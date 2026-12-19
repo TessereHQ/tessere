@@ -362,8 +362,54 @@ function unitOf(helper: string, value: unknown, kind: Kind | undefined, among: r
 
 const DURATION_FIELDS: readonly string[] = UNITS.map(plural);
 
+// The form of ISO 8601 duration text, with its units in any order, and any
+// of them more than once, as in PT1H2H. Each unit ends in its letter, so
+// that matching it takes time linear in the text's length.
+const DURATION_FORM = /^[+-]?P(?:\d+(?:[.,]\d+)?[YMWD])*(?:T(?:\d+(?:[.,]\d+)?[HMS])*)?$/i;
+
+// The letters of the units of ISO 8601 duration text, in the order it gives
+// them: those of its date, and those of its time, after its T.
+const DATE_LETTERS = 'YMWD';
+const TIME_LETTERS = 'HMS';
+
+// Whether letters of units come each at most once, in the order given.
+function inOrder(letters: string, order: string): boolean {
+  let last = -1;
+  for (const letter of letters) {
+    const at = order.indexOf(letter);
+    if (at >= 0) {
+      if (at <= last) {
+        return false;
+      }
+      last = at;
+    }
+  }
+  return true;
+}
+
+// Whether duration text gives a unit twice, or out of order, which ISO 8601
+// doesn't. Node.js's own Temporal reads a unit given twice, as PT1H2H,
+// keeping the last, and the polyfill refuses it, so it is refused before
+// either reads it. Other text that is no duration is left to Temporal.
+function hasUnitsOutOfOrder(text: string): boolean {
+  if (!DURATION_FORM.test(text)) {
+    return false;
+  }
+  const upper = text.toUpperCase();
+  const time = upper.indexOf('T');
+  return time < 0
+    ? !inOrder(upper, DATE_LETTERS)
+    : !inOrder(upper.slice(0, time), DATE_LETTERS) || !inOrder(upper.slice(time + 1), TIME_LETTERS);
+}
+
 function durationOf(helper: string, value: unknown, argument = 'a duration'): Duration {
   if (typeof value === 'string') {
+    if (hasUnitsOutOfOrder(value)) {
+      fail(
+        helper,
+        `can't read the text as ${argument}: it gives a unit twice or out of order, as ISO 8601 text doesn't: give each unit at most once, in the order of P1Y2M3W4DT5H6M7S`,
+      );
+    }
     try {
       return T.Duration.from(value);
     } catch (error) {
@@ -1122,8 +1168,8 @@ const LOCALE_OPTIONS = {
 
 // The options that name what Intl.DateTimeFormat writes, a part or a style.
 // Without one, Intl writes a date, and formatLocale the date, the time or
-// both, as the kind has them, as Temporal's toLocaleString does. The others,
-// such as era, hour12 or timeZoneName, say only how the parts are written.
+// both, as the kind has them. The others, such as era, hour12 or
+// timeZoneName, say only how the parts are written.
 const PARTS: ReadonlySet<string> = new Set([
   'dateStyle',
   'timeStyle',
@@ -1139,9 +1185,12 @@ const PARTS: ReadonlySet<string> = new Set([
 ]);
 
 // What formatLocale writes of a kind of value when its options name no
-// part, as Temporal's toLocaleString does.
+// part: the parts that Intl.DateTimeFormat writes by default, as a Date's
+// toLocaleDateString, toLocaleTimeString and toLocaleString write them.
+// Not as Temporal's toLocaleString, which Node.js's own writes otherwise,
+// such as only the era for { era } alone.
 const DATE_DEFAULTS = { year: 'numeric', month: 'numeric', day: 'numeric' } as const;
-const TIME_DEFAULTS = { hour: 'numeric', minute: '2-digit', second: '2-digit' } as const;
+const TIME_DEFAULTS = { hour: 'numeric', minute: 'numeric', second: 'numeric' } as const;
 
 // The locales, of which Intl.DateTimeFormat must have one, since it would
 // otherwise write for the host's, which can differ from one run to the next.
@@ -1172,12 +1221,17 @@ function formatLocale(value: unknown, locale: unknown, options?: unknown): strin
   if (options !== undefined && !isPlainObject(options)) {
     fail(helper, 'takes the options of Intl.DateTimeFormat as an object, such as { dateStyle: "long" }');
   }
-  const chosen: Record<string, unknown> = { ...options };
-  const names = Object.keys(chosen);
-  for (const name of names) {
+  const chosen: Record<string, unknown> = {};
+  for (const [name, option] of Object.entries(options ?? {})) {
     if (!Object.hasOwn(LOCALE_OPTIONS, name)) {
       fail(helper, `has no option '${name}': its options are ${Object.keys(LOCALE_OPTIONS).join(', ')}`);
     }
+    // Intl.DateTimeFormat takes an option that is undefined as one left
+    // out, and so does formatLocale, as add takes a field of a duration.
+    if (option === undefined) {
+      continue;
+    }
+    chosen[name] = option;
     const writes = LOCALE_OPTIONS[name as keyof typeof LOCALE_OPTIONS];
     if (writes === 'time' && given.kind === 'date') {
       fail(helper, `can't write the time of a plain date, which has none: leave out '${name}'`);
@@ -1189,7 +1243,7 @@ function formatLocale(value: unknown, locale: unknown, options?: unknown): strin
       fail(helper, `can't write a time zone for ${KINDS[given.kind]}, which has none: leave out '${name}'`);
     }
   }
-  if (!names.some((name) => PARTS.has(name))) {
+  if (!Object.keys(chosen).some((name) => PARTS.has(name))) {
     Object.assign(
       chosen,
       given.kind === 'time' ? {} : DATE_DEFAULTS,

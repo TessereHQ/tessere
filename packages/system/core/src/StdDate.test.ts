@@ -240,6 +240,12 @@ describe('util.std.date.add and subtract', () => {
       '1 day',
       "util.std.date.add can't read the text as a duration: give ISO 8601 text, such as P1DT2H, or an object, such as { days: 1, hours: 2 }",
     ],
+    // Node.js's own Temporal reads a unit given twice, keeping the last, and
+    // the polyfill refuses it.
+    ...['PT1H2H', 'P1D2D', 'p1y2yt1h', '-PT1H1H', 'P1DT1H2H', 'PT1M1H', 'P1D1Y'].map((text): [string, string] => [
+      text,
+      "util.std.date.add can't read the text as a duration: it gives a unit twice or out of order, as ISO 8601 text doesn't: give each unit at most once, in the order of P1Y2M3W4DT5H6M7S",
+    ]),
     [
       1,
       'util.std.date.add needs a duration as ISO 8601 text, such as "P1DT2H", or an object, such as { days: 1, hours: 2 }',
@@ -771,7 +777,8 @@ describe('util.std.date.formatLocale', () => {
       '19 december',
     );
     expect(date.formatLocale?.('2026-12-19', 'en-US')).toBe('12/19/2026');
-    expect(date.formatLocale?.('09:30', 'en-GB')).toBe('9:30:00');
+    expect(date.formatLocale?.('09:30', 'en-GB')).toBe('09:30:00');
+    expect(date.formatLocale?.('09:30', 'nl-NL')).toBe('09:30:00');
     expect(date.formatLocale?.('2026-12-19T09:30', 'en-GB', { dateStyle: 'medium', timeStyle: 'short' })).toBe(
       '19 Dec 2026, 09:30',
     );
@@ -787,7 +794,7 @@ describe('util.std.date.formatLocale', () => {
     expect(date.formatLocale?.('09:30', 'en-GB', { hour12: true })).toBe('9:30:00 am');
     expect(date.formatLocale?.('13:30', 'en-US', { hourCycle: 'h23' })).toBe('13:30:00');
     expect(date.formatLocale?.('2026-12-19T13:30', 'en-US', { hourCycle: 'h23' })).toBe('12/19/2026, 13:30:00');
-    expect(date.formatLocale?.('2026-12-19T09:30:00Z', 'en-GB', { era: 'short' })).toBe('19/12/2026 AD, 9:30:00');
+    expect(date.formatLocale?.('2026-12-19T09:30:00Z', 'en-GB', { era: 'short' })).toBe('19/12/2026 AD, 09:30:00');
     expect(date.formatLocale?.('2026-12-19', 'en-GB', { era: 'short' })).toBe('19/12/2026 AD');
     expect(date.formatLocale?.(AMSTERDAM, 'en-GB', { timeZoneName: 'long' })).toBe(
       '19/12/2026, 10:30:00 Central European Standard Time',
@@ -795,6 +802,50 @@ describe('util.std.date.formatLocale', () => {
     // A part, as Intl.DateTimeFormat takes them, is written alone.
     expect(date.formatLocale?.('2026-12-19', 'en-GB', { weekday: 'long' })).toBe('Saturday');
     expect(date.formatLocale?.('09:30', 'en-GB', { dayPeriod: 'long' })).toBe('in the morning');
+  });
+
+  it("writes then what Intl.DateTimeFormat writes by default, as a Date's toLocaleString does", () => {
+    const at = new Date(Date.UTC(2026, 11, 19, 9, 30, 5));
+    for (const locale of ['en-GB', 'en-US', 'nl-NL', 'de-DE', 'fr-FR', 'ja-JP', 'ar-EG', 'sv-SE']) {
+      const times: Intl.DateTimeFormatOptions[] = [
+        {},
+        { hour12: true },
+        { hourCycle: 'h23' },
+        { numberingSystem: 'arab' },
+      ];
+      for (const options of times) {
+        const utc = { ...options, timeZone: 'UTC' };
+        expect(date.formatLocale?.('09:30:05', locale, options)).toBe(at.toLocaleTimeString(locale, utc));
+        expect(date.formatLocale?.('2026-12-19T09:30:05', locale, options)).toBe(at.toLocaleString(locale, utc));
+        expect(date.formatLocale?.('2026-12-19T09:30:05Z', locale, options)).toBe(at.toLocaleString(locale, utc));
+      }
+      const dates: Intl.DateTimeFormatOptions[] = [{}, { era: 'short' }, { calendar: 'hebrew' }];
+      for (const options of dates) {
+        const utc = { ...options, timeZone: 'UTC' };
+        expect(date.formatLocale?.('2026-12-19', locale, options)).toBe(at.toLocaleDateString(locale, utc));
+        expect(date.formatLocale?.('2026-12-19T09:30:05', locale, options)).toBe(at.toLocaleString(locale, utc));
+      }
+    }
+  });
+
+  it('takes an option that is undefined as one left out, as Intl.DateTimeFormat does', () => {
+    expect(date.formatLocale?.('09:30', 'en-GB', { hour: undefined })).toBe('09:30:00');
+    expect(date.formatLocale?.('09:30', 'en-GB', { dateStyle: undefined, hour12: true })).toBe('9:30:00 am');
+    expect(date.formatLocale?.('2026-12-19T09:30', 'en-GB', { year: undefined })).toBe('19/12/2026, 09:30:00');
+    expect(date.formatLocale?.('2026-12-19T09:30', 'en-GB', { dateStyle: undefined })).toBe('19/12/2026, 09:30:00');
+    expect(date.formatLocale?.('2026-12-19T09:30', 'en-GB', { timeZone: undefined, timeZoneName: undefined })).toBe(
+      '19/12/2026, 09:30:00',
+    );
+    expect(date.formatLocale?.('2026-12-19', 'en-GB', { timeStyle: undefined, month: 'long' })).toBe('December');
+    expect(date.formatLocale?.('2026-12-19T09:30:00Z', 'en-GB', { timeStyle: 'short', timeZone: undefined })).toBe(
+      '09:30',
+    );
+    expect(date.formatLocale?.(AMSTERDAM, 'en-GB', { timeZoneName: undefined })).toBe('19/12/2026, 10:30:00 CET');
+    // An option it hasn't fails whatever its value, as a field of a duration does.
+    fails(
+      () => date.formatLocale?.('2026-12-19', 'en-GB', { style: undefined }),
+      "util.std.date.formatLocale has no option 'style': its options are dateStyle, weekday, era, year, month, day, timeStyle, dayPeriod, hour, minute, second, fractionalSecondDigits, hour12, hourCycle, timeZone, timeZoneName, calendar, numberingSystem",
+    );
   });
 
   it("writes for a locale that Intl.DateTimeFormat has, and never for the host's", () => {
@@ -848,6 +899,22 @@ describe('util.std.date.duration and total', () => {
     expect(date.duration?.({ hours: 1, minutes: 30 })).toBe('PT1H30M');
     expect(date.duration?.('pt90m')).toBe('PT90M');
     expect(date.duration?.({ days: -2 })).toBe('-P2D');
+    expect(date.duration?.('+P1Y2M3W4DT5H6M7.5S')).toBe('P1Y2M3W4DT5H6M7.5S');
+    expect(date.duration?.('P1MT1M')).toBe('P1MT1M');
+  });
+
+  it('refuses text that gives a unit twice or out of order, whichever Temporal reads it', () => {
+    const twice =
+      "can't read the text as a duration: it gives a unit twice or out of order, as ISO 8601 text doesn't: give each unit at most once, in the order of P1Y2M3W4DT5H6M7S";
+    fails(() => date.duration?.('P1D2D'), `util.std.date.duration ${twice}`);
+    fails(() => date.duration?.('PT1S1S'), `util.std.date.duration ${twice}`);
+    fails(() => date.total?.('PT1H2H', 'minutes'), `util.std.date.total ${twice}`);
+    fails(() => date.subtract?.('09:30', 'PT1M1M'), `util.std.date.subtract ${twice}`);
+    // Text that is no duration says so.
+    fails(
+      () => date.duration?.('P1DT'),
+      "util.std.date.duration can't read the text as a duration: give ISO 8601 text, such as P1DT2H, or an object, such as { days: 1, hours: 2 }",
+    );
   });
 
   it('gives the length of a duration in a unit, counted from a date when it must be', () => {
