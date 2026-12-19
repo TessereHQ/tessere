@@ -39,10 +39,6 @@ export type ScheduleListenerConfig = Config & {
   drainTimeout?: number;
 };
 
-/**
- * A schedule as expressions read it, as `schedule`, in the execution of a
- * time it is due.
- */
 /** What a schedule listener may take besides its id and what is injected. */
 export type ScheduleListenerOptions = {
   description?: string | undefined;
@@ -72,6 +68,10 @@ export type ScheduleListenerOptions = {
   debug?: IDebugger | undefined;
 };
 
+/**
+ * A schedule as expressions read it, as `schedule`, in the execution of a
+ * time it is due.
+ */
 export type ScheduleValue = {
   /** The schedule's id. */
   readonly id: string;

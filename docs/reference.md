@@ -5430,7 +5430,8 @@ FilesystemListener(inbox)
     drainTimeout = 10_000                // optional, milliseconds, 0 or more, default 10000
   Session                                // optional; per change; reads config and file
     file = {{ file.path }}
-  traced = ["file"]                      // optional; Session's values also on each run's span
+    watcher = {{ file.watcher }}
+  traced = ["watcher"]                   // optional; Session's values also on each run's span; not file, a path can be personal data
   Watchers                               // required, at least one
     Watcher(orders)                      // takes an id, unique in the listener
       description = "Text"               // optional
