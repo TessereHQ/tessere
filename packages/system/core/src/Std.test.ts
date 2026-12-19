@@ -5,6 +5,8 @@ import { mountUtil, readUtil } from './Util';
 type Std = {
   url: { encode: (value: unknown) => string; decode: (value: unknown) => string; query: (value: unknown) => string };
   base64: { encode: (value: unknown) => string; decode: (value: unknown) => string };
+  hash: Record<'sha256' | 'sha512' | 'sha1' | 'md5', (text: unknown, encoding?: unknown) => string>;
+  hmac: Record<'sha256' | 'sha512', (key: unknown, text: unknown, encoding?: unknown) => string>;
 };
 
 // Tessere's own helpers, as an engine mounts them.
@@ -41,7 +43,7 @@ describe('withStd', () => {
     const { std: description } = mounted.description;
 
     expect(description?.description).toBe("Tessere's own helpers, which every engine of every distribution has.");
-    expect(Object.keys(description?.members ?? {})).toEqual(['url', 'base64']);
+    expect(Object.keys(description?.members ?? {})).toEqual(['url', 'base64', 'hash', 'hmac']);
     for (const group of Object.values(description?.members ?? {})) {
       for (const member of Object.values(group.members ?? {})) {
         expect(Object.keys(member)).toEqual(['kind', 'description']);
@@ -120,5 +122,74 @@ describe('util.std.base64', () => {
     expect(() => std.base64.encode(1)).toThrow('util.std.base64.encode needs a string');
     expect(() => std.base64.decode(null)).toThrow('util.std.base64.decode needs a string');
     expect(thrown(() => std.base64.encode({}))).toBeInstanceOf(ExpressionError);
+  });
+});
+
+describe('util.std.hash', () => {
+  it('gives the digest of text in lower-case hex, by default', () => {
+    expect(std.hash.sha256('abc')).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+    expect(std.hash.sha512('abc')).toBe(
+      'ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f',
+    );
+    expect(std.hash.sha1('abc')).toBe('a9993e364706816aba3e25717850c26c9cd0d89d');
+    expect(std.hash.md5('abc')).toBe('900150983cd24fb0d6963f7d28e17f72');
+    expect(std.hash.md5('')).toBe('d41d8cd98f00b204e9800998ecf8427e');
+    expect(std.hash.sha256('abc', 'hex')).toBe(std.hash.sha256('abc'));
+  });
+
+  it('gives it in base64 or base64url when asked', () => {
+    expect(std.hash.sha256('abc', 'base64')).toBe('ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=');
+    expect(std.hash.sha256('abc', 'base64url')).toBe('ungWv48Bz-pBQUDeXa4iI7ADYaOWF3qctBD_YfIAFa0');
+  });
+
+  it('hashes the UTF-8 bytes of text', () => {
+    // é is C3 A9 in UTF-8, and E9 in Latin-1.
+    expect(std.hash.sha256('é')).toBe('4a99557e4033c3539de2eb65472017cad5f9557f7a0625a09f1c3f6e2ba69c4c');
+  });
+
+  it.each([1, null, undefined, { a: 1 }, ['abc']])('refuses to hash %j', (value) => {
+    const error = thrown(() => std.hash.sha256(value));
+    expect(error).toBeInstanceOf(ExpressionError);
+    expect((error as Error).message).toBe('util.std.hash.sha256 needs a string');
+  });
+
+  it.each(['HEX', 'base32', 'binary', 'latin1', '', null, 16])('refuses the encoding %j', (encoding) => {
+    const error = thrown(() => std.hash.md5('abc', encoding));
+    expect(error).toBeInstanceOf(ExpressionError);
+    expect((error as Error).message).toBe(
+      'util.std.hash.md5 gives its digest in "hex", "base64" or "base64url": give one of them as its encoding, or none for "hex"',
+    );
+  });
+});
+
+describe('util.std.hmac', () => {
+  const fox = 'The quick brown fox jumps over the lazy dog';
+
+  it('gives the HMAC of text with a key, in lower-case hex by default', () => {
+    expect(std.hmac.sha256('key', fox)).toBe('f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8');
+    expect(std.hmac.sha512('key', fox)).toBe(
+      'b42af09057bac1e2d41708e48a902e09b5ff7f12ab428a4fe86653c73dd248fb82f948a549f7b791a5b41915ee4d1ec3935357e4e2317250d0372afa2ebeeb3a',
+    );
+  });
+
+  it('gives it in base64 or base64url when asked', () => {
+    expect(std.hmac.sha256('key', fox, 'base64')).toBe('97yD9DBThCSxMpjmqm+xQ+9NWaFJRhdZl0edvC0aPNg=');
+    expect(std.hmac.sha256('key', fox, 'base64url')).toBe('97yD9DBThCSxMpjmqm-xQ-9NWaFJRhdZl0edvC0aPNg');
+  });
+
+  it('refuses a key or a text that is not a string, and an unknown encoding', () => {
+    for (const [call, message] of [
+      [() => std.hmac.sha256(1, fox), 'util.std.hmac.sha256 needs a string as its key'],
+      [() => std.hmac.sha256('key', { fox }), 'util.std.hmac.sha256 needs a string as its text'],
+      [() => std.hmac.sha512(undefined, undefined), 'util.std.hmac.sha512 needs a string as its key'],
+      [
+        () => std.hmac.sha256('key', fox, 'hex32'),
+        'util.std.hmac.sha256 gives its digest in "hex", "base64" or "base64url": give one of them as its encoding, or none for "hex"',
+      ],
+    ] as const) {
+      const error = thrown(call);
+      expect(error).toBeInstanceOf(ExpressionError);
+      expect((error as Error).message).toBe(message);
+    }
   });
 });

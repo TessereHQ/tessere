@@ -193,6 +193,11 @@ describe("util.std, Tessere's own helpers (CORE-053)", () => {
 
   it('checks what a template reads of it', () => {
     expect(std.check('{{util.std.url.encode}}')).toMatchObject({ errors: [], reads: [], deterministic: true });
+    expect(std.check('{{util.std.hash.sha256}}{{util.std.hmac.sha512}}')).toMatchObject({
+      errors: [],
+      reads: [],
+      deterministic: true,
+    });
     expect(std.check('{{util.std.url.escape}}').errors[0]?.message).toBe(
       "util.std.url has no 'escape'. It has: decode, encode, query",
     );
