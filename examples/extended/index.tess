@@ -1446,7 +1446,7 @@ Service
         // result on every run: the day it was due is the day it is about.
         Workflow(@shipping-report)
           params
-            day = {{ util.date(schedule.date).subtract(1, 'day').format('YYYY-MM-DD') }}
+            day = {{ util.std.date.subtract(schedule.date, { days: 1 }) }}
 
       Schedule(weekly-packing-tips)
         description = "Packing advice for the week, every Monday at 9 in London"

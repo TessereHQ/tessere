@@ -224,7 +224,41 @@ describe("util.std, Tessere's own helpers (CORE-053)", () => {
     );
   });
 
+  it('reads, computes and writes dates, also of values in scope, which are frozen, and of a Date', async () => {
+    await expect(
+      evaluate('util.std.date.add("2026-03-28T12:00:00[Europe/Amsterdam]", { days: 1 })', std),
+    ).resolves.toBe('2026-03-29T12:00:00+02:00[Europe/Amsterdam]');
+    await expect(evaluate('util.std.date.diff("2026-01-01", "2026-12-19", "days")', std)).resolves.toBe(352);
+    await expect(
+      evaluate('util.std.date.format("2026-12-19T09:30:00Z", "YYYY-MM-DD HH:mm", "Europe/Amsterdam")', std),
+    ).resolves.toBe('2026-12-19 10:30');
+    const row = { created_at: new Date(Date.UTC(2026, 11, 19, 9, 30)) };
+    const context = { params: { due: { days: 30 }, sent: '2026-12-19', row } };
+    await expect(
+      std
+        .compile('[util.std.date.add(params.sent, params.due), util.std.date.parse(params.row.created_at)]', ['params'])
+        .resolve(context),
+    ).resolves.toEqual(['2027-01-18', '2026-12-19T09:30:00Z']);
+    expect(Object.isFrozen(context.params.due)).toBe(true);
+  });
+
+  it('fails an expression with a date it cannot read, or a time zone it does not know', async () => {
+    await expect(evaluate('util.std.date.parse("2026-02-30")', std)).rejects.toThrow(ExpressionError);
+    await expect(evaluate('util.std.date.parse("not a date")', std)).rejects.toThrow(
+      "util.std.date.parse can't read the text as a date",
+    );
+    await expect(evaluate('util.std.date.toZone("2026-12-19T09:30:00Z", "Mars/Olympus")', std)).rejects.toThrow(
+      new ExpressionError(
+        'util.std.date.toZone knows no time zone of that name: give a name of the IANA database, such as "Europe/Amsterdam" or "UTC", or an offset, such as "+01:00"',
+      ),
+    );
+  });
+
   it('checks what an expression reads of it, and it never varies', () => {
+    expect(std.check('util.std.date.add(config.env, { days: 1 })')).toMatchObject({ errors: [], deterministic: true });
+    expect(std.check('util.std.date.now()').errors[0]?.message).toBe(
+      "util.std.date has no 'now'. It has: add, between, compare, diff, duration, endOf, epoch, format, formatLocale, fromEpoch, fromParts, isAfter, isBefore, isSame, isValid, kind, parse, parts, round, set and 8 more",
+    );
     expect(std.check('util.std.url.encode(config.env)')).toMatchObject({ errors: [], deterministic: true });
     expect(std.check('util.std.hmac.sha512(config.env, config.env)')).toMatchObject({
       errors: [],

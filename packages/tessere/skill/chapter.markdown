@@ -48,21 +48,20 @@ An HTTP request doesn't say when it came. Let the client send the time, or a dat
 DataStep(late)
   resolver = {{
     const late = state.unpaid.data
-      .map((invoice) => ({ ...invoice, due: util.date(invoice.sent_on).add(config.days_to_pay, "day") }))
-      .filter((invoice) => invoice.due.isBefore(util.date(params.today)))
+      .map((invoice) => ({ ...invoice, due: util.std.date.add(invoice.sent_on, { days: config.days_to_pay }) }))
+      .filter((invoice) => util.std.date.isBefore(invoice.due, params.today))
     return Object.entries(util.lodash.groupBy(late, "customer")).map(([customer, invoices]) => ({
       customer,
       invoices: invoices.map((invoice) => invoice.number),
-      // Text: the date itself would be refused by the Result.
-      since: util.lodash.minBy(invoices, "due").due.format("YYYY-MM-DD"),
+      // A plain date, as it was given: dates of one kind sort as text.
+      since: util.lodash.minBy(invoices, "due").due,
       total: util.lodash.round(util.lodash.sumBy(invoices, "amount"), 2)
     }))
   }}
 ```
 
-- **A `util.date` is an object, not text.** As a step's value, or in a workflow's result or `params`, it becomes its whole ISO text, `2026-03-10T00:00:00.000Z`, which a schema that asks for a `date` refuses, and the steps after it read that text from `state`: `util.date(state.order.at)` makes it a date again. `validate` doesn't see it. End with `.format("YYYY-MM-DD")` where a day is meant, also in a template.
-- **Compare it with another `util.date`,** in `isBefore`, `isSame` and `diff`. They read text in the time zone of the machine, so that a test passes on one and fails on the next. Two dates are never `===`.
-- **It is in UTC,** without other time zones: half past midnight on 1 March in Amsterdam is 28 February. It reads ISO text and milliseconds, and makes `Invalid Date` of `31-12-2026` without an error, so let a schema ask for a `date` first.
+- **`util.std.date`, Tessere's own, gives text of the kind it is given.** A plain date stays one, `2026-06-14`, which a schema that asks for a `date` takes, and dates of one kind sort as text. A date-time, such as what `fromEpoch` gives, is refused where a `date` is asked for: `util.std.date.toPlainDate(time, "Europe/Amsterdam")` gives its day. Compare dates of other kinds with `compare`, `isBefore` and `isSame`, which take two moments as the instants they are, whatever their time zones.
+- **A moment's day is its time zone's:** half past midnight on 1 March in Amsterdam, `2026-03-01T00:30:00+01:00`, is 28 February in UTC. Text that isn't a date, such as `31-12-2026` or `2026-02-30`, fails the expression, so let a schema ask for a `date` first, or ask `util.std.date.isValid(text)`.
 - **`util.lodash` is for what JavaScript lacks here:** `groupBy`, `keyBy`, `sumBy`, `minBy`, `uniqBy`, `orderBy`, `chunk`, `cloneDeep`, `isEqual`, and `round(1.005, 2)`, which is 1.01 where `Math.round` makes it 1. A list has its own `map`, `filter` and `find`. `set`, `merge` and `assign` can't change what an expression is given, and don't say so: start from a new object, `util.lodash.merge({}, params, more)`. There is no `util.lodash(list)`.
 - **`util.jsonpath(data, "$..sku")`** finds a key at any depth. It gives a list, also of one match, and `[]` for a query with a mistake.
 - **`util.std.base64.encode`**, Tessere's own, takes only text, so `JSON.stringify` an object first. A connector that logs in encodes the user and the password together:

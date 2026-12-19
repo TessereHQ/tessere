@@ -38,7 +38,7 @@ App
         until: date
     Steps
       DataStep(until)
-        resolver = {{ util.date(params.day).add(params.months, "month").subtract(1, "day").format("YYYY-MM-DD") }}
+        resolver = {{ util.std.date.subtract(util.std.date.add(params.day, { months: params.months }), { days: 1 }) }}
 
       DataStep(vouchers)
         resolver = {{ params.ids.map((id) => ({ code: id.slice(0, 8).toUpperCase(), until: state.until })) }}

@@ -74,9 +74,6 @@ services:
       jsonpath:
         from: '@tessere/tessere-cli/util#jsonpath'
         description: The list of what a JSONPath query matches, as in util.jsonpath(data, "$.items[*].sku").
-      date:
-        from: '@tessere/tessere-cli/util#date'
-        description: A Day.js date in UTC, as in util.date(day).add(30, "day").format("YYYY-MM-DD"). It needs a value, and is text only once formatted.
       uuid:
         from: '@tessere/tessere-cli/util#uuid'
         varies: true

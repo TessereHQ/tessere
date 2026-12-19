@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { Runtime } from '@tessere/runtime';
-import { shout } from './Helpers';
+import { row, shout } from './Helpers';
 import { distribution } from './index';
 
 // The file's first test loads the whole distribution, which takes seconds, and longer on a busy machine.
@@ -11,8 +11,8 @@ jest.setTimeout(30_000);
 
 // The helpers that the distribution mounts on its expression engines
 // (CORE-051), on the distribution of the end-to-end tests (NFR-019): the whole
-// of lodash and Node.js's randomUUID on the JavaScript engine, which
-// CoffeeScript runs on, and one of its own on Mustache. The project is written to a
+// of lodash, Node.js's randomUUID and a row of its own on the JavaScript
+// engine, which CoffeeScript runs on, and one of its own on Mustache. The project is written to a
 // directory of its own (NFR-018).
 
 // Keeps the system log out of the test output.
@@ -100,6 +100,10 @@ describe('helpers on util', () => {
     expect(shout()('hi {{name}}', (text) => text.replace('{{name}}', 'ada'))).toBe('HI ADA!');
   });
 
+  it("of the distribution's own include a row of a database's, with its timestamp as a Date", () => {
+    expect(row()).toEqual({ id: 7, created_at: new Date('2026-12-19T09:30:00.000Z') });
+  });
+
   it('are called by JavaScript, CoffeeScript and Mustache', async () => {
     const dir = await project(SCRIPT);
     const result = await (await runtime()).test(join(dir, 'index.test.tess'));
@@ -127,7 +131,7 @@ describe('helpers on util', () => {
     [
       '{{ util.uuid() }}',
       '{{ util.uid() }}',
-      "DSL_INVALID_EXPRESSION: Invalid expression: util has no 'uid'. It has: lodash, std, uuid",
+      "DSL_INVALID_EXPRESSION: Invalid expression: util has no 'uid'. It has: lodash, row, std, uuid",
     ],
   ])('are checked: %s as %s is %s', async (from, to, expected) => {
     const dir = await project(SCRIPT.replace(from, to));
@@ -228,6 +232,41 @@ const STD_SCRIPT = `Service
     Steps
       DataStep(signature)
         resolver = {{ util.std.hmac.sha256(params.key, "text", { key: "base64" }) }}
+
+  Workflow(dates)
+    Params
+      sent: string
+      terms: map(integer)
+    Result
+      due: string
+      pour: string
+      local: string
+      created: string
+      age: integer
+      resolver = {{ state }}
+    Steps
+      // The params are frozen, as every value an expression reads is.
+      DataStep(due)
+        resolver = {{ util.std.date.add(params.sent, params.terms) }}
+      DataStep(pour)
+        resolver = (pour){{ util.std.date.add "2026-03-28T12:00:00[Europe/Amsterdam]", days: 1 }}
+      DataStep(local)
+        resolver = {{ util.std.date.format(params.sent + "T09:30:00Z", "YYYY-MM-DD HH:mm", "Europe/Amsterdam") }}
+      // A Date, as a database's driver gives one, becomes ISO text.
+      DataStep(created)
+        resolver = {{ util.std.date.parse(util.row().created_at) }}
+      DataStep(age)
+        resolver = (pour){{ util.std.date.diff state.created, util.std.date.toZone(state.due, "UTC"), "days" }}
+
+  Workflow(date)
+    Params
+      text: string
+    Result
+      date: string
+      resolver = {{ state }}
+    Steps
+      DataStep(date)
+        resolver = {{ util.std.date.parse(params.text) }}
 `;
 
 const STD_TESTS = `TestSuite
@@ -269,10 +308,30 @@ const STD_TESTS = `TestSuite
     Expect
       outcome = "failed"
       that = {{ error.message.includes("util.std.hmac.sha256's key isn't Base64") && !error.message.includes("a2V-") }}
+  Test(dates)
+    Workflow(@dates)
+      params
+        sent = "2026-12-19"
+        terms
+          days = 30
+    Expect
+      result
+        due = "2027-01-18"
+        pour = "2026-03-29T12:00:00+02:00[Europe/Amsterdam]"
+        local = "2026-12-19 10:30"
+        created = "2026-12-19T09:30:00Z"
+        age = 29
+  Test(not-a-date)
+    Workflow(@date)
+      params
+        text = "2026-02-30"
+    Expect
+      outcome = "failed"
+      that = {{ error.message.includes("util.std.date.parse can't read the text as a date") && !error.message.includes("2026-02-30") }}
 `;
 
 describe("Tessere's own helpers on util.std (CORE-053)", () => {
-  it('are called by JavaScript and CoffeeScript, and fail a step with malformed text, an unknown encoding or a malformed key', async () => {
+  it('are called by JavaScript and CoffeeScript, and fail a step with malformed text, an unknown encoding, a malformed key or a day the calendar has not', async () => {
     const dir = await project(STD_SCRIPT, STD_TESTS);
     const result = await (await runtime()).test(join(dir, 'index.test.tess'));
     expect(result.diagnostics.map(String)).toEqual([]);
@@ -285,6 +344,8 @@ describe("Tessere's own helpers on util.std (CORE-053)", () => {
       ['malformed', []],
       ['encoding', []],
       ['key', []],
+      ['dates', []],
+      ['not-a-date', []],
     ]);
   });
 
@@ -297,7 +358,7 @@ describe("Tessere's own helpers on util.std (CORE-053)", () => {
     [
       '(pour){{ util.std.url.encode params.name }}',
       '(pour){{ util.std.uri.encode params.name }}',
-      "DSL_INVALID_EXPRESSION: Invalid expression: util.std has no 'uri'. It has: base64, hash, hmac, url",
+      "DSL_INVALID_EXPRESSION: Invalid expression: util.std has no 'uri'. It has: base64, date, hash, hmac, url",
     ],
     [
       '(pour){{ util.std.url.encode params.name }}',
@@ -308,6 +369,11 @@ describe("Tessere's own helpers on util.std (CORE-053)", () => {
       '{{ util.std.hash.sha256(params.name) }}',
       '{{ util.std.hash.sha384(params.name) }}',
       "DSL_INVALID_EXPRESSION: Invalid expression: util.std.hash has no 'sha384'. It has: md5, sha1, sha256, sha512",
+    ],
+    [
+      '{{ util.std.date.parse(util.row().created_at) }}',
+      '{{ util.std.date.now() }}',
+      "DSL_INVALID_EXPRESSION: Invalid expression: util.std.date has no 'now'. It has: add, between, compare, diff,",
     ],
   ])('are checked: %s as %s is %s', async (from, to, expected) => {
     const dir = await project(STD_SCRIPT.replace(from, to), STD_TESTS);

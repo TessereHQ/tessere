@@ -137,7 +137,7 @@ describe('the CLI Distribution', () => {
     const { expressions } = await Runtime.export(distribution, { env: { LOG_LEVEL: 'fatal' } });
     const { js, pour, mus } = expressions.engines;
     // Each engine has Tessere's own, std, too (CORE-053).
-    expect(Object.keys(js?.util ?? {})).toEqual(['std', 'lodash', 'jsonpath', 'date', 'uuid']);
+    expect(Object.keys(js?.util ?? {})).toEqual(['std', 'lodash', 'jsonpath', 'uuid']);
     expect(pour?.util).toEqual(js?.util);
     expect(mus?.util).toEqual({ std: js?.util?.std });
   });

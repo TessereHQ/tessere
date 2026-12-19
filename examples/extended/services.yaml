@@ -185,7 +185,7 @@ services:
       lodash:
         from: 'lodash#default'
         varies: [random, shuffle, sample, sampleSize, now, uniqueId]
-      date: './lib/util.mjs#date'
+      slugify: './lib/util.mjs#slugify'
       uuid:
         from: 'node:crypto#randomUUID'
         varies: true

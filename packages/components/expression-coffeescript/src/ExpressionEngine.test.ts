@@ -254,6 +254,10 @@ describe('the JavaScript engine it runs on (EXCS-001)', () => {
     expect(std.check('util.std.url.escape "a"', scope).errors[0]?.message).toBe(
       "util.std.url has no 'escape'. It has: decode, encode, query",
     );
+    const add = std.compile('util.std.date.add "2026-03-28T12:00:00[Europe/Amsterdam]", days: 1', scope);
+    await expect(add.resolve(createContext())).resolves.toBe('2026-03-29T12:00:00+02:00[Europe/Amsterdam]');
+    const format = std.compile('util.std.date.format "2026-12-19T09:30:00Z", "D MMM YYYY, HH:mm", "Asia/Tokyo"', scope);
+    await expect(format.resolve(createContext())).resolves.toBe('19 Dec 2026, 18:30');
   });
 
   it.each([undefined, {}, new ExpressionEngine(new JavaScriptEngine())])('refuses to run without it: %p', (given) => {

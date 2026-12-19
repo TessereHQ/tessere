@@ -6,13 +6,8 @@
 // copy of @tessere/tessere's src/util.ts rather than an import of it, which
 // would install the Standard Distribution's listeners too.
 import { randomUUID } from 'node:crypto';
-import dayjs from 'dayjs';
-import type { ConfigType, Dayjs } from 'dayjs';
-import utc from 'dayjs/plugin/utc.js';
 import { JSONPath } from 'jsonpath-plus';
 import _ from 'lodash';
-
-dayjs.extend(utc);
 
 // Left out of lodash: these compile strings to code, reach lodash's
 // internals, run later, or give a different result on every run, which a
@@ -52,17 +47,6 @@ export const lodash: Readonly<Record<string, unknown>> = Object.freeze(
  */
 export function jsonpath(json: object, path: string): unknown[] {
   return JSONPath({ path, json, eval: 'safe', wrap: true }) as unknown[];
-}
-
-/**
- * `util.date`: a Day.js date in UTC. It needs a value, since the current
- * time would differ on every run (RT-023).
- */
-export function date(value: ConfigType): Dayjs {
-  if (value === undefined || value === null) {
-    throw new Error('util.date needs a value: the current time would differ on every run');
-  }
-  return dayjs.utc(value);
 }
 
 /**

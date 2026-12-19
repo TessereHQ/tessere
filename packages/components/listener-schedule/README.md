@@ -22,7 +22,7 @@ ScheduleListener(jobs)
 
       Workflow(@send-sales-report)
         params
-          day = {{ util.date(schedule.date).subtract(1, 'day').format('YYYY-MM-DD') }}
+          day = {{ util.std.date.subtract(schedule.date, { days: 1 }) }}
 
     Schedule(weekly-digest)
       cron = "0 9 * * MON"
@@ -70,7 +70,7 @@ A call's `params` read `config`, `schedule` and `session`, and are checked again
 
 A workflow can't read the current time, so pass it the time it is about: `schedule.time` or `schedule.date`. They are when the run was due, not when it happened to start, so a run gives the same result when it is repeated, and you can run the workflow again for a day that failed.
 
-Use `schedule.date` for the day, rather than formatting `schedule.time`: `util.date` works in UTC, in which 00:30 in Amsterdam is the day before.
+Use `schedule.date` for the day, rather than `schedule.time`, which is in UTC, in which 00:30 in Amsterdam is the day before. `util.std.date` reads both, and gives the day before as `util.std.date.subtract(schedule.date, { days: 1 })`, or the time in the schedule's own time zone as `util.std.date.toZone(schedule.time, schedule.timezone)`.
 
 ## Cron expressions
 

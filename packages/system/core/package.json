@@ -39,5 +39,8 @@
   ],
   "publishConfig": {
     "access": "public"
+  },
+  "dependencies": {
+    "temporal-polyfill": "^1.0.9"
   }
 }
