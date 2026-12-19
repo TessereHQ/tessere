@@ -50,6 +50,11 @@ const OFFERED = Object.values(CAPABILITY).reduce<number>((all, bit) => all | bit
 const FAST_AUTH_SUCCESS = [0x01, 0x03];
 const PERFORM_FULL_AUTHENTICATION = [0x01, 0x04];
 
+// What mysql2, from 3.26.6, asks after a query that may change the character
+// set the session reads what the client sends in, such as SET NAMES, before
+// it escapes any more values.
+const CHARSET_QUERY = 'SELECT @@character_set_client';
+
 // The flag of an execution that says how many parameters it sends.
 const PARAMETER_COUNT_AVAILABLE = 0x08;
 const SERVER_STATUS_AUTOCOMMIT = 0x02;
@@ -507,7 +512,9 @@ class FakeMysql {
   }
 
   // A query in text, which comes with no attributes from the driver, and
-  // succeeds.
+  // succeeds. The driver's own query for the session's character set gets
+  // its answer, and stays out of the log, since only some versions of mysql2
+  // send it.
   private query(session: Session, reader: Reader): void {
     if (session.has(CAPABILITY.QUERY_ATTRIBUTES)) {
       if (reader.length() !== 0) {
@@ -516,6 +523,10 @@ class FakeMysql {
       reader.length();
     }
     const sql = reader.rest();
+    if (sql === CHARSET_QUERY) {
+      this.charset(session);
+      return;
+    }
     session.log.push(sql);
     const kill = /^KILL QUERY (\d+)$/.exec(sql);
     if (kill !== null) {
@@ -524,6 +535,16 @@ class FakeMysql {
       this.sessions[id - 1]?.interrupt();
     }
     session.ok();
+  }
+
+  // The character set the session reads what the client sends in, which is
+  // utf8mb4, as MySQL gives it: a result in text of one column and one row.
+  private charset(session: Session): void {
+    session.send(new Writer().length(1));
+    session.send(definition(column('@@character_set_client', TYPE.VAR_STRING)));
+    session.eof();
+    session.send(new Writer().text('utf8mb4'));
+    session.eof();
   }
 
   // A statement prepared, or refused as `check` says. MySQL describes its
