@@ -50,7 +50,7 @@ Service
           return Object.entries(util.lodash.groupBy(late, "customer")).map(([customer, invoices]) => ({
             customer,
             invoices: invoices.map((invoice) => invoice.number),
-            // A plain date, as it was given: dates of one kind sort as text.
+            // A plain date, as it was given: plain dates sort as text.
             since: util.lodash.minBy(invoices, "due").due,
             total: util.lodash.round(util.lodash.sumBy(invoices, "amount"), 2)
           }))

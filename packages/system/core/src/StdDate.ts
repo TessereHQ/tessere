@@ -100,18 +100,58 @@ function computed<R>(helper: string, compute: () => R): R {
 const TEXT =
   'ISO 8601 text, such as 2026-12-19, 09:30, 2026-12-19T09:30, 2026-12-19T09:30:00Z or 2026-12-19T09:30:00+01:00[Europe/Amsterdam]';
 
-// A time zone's annotation, as [Europe/Amsterdam], rather than another's,
-// such as a calendar's, [u-ca=gregory].
-const ZONE_ANNOTATION = /\[!?[^\]=]+\]/;
+/**
+ * The most characters that text of a date may have. The longest that ISO
+ * 8601 writes, with a year of six digits, nanoseconds, an offset, the
+ * annotation of the longest time zone's name and a calendar's, has about
+ * 100. Longer text fails before any of it is read, so that no text, however
+ * long, makes reading slow (CORE-053).
+ */
+export const MAX_DATE_TEXT = 256;
+
 // The date at the start of text: a year of four digits, or six with a sign.
 const DATE_START = /^(?:[+-]\d{6}|\d{4})-?\d{2}-?\d{2}/;
 // The start of a time without a date: 09:30, or T09.
 const TIME_START = /^(?:[Tt]\d{2}|\d{2}:\d{2})/;
-// The annotations at the end of text.
-const ANNOTATIONS = /(?:\[[^\]]*\])+$/;
 // The offset at the end of a date-time, Z or ±HH, ±HHMM or ±HH:MM, with
-// seconds that an offset of a time zone can't have.
+// seconds that an offset of a time zone can't have. Each match is a few
+// characters at most, so that trying it at each place of text is linear.
 const OFFSET = /(?:[zZ]|([+-])(\d{2})(?::?(\d{2}))?(:?\d{2}(?:[.,]\d{1,9})?)?)$/;
+// A calendar's annotation, as u-ca=iso8601, critical or not.
+const CALENDAR = /^!?u-ca=/;
+
+// A time zone's annotation, as Europe/Amsterdam or +01:00, has no key.
+const isZoneAnnotation = (annotation: string): boolean => !annotation.includes('=');
+
+// Whether an annotation names a calendar other than ISO 8601's, which
+// Node.js's own Temporal reads and the polyfill mostly doesn't, so that
+// dates are read in ISO 8601's alone, whichever Temporal reads them.
+const isOtherCalendar = (annotation: string): boolean =>
+  CALENDAR.test(annotation) && annotation.replace(CALENDAR, '').toLowerCase() !== 'iso8601';
+
+// Text as its date or time and the annotations at its end, each without its
+// brackets, or undefined for text with a bracket out of place, or with an
+// annotation other than a time zone's, as [Europe/Amsterdam], or a
+// calendar's, as [u-ca=iso8601]. Temporal skips any other, but Node.js's
+// own only some of those that the polyfill skips, so both read the same only
+// when there are none. It reads each character once, from the end.
+type Annotated = { readonly base: string; readonly annotations: readonly string[] };
+
+function annotatedOf(text: string): Annotated | undefined {
+  const annotations: string[] = [];
+  let end = text.length;
+  while (text.endsWith(']', end)) {
+    const start = text.lastIndexOf('[', end - 2);
+    const annotation = text.slice(start + 1, end - 1);
+    if (start < 0 || annotation.includes(']') || !(isZoneAnnotation(annotation) || CALENDAR.test(annotation))) {
+      return undefined;
+    }
+    annotations.push(annotation);
+    end = start;
+  }
+  const base = text.slice(0, end);
+  return base.includes('[') || base.includes(']') ? undefined : { base, annotations: annotations.reverse() };
+}
 
 function instantOf(instant: Polyfill.Instant): Exact {
   return { kind: 'instant', zoned: instant.toZonedDateTimeISO('UTC'), utc: true };
@@ -119,25 +159,25 @@ function instantOf(instant: Polyfill.Instant): Exact {
 
 // The value that text writes, of the kind its form says, or undefined for
 // text that isn't one, or that names a day the calendar doesn't have.
-function readText(text: string): Value | undefined {
+function valueOf(text: string, { base, annotations }: Annotated): Value | undefined {
   try {
-    if (ZONE_ANNOTATION.test(text)) {
-      return { kind: 'zoned', zoned: T.ZonedDateTime.from(text).withCalendar('iso8601') };
+    if (annotations.some(isZoneAnnotation)) {
+      return { kind: 'zoned', zoned: T.ZonedDateTime.from(text) };
     }
-    const date = DATE_START.exec(text);
+    const date = DATE_START.exec(base);
     if (date === null) {
-      if (!TIME_START.test(text) || OFFSET.test(text.replace(ANNOTATIONS, ''))) {
+      if (!TIME_START.test(base) || OFFSET.test(base)) {
         return undefined;
       }
       return { kind: 'time', time: T.PlainTime.from(text) };
     }
-    const rest = text.slice(date[0].length).replace(ANNOTATIONS, '');
+    const rest = base.slice(date[0].length);
     if (rest === '') {
-      return { kind: 'date', date: T.PlainDate.from(text).withCalendar('iso8601') };
+      return { kind: 'date', date: T.PlainDate.from(text) };
     }
     const offset = OFFSET.exec(rest);
     if (offset === null) {
-      return { kind: 'datetime', dateTime: T.PlainDateTime.from(text).withCalendar('iso8601') };
+      return { kind: 'datetime', dateTime: T.PlainDateTime.from(text) };
     }
     const instant = T.Instant.from(text);
     const [, sign, hours, minutes, seconds] = offset;
@@ -181,17 +221,29 @@ function fromEpochMilliseconds(helper: string, milliseconds: number, what: strin
   }
 }
 
+// The value of text, as `what` names it, which fails for text that is no
+// date, and for text that is too long before any of it is read.
+function readText(helper: string, text: string, what: string): Value {
+  const unreadable = (): never =>
+    fail(helper, `can't read ${what} as a date: give ${TEXT}, of a day the calendar has, and of a time zone it knows`);
+  if (text.length > MAX_DATE_TEXT) {
+    fail(helper, `can't read ${what} as a date: it is longer than ${MAX_DATE_TEXT} characters, which no date is`);
+  }
+  const annotated = annotatedOf(text) ?? unreadable();
+  if (annotated.annotations.some(isOtherCalendar)) {
+    fail(
+      helper,
+      `can't read ${what} as a date of another calendar: dates are in the ISO 8601 calendar, so leave out its [u-ca=…], or give [u-ca=iso8601]`,
+    );
+  }
+  return valueOf(text, annotated) ?? unreadable();
+}
+
 // A date or time that a function is given, as its argument says, for one
 // that takes more than one.
 function read(helper: string, value: unknown, argument?: string): Value {
   if (typeof value === 'string') {
-    return (
-      readText(value) ??
-      fail(
-        helper,
-        `can't read ${argument ?? 'the text'} as a date: give ${TEXT}, of a day the calendar has, and of a time zone it knows`,
-      )
-    );
+    return readText(helper, value, argument ?? 'the text');
   }
   const as = argument === undefined ? '' : ` as ${argument}`;
   if (typeof value === 'number') {
@@ -1068,24 +1120,49 @@ const LOCALE_OPTIONS = {
   numberingSystem: 'any',
 } as const;
 
+// The options that name what Intl.DateTimeFormat writes, a part or a style.
+// Without one, Intl writes a date, and formatLocale the date, the time or
+// both, as the kind has them, as Temporal's toLocaleString does. The others,
+// such as era, hour12 or timeZoneName, say only how the parts are written.
+const PARTS: ReadonlySet<string> = new Set([
+  'dateStyle',
+  'timeStyle',
+  'weekday',
+  'year',
+  'month',
+  'day',
+  'dayPeriod',
+  'hour',
+  'minute',
+  'second',
+  'fractionalSecondDigits',
+]);
+
 // What formatLocale writes of a kind of value when its options name no
 // part, as Temporal's toLocaleString does.
 const DATE_DEFAULTS = { year: 'numeric', month: 'numeric', day: 'numeric' } as const;
 const TIME_DEFAULTS = { hour: 'numeric', minute: '2-digit', second: '2-digit' } as const;
 
+// The locales, of which Intl.DateTimeFormat must have one, since it would
+// otherwise write for the host's, which can differ from one run to the next.
 function localesOf(helper: string, value: unknown): string[] {
   const list: unknown[] = Array.isArray(value) ? value : [value];
   if (list.length === 0 || !list.every((each) => typeof each === 'string')) {
     fail(helper, 'needs a locale as text, such as "en-GB" or "nl-NL", or a list of them');
   }
+  let locales: string[];
   try {
-    return Intl.getCanonicalLocales(list);
+    locales = Intl.getCanonicalLocales(list);
   } catch (error) {
     if (isTemporalError(error)) {
       fail(helper, 'needs a locale as BCP 47 writes it, such as "en-GB" or "nl-NL"');
     }
     throw error;
   }
+  if (Intl.DateTimeFormat.supportedLocalesOf(locales).length === 0) {
+    fail(helper, 'knows no locale of that language: give one that Intl.DateTimeFormat has, such as "en-GB" or "nl-NL"');
+  }
+  return locales;
 }
 
 function formatLocale(value: unknown, locale: unknown, options?: unknown): string {
@@ -1112,11 +1189,7 @@ function formatLocale(value: unknown, locale: unknown, options?: unknown): strin
       fail(helper, `can't write a time zone for ${KINDS[given.kind]}, which has none: leave out '${name}'`);
     }
   }
-  if (
-    !names.some((name) =>
-      (['date', 'time'] as const).some((part) => part === LOCALE_OPTIONS[name as keyof typeof LOCALE_OPTIONS]),
-    )
-  ) {
+  if (!names.some((name) => PARTS.has(name))) {
     Object.assign(
       chosen,
       given.kind === 'time' ? {} : DATE_DEFAULTS,

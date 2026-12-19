@@ -1,7 +1,7 @@
 import { Temporal } from 'temporal-polyfill/implementation';
 import { ExpressionError } from './Expression';
 import { withStd } from './Std';
-import { temporalOf } from './StdDate';
+import { MAX_DATE_TEXT, temporalOf } from './StdDate';
 import { mountUtil } from './Util';
 
 type Call = (...args: unknown[]) => unknown;
@@ -57,7 +57,13 @@ describe('util.std.date.parse, isValid and kind', () => {
     [AMSTERDAM, AMSTERDAM, 'zoned'],
     ['2026-12-19T10:30[Europe/Amsterdam]', AMSTERDAM, 'zoned'],
     ['2026-12-19T09:30:00Z[Europe/Amsterdam]', AMSTERDAM, 'zoned'],
-    ['2026-12-19[u-ca=gregory]', '2026-12-19', 'date'],
+    ['2026-12-19[u-ca=iso8601]', '2026-12-19', 'date'],
+    [`${AMSTERDAM}[u-ca=ISO8601]`, AMSTERDAM, 'zoned'],
+    [
+      '2026-12-19T09:30:00.123456789-03:00[!America/Argentina/Rio_Gallegos][!u-ca=iso8601]',
+      '2026-12-19T09:30:00.123456789-03:00[America/Argentina/Rio_Gallegos]',
+      'zoned',
+    ],
   ])('reads %s as %s, of the kind %s', (text, written, kind) => {
     expect(date.parse?.(text)).toBe(written);
     expect(date.kind?.(text)).toBe(kind);
@@ -86,6 +92,15 @@ describe('util.std.date.parse, isValid and kind', () => {
     ['25:00'],
     ['2026-12-19T09:30:00+01:00[Nowhere/Town]'],
     ['2026-12-19T09:30:00+05:00[Europe/Amsterdam]'],
+    ['2026-12-19[]'],
+    ['2026-12-19]'],
+    ['2026-12-19[a]]'],
+    ['2026-12-19[Europe/Amsterdam]x'],
+    // Annotations other than a time zone's and a calendar's, which Node.js's
+    // own Temporal skips only in part.
+    ['2026-12-19[_k=v]'],
+    ['2026-12-19[_tessere=skipped]'],
+    ['2026-12-19T09:30:00Z[_tessere=skipped]'],
     [''],
   ])("fails for text that isn't a date: %j", (text) => {
     fails(
@@ -93,6 +108,53 @@ describe('util.std.date.parse, isValid and kind', () => {
       "util.std.date.parse can't read the text as a date: give ISO 8601 text, such as 2026-12-19, 09:30, 2026-12-19T09:30, 2026-12-19T09:30:00Z or 2026-12-19T09:30:00+01:00[Europe/Amsterdam], of a day the calendar has, and of a time zone it knows",
     );
     expect(date.isValid?.(text)).toBe(false);
+  });
+
+  it.each([
+    ['2026-12-19[u-ca=hebrew]'],
+    ['2026-12-19[u-ca=gregory]'],
+    ['2026-12-19[!u-ca=japanese]'],
+    ['09:30[u-ca=hebrew]'],
+    ['2026-12-19T09:30[u-ca=hebrew]'],
+    ['2026-12-19T09:30:00Z[u-ca=hebrew]'],
+    [`${AMSTERDAM}[u-ca=hebrew]`],
+    ['2026-12-19[u-ca=iso8601][u-ca=hebrew]'],
+  ])('reads only the ISO 8601 calendar, whichever Temporal it runs on: %j', (text) => {
+    fails(
+      () => date.parse?.(text),
+      "util.std.date.parse can't read the text as a date of another calendar: dates are in the ISO 8601 calendar, so leave out its [u-ca=…], or give [u-ca=iso8601]",
+    );
+    expect(date.isValid?.(text)).toBe(false);
+  });
+
+  it(`fails at once for text longer than ${MAX_DATE_TEXT} characters, however it is made`, () => {
+    expect(MAX_DATE_TEXT).toBe(256);
+    const long =
+      "util.std.date.parse can't read the text as a date: it is longer than 256 characters, which no date is";
+    fails(
+      () => date.parse?.('x'.repeat(256)),
+      "util.std.date.parse can't read the text as a date: give ISO 8601 text, such as 2026-12-19, 09:30, 2026-12-19T09:30, 2026-12-19T09:30:00Z or 2026-12-19T09:30:00+01:00[Europe/Amsterdam], of a day the calendar has, and of a time zone it knows",
+    );
+    fails(() => date.parse?.('x'.repeat(257)), long);
+    // Text that took seconds to read when its brackets were read by patterns
+    // that went back over it.
+    const hostile = [
+      `2026-12-19${'['.repeat(100_000)}`,
+      `09:30${'['.repeat(100_000)}`,
+      '[a]'.repeat(100_000),
+      ']'.repeat(100_000),
+      `2026-12-19T09${'+00'.repeat(100_000)}`,
+    ];
+    const start = performance.now();
+    for (const text of hostile) {
+      fails(() => date.parse?.(text), long);
+      expect(date.isValid?.(text)).toBe(false);
+    }
+    expect(performance.now() - start).toBeLessThan(1000);
+    const message = thrown(() => date.diff?.('2026-12-19', 'x'.repeat(300), 'days')).message;
+    expect(message).toBe(
+      "util.std.date.diff can't read its second argument as a date: it is longer than 256 characters, which no date is",
+    );
   });
 
   it('fails for a value of another kind, and for milliseconds or a Date that are no moment', () => {
@@ -719,6 +781,30 @@ describe('util.std.date.formatLocale', () => {
     ).toBe('10:30');
     expect(date.formatLocale?.('2026-12-19T10:30:00+01:00', 'en-GB', { timeStyle: 'short' })).toBe('10:30');
     expect(date.formatLocale?.(AMSTERDAM, ['en-GB'])).toBe('19/12/2026, 10:30:00 CET');
+  });
+
+  it('writes the date, the time or both, as the kind has them, when the options name no part or style', () => {
+    expect(date.formatLocale?.('09:30', 'en-GB', { hour12: true })).toBe('9:30:00 am');
+    expect(date.formatLocale?.('13:30', 'en-US', { hourCycle: 'h23' })).toBe('13:30:00');
+    expect(date.formatLocale?.('2026-12-19T13:30', 'en-US', { hourCycle: 'h23' })).toBe('12/19/2026, 13:30:00');
+    expect(date.formatLocale?.('2026-12-19T09:30:00Z', 'en-GB', { era: 'short' })).toBe('19/12/2026 AD, 9:30:00');
+    expect(date.formatLocale?.('2026-12-19', 'en-GB', { era: 'short' })).toBe('19/12/2026 AD');
+    expect(date.formatLocale?.(AMSTERDAM, 'en-GB', { timeZoneName: 'long' })).toBe(
+      '19/12/2026, 10:30:00 Central European Standard Time',
+    );
+    // A part, as Intl.DateTimeFormat takes them, is written alone.
+    expect(date.formatLocale?.('2026-12-19', 'en-GB', { weekday: 'long' })).toBe('Saturday');
+    expect(date.formatLocale?.('09:30', 'en-GB', { dayPeriod: 'long' })).toBe('in the morning');
+  });
+
+  it("writes for a locale that Intl.DateTimeFormat has, and never for the host's", () => {
+    const unknown =
+      'util.std.date.formatLocale knows no locale of that language: give one that Intl.DateTimeFormat has, such as "en-GB" or "nl-NL"';
+    fails(() => date.formatLocale?.('2026-12-19', 'zz'), unknown);
+    fails(() => date.formatLocale?.('2026-12-19', 'und', { dateStyle: 'full' }), unknown);
+    fails(() => date.formatLocale?.('2026-12-19', ['zz', 'qaa']), unknown);
+    // The first of a list that it has.
+    expect(date.formatLocale?.('2026-12-19', ['zz', 'nl-NL'], { month: 'long' })).toBe('december');
   });
 
   it("refuses a locale or options it can't use, and parts a kind hasn't", () => {

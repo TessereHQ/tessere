@@ -248,7 +248,7 @@ const STD_ENTRY: UtilEntry = {
       'The HMAC-SHA512 of the UTF-8 bytes of text with a key, in lower-case hex, or in "base64" or "base64url" if its third argument says so, or with options, { encoding, key }, as hmac.sha256 takes them: util.std.hmac.sha512(config.secret, text, { encoding: "base64url", key: "base64" }).',
     date: 'Dates and times, by Temporal. Each function takes a date as ISO 8601 text, epoch milliseconds or a Date, and gives a date as ISO text of the kind it was given: an instant, with Z or an offset, a zoned date-time, with its time zone in brackets, as [Europe/Amsterdam], a plain date, a plain time or a plain date-time. Epoch milliseconds and a Date are instants, in UTC. A duration is ISO 8601 text, as "P1DT2H", or an object, as { days: 1, hours: 2 }. There is no current time: take it from the input.',
     'date.parse':
-      'The date as ISO 8601 text of its own kind, keeping its offset or time zone, and epoch milliseconds or a Date as an instant in UTC: util.std.date.parse(1797672600000) is "2026-12-19T09:30:00Z". Text that is no date, or no day of the calendar, such as "2026-02-30", fails the expression.',
+      'The date as ISO 8601 text of its own kind, keeping its offset or time zone, and epoch milliseconds or a Date as an instant in UTC: util.std.date.parse(1797672600000) is "2026-12-19T09:30:00Z". Text that is no date, or no day of the calendar, such as "2026-02-30", fails the expression, as does text longer than 256 characters, and text of a calendar other than ISO 8601\'s, such as [u-ca=hebrew].',
     'date.isValid':
       'Whether a value is a date that the other functions read, where they would fail the expression: util.std.date.isValid("2026-02-30") is false.',
     'date.kind':
@@ -298,7 +298,7 @@ const STD_ENTRY: UtilEntry = {
     'date.format':
       'A date written with a pattern of Day.js\'s tokens, in English, in its own time zone or offset, or in the one given: YYYY, YY, M, MM, MMM, MMMM, D, DD, Do, d, dd, ddd, dddd, H, HH, h, hh, k, kk, m, mm, s, ss, SSS, A, a, Z, ZZ, Q, W, WW, GGGG, X and x, with other text in brackets, as [at]: util.std.date.format("2026-12-19T09:30:00Z", "YYYY-MM-DD HH:mm", "Europe/Amsterdam") is "2026-12-19 10:30".',
     'date.formatLocale':
-      'A date written for a locale by Intl.DateTimeFormat, with its options, such as dateStyle and timeStyle, "full", "long", "medium" or "short", or year, month, day, hour and minute: util.std.date.formatLocale("2026-12-19", "en-GB", { dateStyle: "full" }) is "Saturday, 19 December 2026".',
+      'A date written for a locale by Intl.DateTimeFormat, with its options, such as dateStyle and timeStyle, "full", "long", "medium" or "short", or year, month, day, hour and minute: util.std.date.formatLocale("2026-12-19", "en-GB", { dateStyle: "full" }) is "Saturday, 19 December 2026". Without a style or a part, weekday, year, month, day, dayPeriod, hour, minute, second or fractionalSecondDigits, it writes the date, the time or both, as the kind has them, also with era, hour12 or hourCycle. A locale that Intl.DateTimeFormat has not, such as "zz", fails the expression, rather than writing for the host\'s.',
     'date.duration':
       'A duration as ISO 8601 text, of an object or of text: util.std.date.duration({ hours: 1, minutes: 30 }) is "PT1H30M".',
     'date.total':

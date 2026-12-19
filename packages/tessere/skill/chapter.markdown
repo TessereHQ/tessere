@@ -53,14 +53,14 @@ DataStep(late)
     return Object.entries(util.lodash.groupBy(late, "customer")).map(([customer, invoices]) => ({
       customer,
       invoices: invoices.map((invoice) => invoice.number),
-      // A plain date, as it was given: dates of one kind sort as text.
+      // A plain date, as it was given: plain dates sort as text.
       since: util.lodash.minBy(invoices, "due").due,
       total: util.lodash.round(util.lodash.sumBy(invoices, "amount"), 2)
     }))
   }}
 ```
 
-- **`util.std.date`, Tessere's own, gives text of the kind it is given.** A plain date stays one, `2026-06-14`, which a schema that asks for a `date` takes, and dates of one kind sort as text. A date-time, such as what `fromEpoch` gives, is refused where a `date` is asked for: `util.std.date.toPlainDate(time, "Europe/Amsterdam")` gives its day. Compare dates of other kinds with `compare`, `isBefore` and `isSame`, which take two moments as the instants they are, whatever their time zones.
+- **`util.std.date`, Tessere's own, gives text of the kind it is given.** A plain date stays one, `2026-06-14`, which a schema that asks for a `date` takes, and plain dates and plain date-times sort as text. A date-time, such as what `fromEpoch` gives, is refused where a `date` is asked for: `util.std.date.toPlainDate(time, "Europe/Amsterdam")` gives its day. Instants don't sort as text, since a fraction of a second is written only as far as it goes, and offsets differ: compare them, and zoned date-times, with `util.std.date.compare`, `isBefore` and `isSame`, which take two moments as the instants they are, whatever their time zones.
 - **A moment's day is its time zone's:** half past midnight on 1 March in Amsterdam, `2026-03-01T00:30:00+01:00`, is 28 February in UTC. Text that isn't a date, such as `31-12-2026` or `2026-02-30`, fails the expression, so let a schema ask for a `date` first, or ask `util.std.date.isValid(text)`.
 - **`util.lodash` is for what JavaScript lacks here:** `groupBy`, `keyBy`, `sumBy`, `minBy`, `uniqBy`, `orderBy`, `chunk`, `cloneDeep`, `isEqual`, and `round(1.005, 2)`, which is 1.01 where `Math.round` makes it 1. A list has its own `map`, `filter` and `find`. `set`, `merge` and `assign` can't change what an expression is given, and don't say so: start from a new object, `util.lodash.merge({}, params, more)`. There is no `util.lodash(list)`.
 - **`util.jsonpath(data, "$..sku")`** finds a key at any depth. It gives a list, also of one match, and `[]` for a query with a mistake.
