@@ -73,9 +73,12 @@ class MemorySink implements ILogSink {
 
   readonly outputs: unknown[][] = [];
 
+  readonly entries: LogEntry[] = [];
+
   write(entries: readonly LogEntry[]): Promise<void> {
     this.batches.push(entries.map(({ record }) => record));
     this.outputs.push(entries.map(({ output }) => output));
+    this.entries.push(...entries);
     return Promise.resolve();
   }
 
@@ -792,6 +795,22 @@ describe('layouts', () => {
     expect(sink.outputs.flat()).toEqual([
       expect.objectContaining({ message: 'Careful', layoutFailed: 'no such field' }),
     ]);
+    // Sinks are given the error on its own too, so that they can tell it
+    // from a layout's field of that name.
+    expect(sink.entries.map(({ layoutFailed }) => layoutFailed)).toEqual(['no such field']);
+  });
+
+  it('give sinks no error when a layout gives a field named like it', async () => {
+    const sink = new MemorySink();
+    const logger = new Logger({
+      context: new Values({ config: {} }),
+      system: { sinks: [sink], layout: { layoutFailed: 'mine' } },
+    });
+    logger.info('Fine');
+    await logger.flush();
+    expect(sink.entries.map(({ output, layoutFailed }) => ({ output, layoutFailed }))).toEqual([
+      { output: { layoutFailed: 'mine' }, layoutFailed: undefined },
+    ]);
   });
 
   it('write the record itself for a stream without a layout, and give config and vars even outside an execution', async () => {
@@ -811,8 +830,11 @@ describe('layouts', () => {
     logger.receive(done('done'));
     await logger.flush();
     const [plain, app] = sink.outputs.flat();
-    expect(plain).toEqual(sink.batches.flat()[0]);
+    // The record itself, the same object, so that a sink can tell it from
+    // what a layout gave (CORE-034).
+    expect(plain).toBe(sink.batches.flat()[0]);
     expect(app).toEqual({ ok: true });
+    expect(sink.entries.map(({ layoutFailed }) => layoutFailed)).toEqual([undefined, undefined]);
     expect(seen).toEqual([{ config: {}, session: undefined, workflow: undefined, vars: {}, log: expect.any(Object) }]);
   });
 });

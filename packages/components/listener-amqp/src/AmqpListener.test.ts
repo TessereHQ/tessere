@@ -7,6 +7,7 @@ import type {
   IResolver,
   ListenerContext,
   LogInput,
+  Session,
   WorkflowRequest,
   WorkflowResolver,
 } from '@tessere/core';
@@ -124,7 +125,7 @@ function contextOf(resolve: WorkflowResolver, failures = 0): ListenerContext & {
     const run: Run = { values: { ...base, session }, set: {} };
     runs.push(run);
     return fn({
-      session: { id },
+      session: session as Session,
       ...(sessionError === undefined ? {} : { sessionError }),
       values: () => run.values,
       set: (name, value) => {
@@ -238,10 +239,12 @@ function listener(
   config: Partial<Config> = {},
   routes = [route('placed', { condition: ofSubject('OrderPlaced') })],
   session?: IResolver,
+  traced?: readonly string[],
 ) {
   const made = new AmqpListener('shop', { brokers: 'rabbit:5672', ...config }, logs, events, {
     description: "The shop's orders",
     session,
+    traced,
     telemetry: telemetry.handle('AmqpListener', 'shop'),
   });
   made.setRoutes(routes);
@@ -444,6 +447,28 @@ describe('AmqpListener', () => {
       'tessere.outcome': 'completed',
       'tessere.route.id': 'placed',
     });
+    await shop.stop();
+  });
+
+  it('puts the session values traced names on the span, and only those (LSN-011)', async () => {
+    const session: IResolver = {
+      resolve: (values) =>
+        Promise.resolve({
+          correlationId: (values.message as { correlationId: string }).correlationId,
+          customer: 'Ada',
+        }),
+    };
+    const shop = listener(undefined, undefined, session, ['correlationId']);
+    await shop.start(contextOf(resolverOf().resolve));
+    const delivery = deliver(message('m-7', { orderId: 'o-7' }, { correlationId: 'c-1' }));
+    await until(() => delivery.settled.length === 1);
+
+    const [span] = telemetry.named('process /queues/orders');
+    expect(span?.attributes).toMatchObject({ 'tessere.session.id': 's1', 'tessere.session.correlationId': 'c-1' });
+    expect(span?.attributes).not.toHaveProperty(['tessere.session.customer']);
+    expect(telemetry.measurements.flatMap(({ attributes }) => Object.keys(attributes))).not.toContain(
+      'tessere.session.correlationId',
+    );
     await shop.stop();
   });
 

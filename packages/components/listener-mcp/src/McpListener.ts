@@ -30,6 +30,7 @@ import {
   NOOP_TELEMETRY,
   PROGRESS,
   ProgressChannel,
+  sessionAttributes,
   WorkflowParamsError,
 } from '@tessere/core';
 import { createMcpHandler, ProtocolError, ProtocolErrorCode, Server } from '@modelcontextprotocol/server';
@@ -73,6 +74,32 @@ export type McpListenerConfig = Config & {
    * them. `localhost`, `127.0.0.1` and `[::1]` if not given.
    */
   allowedOrigins?: readonly string[] | string;
+};
+
+/** What an MCP listener may take besides its id, its config and what is injected. */
+export type McpListenerOptions = {
+  description?: string | undefined;
+  /** The `Session` block: the session's attributes, from `request` (EXC-004). Undefined for none. */
+  session?: IResolver | undefined;
+  /**
+   * The names of the session's values that also go on the span of each
+   * request, as `tessere.session.<name>`, beside its id (LSN-011). Undefined
+   * for none.
+   */
+  traced?: readonly string[] | undefined;
+  /**
+   * The listener's `$telemetry`: a server span for each MCP request, which
+   * continues the trace its client sent, and the durations of requests
+   * (OBS-003, OBS-004). Undefined to record nothing.
+   */
+  telemetry?: ITelemetry | undefined;
+  /**
+   * The listener's `$debug`: in debug mode, each call of a tool is a frame,
+   * at the tool, with a point once its parameters are mapped, one at its
+   * result, and one at a mapping that fails (DBG-011). Undefined to report
+   * nothing.
+   */
+  debug?: IDebugger | undefined;
 };
 
 /** An MCP request as expressions read it, as `request`: its method, path and headers. */
@@ -240,34 +267,33 @@ export class McpListener implements IListener, IInjectable {
   // listener allows (LMCP-010).
   private readonly allowedHosts: readonly string[] | undefined;
   private readonly allowedOrigins: readonly string[];
+  private readonly description: string | undefined;
+  private readonly session: IResolver | undefined;
+  private readonly traced: readonly string[];
+  private readonly telemetry: ITelemetry;
+  private readonly debug: IDebugger;
 
   /**
-   * @param session The session mapping (EXC-004). Undefined for none.
    * @param logger The system log, for faults the script did not cause.
    * @param context The execution context, in which a tool's run gets its
    *   progress channel. Undefined for a listener that sends no progress.
-   * @param telemetry The listener's `$telemetry`: a server span for each MCP
-   *   request, which continues the trace its client sent, and the durations
-   *   of requests (OBS-003, OBS-004). Undefined to record nothing.
-   * @param debug The listener's `$debug`: in debug mode, each call of a tool
-   *   is a frame, at the tool, with a point once its parameters are mapped,
-   *   one at its result, and one at a mapping that fails (DBG-011).
-   *   Undefined to report nothing.
    * @throws Error if `allowedHosts` or `allowedOrigins` names none, or an
    *   entry that is not a host name (LMCP-010).
    */
   constructor(
     private readonly id: string,
-    private readonly description: string | undefined,
     private readonly config: McpListenerConfig,
-    private readonly session: IResolver | undefined,
     private readonly logger: ILogger,
     private readonly events: IEventEmitter<McpListenerEvent>,
-    private readonly context?: IExecutionContext,
-    private readonly telemetry: ITelemetry = NOOP_TELEMETRY,
-    private readonly debug: IDebugger = NOOP_DEBUGGER,
+    private readonly context: IExecutionContext | undefined,
+    options: McpListenerOptions = {},
   ) {
-    this.durations = telemetry.histogram('mcp.server.operation.duration', {
+    this.description = options.description;
+    this.session = options.session;
+    this.traced = options.traced ?? [];
+    this.telemetry = options.telemetry ?? NOOP_TELEMETRY;
+    this.debug = options.debug ?? NOOP_DEBUGGER;
+    this.durations = this.telemetry.histogram('mcp.server.operation.duration', {
       description: 'Duration of the MCP requests a server handles',
       duration: true,
     });
@@ -579,7 +605,13 @@ export class McpListener implements IListener, IInjectable {
     try {
       return await this.telemetry.span(
         tool === undefined ? method : `${method} ${tool}`,
-        { kind: 'server', parent, attributes: { ...attributes, 'tessere.session.id': execution?.session.id } },
+        // The session's values go on the span only, never on the duration
+        // (OBS-009).
+        {
+          kind: 'server',
+          parent,
+          attributes: { ...attributes, ...sessionAttributes(execution?.session, this.traced) },
+        },
         async (span) => {
           const tracked: ISpan = {
             setAttributes: (given) => {

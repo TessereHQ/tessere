@@ -19,7 +19,13 @@ jest.setTimeout(30_000);
 // trace's ids. The other service is the test's own too. The script is
 // written to a directory of the test's own (NFR-018).
 
-type AnyValue = { stringValue?: string; intValue?: number | string; boolValue?: boolean; doubleValue?: number };
+type AnyValue = {
+  stringValue?: string;
+  intValue?: number | string;
+  boolValue?: boolean;
+  doubleValue?: number;
+  kvlistValue?: { values: KeyValue[] };
+};
 type KeyValue = { key: string; value: AnyValue };
 type OtlpSpan = {
   traceId: string;
@@ -29,7 +35,13 @@ type OtlpSpan = {
   kind: number;
   attributes: KeyValue[];
 };
-type OtlpLogRecord = { body?: AnyValue; traceId?: string; spanId?: string; eventName?: string };
+type OtlpLogRecord = {
+  body?: AnyValue;
+  traceId?: string;
+  spanId?: string;
+  eventName?: string;
+  attributes?: KeyValue[];
+};
 
 function attributesOf(attributes: KeyValue[]): Record<string, unknown> {
   return Object.fromEntries(
@@ -155,6 +167,47 @@ const ORDERS = `Service
         options
           method = "GET"
           path = "/orders/{{ params.id }}"
+`;
+
+// A service whose requests carry a correlation id, which its Session takes
+// from a header. `traced` puts it on the span of each request, and the
+// layout on each log record, under the same name; the customer, which
+// neither names, stays in the process (LSN-011, SOTEL-008).
+const CORRELATED = `Service
+  name = "Orders"
+
+  Config
+    port = %env(PORT, "8080")%
+
+  Logger
+    level = "info"
+
+    layout
+      message = {{ log.message }}
+      "tessere.session.correlationId" = {{ session?.correlationId }}
+
+    Sinks
+      OpenTelemetrySink
+
+  HttpListener(api)
+    Session
+      correlationId = {{ request.headers["x-correlation-id"] }}
+      customer = "Ada"
+    traced = ["correlationId"]
+
+    Config
+      port = {{ config.port }}
+
+    Routes
+      Route(ping)
+        method = "GET"
+        path = "/ping"
+
+        Handlers
+          Handler
+            Responders
+              Responder
+                body = {{ ({ ok: true }) }}
 `;
 
 const INCOMING = { traceId: '4bf92f3577b34da6a3ce929d0e0e4736', spanId: '00f067aa0ba902b7' };
@@ -313,5 +366,81 @@ describe('telemetry', () => {
       traceId: INCOMING.traceId,
       spanId: server.spanId,
     });
+  });
+
+  it("puts the Session values a script chooses on a request's span, through traced, and on its log records, through the layout", async () => {
+    const collector = await serve(() => ({ status: 200, type: 'application/json', body: '{}' }));
+    closing.push(
+      () =>
+        new Promise((resolve) =>
+          collector.server.close(() => {
+            resolve();
+          }),
+        ),
+    );
+    const dir = await mkdtemp(join(tmpdir(), 'tessere-telemetry-'));
+    closing.push(() => rm(dir, { recursive: true, force: true }));
+    const script = join(dir, 'index.tess');
+    await writeFile(script, CORRELATED);
+
+    for (const name of Object.keys(saved)) {
+      Reflect.deleteProperty(process.env, name);
+    }
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = collector.url;
+    process.env.OTEL_EXPORTER_OTLP_PROTOCOL = 'http/json';
+    const [port, runtime] = await onFreePort(async (port) => {
+      const runtime = await Runtime.create(distribution, {
+        env: { LOG_LEVEL: 'fatal', TESSERE_TELEMETRY: 'true', PORT: String(port) },
+      });
+      try {
+        expect((await runtime.start(script)).diagnostics).toEqual([]);
+        return runtime;
+      } catch (error) {
+        await runtime.close();
+        throw error;
+      }
+    });
+
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/ping`, { headers: { 'x-correlation-id': 'c-1' } });
+      expect(response.status).toBe(200);
+      await response.text();
+    } finally {
+      await runtime.close();
+    }
+
+    type Traces = { resourceSpans: { scopeSpans: { spans: OtlpSpan[] }[] }[] };
+    const spans = collector.requests
+      .filter(({ path }) => path === '/v1/traces')
+      .flatMap(({ body }) =>
+        (JSON.parse(body) as Traces).resourceSpans.flatMap(({ scopeSpans }) =>
+          scopeSpans.flatMap(({ spans: own }) => own),
+        ),
+      );
+    const server = spans.find(({ name }) => name === 'GET /ping');
+    const onSpan = attributesOf(server?.attributes ?? []);
+    expect(onSpan).toMatchObject({ 'tessere.session.correlationId': 'c-1' });
+    expect(onSpan['tessere.session.id']).toEqual(expect.any(String));
+    expect(Object.keys(onSpan).filter((name) => name.startsWith('tessere.session.'))).toEqual(
+      expect.not.arrayContaining(['tessere.session.customer']),
+    );
+
+    type Logs = { resourceLogs: { scopeLogs: { logRecords: OtlpLogRecord[] }[] }[] };
+    const logs = collector.requests
+      .filter(({ path }) => path === '/v1/logs')
+      .flatMap(({ body }) =>
+        (JSON.parse(body) as Logs).resourceLogs.flatMap(({ scopeLogs }) =>
+          scopeLogs.flatMap(({ logRecords }) => logRecords),
+        ),
+      );
+    const completed = logs.find(({ eventName }) => eventName === 'request.completed');
+    const onRecord = attributesOf(completed?.attributes ?? []);
+    expect(onRecord).toMatchObject({
+      'tessere.session.id': onSpan['tessere.session.id'],
+      'tessere.session.correlationId': 'c-1',
+      message: 'The request was answered',
+    });
+    expect(Object.values(onRecord)).not.toContain('Ada');
+    expect(completed).toMatchObject({ traceId: server?.traceId, spanId: server?.spanId });
   });
 });

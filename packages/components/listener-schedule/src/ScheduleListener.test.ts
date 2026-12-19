@@ -9,6 +9,7 @@ import type {
   ITelemetry,
   ListenerContext,
   LogInput,
+  Session,
   WorkflowRequest,
   WorkflowResolver,
 } from '@tessere/core';
@@ -84,7 +85,7 @@ function contextOf(resolve: WorkflowResolver, fail = false): ListenerContext & {
     const run: Run = { values: { ...base, session }, set: {} };
     runs.push(run);
     return fn({
-      session: { id },
+      session: session as Session,
       ...(sessionError === undefined ? {} : { sessionError }),
       values: () => run.values,
       set: (name, value) => {
@@ -142,23 +143,14 @@ function listenerOf(
     enabled?: boolean;
     config?: ScheduleListenerConfig;
     session?: IResolver;
+    traced?: readonly string[];
     telemetry?: ITelemetry;
     debug?: IDebugger;
   } = {},
 ) {
   const logs = new Logs();
   const events = new Events();
-  const listener = new ScheduleListener(
-    'jobs',
-    'Jobs',
-    options.enabled,
-    options.config,
-    options.session,
-    logs,
-    events,
-    options.telemetry,
-    options.debug,
-  );
+  const listener = new ScheduleListener('jobs', logs, events, { description: 'Jobs', ...options });
   listener.setSchedules(schedules);
   listeners.push(listener);
   return { listener, logs, events };
@@ -191,18 +183,9 @@ describe('ScheduleListener', () => {
   });
 
   it('refuses a time zone in its config that is not one', () => {
-    expect(
-      () =>
-        new ScheduleListener(
-          'jobs',
-          undefined,
-          undefined,
-          { timezone: 'Nowhere' },
-          undefined,
-          new Logs(),
-          new Events(),
-        ),
-    ).toThrow("'Nowhere' is not a time zone");
+    expect(() => new ScheduleListener('jobs', new Logs(), new Events(), { config: { timezone: 'Nowhere' } })).toThrow(
+      "'Nowhere' is not a time zone",
+    );
   });
 
   it('runs the workflow of a schedule when it is due, in an execution with the schedule', async () => {
@@ -682,6 +665,27 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     expect(telemetry.values('tessere.listener.run.duration').map(({ attributes }) => attributes)).toEqual([
       { 'tessere.component.id': 'jobs', 'tessere.schedule.id': 'nightly', 'tessere.outcome': 'completed' },
     ]);
+  });
+
+  it('puts the session values traced names on the span, and only those (LSN-011)', async () => {
+    const telemetry = new RecordingTelemetry();
+    const session: IResolver = {
+      resolve: (values) => Promise.resolve({ job: (values.schedule as { id: string }).id, customer: 'Ada' }),
+    };
+    const { listener } = listenerOf([scheduleOf('nightly', '0 1 * * *')], {
+      session,
+      traced: ['job'],
+      telemetry: telemetry.handle('ScheduleListener', 'jobs'),
+    });
+    await listener.start(contextOf(resolverOf(() => Promise.resolve('done')).resolve));
+    await jest.advanceTimersByTimeAsync(60_000);
+
+    const [run] = telemetry.named('schedule nightly');
+    expect(run?.attributes).toMatchObject({ 'tessere.session.id': 's1', 'tessere.session.job': 'nightly' });
+    expect(run?.attributes).not.toHaveProperty(['tessere.session.customer']);
+    expect(telemetry.measurements.flatMap(({ attributes }) => Object.keys(attributes))).not.toContain(
+      'tessere.session.job',
+    );
   });
 
   it('fails the span of a run that fails, or whose parameters are refused', async () => {

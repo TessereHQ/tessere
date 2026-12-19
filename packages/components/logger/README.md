@@ -38,6 +38,8 @@ HttpListener(api)
   // ...
 ```
 
+The console writes them with the rest of the record. What leaves the process over OTLP, a layout chooses: [`OpenTelemetrySink`](../sink-otel/README.md) exports of a session only its `id`, since its other values may be personal data, and besides its own attributes the fields that the `Logger` block's `layout` gives, such as `"tessere.session.requestId" = {{ session?.requestId }}`. A listener's `traced` puts the values it names on the span of each request in the same way, under the same names, so that a backend finds a request's records and its trace by them.
+
 ## The app log in a script
 
 Without any setup, the app log goes with the system log: to the same sinks, from the same level. To give it its own, add a `Logger` block to the service, with the level, and in its `Sinks` collection the sinks the app log is delivered to:

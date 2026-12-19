@@ -84,12 +84,68 @@ function jsonOf(value: unknown): unknown {
   }
 }
 
+// The names of the attributes the sink gives every record itself
+// (SOTEL-001), which a layout's field can't replace, even for a record that
+// has no value for one, and `layoutFailed`, which only a layout that failed
+// gives (SOTEL-008).
+const OWN: ReadonlySet<string> = new Set([
+  'tessere.log.stream',
+  'tessere.component.id',
+  'tessere.event.type',
+  'tessere.session.id',
+  'tessere.workflow.id',
+  'tessere.step.id',
+  'tessere.step.index',
+  'tessere.event.data',
+  'layoutFailed',
+]);
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+// The attributes that what a record's layout gave adds (SOTEL-008): each
+// top-level field of an object, under its own name, as JSON writes it, and
+// for a layout that failed, only why. The record itself, which a stream
+// without a layout gives, and anything but an object add nothing.
+function laidOutAttributes(
+  record: LogRecord,
+  laidOut: Pick<LogEntry, 'output' | 'layoutFailed'> | undefined,
+): Record<string, unknown> {
+  if (laidOut === undefined) {
+    return {};
+  }
+  if (laidOut.layoutFailed !== undefined) {
+    return { layoutFailed: laidOut.layoutFailed };
+  }
+  const { output } = laidOut;
+  if (output === record || !isObject(output)) {
+    return {};
+  }
+  const attributes: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(output)) {
+    if (OWN.has(name)) {
+      continue;
+    }
+    const json = jsonOf(value);
+    if (json !== undefined) {
+      attributes[name] = json;
+    }
+  }
+  return attributes;
+}
+
 /**
  * A Tessere record as an OpenTelemetry log record (LOG-018): its level as a
  * severity, its message as the body, its event's name, its trace, and what
- * ties it to the code that wrote it as attributes.
+ * ties it to the code that wrote it as attributes (SOTEL-001). With what its
+ * stream's layout gave for it, the fields of that are attributes too
+ * (SOTEL-008).
  */
-export function toTelemetry(record: LogRecord): TelemetryLogRecord {
+export function toTelemetry(
+  record: LogRecord,
+  laidOut?: Pick<LogEntry, 'output' | 'layoutFailed'>,
+): TelemetryLogRecord {
   const event = appEvent(record);
   return {
     timestamp: Date.parse(record.timestamp),
@@ -98,6 +154,7 @@ export function toTelemetry(record: LogRecord): TelemetryLogRecord {
     body: record.message,
     eventName: event?.name,
     attributes: {
+      ...laidOutAttributes(record, laidOut),
       'tessere.log.stream': record.stream,
       'tessere.component.id': record.component,
       'tessere.event.type': typeof event?.type === 'string' ? event.type : undefined,
@@ -234,8 +291,8 @@ export class OpenTelemetrySink implements ILogSink {
       return Promise.resolve();
     }
     const now = Date.now();
-    for (const { record } of entries) {
-      this.hold({ record: toTelemetry(record), level: record.level, at: now });
+    for (const entry of entries) {
+      this.hold({ record: toTelemetry(entry.record, entry), level: entry.record.level, at: now });
     }
     if (disposition === 'waiting' || this.queue.length === 0) {
       this.schedule();

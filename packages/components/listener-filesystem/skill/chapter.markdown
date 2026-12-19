@@ -76,7 +76,7 @@ FilesystemListener(partner)
 
 ## When a run fails
 
-The listener writes `run.failed`, with the file's `path` and a `reason`. A workflow that failed writes `workflow.failed` too, with the error. One whose `Params` refused what the `params` gave wrote nothing: `run.failed` has the `problems`. Nothing else happens: the next change runs as usual. What the workflow gives goes nowhere, since nobody waits for it: only a test sees it.
+The listener writes `run.failed`, with the file's `path` and a `reason`. Each record of the run has the `Session` above, but its span doesn't: a span has the session's id, and only the values that `traced` names, as `traced = ["batch"]`, while telemetry is on. Leave `file` out of it, since a file's name can be personal data. A workflow that failed writes `workflow.failed` too, with the error. One whose `Params` refused what the `params` gave wrote nothing: `run.failed` has the `problems`. Nothing else happens: the next change runs as usual. What the workflow gives goes nowhere, since nobody waits for it: only a test sees it.
 
 ## In tests
 

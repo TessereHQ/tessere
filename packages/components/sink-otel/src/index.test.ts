@@ -146,6 +146,90 @@ describe('toTelemetry', () => {
     });
     expect(toTelemetry(entry('x').record).attributes['tessere.event.data']).toBeUndefined();
   });
+
+  describe("with what the record's layout gave", () => {
+    const record: LogRecord = {
+      timestamp: '2026-11-29T09:30:12.418Z',
+      level: 'INFO',
+      stream: 'app',
+      message: 'The request was answered',
+      event: { name: 'request.completed', type: 'HttpListener', data: { route: 'get-order' } },
+      component: 'api',
+      session: { id: '7f3c', correlationId: 'c-1', customer: 'Ada' },
+    };
+    const own = {
+      'tessere.log.stream': 'app',
+      'tessere.component.id': 'api',
+      'tessere.event.type': 'HttpListener',
+      'tessere.session.id': '7f3c',
+      'tessere.workflow.id': undefined,
+      'tessere.step.id': undefined,
+      'tessere.step.index': undefined,
+      'tessere.event.data': { route: 'get-order' },
+    };
+
+    it("gives none of a session's values but its id without a layout", () => {
+      expect(toTelemetry(record, { output: record }).attributes).toEqual(own);
+    });
+
+    it('gives each field of an object a layout gave, under its own name, as JSON writes it', () => {
+      const output = {
+        message: 'The request was answered',
+        'tessere.session.correlationId': 'c-1',
+        serviceDomain: 'orders',
+        depth: { a: 1 },
+        tags: ['eu', 'beta'],
+        none: null,
+        at: new Date('2026-11-29T09:30:12.000Z'),
+        size: 10n,
+        call: () => 'x',
+        left: undefined,
+      };
+
+      expect(toTelemetry(record, { output }).attributes).toEqual({
+        ...own,
+        message: 'The request was answered',
+        'tessere.session.correlationId': 'c-1',
+        serviceDomain: 'orders',
+        depth: { a: 1 },
+        tags: ['eu', 'beta'],
+        none: null,
+        at: '2026-11-29T09:30:12.000Z',
+        size: '10',
+      });
+    });
+
+    it("doesn't let a field replace the sink's own attributes, even those the record has no value for", () => {
+      const output = {
+        'tessere.session.id': 'forged',
+        'tessere.workflow.id': 'forged',
+        'tessere.event.data': 'forged',
+        layoutFailed: 'forged',
+        kept: true,
+      };
+
+      expect(toTelemetry(record, { output }).attributes).toEqual({ ...own, kept: true });
+    });
+
+    it.each([
+      ['a list', ['a', 'b']],
+      ['text', 'The request was answered'],
+      ['a number', 42],
+      ['null', null],
+      ['nothing', undefined],
+    ])('gives only its own attributes for %s', (_what, output) => {
+      expect(toTelemetry(record, { output }).attributes).toEqual(own);
+    });
+
+    it('gives only its own attributes and why, for a layout that failed', () => {
+      const failed = { ...record, layoutFailed: 'no such field' };
+
+      expect(toTelemetry(record, { output: failed, layoutFailed: 'no such field' }).attributes).toEqual({
+        ...own,
+        layoutFailed: 'no such field',
+      });
+    });
+  });
 });
 
 describe('OpenTelemetrySink', () => {
@@ -453,12 +537,17 @@ describe('OpenTelemetrySink', () => {
         const log = { trace: silent, debug: silent, info: silent, warn: silent, error: silent, fatal: silent };
         await telemetry.start({ name: 'orders' }, log);
 
+        const answered = entry('The request was answered', {
+          stream: 'app',
+          event: { name: 'request.completed', type: 'HttpListener' },
+          session: { id: '7f3c', correlationId: 'c-1' },
+          trace: { id: '4bf92f3577b34da6a3ce929d0e0e4736', spanId: '00f067aa0ba902b7', sampled: true },
+        });
         await sink.write([
-          entry('The request was answered', {
-            stream: 'app',
-            event: { name: 'request.completed', type: 'HttpListener' },
-            trace: { id: '4bf92f3577b34da6a3ce929d0e0e4736', spanId: '00f067aa0ba902b7', sampled: true },
-          }),
+          {
+            record: answered.record,
+            output: { 'tessere.session.correlationId': 'c-1', depth: { a: 1 } },
+          },
         ]);
 
         expect(bodies).toHaveLength(1);
@@ -475,6 +564,17 @@ describe('OpenTelemetrySink', () => {
           traceId: '4bf92f3577b34da6a3ce929d0e0e4736',
           spanId: '00f067aa0ba902b7',
         });
+        // A layout's object arrives as a map.
+        expect(record?.attributes).toEqual(
+          expect.arrayContaining([
+            { key: 'tessere.session.id', value: { stringValue: '7f3c' } },
+            { key: 'tessere.session.correlationId', value: { stringValue: 'c-1' } },
+            {
+              key: 'depth',
+              value: { kvlistValue: { values: [{ key: 'a', value: { intValue: 1 } }] } },
+            },
+          ]),
+        );
       } finally {
         await new Promise((resolve) => server.close(resolve));
       }

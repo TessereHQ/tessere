@@ -18,6 +18,7 @@ KafkaListener(fulfilment)
 
   Session
     correlationId = {{ message.headers["correlation-id"] }}
+  traced = ["correlationId"]
 
   Routes
     Route(placed)
@@ -44,25 +45,26 @@ Nobody waits for a run, so there are no responders: how each message ended is wr
 
 ## The listener
 
-| Entry                   | Default           | Meaning                                                                                                                   |
-| ----------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `description`           |                   | A description                                                                                                             |
-| `enabled`               | `true`            | Whether it consumes anything. Evaluated when the service starts                                                           |
-| `Config.brokers`        |                   | Required: the brokers to start from, as `host:port`, a list, or a text with commas between them                           |
-| `Config.ssl`            | `disable`         | `require`, to encrypt; `verify`, to encrypt and check the brokers' certificates, against `sslCa` or those Node.js trusts  |
-| `Config.sslCa`          |                   | The certificate of the authority to trust, in PEM, for `verify`                                                           |
-| `Config.sslCert`        |                   | The client's certificate, in PEM, with `sslKey`, its key, for brokers that know their clients by certificate              |
-| `Config.sasl`           |                   | `plain`, `scram-sha-256` or `scram-sha-512`, to sign in with `Config.user` and `Config.password`                          |
-| `Config.groupId`        |                   | Required: the consumer group. Each listener should have one of its own                                                    |
-| `Config.clientId`       | The listener's id | The name it gives Kafka                                                                                                   |
-| `Config.startFrom`      | `latest`          | Where a group that has no offset for a partition starts: with what comes next, or `earliest`, with the oldest Kafka holds |
-| `Config.groupProtocol`  | `classic`         | Or `consumer`, KIP-848's, for Kafka 4.0 or later                                                                          |
-| `Config.sessionTimeout` | `45000`           | Milliseconds without a heartbeat before the group gives a member's partitions to others. Not with `consumer`              |
-| `Config.concurrency`    | `10`              | How many messages it handles at the same time, each of a partition of its own                                             |
-| `Config.drainTimeout`   | `10000`           | Milliseconds that runs in progress get to finish when the service stops, or when the group takes their partitions         |
-| `Config.verify`         | `true`            | Whether it checks, when the service starts, that its topics and dead-letter topics exist                                  |
-| `Session`               |                   | Attributes of each message's session, from `message`                                                                      |
-| `Routes`                |                   | Required: one or more `Route` blocks                                                                                      |
+| Entry                   | Default           | Meaning                                                                                                                                     |
+| ----------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `description`           |                   | A description                                                                                                                               |
+| `enabled`               | `true`            | Whether it consumes anything. Evaluated when the service starts                                                                             |
+| `Config.brokers`        |                   | Required: the brokers to start from, as `host:port`, a list, or a text with commas between them                                             |
+| `Config.ssl`            | `disable`         | `require`, to encrypt; `verify`, to encrypt and check the brokers' certificates, against `sslCa` or those Node.js trusts                    |
+| `Config.sslCa`          |                   | The certificate of the authority to trust, in PEM, for `verify`                                                                             |
+| `Config.sslCert`        |                   | The client's certificate, in PEM, with `sslKey`, its key, for brokers that know their clients by certificate                                |
+| `Config.sasl`           |                   | `plain`, `scram-sha-256` or `scram-sha-512`, to sign in with `Config.user` and `Config.password`                                            |
+| `Config.groupId`        |                   | Required: the consumer group. Each listener should have one of its own                                                                      |
+| `Config.clientId`       | The listener's id | The name it gives Kafka                                                                                                                     |
+| `Config.startFrom`      | `latest`          | Where a group that has no offset for a partition starts: with what comes next, or `earliest`, with the oldest Kafka holds                   |
+| `Config.groupProtocol`  | `classic`         | Or `consumer`, KIP-848's, for Kafka 4.0 or later                                                                                            |
+| `Config.sessionTimeout` | `45000`           | Milliseconds without a heartbeat before the group gives a member's partitions to others. Not with `consumer`                                |
+| `Config.concurrency`    | `10`              | How many messages it handles at the same time, each of a partition of its own                                                               |
+| `Config.drainTimeout`   | `10000`           | Milliseconds that runs in progress get to finish when the service stops, or when the group takes their partitions                           |
+| `Config.verify`         | `true`            | Whether it checks, when the service starts, that its topics and dead-letter topics exist                                                    |
+| `Session`               |                   | Attributes of each message's session, from `message`                                                                                        |
+| `traced`                |                   | Names of `Session` values that also go on the span of each message, as `tessere.session.<name>`, while telemetry is on. Never personal data |
+| `Routes`                |                   | Required: one or more `Route` blocks                                                                                                        |
 
 ## A route
 

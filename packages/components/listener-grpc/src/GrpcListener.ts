@@ -15,7 +15,14 @@ import type {
   WorkflowRequest,
   WorkflowResult,
 } from '@tessere/core';
-import { debugName, NOOP_DEBUGGER, NOOP_SPAN, NOOP_TELEMETRY, WorkflowParamsError } from '@tessere/core';
+import {
+  debugName,
+  NOOP_DEBUGGER,
+  NOOP_SPAN,
+  NOOP_TELEMETRY,
+  sessionAttributes,
+  WorkflowParamsError,
+} from '@tessere/core';
 import type {
   GrpcMethod,
   MetadataValues,
@@ -64,6 +71,12 @@ export type GrpcListenerOptions = {
   readonly description?: string | undefined;
   /** The session mapping (EXC-004), from `request` and `metadata`. Undefined for none. */
   readonly session?: IResolver | undefined;
+  /**
+   * The names of the session's values that also go on the span of each
+   * call, as `tessere.session.<name>`, beside its id (LSN-011). Undefined
+   * for none.
+   */
+  readonly traced?: readonly string[] | undefined;
   /** A server span for each call, and its duration (OBS-003, OBS-004). Undefined to record nothing. */
   readonly telemetry?: ITelemetry | undefined;
   /**
@@ -442,7 +455,7 @@ export class GrpcListener implements IListener, IInjectable {
               'rpc.service': method.service,
               'rpc.method': method.name,
               'server.port': this.port,
-              'tessere.session.id': execution.session.id,
+              ...sessionAttributes(execution.session, this.options.traced),
               'tessere.route.id': route?.getId(),
             },
           })

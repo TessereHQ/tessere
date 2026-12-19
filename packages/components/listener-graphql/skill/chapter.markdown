@@ -99,7 +99,7 @@ The listener checks them against the schema first, and answers 422 if they don't
 ## Errors
 
 - **The status doesn't say what went wrong,** and there is no 401 or 404 for a field. An answer with errors has the status 294 for a client whose `accept` header names `application/graphql-response+json`, and 200 for any other. Clients tell errors apart by `code`, such as `UNAUTHENTICATED`, `FORBIDDEN`, `BAD_USER_INPUT` or `NOT_FOUND`, so give each `Error` one. Its `condition` holds always if you write it in quotes.
-- **Whatever fails is `Internal error`** to the client, and the reason is only in the log, in `field.failed`. An `Error(internal)` in the listener's own `Errors` replaces it for every field, for example with `reference = {{ session.id }}` in its `extensions`, which each log record of the request has.
+- **Whatever fails is `Internal error`** to the client, and the reason is only in the log, in `field.failed`. An `Error(internal)` in the listener's own `Errors` replaces it for every field, for example with `reference = {{ session.id }}` in its `extensions`, which each log record of the request has, and its span. A value of the listener's `Session` is on the span too only if its `traced` names it, as `traced = ["correlationId"]`: never personal data.
 
 ## Who asks
 

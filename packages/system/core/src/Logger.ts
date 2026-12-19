@@ -98,12 +98,23 @@ export type LogRecord = {
 
 /**
  * One record as a sink receives it (LOG-029, LOG-033): the record, and what
- * its stream's layout gave for it, which is the record itself for a stream
- * without a layout.
+ * its stream's layout gave for it.
  */
 export type LogEntry = {
   readonly record: LogRecord;
+  /**
+   * What the stream's layout gave for the record. For a stream without a
+   * layout, it is the record itself, the same object as `record`, so that a
+   * sink can tell the two apart. When the layout failed, it is the record
+   * with `layoutFailed` (LOG-032).
+   */
   readonly output: unknown;
+  /**
+   * Why the stream's layout failed for the record (LOG-032), which `output`
+   * also holds. Undefined when it didn't, so that a sink can tell a layout
+   * that failed from one that gives a field of that name.
+   */
+  readonly layoutFailed?: string | undefined;
 };
 
 /**

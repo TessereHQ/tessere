@@ -12,6 +12,7 @@ import type {
   ITelemetry,
   ListenerContext,
   LogInput,
+  Session,
   WorkflowRequest,
   WorkflowResolver,
 } from '@tessere/core';
@@ -124,7 +125,7 @@ function contextOf(resolve: WorkflowResolver, options: { fail?: boolean; refuse?
     const run: Run = { values: { ...base, session }, set: {} };
     runs.push(run);
     return fn({
-      session: { id },
+      session: session as Session,
       ...(sessionError === undefined ? {} : { sessionError }),
       values: () => run.values,
       set: (name, value) => {
@@ -220,6 +221,7 @@ function listenerOf(
     enabled?: boolean;
     config?: Partial<FilesystemListenerConfig>;
     session?: IResolver;
+    traced?: readonly string[];
     telemetry?: ITelemetry;
     debug?: IDebugger;
   } = {},
@@ -227,18 +229,12 @@ function listenerOf(
   const logs = new Logs();
   const events = new Events();
   const fileWatcher = new FakeFileWatcher();
-  const listener = new FilesystemListener(
-    'inbox',
-    'Orders',
-    options.enabled,
-    { root, ...options.config },
-    options.session,
-    logs,
-    events,
-    options.telemetry,
-    options.debug,
-    fileWatcher.factory,
-  );
+  const { config, ...given } = options;
+  const listener = new FilesystemListener('inbox', { root, ...config }, logs, events, {
+    description: 'Orders',
+    ...given,
+    fileWatcherFactory: fileWatcher.factory,
+  });
   listener.setWatchers(watchers);
   listeners.push(listener);
   return { listener, logs, events, fileWatcher };
@@ -835,6 +831,31 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     expect(telemetry.values('tessere.listener.run.duration').map(({ attributes }) => attributes)).toEqual([
       { 'tessere.component.id': 'inbox', 'tessere.watcher.id': 'orders', 'tessere.outcome': 'completed' },
     ]);
+  });
+
+  it('puts the session values traced names on the span, and only those (LSN-011)', async () => {
+    const telemetry = new RecordingTelemetry();
+    const { context } = contextOf(resolverOf(() => Promise.resolve('done')).resolve);
+    const session: IResolver = {
+      resolve: (values) =>
+        Promise.resolve({ kind: (values.file as FileValue).ext, file: (values.file as FileValue).path }),
+    };
+    const { listener, fileWatcher } = listenerOf([watcherOf('orders', ['inbox/*.json'])], {
+      session,
+      traced: ['kind'],
+      telemetry: telemetry.handle('FilesystemListener', 'inbox'),
+    });
+    await listener.start(context);
+    fileWatcher.change('created', 'inbox/order-1.json');
+    await flush();
+
+    const [span] = telemetry.spans;
+    expect(span?.attributes).toMatchObject({ 'tessere.session.id': 's1', 'tessere.session.kind': '.json' });
+    // The path is a value of the session, which only traced puts on the span.
+    expect(span?.attributes).not.toHaveProperty(['tessere.session.file']);
+    expect(telemetry.measurements.flatMap(({ attributes }) => Object.keys(attributes))).not.toContain(
+      'tessere.session.kind',
+    );
   });
 
   it('records no telemetry while it is off', async () => {

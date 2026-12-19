@@ -41,6 +41,15 @@ types:
             Attributes of each request's session, from `request`: its `method`, `path` and `headers`. Every record of
             the request holds them, and the tools' `params` and `Event` blocks read them as `session`.
           x-tessere: { expression: runtime, scope: [request] }
+        # The names of the session values that also go on spans (LSN-011).
+        traced:
+          type: array
+          items: { type: string, minLength: 1 }
+          description: >-
+            Names of `Session` values that also go on the span of each request, as `tessere.session.<name>` beside
+            `tessere.session.id`, while telemetry is on, such as `traced = ["correlationId"]`, so that a trace can be
+            found by them. Name only what a trace is found by, never personal data. A name the `Session` doesn't give
+            adds nothing.
         Config:
           type: object
           description: "The listener's settings: where it serves MCP, and how it stops."
@@ -190,7 +199,15 @@ types:
           isError: { type: boolean }
         additionalProperties: false
     construct:
-      args: [$id, description, Config, Session, '@Logger', $events, $context, $telemetry, $debug]
+      args:
+        [
+          $id,
+          Config,
+          '@Logger',
+          $events,
+          $context,
+          { description, session: Session, traced, telemetry: $telemetry, debug: $debug },
+        ]
       calls:
         - method: setTools
           args: [Tools]

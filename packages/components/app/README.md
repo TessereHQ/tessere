@@ -62,7 +62,7 @@ A command's id is the word that selects it, whatever its case, and its `descript
 
 An argument or an option has a `description`, and a `type`: `value`, the default, which takes the text after its directive, `switch`, which takes none, and is `true` or `false`, or `enum`, which takes one of its `values`. Its `directives` default to `--<id>`. Values are text, or `true` and `false`: convert them in `params`, as `Number(command.options.weight)`.
 
-A command may also have a `Session` mapping, which reads `command`, as a listener's reads its event.
+A command may also have a `Session` mapping, which reads `command`, as a listener's reads its event, and `traced`, the names of its values that also go on the span of the run, as `tessere.session.<name>`, while telemetry is on, such as `traced = ["country"]`. Name only what a trace is found by, never personal data.
 
 ## Outputs
 

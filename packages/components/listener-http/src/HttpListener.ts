@@ -22,7 +22,15 @@ import type {
   WorkflowResolver,
   WorkflowResult,
 } from '@tessere/core';
-import { debugName, NOOP_DEBUGGER, NOOP_SPAN, NOOP_TELEMETRY, PROGRESS, WorkflowParamsError } from '@tessere/core';
+import {
+  debugName,
+  NOOP_DEBUGGER,
+  NOOP_SPAN,
+  NOOP_TELEMETRY,
+  PROGRESS,
+  sessionAttributes,
+  WorkflowParamsError,
+} from '@tessere/core';
 import Fastify from 'fastify';
 import type { FastifyInstance, FastifyReply, FastifyRequest, InjectOptions } from 'fastify';
 import { DEFAULT_KEEP_ALIVE, EventStream } from './EventStream';
@@ -57,6 +65,12 @@ export type HttpListenerOptions = {
    * `config` (EXC-004). Undefined for none.
    */
   session?: IResolver | undefined;
+  /**
+   * The names of the session's values that also go on the span of each
+   * request, as `tessere.session.<name>`, beside its id (LSN-011). Undefined
+   * for none.
+   */
+  traced?: readonly string[] | undefined;
   /**
    * The listener's `$telemetry`: a span for each request, which continues
    * its caller's trace, and the durations of requests (OBS-003, OBS-004).
@@ -359,6 +373,7 @@ function replyBody(body: string, contentType: string | string[] | undefined): un
 export class HttpListener implements IListener, IInjectable {
   private readonly description: string | undefined;
   private readonly sessionMapping: IResolver | undefined;
+  private readonly traced: readonly string[];
   private routes: readonly Route[] = [];
   private overrides = new Map<number, IHttpResponder>();
   private server: FastifyInstance | null = null;
@@ -389,6 +404,7 @@ export class HttpListener implements IListener, IInjectable {
   ) {
     this.description = options.description;
     this.sessionMapping = options.session;
+    this.traced = options.traced ?? [];
     this.name = extension.name ?? 'HTTP';
     this.builtInResponses = { ...BUILT_IN_RESPONSES, ...extension.builtInResponses };
     this.telemetry = options.telemetry ?? NOOP_TELEMETRY;
@@ -805,7 +821,7 @@ export class HttpListener implements IListener, IInjectable {
           'url.path': path,
           'url.scheme': 'http',
           'server.port': localPort(raw),
-          'tessere.session.id': execution.session.id,
+          ...sessionAttributes(execution.session, this.traced),
           'tessere.route.id': fields.route,
           'tessere.operation.id': fields.operation,
         },

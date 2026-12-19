@@ -15,7 +15,14 @@ import type {
   WorkflowRequest,
   WorkflowResult,
 } from '@tessere/core';
-import { debugName, NOOP_DEBUGGER, NOOP_SPAN, NOOP_TELEMETRY, WorkflowParamsError } from '@tessere/core';
+import {
+  debugName,
+  NOOP_DEBUGGER,
+  NOOP_SPAN,
+  NOOP_TELEMETRY,
+  sessionAttributes,
+  WorkflowParamsError,
+} from '@tessere/core';
 import type { Schedule } from './Schedule';
 import { checkTimezone } from './Timetable';
 import type { Timetable } from './Timetable';
@@ -30,6 +37,35 @@ export type ScheduleListenerConfig = Config & {
   timezone?: string;
   /** Milliseconds to let runs in flight finish when the service stops. 10000 if not given. */
   drainTimeout?: number;
+};
+
+/** What a schedule listener may take besides its id and what is injected. */
+export type ScheduleListenerOptions = {
+  description?: string | undefined;
+  /** Whether any of its schedules is due. Undefined for true. */
+  enabled?: boolean | undefined;
+  /** Undefined for the defaults. */
+  config?: ScheduleListenerConfig | undefined;
+  /** The `Session` block: the session's attributes, from `schedule` (EXC-004). Undefined for none. */
+  session?: IResolver | undefined;
+  /**
+   * The names of the session's values that also go on the span of each run,
+   * as `tessere.session.<name>`, beside its id (LSN-011). Undefined for
+   * none.
+   */
+  traced?: readonly string[] | undefined;
+  /**
+   * The listener's `$telemetry`: a span for each run, and the durations of
+   * runs (OBS-003, OBS-004). Undefined to record nothing.
+   */
+  telemetry?: ITelemetry | undefined;
+  /**
+   * The listener's `$debug`: in debug mode, each time a schedule runs is a
+   * frame, at the schedule, with a point at the time, at its call, and at a
+   * failure of the script before the run starts (DBG-011). Undefined to
+   * report nothing.
+   */
+  debug?: IDebugger | undefined;
 };
 
 /**
@@ -113,33 +149,34 @@ export class ScheduleListener implements IListener, IInjectable {
   private started: ListenerContext | undefined;
   // The times being handled, for `stop` to wait for.
   private readonly inFlight = new Set<Promise<void>>();
+  private readonly description: string | undefined;
+  private readonly config: ScheduleListenerConfig | undefined;
+  private readonly session: IResolver | undefined;
+  private readonly traced: readonly string[];
+  private readonly telemetry: ITelemetry;
+  private readonly debug: IDebugger;
 
   /**
-   * @param enabled Whether any of its schedules is due. Undefined for true.
-   * @param config Undefined for the defaults.
-   * @param session The session mapping (EXC-004). Undefined for none.
    * @param logger The system log, for starting and stopping, and for faults
    *   the script did not cause.
-   * @param debug Its debugger handle, `$debug`: in debug mode, each time a
-   *   schedule runs is a frame, at the schedule, with a point at the time,
-   *   at its call, and at a failure of the script before the run starts
-   *   (DBG-011).
    * @throws Error if the config's time zone is not one.
    */
   constructor(
     private readonly id: string,
-    private readonly description: string | undefined,
-    enabled: boolean | undefined,
-    private readonly config: ScheduleListenerConfig | undefined,
-    private readonly session: IResolver | undefined,
     private readonly logger: ILogger,
     private readonly events: IEventEmitter<ScheduleListenerEvent>,
-    private readonly telemetry: ITelemetry = NOOP_TELEMETRY,
-    private readonly debug: IDebugger = NOOP_DEBUGGER,
+    options: ScheduleListenerOptions = {},
   ) {
-    this.enabled = enabled ?? true;
-    this.timezone = config?.timezone ?? DEFAULT_TIMEZONE;
+    this.description = options.description;
+    this.enabled = options.enabled ?? true;
+    this.config = options.config;
+    this.session = options.session;
+    this.traced = options.traced ?? [];
+    this.telemetry = options.telemetry ?? NOOP_TELEMETRY;
+    this.debug = options.debug ?? NOOP_DEBUGGER;
+    this.timezone = this.config?.timezone ?? DEFAULT_TIMEZONE;
     checkTimezone(this.timezone);
+    const { telemetry } = this;
     this.durations = telemetry.histogram('tessere.listener.run.duration', {
       description: 'How long the runs a listener starts take',
       duration: true,
@@ -349,7 +386,10 @@ export class ScheduleListener implements IListener, IInjectable {
       const span = on
         ? this.telemetry.startSpan(`schedule ${value.id}`, {
             root: true,
-            attributes: { 'tessere.schedule.id': value.id, 'tessere.session.id': execution.session.id },
+            attributes: {
+              'tessere.schedule.id': value.id,
+              ...sessionAttributes(execution.session, this.traced),
+            },
           })
         : NOOP_SPAN;
       const start = performance.now();

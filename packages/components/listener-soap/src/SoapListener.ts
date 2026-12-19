@@ -21,6 +21,7 @@ import {
   NOOP_SPAN,
   NOOP_TELEMETRY,
   SENSITIVE_MASK,
+  sessionAttributes,
   WorkflowParamsError,
 } from '@tessere/core';
 import type {
@@ -79,6 +80,12 @@ export type SoapListenerOptions = {
    * `soap`, `security`, `addressing` and `client`. Undefined for none.
    */
   readonly session?: IResolver | undefined;
+  /**
+   * The names of the session's values that also go on the span of each
+   * call, as `tessere.session.<name>`, beside its id (LSN-011). Undefined
+   * for none.
+   */
+  readonly traced?: readonly string[] | undefined;
   /** A server span for each call, and its duration (OBS-003, OBS-004). Undefined to record nothing. */
   readonly telemetry?: ITelemetry | undefined;
   /**
@@ -678,7 +685,7 @@ export class SoapListener implements IListener, IInjectable {
             'rpc.method': operation,
             'server.port': this.server?.port,
             'tessere.soap.version': version,
-            'tessere.session.id': execution.session.id,
+            ...sessionAttributes(execution.session, this.options.traced),
             'tessere.route.id': route?.getId(),
           },
         })

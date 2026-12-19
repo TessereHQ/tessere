@@ -46,7 +46,7 @@ describe("the OpenAPI listener's manifest", () => {
     for (const name of ['Stream', 'Event', 'Responder']) {
       expect([name, openapi.types[name]]).toEqual([name, http.types[name]]);
     }
-    for (const name of ['Session', 'Handlers']) {
+    for (const name of ['Session', 'traced', 'Handlers']) {
       expect([name, openapi.schema.properties[name]]).toEqual([name, http.schema.properties[name]]);
     }
   });

@@ -7,6 +7,7 @@ import type {
   IResolver,
   ListenerContext,
   LogInput,
+  Session,
   WorkflowRequest,
   WorkflowResolver,
 } from '@tessere/core';
@@ -216,7 +217,7 @@ function contextOf(resolve: WorkflowResolver, failures = 0): ListenerContext & {
     const run: Run = { values: { ...base, session }, set: {} };
     runs.push(run);
     return fn({
-      session: { id },
+      session: session as Session,
       ...(sessionError === undefined ? {} : { sessionError }),
       values: () => run.values,
       set: (name, value) => {
@@ -303,10 +304,12 @@ function listener(
   config: Partial<Config> = {},
   routes = [route('placed', { condition: ofType('OrderPlaced') })],
   session?: IResolver,
+  traced?: readonly string[],
 ) {
   const made = new KafkaListener('shop', { brokers: 'kafka:9092', groupId: 'fulfilment', ...config }, logs, events, {
     description: "The shop's orders",
     session,
+    traced,
     telemetry: telemetry.handle('KafkaListener', 'shop'),
   });
   made.setRoutes(routes);
@@ -569,6 +572,28 @@ describe('KafkaListener', () => {
       'tessere.outcome': 'completed',
       'tessere.route.id': 'placed',
     });
+    await shop.stop();
+  });
+
+  it('puts the session values traced names on the span, and only those (LSN-011)', async () => {
+    const session: IResolver = {
+      resolve: (values) =>
+        Promise.resolve({
+          correlationId: (values.message as { headers: Record<string, string> }).headers['correlation-id'],
+          customer: 'Ada',
+        }),
+    };
+    const shop = listener({}, undefined, session, ['correlationId']);
+    await shop.start(contextOf(resolverOf().resolve));
+    handlers().message(message(0, 7, { orderId: 'o-7' }, { type: 'OrderPlaced', 'correlation-id': 'c-1' }));
+    await until(() => events.names().includes('message.completed'));
+
+    const [span] = telemetry.named('process shop.orders');
+    expect(span?.attributes).toMatchObject({ 'tessere.session.id': 's1', 'tessere.session.correlationId': 'c-1' });
+    expect(span?.attributes).not.toHaveProperty(['tessere.session.customer']);
+    expect(telemetry.measurements.flatMap(({ attributes }) => Object.keys(attributes))).not.toContain(
+      'tessere.session.correlationId',
+    );
     await shop.stop();
   });
 

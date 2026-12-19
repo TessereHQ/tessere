@@ -81,6 +81,7 @@ count = {{ command.options.count === undefined ? undefined : Number(command.opti
 
 - A `value` and an `enum` give text, and a `switch` gives `true` or `false`. An `Option` without a `default` is `undefined`, and a `default` is text too: it can't be an expression, so read `config` where it is used, as `bump` does above.
 - **Nothing checks what is read of `command`:** a misspelt name is `undefined`. An id with a `-` needs brackets, as in `command.options["dry-run"]`.
+- A value of the command's `Session` is in each log record of the run, and on its span only if the command's `traced` names it, as `traced = ["country"]`, while telemetry is on. Never name personal data.
 - **Let `Params` check the values.** A command has no checks of its own, and what `Params` refuse reaches the user as the message of a failure, which ends in `times must be at least 1`.
 
 ## Outputs

@@ -16,7 +16,14 @@ import type {
   WorkflowRequest,
   WorkflowResult,
 } from '@tessere/core';
-import { debugName, NOOP_DEBUGGER, NOOP_SPAN, NOOP_TELEMETRY, WorkflowParamsError } from '@tessere/core';
+import {
+  debugName,
+  NOOP_DEBUGGER,
+  NOOP_SPAN,
+  NOOP_TELEMETRY,
+  sessionAttributes,
+  WorkflowParamsError,
+} from '@tessere/core';
 import { runProgram, standardOptions } from '@tessere/cli';
 import type { CommandLine, Parameters, Program } from '@tessere/cli';
 import { Console } from '@tessere/console';
@@ -436,7 +443,10 @@ export class App implements IApp {
     const span = on
       ? this.telemetry.startSpan(`command ${name}`, {
           root: true,
-          attributes: { 'tessere.command.id': name, 'tessere.session.id': execution.session.id },
+          attributes: {
+            'tessere.command.id': name,
+            ...sessionAttributes(execution.session, command.getTraced()),
+          },
         })
       : NOOP_SPAN;
     const start = performance.now();

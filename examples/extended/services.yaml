@@ -60,7 +60,9 @@ services:
   # Where the system log goes: stdout, and over OTLP while telemetry is on,
   # each record with the trace and span of the code that wrote it. A platform
   # that also collects stdout gets each record twice: OTEL_LOGS_EXPORTER=none
-  # turns the second off.
+  # turns the second off. Both get what the system log's layout below gives:
+  # the console writes it as JSON, and the OpenTelemetry sink exports each of
+  # its top-level fields as an attribute, beside its own (SOTEL-008).
   SystemConsole:
     class: '@tessere/sink-console#ConsoleSink'
     args: ['Writes the system log to stdout.', true, 'stdout', 'json']
@@ -107,6 +109,14 @@ services:
           # and `config`, the service's config. Outside a request, `session` is
           # undefined, and a field whose value is undefined, or an object left
           # empty, is left out.
+          #
+          # Over OTLP, the fields that repeat what the OpenTelemetry sink takes
+          # from the record itself, its timestamp, level, message and trace,
+          # and its own tessere.* attributes, such as the component and the
+          # event's details, are duplicates: they are here for the console's
+          # JSON. What OTLP gains is what only the layout gives, such as the
+          # environment and the request's correlation id, which leave the
+          # process only because the layout names them.
           layout:
             '@timestamp': '{{ log.timestamp }}'
             log:
@@ -133,7 +143,8 @@ services:
 
         # The app log's layout, unless a script's Logger block gives its own,
         # which replaces this one as a whole (LOG-031). Its level and sinks are
-        # the system log's, unless the script gives its own (LOG-027).
+        # the system log's, unless the script gives its own (LOG-027). As
+        # above, its fields that repeat a record's own are for the console.
         app:
           layout:
             '@timestamp': '{{ log.timestamp }}'
