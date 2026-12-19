@@ -209,6 +209,21 @@ describe("util.std, Tessere's own helpers (CORE-053)", () => {
     await expect(evaluate('util.std.hmac.sha512("key", "text", "binary")', std)).rejects.toThrow(ExpressionError);
   });
 
+  it('takes the options of an HMAC as an object, such as a key written in hex', async () => {
+    const fox = '"The quick brown fox jumps over the lazy dog"';
+    await expect(evaluate(`util.std.hmac.sha256("6b6579", ${fox}, { key: "hex" })`, std)).resolves.toBe(
+      'f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8',
+    );
+    await expect(
+      evaluate(`util.std.hmac.sha256("a2V5", ${fox}, { encoding: "base64url", key: "base64" })`, std),
+    ).resolves.toBe('97yD9DBThCSxMpjmqm-xQ-9NWaFJRhdZl0edvC0aPNg');
+    await expect(evaluate(`util.std.hmac.sha256("6b657", ${fox}, { key: "hex" })`, std)).rejects.toThrow(
+      new ExpressionError(
+        `util.std.hmac.sha256's key isn't hex, as { key: "hex" } says it is: give it as an even number of the digits 0-9 and a-f`,
+      ),
+    );
+  });
+
   it('checks what an expression reads of it, and it never varies', () => {
     expect(std.check('util.std.url.encode(config.env)')).toMatchObject({ errors: [], deterministic: true });
     expect(std.check('util.std.hmac.sha512(config.env, config.env)')).toMatchObject({

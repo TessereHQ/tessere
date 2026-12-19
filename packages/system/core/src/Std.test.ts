@@ -1,3 +1,5 @@
+import { Buffer } from 'node:buffer';
+import { createHmac } from 'node:crypto';
 import { ExpressionError } from './Expression';
 import { STD_UTIL, withStd } from './Std';
 import { mountUtil, readUtil } from './Util';
@@ -6,7 +8,7 @@ type Std = {
   url: { encode: (value: unknown) => string; decode: (value: unknown) => string; query: (value: unknown) => string };
   base64: { encode: (value: unknown) => string; decode: (value: unknown) => string };
   hash: Record<'sha256' | 'sha512' | 'sha1' | 'md5', (text: unknown, encoding?: unknown) => string>;
-  hmac: Record<'sha256' | 'sha512', (key: unknown, text: unknown, encoding?: unknown) => string>;
+  hmac: Record<'sha256' | 'sha512', (key: unknown, text: unknown, options?: unknown) => string>;
 };
 
 // Tessere's own helpers, as an engine mounts them.
@@ -191,5 +193,107 @@ describe('util.std.hmac', () => {
       expect(error).toBeInstanceOf(ExpressionError);
       expect((error as Error).message).toBe(message);
     }
+  });
+
+  it('takes its encoding in an object of options too', () => {
+    expect(std.hmac.sha256('key', fox, {})).toBe(std.hmac.sha256('key', fox));
+    expect(std.hmac.sha256('key', fox, { key: 'text' })).toBe(std.hmac.sha256('key', fox));
+    expect(std.hmac.sha256('key', fox, { encoding: 'base64' })).toBe('97yD9DBThCSxMpjmqm+xQ+9NWaFJRhdZl0edvC0aPNg=');
+    expect(std.hmac.sha256('key', fox, { encoding: undefined, key: undefined })).toBe(std.hmac.sha256('key', fox));
+    expect(std.hmac.sha256('key', fox, Object.freeze({ encoding: 'base64url' }))).toBe(
+      std.hmac.sha256('key', fox, 'base64url'),
+    );
+  });
+
+  it('reads a key written in hex, base64 or base64url as the bytes it writes', () => {
+    const signature = std.hmac.sha256('key', fox);
+    expect(std.hmac.sha256('6b6579', fox, { key: 'hex' })).toBe(signature);
+    expect(std.hmac.sha256('6B6579', fox, { key: 'hex' })).toBe(signature);
+    expect(std.hmac.sha256('a2V5', fox, { key: 'base64' })).toBe(signature);
+    expect(std.hmac.sha256('a2V5', fox, { key: 'base64url' })).toBe(signature);
+    expect(std.hmac.sha512('a2V5', fox, { key: 'base64', encoding: 'hex' })).toBe(std.hmac.sha512('key', fox));
+    expect(std.hmac.sha256('a2V5', fox, { key: 'base64', encoding: 'base64' })).toBe(
+      std.hmac.sha256('key', fox, 'base64'),
+    );
+
+    // With or without its padding: "key=" is a2V5PQ== in Base64.
+    const padded = std.hmac.sha256('key=', fox);
+    expect(std.hmac.sha256('a2V5PQ==', fox, { key: 'base64' })).toBe(padded);
+    expect(std.hmac.sha256('a2V5PQ', fox, { key: 'base64' })).toBe(padded);
+    expect(std.hmac.sha256('a2V5PQ', fox, { key: 'base64url' })).toBe(padded);
+    expect(std.hmac.sha256('a2V5PQ==', fox, { key: 'base64url' })).toBe(padded);
+
+    // Bytes that aren't UTF-8, which a key of text can't give: 0xfb 0xff.
+    const raw = createHmac('sha256', Buffer.from([0xfb, 0xff]))
+      .update(fox)
+      .digest('hex');
+    expect(std.hmac.sha256('fbff', fox, { key: 'hex' })).toBe(raw);
+    expect(std.hmac.sha256('+/8=', fox, { key: 'base64' })).toBe(raw);
+    expect(std.hmac.sha256('-_8', fox, { key: 'base64url' })).toBe(raw);
+  });
+
+  it('chains HMACs, keying one with the hex of another, as AWS SigV4 does', () => {
+    const inner = createHmac('sha256', 'AWS4secret').update('20150830').digest();
+    const outer = createHmac('sha256', inner).update('us-east-1').digest('hex');
+
+    expect(std.hmac.sha256(std.hmac.sha256('AWS4secret', '20150830'), 'us-east-1', { key: 'hex' })).toBe(outer);
+    expect(
+      std.hmac.sha256(std.hmac.sha256('AWS4secret', '20150830', 'base64url'), 'us-east-1', { key: 'base64url' }),
+    ).toBe(outer);
+  });
+
+  it.each([
+    ['hex', '6b657'],
+    ['hex', '6b65zz'],
+    ['hex', '6b 65'],
+    ['hex', '0x6b65'],
+    ['hex', 'a2V5'],
+    ['base64', 'a2V5='],
+    ['base64', 'a2V5PQ='],
+    ['base64', 'a2V5PQ==='],
+    ['base64', 'a2V5P'],
+    ['base64', 'a2V 5'],
+    ['base64', 'a2V-'],
+    ['base64', 'QR=='],
+    ['base64', '=a2V5'],
+    ['base64url', 'a2V+'],
+    ['base64url', 'a2V/'],
+    ['base64url', 'a2V5PQ='],
+    ['base64url', 'a2V5\n'],
+  ])('refuses a key that is not %s, as %j, without saying what it is', (encoding, key) => {
+    const forms: Record<string, string> = {
+      hex: 'hex, as { key: "hex" } says it is: give it as an even number of the digits 0-9 and a-f',
+      base64:
+        'Base64, as { key: "base64" } says it is: give it in letters, digits, + and /, with = only as padding at its end',
+      base64url:
+        'Base64url, as { key: "base64url" } says it is: give it in letters, digits, - and _, with = only as padding at its end',
+    };
+    const error = thrown(() => std.hmac.sha256(key, fox, { key: encoding }));
+    expect(error).toBeInstanceOf(ExpressionError);
+    expect((error as Error).message).toBe(`util.std.hmac.sha256's key isn't ${forms[encoding]}`);
+    expect((error as Error).message).not.toContain(key);
+  });
+
+  it.each([
+    [
+      { key: 'utf8' },
+      'util.std.hmac.sha256 reads its key as "text", "hex", "base64" or "base64url": give one of them as key, or none for "text"',
+    ],
+    [{ key: 'HEX' }, 'util.std.hmac.sha256 reads its key as "text", "hex", "base64" or "base64url"'],
+    [{ key: null }, 'util.std.hmac.sha256 reads its key as "text", "hex", "base64" or "base64url"'],
+    [{ encoding: 'binary' }, 'util.std.hmac.sha256 gives its digest in "hex", "base64" or "base64url"'],
+    [{ encoding: 'hex', keys: 'hex' }, "util.std.hmac.sha256 has no option 'keys': its options are encoding and key"],
+    [{ secret: 'x' }, "util.std.hmac.sha256 has no option 'secret': its options are encoding and key"],
+    [
+      null,
+      'util.std.hmac.sha256 takes as its last argument the encoding of its digest, as "base64", or an object of its options, as { key: "hex" }',
+    ],
+    [16, 'util.std.hmac.sha256 takes as its last argument the encoding of its digest'],
+    [['hex'], 'util.std.hmac.sha256 takes as its last argument the encoding of its digest'],
+    [new Map([['key', 'hex']]), 'util.std.hmac.sha256 takes as its last argument the encoding of its digest'],
+  ])('refuses the options %j', (options, message) => {
+    const error = thrown(() => std.hmac.sha256('key', fox, options));
+    expect(error).toBeInstanceOf(ExpressionError);
+    expect((error as Error).message).toContain(message);
   });
 });

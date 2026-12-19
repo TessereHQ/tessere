@@ -173,6 +173,8 @@ const STD_SCRIPT = `Service
       basic: string
       digest: string
       signature: string
+      keyed: string
+      chained: string
       home: string
       resolver = {{ ({ ...state, home: config.home }) }}
     Steps
@@ -192,6 +194,10 @@ const STD_SCRIPT = `Service
         resolver = {{ util.std.hash.sha256(params.name) }}
       DataStep(signature)
         resolver = (pour){{ util.std.hmac.sha256 "key", params.name, "base64url" }}
+      DataStep(keyed)
+        resolver = (pour){{ util.std.hmac.sha256 "a2V5", params.name, key: "base64", encoding: "base64url" }}
+      DataStep(chained)
+        resolver = {{ util.std.hmac.sha256(util.std.hmac.sha256("key", params.name), params.name, { key: "hex" }) }}
 
   Workflow(decode)
     Params
@@ -212,6 +218,16 @@ const STD_SCRIPT = `Service
     Steps
       DataStep(digest)
         resolver = {{ util.std.hash.md5("abc", params.encoding) }}
+
+  Workflow(sign)
+    Params
+      key: string
+    Result
+      signature: string
+      resolver = {{ state }}
+    Steps
+      DataStep(signature)
+        resolver = {{ util.std.hmac.sha256(params.key, "text", { key: "base64" }) }}
 `;
 
 const STD_TESTS = `TestSuite
@@ -229,6 +245,8 @@ const STD_TESTS = `TestSuite
         basic = "a b&c/é"
         digest = "5655751e0d6fa01e9ec592a4fc15fe8151e791c3ea86ed2ecc9c13991a06609a"
         signature = "kkLFX2qs7VVYcmIdyi220X8cK3ZmLyxrQas6LfZQ5Kg"
+        keyed = "kkLFX2qs7VVYcmIdyi220X8cK3ZmLyxrQas6LfZQ5Kg"
+        chained = "8a9fa13f1e3a9a51128c887e80c49533b712437b5f3786ac3693964c82767213"
         home = "https://example.com/?q=a%20b&tag=1&tag=2"
   Test(malformed)
     Workflow(@decode)
@@ -244,10 +262,17 @@ const STD_TESTS = `TestSuite
     Expect
       outcome = "failed"
       that = {{ error.message.includes('util.std.hash.md5 gives its digest in "hex", "base64" or "base64url"') }}
+  Test(key)
+    Workflow(@sign)
+      params
+        key = "a2V-"
+    Expect
+      outcome = "failed"
+      that = {{ error.message.includes("util.std.hmac.sha256's key isn't Base64") && !error.message.includes("a2V-") }}
 `;
 
 describe("Tessere's own helpers on util.std (CORE-053)", () => {
-  it('are called by JavaScript and CoffeeScript, and fail a step with malformed text or an unknown encoding', async () => {
+  it('are called by JavaScript and CoffeeScript, and fail a step with malformed text, an unknown encoding or a malformed key', async () => {
     const dir = await project(STD_SCRIPT, STD_TESTS);
     const result = await (await runtime()).test(join(dir, 'index.test.tess'));
     expect(result.diagnostics.map(String)).toEqual([]);
@@ -259,6 +284,7 @@ describe("Tessere's own helpers on util.std (CORE-053)", () => {
       ['links', []],
       ['malformed', []],
       ['encoding', []],
+      ['key', []],
     ]);
   });
 

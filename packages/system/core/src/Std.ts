@@ -110,12 +110,82 @@ function hash(algorithm: 'sha256' | 'sha512' | 'sha1' | 'md5', text: unknown, en
   return createHash(algorithm).update(data, 'utf8').digest(encodingOf(helper, encoding));
 }
 
-// The HMAC of text's UTF-8 bytes, with a key's.
-function hmac(algorithm: 'sha256' | 'sha512', key: unknown, text: unknown, encoding: unknown): string {
+// How an HMAC's key can be written, the first by default: as text, whose
+// UTF-8 bytes are the key, or as the bytes themselves in hex or Base64.
+const KEY_ENCODINGS = ['text', 'hex', 'base64', 'base64url'] as const;
+
+type KeyEncoding = (typeof KEY_ENCODINGS)[number];
+
+// What each way of writing a key in bytes is made of, for its error.
+const KEY_FORMS: Record<Exclude<KeyEncoding, 'text'>, string> = {
+  hex: 'hex, as { key: "hex" } says it is: give it as an even number of the digits 0-9 and a-f',
+  base64:
+    'Base64, as { key: "base64" } says it is: give it in letters, digits, + and /, with = only as padding at its end',
+  base64url:
+    'Base64url, as { key: "base64url" } says it is: give it in letters, digits, - and _, with = only as padding at its end',
+};
+
+function keyEncodingOf(helper: string, value: unknown): KeyEncoding {
+  if (value === undefined) {
+    return 'text';
+  }
+  if (!(KEY_ENCODINGS as readonly unknown[]).includes(value)) {
+    throw new ExpressionError(
+      `util.std.${helper} reads its key as "text", "hex", "base64" or "base64url": give one of them as key, or none for "text"`,
+    );
+  }
+  return value as KeyEncoding;
+}
+
+// What an HMAC's last argument says: the encoding of its digest, as text, or
+// an object of its options, the digest's encoding and how its key is written.
+function hmacOptions(helper: string, value: unknown): { encoding: Encoding; key: KeyEncoding } {
+  if (value === undefined || typeof value === 'string') {
+    return { encoding: encodingOf(helper, value), key: 'text' };
+  }
+  if (!isPlainObject(value)) {
+    throw new ExpressionError(
+      `util.std.${helper} takes as its last argument the encoding of its digest, as "base64", or an object of its options, as { key: "hex" }`,
+    );
+  }
+  for (const name of Object.keys(value)) {
+    if (name !== 'encoding' && name !== 'key') {
+      throw new ExpressionError(`util.std.${helper} has no option '${name}': its options are encoding and key`);
+    }
+  }
+  return { encoding: encodingOf(helper, value.encoding), key: keyEncodingOf(helper, value.key) };
+}
+
+// The bytes of a key, read strictly: Node.js itself skips what it can't
+// read, such as an odd hex digit, a space or a character of the other
+// Base64 alphabet, so the key must be exactly as its encoding writes its
+// bytes, with or without the padding of Base64. Its errors never hold it.
+function keyOf(helper: string, key: string, encoding: KeyEncoding): string | Buffer {
+  if (encoding === 'text') {
+    return key;
+  }
+  const bytes = Buffer.from(key, encoding);
+  const written = bytes.toString(encoding).replace(/=+$/, '');
+  const valid =
+    encoding === 'hex'
+      ? /^(?:[0-9a-f]{2})*$/i.test(key)
+      : key === written || key === written.padEnd(Math.ceil(written.length / 4) * 4, '=');
+  if (!valid) {
+    throw new ExpressionError(`util.std.${helper}'s key isn't ${KEY_FORMS[encoding]}`);
+  }
+  return bytes;
+}
+
+// The HMAC of text's UTF-8 bytes, with a key's, or with the bytes that the
+// key writes in hex or Base64, if its options say so.
+function hmac(algorithm: 'sha256' | 'sha512', key: unknown, text: unknown, options: unknown): string {
   const helper = `hmac.${algorithm}`;
   const secret = textOf(helper, key, 'its key');
   const data = textOf(helper, text, 'its text');
-  return createHmac(algorithm, secret).update(data, 'utf8').digest(encodingOf(helper, encoding));
+  const { encoding, key: written } = hmacOptions(helper, options);
+  return createHmac(algorithm, keyOf(helper, secret, written))
+    .update(data, 'utf8')
+    .digest(encoding);
 }
 
 function deepFreeze<T extends object>(value: T): T {
@@ -144,8 +214,8 @@ const STD = deepFreeze({
     md5: (text: unknown, encoding?: unknown): string => hash('md5', text, encoding),
   },
   hmac: {
-    sha256: (key: unknown, text: unknown, encoding?: unknown): string => hmac('sha256', key, text, encoding),
-    sha512: (key: unknown, text: unknown, encoding?: unknown): string => hmac('sha512', key, text, encoding),
+    sha256: (key: unknown, text: unknown, options?: unknown): string => hmac('sha256', key, text, options),
+    sha512: (key: unknown, text: unknown, options?: unknown): string => hmac('sha512', key, text, options),
   },
 });
 
@@ -170,9 +240,9 @@ const STD_ENTRY: UtilEntry = {
     'hash.md5':
       'The MD5 digest of the UTF-8 bytes of text, in hex, "base64" or "base64url", as hash.sha256 gives its own: util.std.hash.md5("abc") is "900150983cd24fb0d6963f7d28e17f72". Only for a system that asks for MD5, never for security, which it no longer gives.',
     'hmac.sha256':
-      'The HMAC-SHA256 of the UTF-8 bytes of text with a key that is text, such as a signature an API asks for, in lower-case hex, or in "base64" or "base64url" if its third argument says so: util.std.hmac.sha256("key", "The quick brown fox jumps over the lazy dog") is "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8".',
+      'The HMAC-SHA256 of the UTF-8 bytes of text with a key, such as a signature an API asks for, in lower-case hex, or in "base64" or "base64url" if its third argument says so. The key is text, whose UTF-8 bytes it uses, unless the third argument is an object of options, { encoding, key }, whose key says that the key writes its bytes in "hex", "base64" or "base64url", as a secret often does, or as the hex of another HMAC does: util.std.hmac.sha256("key", "The quick brown fox jumps over the lazy dog") is "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8", and so is util.std.hmac.sha256("6b6579", "The quick brown fox jumps over the lazy dog", { key: "hex" }).',
     'hmac.sha512':
-      'The HMAC-SHA512 of the UTF-8 bytes of text with a key that is text, in lower-case hex, or in "base64" or "base64url" if its third argument says so: util.std.hmac.sha512(config.secret, text, "base64url").',
+      'The HMAC-SHA512 of the UTF-8 bytes of text with a key, in lower-case hex, or in "base64" or "base64url" if its third argument says so, or with options, { encoding, key }, as hmac.sha256 takes them: util.std.hmac.sha512(config.secret, text, { encoding: "base64url", key: "base64" }).',
   },
   varies: false,
 };
