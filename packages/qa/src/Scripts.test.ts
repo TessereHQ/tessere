@@ -473,6 +473,18 @@ describe('a script on the QA distribution', () => {
     expect(diagnostics.map((diagnostic) => diagnostic.code)).toContain(code);
   });
 
+  // The session's id is the runtime's (EXC-004), so validate refuses a
+  // listener's Session that gives it, at the line that does (DSL-139), and
+  // takes one that gives only other keys, as the script's does.
+  it("refuses a listener's Session that gives the id, which only the runtime sets", async () => {
+    const edit = replacing('    Session\n', "    Session\n      id = {{ request.headers['x-request-id'] }}\n");
+    const line = edit(SCRIPT).split('\n').indexOf("      id = {{ request.headers['x-request-id'] }}");
+    const { diagnostics } = await validate(edit);
+    expect(diagnostics.map(({ code, message, location }) => ({ code, message, line: location?.line }))).toEqual([
+      { code: 'DSL_INVALID_VALUE', message: "Session cannot have 'id', which only the runtime sets", line },
+    ]);
+  });
+
   it('rejects a missing required attribute', async () => {
     const { diagnostics } = await validate(replacing('path = "/api/v1/resource"\n', '\n'));
     expect(diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['DSL_MISSING_REQUIRED']);

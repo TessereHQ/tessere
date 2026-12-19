@@ -648,6 +648,66 @@ ${indent(body, 6)}`),
   });
 });
 
+describe('keys only the runtime sets (DSL-139)', () => {
+  // Shaped as a listener's Session, whose id only the runtime sets
+  // (EXC-004), beside an attribute whose object reserves keys too.
+  const reserved: Manifest = {
+    types: {
+      Service: {
+        kind: 'service',
+        id: 'none',
+        schema: { type: 'object', properties: { Listeners: list(ofKind('listener')) } },
+      },
+      Listener: {
+        kind: 'listener',
+        id: 'required',
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            Session: { type: 'object', 'x-tessere': { expression: 'runtime', reservedKeys: ['id'] } },
+            data: { type: 'object', 'x-tessere': { expression: 'runtime', reservedKeys: ['id', 'kind'] } },
+          },
+        },
+      },
+    },
+  };
+  const validator = new Validator([reserved], engines, 'Service');
+  // Each diagnostic with the line it is reported at, counted from 0: the
+  // listener's body starts at line 3.
+  const run = (body: string) =>
+    validator
+      .validate(
+        parse(`Service
+  Listeners
+    Listener(l)
+${indent(body, 6)}`),
+      )
+      .map(({ code, message, location }) => `${String(location?.line)}: ${code}: ${message}`);
+
+  it('reports a key of a block that its schema reserves, where it is written', () => {
+    expect(run('Session\n  tenant = {{ request }}\n  id = {{ request }}')).toEqual([
+      "5: DSL_INVALID_VALUE: Session cannot have 'id', which only the runtime sets",
+    ]);
+  });
+
+  it('reports a key of an object written as a literal that its schema reserves', () => {
+    expect(run('data\n  name = "a"\n  kind = "b"\n  id = "c"')).toEqual([
+      "5: DSL_INVALID_VALUE: 'data' cannot have 'kind', which only the runtime sets",
+      "6: DSL_INVALID_VALUE: 'data' cannot have 'id', which only the runtime sets",
+    ]);
+  });
+
+  it("takes keys that aren't reserved, and the reserved keys of an object inside the value", () => {
+    expect(run('Session\n  tenant = {{ request }}\n  user\n    id = {{ request }}')).toEqual([]);
+    expect(run('data\n  name = "a"\n  nested\n    kind = "b"')).toEqual([]);
+  });
+
+  it('leaves an object given as an expression to the runtime, since its keys are known only then', () => {
+    expect(run('data = {{ ({ id: "c" }) }}')).toEqual([]);
+  });
+});
+
 describe('first match: blocks that are never reached', () => {
   const condition: ManifestSchema = { 'x-tessere': { expression: 'runtime' } };
   const firstMatch = (items: ManifestSchema, options: { attribute: string; per?: string }): ManifestSchema => ({

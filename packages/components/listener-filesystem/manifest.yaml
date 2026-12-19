@@ -24,10 +24,10 @@ types:
         Session:
           type: object
           description: >-
-            Values of your own for the session each change is handled in, such as `file = {{ file.path }}`. Every
-            record of the change's run holds them in its `session`, beside the `id`, which can't be one of them; one
-            that is undefined is left out.
-          x-tessere: { expression: runtime, scope: [file] }
+            Values of your own for the session each change is handled in, such as `file = {{ file.path }}`. Every record
+            of the change's run holds them in its `session`, beside the `id`, which only the runtime sets:
+            `tessere validate` refuses one named `id`, and one that is undefined is left out.
+          x-tessere: { expression: runtime, scope: [file], reservedKeys: [id] }
         # The names of the session values that also go on spans (LSN-011).
         traced:
           type: array

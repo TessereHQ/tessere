@@ -140,11 +140,11 @@ afterEach(async () => {
   await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-async function teashop(): Promise<string> {
+async function teashop(script = TEASHOP): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'tessere-qa-app-'));
   dirs.push(dir);
   const file = join(dir, 'teashop.tess');
-  await writeFile(file, TEASHOP);
+  await writeFile(file, script);
   return file;
 }
 
@@ -243,6 +243,24 @@ describe('an app', () => {
     expect(events(records).map(([name]) => name)).toEqual(['command.failed']);
     expect(events(records)[0]?.[1]).toMatchObject({ command: 'quote', reason: 'workflow', exitCode: 4 });
     expect(eventsOf(records).some(({ name }) => name === 'assertion.failed')).toBe(true);
+  });
+
+  // The session's id is the runtime's (EXC-004), so validate refuses a
+  // command's Session that gives it, at the line that does (DSL-139).
+  it("refuses a command's Session that gives the id, which only the runtime sets", async () => {
+    const from = '    Session\n';
+    expect(TEASHOP).toContain(from);
+    const script = TEASHOP.replace(from, `${from}      id = {{ command.arguments.country }}\n`);
+    const line = script.split('\n').indexOf('      id = {{ command.arguments.country }}');
+    const runtime = await Runtime.create(apps, { env: { LOG_LEVEL: 'fatal' } });
+    try {
+      const { diagnostics } = await runtime.validate(await teashop(script));
+      expect(diagnostics.map(({ code, message, location }) => ({ code, message, line: location?.line }))).toEqual([
+        { code: 'DSL_INVALID_VALUE', message: "Session cannot have 'id', which only the runtime sets", line },
+      ]);
+    } finally {
+      await runtime.close();
+    }
   });
 
   it("answers a line it can't read with the CLI's help, and runs nothing", async () => {

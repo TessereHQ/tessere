@@ -177,7 +177,7 @@ HttpListener(api)
   // ...
 ```
 
-Every record of the request holds these values in its `session`, beside the `id`, as in `session.requestId`. A value that is undefined, such as a header the request doesn't have, is left out, and `id` can't be one of yours. If the block fails, the request is still handled, with only the session's `id`, and the listener reports `session.unmapped`. Workflows can't read the session: pass what a workflow needs through the handler's `params`.
+Every record of the request holds these values in its `session`, beside the `id`, as in `session.requestId`. A value that is undefined, such as a header the request doesn't have, is left out, and `id` can't be one of yours: `tessere validate` refuses it. If the block fails, the request is still handled, with only the session's `id`, and the listener reports `session.unmapped`. Workflows can't read the session: pass what a workflow needs through the handler's `params`.
 
 While telemetry is on, each request's span has the session's `id`, as `tessere.session.id`. A value of yours goes on it only if `traced` names it, as above, where `requestId` is on the span as `tessere.session.requestId`, so that a trace can be found by it. Name only what a trace is found by, never personal data. A name the `Session` doesn't give adds nothing.
 

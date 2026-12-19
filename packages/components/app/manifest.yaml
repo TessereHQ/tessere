@@ -224,10 +224,11 @@ types:
             Session:
               type: object
               description: >-
-                Values of your own for the session the command runs in, such as `country = {{
-                command.arguments.country }}`. Every record of the run holds them in its `session`, beside the `id`,
-                which can't be one of them; one that is undefined is left out.
-              x-tessere: { expression: runtime, scope: [command] }
+                Values of your own for the session the command runs in, such as
+                `country = {{ command.arguments.country }}`. Every record of the run holds them in its `session`, beside
+                the `id`, which only the runtime sets: `tessere validate` refuses one named `id`, and one that is
+                undefined is left out.
+              x-tessere: { expression: runtime, scope: [command], reservedKeys: [id] }
             # The names of the session values that also go on spans (LSN-011).
             traced:
               type: array
