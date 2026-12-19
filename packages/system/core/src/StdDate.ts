@@ -789,9 +789,7 @@ function fromParts(parts: unknown): string {
   // Year, month and day are all there, as checked above.
   const dated = fields as unknown as Polyfill.DateTimeLikeObject;
   if (!hasDate) {
-    return fromFields('fromParts', 'plain time', () =>
-      T.PlainTime.from(fields as Polyfill.TimeLikeObject, options).toString(),
-    );
+    return fromFields('fromParts', 'plain time', () => T.PlainTime.from(fields, options).toString());
   }
   return hasTime
     ? fromFields('fromParts', 'plain date-time', () => T.PlainDateTime.from(dated, options).toString())
