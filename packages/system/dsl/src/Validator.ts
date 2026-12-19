@@ -460,6 +460,7 @@ class Validation {
     }
     if (!place.unresolved && schema !== undefined) {
       this.checkRequired(node, schema, place);
+      this.checkReservedKeys([...node.attributes, ...node.children], schema, node.name, node.location);
       this.checkKeysOf(node, schema);
       this.checkMissingRequests(node, schema);
     }
@@ -1612,6 +1613,31 @@ class Validation {
     }
   }
 
+  // Keys that only the runtime sets, such as a session's id (EXC-004): a
+  // block, or an object written as a literal, can't give them, and each is
+  // reported where it is written (DSL-139). An object given as an
+  // expression isn't checked, since its keys are known only when it runs.
+  private checkReservedKeys(
+    entries: readonly { readonly name: string; readonly location: SourceLocation | null }[],
+    schema: ManifestSchema,
+    owner: string,
+    location: SourceLocation | null,
+  ): void {
+    const reserved = schema['x-tessere']?.reservedKeys;
+    if (reserved === undefined) {
+      return;
+    }
+    for (const entry of entries) {
+      if (reserved.includes(entry.name)) {
+        this.report(
+          'DSL_INVALID_VALUE',
+          `${owner} cannot have '${entry.name}', which only the runtime sets`,
+          entry.location ?? location,
+        );
+      }
+    }
+  }
+
   private checkObjectKeys(
     value: ObjectValue,
     schema: ManifestSchema,
@@ -1647,6 +1673,7 @@ class Validation {
     if (some !== undefined && !some.some((name) => keys.has(name)) && complete) {
       this.report('DSL_MISSING_REQUIRED', `'${path}' needs at least one of: ${listOf(some)}`, location);
     }
+    this.checkReservedKeys(value.entries, schema, `'${path}'`, location);
     const given = new Map(
       value.entries.map((entry) => [entry.name, { location: entry.location ?? location, value: entry.value }]),
     );

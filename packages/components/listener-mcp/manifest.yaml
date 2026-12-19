@@ -40,7 +40,8 @@ types:
           description: >-
             Attributes of each request's session, from `request`: its `method`, `path` and `headers`. Every record of
             the request holds them, and the tools' `params` and `Event` blocks read them as `session`.
-          x-tessere: { expression: runtime, scope: [request] }
+            `tessere validate` refuses one named `id`, which only the runtime sets.
+          x-tessere: { expression: runtime, scope: [request], reservedKeys: [id] }
         # The names of the session values that also go on spans (LSN-011).
         traced:
           type: array

@@ -163,6 +163,12 @@ export type SchemaOptions = {
   /** On a type's schema: ids its blocks may not have, such as names a protocol uses itself. */
   reservedIds?: string[];
   /**
+   * On an object's schema, or a type's: keys that only the runtime sets, such
+   * as a session's `id` (EXC-004), which the object, written as a block or a
+   * literal, may not have.
+   */
+  reservedKeys?: string[];
+  /**
    * On a property of an event's data: the field is safe to show to clients,
    * such as those that follow a run as it happens (CORE-039). Fields that are
    * not marked are only logged.

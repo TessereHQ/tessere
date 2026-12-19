@@ -3509,7 +3509,7 @@ HttpListener(api)
   // ...
 ```
 
-Every record of the request then holds them in its `session`, beside the `id`, as in `"session": { "id": "…", "requestId": "…" }`. Nothing else of the request reaches the log, so leave out anything that shouldn't be logged, such as an `authorization` header. Workflows can't read the session: pass what a workflow needs through the handler's `params`.
+Every record of the request then holds them in its `session`, beside the `id`, as in `"session": { "id": "…", "requestId": "…" }`. The `id` is Tessere's, so `tessere validate` refuses a `Session` that gives one. Nothing else of the request reaches the log, so leave out anything that shouldn't be logged, such as an `authorization` header. Workflows can't read the session: pass what a workflow needs through the handler's `params`.
 
 While [telemetry](#traces-and-metrics) is on, the span of each request carries only the session's `id`. To find a request's trace by such a value too, name it in the listener's `traced`, which puts it on the span as `tessere.session.<name>`:
 

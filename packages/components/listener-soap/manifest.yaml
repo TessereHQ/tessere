@@ -21,9 +21,12 @@ types:
           description: >-
             Values of your own for the session each call is handled in, such as
             `messageId = {{ addressing?.messageId }}`. Every record of the call holds them in its `session`, beside the
-            `id`, which can't be one of them; one that is undefined is left out. They read the call as it came in,
-            before anything else runs.
-          x-tessere: { expression: runtime, scope: [request, headers, httpHeaders, soap, security, addressing, client] }
+            `id`, which only the runtime sets: `tessere validate` refuses one named `id`, and one that is undefined is
+            left out. They read the call as it came in, before anything else runs.
+          x-tessere:
+            expression: runtime
+            scope: [request, headers, httpHeaders, soap, security, addressing, client]
+            reservedKeys: [id]
         # The names of the session values that also go on spans (LSN-011).
         traced:
           type: array

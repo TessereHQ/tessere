@@ -19,9 +19,9 @@ types:
           description: >-
             Values of your own for the session each request is handled in, such as
             `requestId = {{ request.headers["x-request-id"] }}`. Every record of the request holds them in its
-            `session`, beside the `id`, which can't be one of them; one that is undefined is left out. They read the
-            request as it came in, before anything else runs.
-          x-tessere: { expression: runtime, scope: [request] }
+            `session`, beside the `id`, which only the runtime sets: `tessere validate` refuses one named `id`, and one
+            that is undefined is left out. They read the request as it came in, before anything else runs.
+          x-tessere: { expression: runtime, scope: [request], reservedKeys: [id] }
         # The names of the session values that also go on spans (LSN-011).
         traced:
           type: array
