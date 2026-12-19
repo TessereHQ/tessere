@@ -49,6 +49,6 @@
   },
   "dependencies": {
     "@tessere/core": "^0",
-    "mongodb": "^7.10.0"
+    "mongodb": "^7.10.1"
   }
 }
