@@ -1,5 +1,15 @@
 # @tessere/expression-javascript
 
+## 0.4.1
+
+### Patch Changes
+
+- [#483](https://github.com/TessereHQ/tessere/pull/483) [`1ffbf2e`](https://github.com/TessereHQ/tessere/commit/1ffbf2ec2d76a20f3cf41437dcdd1ca5279c9057) Thanks [@northern](https://github.com/northern)! - `validate` no longer warns that a JavaScript expression has no return statement when its body only throws, such as `{{ throw "x" }}`, or when each of its paths ends in a `throw`.
+
+- [#542](https://github.com/TessereHQ/tessere/pull/542) [`9759f84`](https://github.com/TessereHQ/tessere/commit/9759f844606ec92e6d7bec7f41b803674307a38e) Thanks [@northern](https://github.com/northern)! - Expressions find Tessere's own helpers on `util.std`, in every distribution and every engine, also one that the distribution mounts no helpers on: `util.std.url.encode(text)` and `util.std.url.decode(text)` percent-encode a value for a URL and decode it, as `encodeURIComponent` and `decodeURIComponent` do, `util.std.url.query(object)` gives an encoded query string, without `undefined` and `null` values and with a key for each item of a list, and `util.std.base64.encode(text)` and `util.std.base64.decode(text)` give the Base64 of text and the text again. Malformed text fails the expression with a clear error. `tessere validate`, `tessere export components` and the agent skill know them, with a description of each.
+
+- [#545](https://github.com/TessereHQ/tessere/pull/545) [`008d8ea`](https://github.com/TessereHQ/tessere/commit/008d8eab5a9484860cc8d5e470a56c7d6cecea67) Thanks [@northern](https://github.com/northern)! - Expressions can hash text and sign it with Tessere's own helpers, in every distribution and every engine: `util.std.hash.sha256(text)`, and `sha512`, `sha1` and `md5`, gives the digest of the text's UTF-8 bytes, and `util.std.hmac.sha256(key, text)`, and `sha512`, its HMAC with a key, such as a signature an API asks for. Both give lower-case hex, or Base64 with `"base64"` or `"base64url"` as their last argument. An HMAC's key is text, or bytes written in hex or Base64 when its last argument is `{ key: "hex" }`, `{ key: "base64" }` or `{ key: "base64url" }`, with `encoding` beside it, for a secret given in Base64, or a key that is another HMAC, as AWS SigV4 chains them: `util.std.hmac.sha256(util.std.hmac.sha256(k, a), b, { key: "hex" })`. A key or text that isn't a string, a key that isn't valid in its encoding, or another encoding or option, fails the expression with a clear error. `sha1` and `md5` are for systems that ask for them, not for security. `tessere validate`, `tessere export components` and the agent skill know them, with a description of each.
+
 ## 0.4.0
 
 ### Minor Changes

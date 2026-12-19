@@ -1,5 +1,19 @@
 # @tessere/runtime
 
+## 0.7.0
+
+### Minor Changes
+
+- [#542](https://github.com/TessereHQ/tessere/pull/542) [`9759f84`](https://github.com/TessereHQ/tessere/commit/9759f844606ec92e6d7bec7f41b803674307a38e) Thanks [@northern](https://github.com/northern)! - **Breaking:** A distribution's `services.yaml` can no longer mount a `util` helper named `std`, which is Tessere's own: the service definition doesn't load, and `tessere distro check` refuses it. Give such a helper another name. Every expression engine that takes helpers now has `util`, also one the distribution mounts nothing on, so an expression there can no longer declare a variable named `util` of its own.
+
+- [#542](https://github.com/TessereHQ/tessere/pull/542) [`9759f84`](https://github.com/TessereHQ/tessere/commit/9759f844606ec92e6d7bec7f41b803674307a38e) Thanks [@northern](https://github.com/northern)! - Expressions find Tessere's own helpers on `util.std`, in every distribution and every engine, also one that the distribution mounts no helpers on: `util.std.url.encode(text)` and `util.std.url.decode(text)` percent-encode a value for a URL and decode it, as `encodeURIComponent` and `decodeURIComponent` do, `util.std.url.query(object)` gives an encoded query string, without `undefined` and `null` values and with a key for each item of a list, and `util.std.base64.encode(text)` and `util.std.base64.decode(text)` give the Base64 of text and the text again. Malformed text fails the expression with a clear error. `tessere validate`, `tessere export components` and the agent skill know them, with a description of each.
+
+### Patch Changes
+
+- [#501](https://github.com/TessereHQ/tessere/pull/501) [`231ff48`](https://github.com/TessereHQ/tessere/commit/231ff485fc7940aad11636f54f5d9a2a961e6a8a) Thanks [@northern](https://github.com/northern)! - In `tessere test`, a GraphQL query whose fields run the same workflow at once, such as a field of each item of a list, or workflows that share a definition, is answered as the service answers it, instead of failing with `Internal error` because the workflow "depends on itself". Its chapter of the agent skill no longer says to mock the workflow.
+
+- [#523](https://github.com/TessereHQ/tessere/pull/523) [`d3a72e7`](https://github.com/TessereHQ/tessere/commit/d3a72e729cab3d976e85071c8fb48d75511bd165) Thanks [@northern](https://github.com/northern)! - An app answers `--help`, `--version` and an empty line even when a variable that its `Config` needs isn't set. A line that runs a command still fails, naming the variable.
+
 ## 0.6.0
 
 ### Minor Changes

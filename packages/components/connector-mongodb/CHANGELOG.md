@@ -1,5 +1,11 @@
 # @tessere/connector-mongodb
 
+## 0.3.1
+
+### Patch Changes
+
+- [#505](https://github.com/TessereHQ/tessere/pull/505) [`01efd2c`](https://github.com/TessereHQ/tessere/commit/01efd2caed7338ddcc6a85108a7065a6463f381a) Thanks [@northern](https://github.com/northern)! - When the service starts and the check of the queries fails unexpectedly, such as with an error of the driver, the error now says that the check failed unexpectedly, with the driver's message and the code `MYSQL_ERROR` or `MONGODB_ERROR`. It no longer says that the queries are not valid, nor, for MySQL, that the database can't be reached. An error with a code of its own, such as a user that may not read a table or list the collections, says that the connector can't check the queries, and why, and only a query that is not valid is said to be.
+
 ## 0.3.0
 
 ### Minor Changes

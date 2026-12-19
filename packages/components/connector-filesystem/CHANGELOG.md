@@ -1,5 +1,11 @@
 # @tessere/connector-filesystem
 
+## 0.3.1
+
+### Patch Changes
+
+- [#486](https://github.com/TessereHQ/tessere/pull/486) [`f3c2fc5`](https://github.com/TessereHQ/tessere/commit/f3c2fc5e480422b83980bbd057a15d03fb4b63fc) Thanks [@northern](https://github.com/northern)! - A `ConnectorStep` of the filesystem connector no longer fails when it passes an option whose value is `undefined`, such as `mode = {{ params.mode }}` with no `mode` given, to an operation that doesn't take it: the option counts as left out.
+
 ## 0.3.0
 
 ### Minor Changes

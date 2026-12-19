@@ -1,5 +1,19 @@
 # @tessere/listener-kafka
 
+## 0.4.0
+
+### Minor Changes
+
+- [#543](https://github.com/TessereHQ/tessere/pull/543) [`fbd428f`](https://github.com/TessereHQ/tessere/commit/fbd428ff19753d39063a8454b29240583b9317b4) Thanks [@northern](https://github.com/northern)! - A listener, and an app's `Command`, take `traced`, the names of values of its `Session` that also go on the span of each event, as `tessere.session.<name>`, such as `traced = ["correlationId"]`, so that a trace can be found by a request's correlation id. Without it, a span carries only the session's id.
+
+- [#546](https://github.com/TessereHQ/tessere/pull/546) [`bd3e6af`](https://github.com/TessereHQ/tessere/commit/bd3e6afc02eaecbc0ec502659009058a05aa8bdd) Thanks [@northern](https://github.com/northern)! - **Breaking:** `tessere validate` and the editor now refuse a listener's or a command's `Session` that gives `id`, which only the runtime sets, with `DSL_INVALID_VALUE` at the line that gives it, and a service or app whose script has one no longer starts, rather than accepting the script and leaving `id` out of every session when it runs, with a `session.unmapped` warning in the log. Remove the attribute, or give the value another name, such as `requestId`.
+
+### Patch Changes
+
+- [#524](https://github.com/TessereHQ/tessere/pull/524) [`3e639e7`](https://github.com/TessereHQ/tessere/commit/3e639e7f9c1ed7010cd5630155bd950531bc9fd3) Thanks [@northern](https://github.com/northern)! - A Kafka connector or listener whose password Kafka refuses now stops the service's start at once with `KAFKA_AUTHENTICATION`, rather than with `KAFKA_CONNECTION` once its timeout or its retries end.
+
+- [#521](https://github.com/TessereHQ/tessere/pull/521) [`227304e`](https://github.com/TessereHQ/tessere/commit/227304e66c170c3d6127141c7b368c3ce96c9872) Thanks [@northern](https://github.com/northern)! - `tessere validate` now reports a Kafka route's failure settings that don't go together, which stopped the service from starting: a `retryCount` with `onFailure = "retry"`, a `deadLetter` without `onFailure = "dead-letter"`, and `dead-letter` without a `deadLetter`.
+
 ## 0.3.0
 
 ### Minor Changes

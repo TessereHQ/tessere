@@ -1,6 +1,6 @@
 {
   "name": "@tessere/expression-mustache",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Mustache expression engine for Tessere.",
   "keywords": [
     "tessere",

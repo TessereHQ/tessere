@@ -1,5 +1,21 @@
 # @tessere/dsl
 
+## 0.5.0
+
+### Minor Changes
+
+- [#489](https://github.com/TessereHQ/tessere/pull/489) [`cdf6d1a`](https://github.com/TessereHQ/tessere/commit/cdf6d1adc1838e254effcce53ede08fe282d17a0) Thanks [@northern](https://github.com/northern)! - **Breaking:** A schema with both `exactlyOne` and `atMostOne`, such as the Redis connector's request, now has both checked. `validate`, and so `tessere test`, refuse a step that gives more than one of `value`, `values`, `members`, `field` and `fields`, with `DSL_EXCLUSIVE`, where they accepted it before, such as under a test that mocks the Redis connector; against a real Redis such a step already failed when it ran. A test's mock of such a request, and the values a component is built from, are checked the same way.
+
+- [#518](https://github.com/TessereHQ/tessere/pull/518) [`b4f8e7d`](https://github.com/TessereHQ/tessere/commit/b4f8e7d46aa2854f9b0492c0300b87733a43a2c7) Thanks [@northern](https://github.com/northern)! - A component's manifest can now say that an attribute is allowed only for some values of another attribute, with `x-tessere.onlyWhen`, or required for some, with `x-tessere.requiredWhen`, such as a route's `retryCount`, which only some values of `onFailure` use. `tessere validate` reports a script that breaks such a rule at the attribute, naming both attributes and the values, and the values a component is built from are checked the same way. When the other attribute is left out, its default counts; when it is an expression or a placeholder, the rule isn't checked. Hovers and `tessere export components --type` say when an attribute is allowed or required.
+
+- [#546](https://github.com/TessereHQ/tessere/pull/546) [`bd3e6af`](https://github.com/TessereHQ/tessere/commit/bd3e6afc02eaecbc0ec502659009058a05aa8bdd) Thanks [@northern](https://github.com/northern)! - A manifest can name the keys of an object that only the runtime sets, with `x-tessere: { reservedKeys: [...] }` on the object's schema, and `tessere validate` and the editor refuse a block, or an object written as a literal, that gives one of them, with `DSL_INVALID_VALUE` at the key.
+
+### Patch Changes
+
+- [#488](https://github.com/TessereHQ/tessere/pull/488) [`2462fec`](https://github.com/TessereHQ/tessere/commit/2462fec8c796e03c53793b23d53ddd5dc850ed4b) Thanks [@northern](https://github.com/northern)! - An attribute that takes a text or a list, such as the `brokers` of a `KafkaConnector`, is now described as both in the editor's hover and in the attribute tables of `tessere export components --type`: `string, at least 1 characters, or a list of (string, at least 1 characters), at least 1`, rather than `a list of string, at least 1 characters, at least 1 characters, at least 1`. Those descriptions, and the tables of a connector's request and response, now give each limit beside the type it limits.
+
+- [#508](https://github.com/TessereHQ/tessere/pull/508) [`ba8125c`](https://github.com/TessereHQ/tessere/commit/ba8125c12dd5c1eb3544edafbc5c7dbf63aeb307) Thanks [@northern](https://github.com/northern)! - `tessere export components --type` says where a block's id is required and where it is refused, whatever its type says: `--type LogStep`, and the other steps, give `required in Workflow.Steps and BundleStep.Steps, none in ForEachStep.Step, SwitchStep.Case.Step and SwitchStep.Default.Step`, rather than only `id?`, which made the id look optional in a workflow's `Steps`.
+
 ## 0.4.0
 
 ### Minor Changes

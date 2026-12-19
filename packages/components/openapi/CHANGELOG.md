@@ -1,5 +1,17 @@
 # @tessere/openapi
 
+## 0.3.0
+
+### Minor Changes
+
+- [#509](https://github.com/TessereHQ/tessere/pull/509) [`839aeb0`](https://github.com/TessereHQ/tessere/commit/839aeb000d09e1ddc172f713c259f0d75938acec) Thanks [@northern](https://github.com/northern)! - The OpenAPI connector writes a form body as the document's `encoding` says: a list as `tags=a&tags=b`, an object by its keys, each property with its own `style` and `explode`, or as JSON where its `contentType` is JSON. A list or an object inside a property, and a value that its style can't carry, fail the step with `OPENAPI_INVALID_REQUEST`, where they were sent as `a%2Cb` and `[object Object]`.
+
+### Patch Changes
+
+- [#491](https://github.com/TessereHQ/tessere/pull/491) [`030cc5f`](https://github.com/TessereHQ/tessere/commit/030cc5f809e17bf809323646f98c0fea13acbd26) Thanks [@northern](https://github.com/northern)! - A `content-type` that the operation documents but the connector can't send, such as `multipart/form-data`, is now refused with `content-type multipart/form-data isn't supported`, followed by the documented media types it can send, instead of a message that asked for that same media type. A media type the operation doesn't document no longer offers one the connector can't send either. The OpenAPI listener answers a request of such a media type with the same message.
+
+- [#490](https://github.com/TessereHQ/tessere/pull/490) [`cc50a4d`](https://github.com/TessereHQ/tessere/commit/cc50a4d7d364dd3ad4b52dbf73e3f9f156aad97e) Thanks [@northern](https://github.com/northern)! - A `null` for a parameter whose schema doesn't allow null, such as `query = { q: null }` for a `type: string`, now fails the step with `OPENAPI_INVALID_REQUEST`, such as `q must be a string`, instead of being sent as an empty text that the check took for a string. A single value whose schema allows null, such as `type: [string, 'null']` or OpenAPI 3.0's `nullable`, still sends it as an empty text, whether it is the parameter or an item or a property of one.
+
 ## 0.2.0
 
 ### Minor Changes

@@ -1,5 +1,13 @@
 # @tessere/connector-soap
 
+## 0.3.1
+
+### Patch Changes
+
+- [#496](https://github.com/TessereHQ/tessere/pull/496) [`663e8c2`](https://github.com/TessereHQ/tessere/commit/663e8c28a966ae746d2e05d6a2f367a678a541ce) Thanks [@northern](https://github.com/northern)! - The README and the manifest now say that a SOAP call that times out is never tried again, whatever `retryCount` and `idempotent` say.
+
+- [#515](https://github.com/TessereHQ/tessere/pull/515) [`21732e6`](https://github.com/TessereHQ/tessere/commit/21732e6d9940d878b281dfa201c3e841bd375d26) Thanks [@northern](https://github.com/northern)! - A SOAP connector's step, or a SOAP listener's responder, without a `body` now sends the empty message for an operation whose element has no content or only optional elements, as `body = {}` does, instead of failing with `body is required`. An element that needs content is still refused.
+
 ## 0.3.0
 
 ### Minor Changes

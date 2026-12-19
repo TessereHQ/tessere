@@ -1,5 +1,19 @@
 # @tessere/listener-graphql
 
+## 0.4.0
+
+### Minor Changes
+
+- [#543](https://github.com/TessereHQ/tessere/pull/543) [`fbd428f`](https://github.com/TessereHQ/tessere/commit/fbd428ff19753d39063a8454b29240583b9317b4) Thanks [@northern](https://github.com/northern)! - A listener, and an app's `Command`, take `traced`, the names of values of its `Session` that also go on the span of each event, as `tessere.session.<name>`, such as `traced = ["correlationId"]`, so that a trace can be found by a request's correlation id. Without it, a span carries only the session's id.
+
+- [#546](https://github.com/TessereHQ/tessere/pull/546) [`bd3e6af`](https://github.com/TessereHQ/tessere/commit/bd3e6afc02eaecbc0ec502659009058a05aa8bdd) Thanks [@northern](https://github.com/northern)! - **Breaking:** `tessere validate` and the editor now refuse a listener's or a command's `Session` that gives `id`, which only the runtime sets, with `DSL_INVALID_VALUE` at the line that gives it, and a service or app whose script has one no longer starts, rather than accepting the script and leaving `id` out of every session when it runs, with a `session.unmapped` warning in the log. Remove the attribute, or give the value another name, such as `requestId`.
+
+### Patch Changes
+
+- [#485](https://github.com/TessereHQ/tessere/pull/485) [`280eb91`](https://github.com/TessereHQ/tessere/commit/280eb91dabeafafffae49ab3292b99e1fe471912) Thanks [@northern](https://github.com/northern)! - When the error that replaces `internal` fails itself, `field.failed` no longer carries the `problems` of the parameters or value it was replacing, only the error that failed.
+
+- [#501](https://github.com/TessereHQ/tessere/pull/501) [`231ff48`](https://github.com/TessereHQ/tessere/commit/231ff485fc7940aad11636f54f5d9a2a961e6a8a) Thanks [@northern](https://github.com/northern)! - In `tessere test`, a GraphQL query whose fields run the same workflow at once, such as a field of each item of a list, or workflows that share a definition, is answered as the service answers it, instead of failing with `Internal error` because the workflow "depends on itself". Its chapter of the agent skill no longer says to mock the workflow.
+
 ## 0.3.0
 
 ### Minor Changes

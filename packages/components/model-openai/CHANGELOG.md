@@ -1,5 +1,15 @@
 # @tessere/model-openai
 
+## 0.4.0
+
+### Minor Changes
+
+- [#510](https://github.com/TessereHQ/tessere/pull/510) [`49aa2e1`](https://github.com/TessereHQ/tessere/commit/49aa2e129f7eaa60649c941c5b969701501c5ae8) Thanks [@northern](https://github.com/northern)! - **Breaking:** The `timeout` of an `AnthropicModel` and an `OpenAIModel` is now the longest silence, before the reply begins and within it, rather than the time one call may take, as a `BedrockModel`'s already is. A reply that stops halfway now fails the call after `timeout` milliseconds, with `MODEL_CALL_FAILED`, instead of holding it for as long as the connection lasts, while a long reply that keeps coming is never cut off. A reply that stalls before a client following the run was shown any of its text is tried again, up to `retryCount` times.
+
+### Patch Changes
+
+- [#480](https://github.com/TessereHQ/tessere/pull/480) [`1a864dc`](https://github.com/TessereHQ/tessere/commit/1a864dc6e1ce2c8f860546b044fc61deb2e75b3f) Thanks [@northern](https://github.com/northern)! - An `OpenAIModel` call whose response fails, is cancelled, or stops before its end for a reason other than its length now fails with `MODEL_CALL_FAILED` and the provider's message, rather than give the text that had arrived as a complete answer. A response that OpenAI's content filter stopped is read as a refusal.
+
 ## 0.3.0
 
 ### Minor Changes
