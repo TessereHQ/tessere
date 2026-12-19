@@ -219,7 +219,7 @@ describe("util.std, Tessere's own helpers (CORE-053)", () => {
     ).resolves.toBe('97yD9DBThCSxMpjmqm-xQ-9NWaFJRhdZl0edvC0aPNg');
     await expect(evaluate(`util.std.hmac.sha256("6b657", ${fox}, { key: "hex" })`, std)).rejects.toThrow(
       new ExpressionError(
-        `util.std.hmac.sha256's key isn't hex, as { key: "hex" } says it is: give it as an even number of the digits 0-9 and a-f`,
+        `util.std.hmac.sha256's key isn't hex, as { key: "hex" } says it is: give it as an even number of the digits 0-9 and a-f, in either case`,
       ),
     );
   });

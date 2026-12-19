@@ -118,11 +118,11 @@ type KeyEncoding = (typeof KEY_ENCODINGS)[number];
 
 // What each way of writing a key in bytes is made of, for its error.
 const KEY_FORMS: Record<Exclude<KeyEncoding, 'text'>, string> = {
-  hex: 'hex, as { key: "hex" } says it is: give it as an even number of the digits 0-9 and a-f',
+  hex: 'hex, as { key: "hex" } says it is: give it as an even number of the digits 0-9 and a-f, in either case',
   base64:
-    'Base64, as { key: "base64" } says it is: give it in letters, digits, + and /, with = only as padding at its end',
+    'Base64, as { key: "base64" } says it is: give it exactly as Base64 writes its bytes, in letters, digits, + and /, with = only as padding at its end',
   base64url:
-    'Base64url, as { key: "base64url" } says it is: give it in letters, digits, - and _, with = only as padding at its end',
+    'Base64url, as { key: "base64url" } says it is: give it exactly as Base64url writes its bytes, in letters, digits, - and _, with = only as padding at its end',
 };
 
 function keyEncodingOf(helper: string, value: unknown): KeyEncoding {

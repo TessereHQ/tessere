@@ -262,11 +262,11 @@ describe('util.std.hmac', () => {
     ['base64url', 'a2V5\n'],
   ])('refuses a key that is not %s, as %j, without saying what it is', (encoding, key) => {
     const forms: Record<string, string> = {
-      hex: 'hex, as { key: "hex" } says it is: give it as an even number of the digits 0-9 and a-f',
+      hex: 'hex, as { key: "hex" } says it is: give it as an even number of the digits 0-9 and a-f, in either case',
       base64:
-        'Base64, as { key: "base64" } says it is: give it in letters, digits, + and /, with = only as padding at its end',
+        'Base64, as { key: "base64" } says it is: give it exactly as Base64 writes its bytes, in letters, digits, + and /, with = only as padding at its end',
       base64url:
-        'Base64url, as { key: "base64url" } says it is: give it in letters, digits, - and _, with = only as padding at its end',
+        'Base64url, as { key: "base64url" } says it is: give it exactly as Base64url writes its bytes, in letters, digits, - and _, with = only as padding at its end',
     };
     const error = thrown(() => std.hmac.sha256(key, fox, { key: encoding }));
     expect(error).toBeInstanceOf(ExpressionError);
