@@ -193,8 +193,46 @@ describe("util.std, Tessere's own helpers (CORE-053)", () => {
     );
   });
 
+  it('hashes text, and signs it with a key, in hex or in the encoding it is given', async () => {
+    await expect(evaluate('util.std.hash.sha256("abc")', std)).resolves.toBe(
+      'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+    );
+    await expect(evaluate('util.std.hash.sha256("abc", "base64url")', std)).resolves.toBe(
+      'ungWv48Bz-pBQUDeXa4iI7ADYaOWF3qctBD_YfIAFa0',
+    );
+    await expect(
+      evaluate('util.std.hmac.sha256("key", "The quick brown fox jumps over the lazy dog")', std),
+    ).resolves.toBe('f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8');
+    await expect(evaluate('util.std.hash.md5(42)', std)).rejects.toThrow(
+      new ExpressionError('util.std.hash.md5 needs a string'),
+    );
+    await expect(evaluate('util.std.hmac.sha512("key", "text", "binary")', std)).rejects.toThrow(ExpressionError);
+  });
+
+  it('takes the options of an HMAC as an object, such as a key written in hex', async () => {
+    const fox = '"The quick brown fox jumps over the lazy dog"';
+    await expect(evaluate(`util.std.hmac.sha256("6b6579", ${fox}, { key: "hex" })`, std)).resolves.toBe(
+      'f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8',
+    );
+    await expect(
+      evaluate(`util.std.hmac.sha256("a2V5", ${fox}, { encoding: "base64url", key: "base64" })`, std),
+    ).resolves.toBe('97yD9DBThCSxMpjmqm-xQ-9NWaFJRhdZl0edvC0aPNg');
+    await expect(evaluate(`util.std.hmac.sha256("6b657", ${fox}, { key: "hex" })`, std)).rejects.toThrow(
+      new ExpressionError(
+        `util.std.hmac.sha256's key isn't hex, as { key: "hex" } says it is: give it as an even number of the digits 0-9 and a-f, in either case`,
+      ),
+    );
+  });
+
   it('checks what an expression reads of it, and it never varies', () => {
     expect(std.check('util.std.url.encode(config.env)')).toMatchObject({ errors: [], deterministic: true });
+    expect(std.check('util.std.hmac.sha512(config.env, config.env)')).toMatchObject({
+      errors: [],
+      deterministic: true,
+    });
+    expect(std.check('util.std.hash.sha384(config.env)').errors[0]?.message).toBe(
+      "util.std.hash has no 'sha384'. It has: md5, sha1, sha256, sha512",
+    );
     expect(std.check('util.std.url.escape(config.env)').errors[0]?.message).toBe(
       "util.std.url has no 'escape'. It has: decode, encode, query",
     );

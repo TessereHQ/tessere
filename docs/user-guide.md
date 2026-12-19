@@ -578,12 +578,14 @@ Each name holds this:
 
 Besides the names in scope, an expression can use `Math`, `JSON`, `Number`, `String`, `Boolean`, `parseInt`, `parseFloat`, and `Object` and `Array` with a few data helpers each, such as `Object.keys` and `Array.isArray`. That is all: there is no `Date`, `RegExp`, `Error`, `Map` or `encodeURIComponent`, and the [Reference](reference.md#javascript) lists exactly what each name has. It also has `util`, with Tessere's own helpers on `util.std`, which every distribution has:
 
-| Helper                                          | What it does                                                                                                     |
-| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `util.std.url.encode(text)`                     | Percent-encodes a value for a part of a URL, such as a path segment, as `encodeURIComponent` does                |
-| `util.std.url.decode(text)`                     | The text that percent-encoded text holds                                                                         |
-| `util.std.url.query(object)`                    | A query string, such as `q=a%20b&tag=1&tag=2`, without `undefined` and `null`, and with a key for each of a list |
-| `util.std.base64.encode(text)`, `.decode(text)` | Base64 for strings                                                                                               |
+| Helper                                          | What it does                                                                                                                                                        |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `util.std.url.encode(text)`                     | Percent-encodes a value for a part of a URL, such as a path segment, as `encodeURIComponent` does                                                                   |
+| `util.std.url.decode(text)`                     | The text that percent-encoded text holds                                                                                                                            |
+| `util.std.url.query(object)`                    | A query string, such as `q=a%20b&tag=1&tag=2`, without `undefined` and `null`, and with a key for each of a list                                                    |
+| `util.std.base64.encode(text)`, `.decode(text)` | Base64 for strings                                                                                                                                                  |
+| `util.std.hash.<algorithm>(text)`               | The digest of text, by `sha256`, `sha512`, `sha1` or `md5`, in hex, or in `"base64"` or `"base64url"` as its second argument                                        |
+| `util.std.hmac.<algorithm>(key, text)`          | The HMAC of text with a key, by `sha256` or `sha512`, such as a signature an API asks for, in the same encodings, or with `{ encoding, key }` as its third argument |
 
 The rest of `util` is the helpers your distribution mounts. The Standard Distribution's are these; a distribution of your organization's may have others of its own:
 
@@ -595,6 +597,10 @@ The rest of `util` is the helpers your distribution mounts. The Standard Distrib
 | `util.uuid()`               | A random UUID. It is an error in a workflow's `Steps` or `Result` |
 
 A value in the path of a URL needs encoding, or a value such as `a/b` or `a?b=1` changes what the URL says: `path = "/people/{{ util.std.url.encode(params.name) }}"`. The values of an `HttpConnector`'s `query` are encoded for you.
+
+`util.std.hash.sha1` and `util.std.hash.md5` are only for systems that ask for them, such as a partner's checksum: they aren't safe for security, so use `sha256` or `sha512` for anything that must not be forged.
+
+An HMAC's key is text, whose UTF-8 bytes are the key. A key of bytes, such as a signing secret given in Base64, says how it is written with `key`, `"hex"`, `"base64"` or `"base64url"`: `util.std.hmac.sha256(config.secret, payload, { key: "base64", encoding: "base64" })`. So does a key that is the digest of another HMAC, as in AWS SigV4: `util.std.hmac.sha256(util.std.hmac.sha256(k, a), b, { key: "hex" })`. A key that isn't valid in its encoding fails the expression.
 
 Calling a helper the distribution doesn't have is an error when you validate, which lists those it has.
 

@@ -52,7 +52,7 @@ adults = {{
 
 - The names in its scope, such as `config`, `params` and `state`. They are read-only.
 - `Math`, `JSON`, `Number`, `String`, `Boolean`, `parseInt` and `parseFloat`, and `Object` and `Array` with their data helpers, such as `Object.keys`.
-- On `util`, Tessere's own helpers, which every distribution gives the engine: `util.std.url.encode(text)` and `util.std.url.decode(text)`, as `encodeURIComponent` and `decodeURIComponent`, `util.std.url.query(object)`, a query string, and `util.std.base64.encode(text)` and `util.std.base64.decode(text)`.
+- On `util`, Tessere's own helpers, which every distribution gives the engine: `util.std.url.encode(text)` and `util.std.url.decode(text)`, as `encodeURIComponent` and `decodeURIComponent`, `util.std.url.query(object)`, a query string, `util.std.base64.encode(text)` and `util.std.base64.decode(text)`, `util.std.hash.<algorithm>(text, encoding?)`, a digest of text, by SHA-256 or SHA-512, or, for systems that ask for them and not for security, SHA-1 or MD5, and `util.std.hmac.<algorithm>(key, text, options?)`, an HMAC of text, by SHA-256 or SHA-512 only, with a key that is text, or bytes written in hex or Base64.
 - On `util` too, the helpers that the distribution mounts on the engine, and nothing else. `@tessere/tessere` mounts helpers of its own: `util.lodash`, `util.jsonpath`, `util.date` and `util.uuid`. A helper the distribution marks as varying, such as `util.uuid()`, can only be used where an expression runs once, such as in `Config`. An engine given no helpers, as when it is created without a distribution, gives its expressions no `util`.
 
 ## What an expression cannot use
