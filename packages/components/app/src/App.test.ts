@@ -113,7 +113,7 @@ function resolverOf(
 
 // An expression, as a function of the execution's values.
 function expr(fn: (context: Record<string, unknown>) => unknown): IResolver {
-  return { resolve: (context) => Promise.resolve(fn(context as Record<string, unknown>)) };
+  return { resolve: (context) => Promise.resolve(fn(context)) };
 }
 
 // A stream that keeps what is written to it.

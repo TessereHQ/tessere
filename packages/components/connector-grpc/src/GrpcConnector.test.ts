@@ -242,7 +242,7 @@ describe('GrpcConnector', () => {
     [{ metadata: { 'grpc-x': 'a' } }, "GrpcConnector 'inventory': metadata.grpc-x: grpc-x is gRPC's own"],
     [{ tls: false, tlsCa: 'x' }, "GrpcConnector 'inventory': tlsCa, tlsCert, tlsKey and serverName are for TLS"],
   ])('refuses %j', (config, message) => {
-    expect(() => connector(config as Partial<Config>)).toThrow(message);
+    expect(() => connector(config)).toThrow(message);
   });
 
   it('warns that its metadata is sent unencrypted without TLS', () => {
