@@ -1,5 +1,15 @@
 # @tessere/agent
 
+## 0.4.0
+
+### Minor Changes
+
+- [#514](https://github.com/TessereHQ/tessere/pull/514) [`d2c8b6d`](https://github.com/TessereHQ/tessere/commit/d2c8b6dc5701b9bdf8b2ae8e895eccdedb232470) Thanks [@northern](https://github.com/northern)! - **Breaking:** A `map(...)` in an agent's or a prompt step's `Result`, or an object with `additionalProperties = true`, now reaches the model open, so that it may give the keys, rather than closed to every key. A model type you wrote for a provider whose structured output takes only closed objects has its requests refused for such a `Result`: check `isOpen` on the schema, and put a `Result` that is open in the instructions instead.
+
+### Patch Changes
+
+- [#510](https://github.com/TessereHQ/tessere/pull/510) [`49aa2e1`](https://github.com/TessereHQ/tessere/commit/49aa2e129f7eaa60649c941c5b969701501c5ae8) Thanks [@northern](https://github.com/northern)! - The agent skill's chapter now says that a `PromptStep`'s only limit, its model's `timeout`, is the longest silence of the reply, not the whole call.
+
 ## 0.3.0
 
 ### Minor Changes

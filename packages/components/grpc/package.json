@@ -1,6 +1,6 @@
 {
   "name": "@tessere/grpc",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "gRPC for Tessere's gRPC listener and connector: services from .proto files, messages as values, credentials, status codes and failures.",
   "keywords": [
     "tessere",

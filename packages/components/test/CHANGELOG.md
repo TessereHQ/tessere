@@ -1,5 +1,11 @@
 # @tessere/test
 
+## 0.4.1
+
+### Patch Changes
+
+- [#487](https://github.com/TessereHQ/tessere/pull/487) [`166df31`](https://github.com/TessereHQ/tessere/commit/166df31683a3033ea8d602c08d4acbbf7552222c) Thanks [@northern](https://github.com/northern)! - A test that expects one GraphQL query, or another value with an id, and gets another now says which each was, as "expected the GraphqlQuery 'product', got the GraphqlQuery 'products'", instead of "expected a GraphqlQuery, got a GraphqlQuery".
+
 ## 0.4.0
 
 ### Minor Changes

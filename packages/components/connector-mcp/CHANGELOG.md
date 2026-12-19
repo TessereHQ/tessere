@@ -1,5 +1,19 @@
 # @tessere/connector-mcp
 
+## 0.4.0
+
+### Minor Changes
+
+- [#507](https://github.com/TessereHQ/tessere/pull/507) [`eaa2663`](https://github.com/TessereHQ/tessere/commit/eaa2663b6c1ee09130242234ed04045134417e49) Thanks [@northern](https://github.com/northern)! - An McpConnector's `call.failed` and `call.retried` events give the HTTP status of a server that answers with an error status, such as a 401, as `status`, and their `error` starts with it, such as `HTTP 401 Unauthorized`, so that a refusal without a body still says what went wrong.
+
+### Patch Changes
+
+- [#516](https://github.com/TessereHQ/tessere/pull/516) [`f0916ce`](https://github.com/TessereHQ/tessere/commit/f0916ce4bfe52bea98a2497caf49a7a9d723b341) Thanks [@northern](https://github.com/northern)! - A call of an `McpConnector` that fails, such as one that runs out of time, whose caller gives up, or that gets an HTTP error status, no longer fails the other calls that use the connection at the same time with `Connection closed`. The connector opens a new connection only when the old one is broken, and the calls still running on it finish first.
+
+- [#495](https://github.com/TessereHQ/tessere/pull/495) [`b5a4735`](https://github.com/TessereHQ/tessere/commit/b5a47352df22578603380ff1b116f4bfe627363e) Thanks [@northern](https://github.com/northern)! - A `timeout` above 60000 now applies: a call to a tool, a listing of the tools and opening the connection wait as long as `timeout` says, instead of failing after 60 seconds.
+
+- [#551](https://github.com/TessereHQ/tessere/pull/551) [`4bb93b3`](https://github.com/TessereHQ/tessere/commit/4bb93b3877d25fb580de1a45a18d394c05668d2c) Thanks [@dependabot](https://github.com/apps/dependabot)! - Updates `@modelcontextprotocol/client` to `^2.5.0`.
+
 ## 0.3.0
 
 ### Minor Changes

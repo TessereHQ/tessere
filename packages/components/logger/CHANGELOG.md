@@ -1,5 +1,11 @@
 # @tessere/logger
 
+## 0.3.0
+
+### Minor Changes
+
+- [#543](https://github.com/TessereHQ/tessere/pull/543) [`fbd428f`](https://github.com/TessereHQ/tessere/commit/fbd428ff19753d39063a8454b29240583b9317b4) Thanks [@northern](https://github.com/northern)! - A sink's `LogEntry` now gives `layoutFailed`, why the stream's layout failed for the record, so that a sink can tell a layout that failed from one that gives a field of that name. For a stream without a layout, `output` is the record itself, the same object as `record`.
+
 ## 0.2.1
 
 ### Patch Changes

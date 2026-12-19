@@ -1,5 +1,15 @@
 # @tessere/connector-mysql
 
+## 0.3.1
+
+### Patch Changes
+
+- [#492](https://github.com/TessereHQ/tessere/pull/492) [`d03a400`](https://github.com/TessereHQ/tessere/commit/d03a40096dbe98bc236f67604a4c6fd2cd937fb2) Thanks [@northern](https://github.com/northern)! - Texts that a query makes itself, such as the columns of `JSON_TABLE`, now compare with a table's columns on MySQL 8 without "Illegal mix of collations": each connection takes the server's own collation for `utf8mb4`, so they no longer need `COLLATE`.
+
+- [#505](https://github.com/TessereHQ/tessere/pull/505) [`01efd2c`](https://github.com/TessereHQ/tessere/commit/01efd2caed7338ddcc6a85108a7065a6463f381a) Thanks [@northern](https://github.com/northern)! - When the service starts and the check of the queries fails unexpectedly, such as with an error of the driver, the error now says that the check failed unexpectedly, with the driver's message and the code `MYSQL_ERROR` or `MONGODB_ERROR`. It no longer says that the queries are not valid, nor, for MySQL, that the database can't be reached. An error with a code of its own, such as a user that may not read a table or list the collections, says that the connector can't check the queries, and why, and only a query that is not valid is said to be.
+
+- [#551](https://github.com/TessereHQ/tessere/pull/551) [`4bb93b3`](https://github.com/TessereHQ/tessere/commit/4bb93b3877d25fb580de1a45a18d394c05668d2c) Thanks [@dependabot](https://github.com/apps/dependabot)! - Updates `mysql2` to `^3.27.0`.
+
 ## 0.3.0
 
 ### Minor Changes

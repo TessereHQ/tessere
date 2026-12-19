@@ -1,5 +1,17 @@
 # tessere
 
+## 0.8.0
+
+### Minor Changes
+
+- Released with the Standard Distribution 0.8.0, whose export it bundles, and with:
+  - `@tessere/core` 0.6.0
+  - `@tessere/dsl` 0.5.0
+  - `@tessere/expression-javascript` 0.4.1
+  - `@tessere/expression-mustache` 0.4.1
+  - `@tessere/manifest` 0.4.0
+  - `@tessere/schema` 0.3.0
+
 ## 0.7.0
 
 ### Minor Changes

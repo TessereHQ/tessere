@@ -1,5 +1,11 @@
 # @tessere/connector-redis
 
+## 0.3.1
+
+### Patch Changes
+
+- [#494](https://github.com/TessereHQ/tessere/pull/494) [`6bc02e1`](https://github.com/TessereHQ/tessere/commit/6bc02e14c2097d0ed5c1dc7a2fe3ab2eeb712267) Thanks [@northern](https://github.com/northern)! - With `format = "json"`, a key of an object whose value is `undefined`, such as a missing param, is now left out, as JSON leaves it out, instead of failing the step; a value that still isn't JSON data, such as `undefined` in a list, fails naming where it is, such as `value.items.2` or `fields.note`. A `by`, `reverse`, `withScores` or `format` that is `null` now fails with `REDIS_INVALID_REQUEST`, as a `ttl` does, instead of counting as left out.
+
 ## 0.3.0
 
 ### Minor Changes

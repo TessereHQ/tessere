@@ -1,5 +1,11 @@
 # @tessere/cli
 
+## 0.5.0
+
+### Minor Changes
+
+- [#523](https://github.com/TessereHQ/tessere/pull/523) [`d3a72e7`](https://github.com/TessereHQ/tessere/commit/d3a72e729cab3d976e85071c8fb48d75511bd165) Thanks [@northern](https://github.com/northern)! - `answersWithoutCommand(args)` tells whether `runProgram` answers a line without running a command, as for `--help`, `--version` and an empty line, so that a program can answer it without what its commands need.
+
 ## 0.4.0
 
 ### Minor Changes
