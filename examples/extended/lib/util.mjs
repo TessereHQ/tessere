@@ -1,15 +1,14 @@
 // A helper of this distribution's own, which its services.yaml mounts on the
-// JavaScript engine, and expressions call as util.date(...): a date in UTC.
-// It needs a value, since the current time would differ on every run, which a
-// workflow's steps can't use.
-import dayjs from 'dayjs';
-import utc from 'dayjs/plugin/utc.js';
-
-dayjs.extend(utc);
-
-export function date(value) {
-  if (value === undefined || value === null) {
-    throw new Error('util.date needs a value: the current time would differ on every run');
+// JavaScript engine, and expressions call as util.slugify(...): text as a
+// slug, in lower case, with a hyphen between its words, as in a URL.
+export function slugify(text) {
+  if (typeof text !== 'string') {
+    throw new Error('util.slugify needs text');
   }
-  return dayjs.utc(value);
+  return text
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
 }

@@ -201,6 +201,7 @@ describe("util.std, Tessere's own helpers (CORE-053)", () => {
     expect(std.check('{{util.std.url.escape}}').errors[0]?.message).toBe(
       "util.std.url has no 'escape'. It has: decode, encode, query",
     );
+    expect(std.check('{{util.std.date.format}}')).toMatchObject({ errors: [], reads: [], deterministic: true });
     expect(std.check('{{util.uuid}}').errors[0]?.message).toBe("util has no 'uuid'. It has: std");
   });
 

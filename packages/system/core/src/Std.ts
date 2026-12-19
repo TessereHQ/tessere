@@ -1,6 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { createHash, createHmac } from 'node:crypto';
 import { ExpressionError } from './Expression';
+import { DATE } from './StdDate';
 import type { Util, UtilEntry } from './Util';
 
 /**
@@ -198,9 +199,10 @@ function deepFreeze<T extends object>(value: T): T {
 }
 
 // Tessere's own helpers, which expressions find on `util.std` (CORE-053):
-// only what Node.js itself gives, nothing that differs between runs, and
-// functions that take and give plain values, never an object of Node.js such
-// as a Buffer or a Hash.
+// only what Node.js itself gives, and Temporal, which Node.js 24 doesn't give
+// yet, nothing that differs between runs, and functions that take and give
+// plain values, never an object of Node.js such as a Buffer or a Hash, or of
+// Temporal.
 const STD = deepFreeze({
   url: { encode, decode, query },
   base64: {
@@ -217,6 +219,7 @@ const STD = deepFreeze({
     sha256: (key: unknown, text: unknown, options?: unknown): string => hmac('sha256', key, text, options),
     sha512: (key: unknown, text: unknown, options?: unknown): string => hmac('sha512', key, text, options),
   },
+  date: DATE,
 });
 
 const STD_ENTRY: UtilEntry = {
@@ -243,6 +246,63 @@ const STD_ENTRY: UtilEntry = {
       'The HMAC-SHA256 of the UTF-8 bytes of text with a key, such as a signature an API asks for, in lower-case hex, or in "base64" or "base64url" if its third argument says so. The key is text, whose UTF-8 bytes it uses, unless the third argument is an object of options, { encoding, key }, whose key says that the key writes its bytes in "hex", "base64" or "base64url", as a secret often does, or as the hex of another HMAC does: util.std.hmac.sha256("key", "The quick brown fox jumps over the lazy dog") is "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8", and so is util.std.hmac.sha256("6b6579", "The quick brown fox jumps over the lazy dog", { key: "hex" }).',
     'hmac.sha512':
       'The HMAC-SHA512 of the UTF-8 bytes of text with a key, in lower-case hex, or in "base64" or "base64url" if its third argument says so, or with options, { encoding, key }, as hmac.sha256 takes them: util.std.hmac.sha512(config.secret, text, { encoding: "base64url", key: "base64" }).',
+    date: 'Dates and times, by Temporal. Each function takes a date as ISO 8601 text, epoch milliseconds or a Date, and gives a date as ISO text of the kind it was given: an instant, with Z or an offset, a zoned date-time, with its time zone in brackets, as [Europe/Amsterdam], a plain date, a plain time or a plain date-time. Epoch milliseconds and a Date are instants, in UTC. Text with an annotation other than its time zone\'s and [u-ca=iso8601], such as another calendar\'s, and text longer than 256 characters fail the expression. A duration is ISO 8601 text, as "P1DT2H", with each unit at most once, in order, or an object, as { days: 1, hours: 2 }. There is no current time: take it from the input.',
+    'date.parse':
+      'The date as ISO 8601 text of its own kind, keeping its offset or time zone, and epoch milliseconds or a Date as an instant in UTC: util.std.date.parse(1797672600000) is "2026-12-19T09:30:00Z". Text that is no date, or no day of the calendar, such as "2026-02-30", fails the expression, as does text longer than 256 characters, and text with an annotation other than its time zone\'s and [u-ca=iso8601], such as another calendar\'s, [u-ca=hebrew].',
+    'date.isValid':
+      'Whether a value is a date that the other functions read, where they would fail the expression: util.std.date.isValid("2026-02-30") is false.',
+    'date.kind':
+      'The kind of a date, "instant", "zoned", "date", "time" or "datetime": util.std.date.kind("2026-12-19") is "date".',
+    'date.add':
+      'The date a duration later, of the same kind. A zoned date-time keeps its wall-clock time across a change of its offset, and a month from 31 January is the last day of February: util.std.date.add("2026-03-28T12:00:00[Europe/Amsterdam]", { days: 1 }) is "2026-03-29T12:00:00+02:00[Europe/Amsterdam]".',
+    'date.subtract':
+      'The date a duration earlier, as add gives a later one: util.std.date.subtract("2026-12-19", "P1M") is "2026-11-19".',
+    'date.diff':
+      'The whole number of a unit from one date to another, truncated toward zero, and negative if the second is earlier, in years, months, weeks, days, hours, minutes, seconds or milliseconds: util.std.date.diff("2026-01-01", "2026-12-19", "days") is 352.',
+    'date.between':
+      'The duration from one date to another as ISO 8601 text, in years and less, or in hours and less between plain times, or up to the largest unit given: util.std.date.between("2026-01-01", "2026-12-19") is "P11M18D".',
+    'date.compare':
+      '-1, 0 or 1 as the first date is earlier than the second, the same, or later, as sort takes it. Two moments compare as the instants they are, whatever their time zones: util.std.date.compare("2026-01-01", "2026-12-19") is -1.',
+    'date.isBefore':
+      'Whether the first date is earlier than the second, or, given a unit, such as "day", whether the unit it is in is, in the time zone of the first: util.std.date.isBefore("2026-12-19T09:30:00Z", "2026-12-19T10:00:00Z") is true.',
+    'date.isAfter':
+      'Whether the first date is later than the second, or, given a unit, whether the unit it is in is, as isBefore: util.std.date.isAfter("2026-12-19", "2026-12-18") is true.',
+    'date.isSame':
+      'Whether two dates are the same moment, or, given a unit, in the same one, such as the same "day" or "month", in the time zone of the first: util.std.date.isSame("2026-12-19T09:30:00Z", "2026-12-19T23:00:00Z", "day") is true.',
+    'date.startOf':
+      'The start of the year, month, week, from Monday, day, hour, minute or second that a date is in, of the same kind: util.std.date.startOf("2026-12-19T09:30:00Z", "month") is "2026-12-01T00:00:00Z".',
+    'date.endOf':
+      'The last millisecond of the unit that a date is in, as startOf takes them, or the last day, for a plain date: util.std.date.endOf("2026-02-10", "month") is "2026-02-28".',
+    'date.round':
+      'A date rounded to a day, hour, minute, second or millisecond, half up, or by the mode given, such as "floor" or "ceil": util.std.date.round("2026-12-19T09:30:31Z", "minute") is "2026-12-19T09:31:00Z".',
+    'date.set':
+      'The date with fields set, of year, month, day, hour, minute, second and millisecond, as its kind has them: util.std.date.set("2026-12-19", { day: 1 }) is "2026-12-01". A field out of its range, such as a day past the end of its month, fails the expression.',
+    'date.toZone':
+      'A zoned date-time in a time zone: the same moment, the wall-clock time of a plain date-time there, or the start of the day of a plain date there: util.std.date.toZone("2026-12-19T09:30:00Z", "Asia/Tokyo") is "2026-12-19T18:30:00+09:00[Asia/Tokyo]".',
+    'date.toInstant':
+      'The instant of a moment, in UTC: util.std.date.toInstant("2026-12-19T10:30:00+01:00[Europe/Amsterdam]") is "2026-12-19T09:30:00Z".',
+    'date.toPlainDate':
+      'The plain date of a date, in its own time zone or offset, or in the time zone given: util.std.date.toPlainDate("2026-12-19T23:30:00Z", "Europe/Amsterdam") is "2026-12-20".',
+    'date.toPlainTime':
+      'The plain time of a date, as toPlainDate gives its date: util.std.date.toPlainTime("2026-12-19T09:30:00Z", "Europe/Amsterdam") is "10:30:00".',
+    'date.toPlainDateTime':
+      'The plain date-time of a date, as toPlainDate gives its date, and of a plain date at midnight: util.std.date.toPlainDateTime("2026-12-19") is "2026-12-19T00:00:00".',
+    'date.parts':
+      'The parts of a date, as its kind has them, in the time zone given, if any: year, month, day, hour, minute, second, millisecond, dayOfWeek, from 1 for Monday to 7 for Sunday, dayOfYear, weekOfYear and yearOfWeek of its ISO week, daysInMonth, daysInYear, inLeapYear, and a moment\'s offset and timeZone: util.std.date.parts("2026-12-19").dayOfWeek is 6.',
+    'date.fromParts':
+      'A date of its parts: year, month and day, with hour, minute, second and millisecond, or those alone, and a timeZone for a zoned date-time: util.std.date.fromParts({ year: 2026, month: 12, day: 19 }) is "2026-12-19".',
+    'date.epoch':
+      'The milliseconds since 1970-01-01T00:00:00Z of a moment: util.std.date.epoch("2026-12-19T09:30:00Z") is 1797672600000.',
+    'date.fromEpoch':
+      'The instant of epoch milliseconds, in UTC, or the zoned date-time in the time zone given: util.std.date.fromEpoch(1797672600000) is "2026-12-19T09:30:00Z".',
+    'date.format':
+      'A date written with a pattern of Day.js\'s tokens, in English, in its own time zone or offset, or in the one given: YYYY, YY, M, MM, MMM, MMMM, D, DD, Do, d, dd, ddd, dddd, H, HH, h, hh, k, kk, m, mm, s, ss, SSS, A, a, Z, ZZ, Q, W, WW, GGGG, X and x, with other text in brackets, as [at]: util.std.date.format("2026-12-19T09:30:00Z", "YYYY-MM-DD HH:mm", "Europe/Amsterdam") is "2026-12-19 10:30".',
+    'date.formatLocale':
+      'A date written for a locale by Intl.DateTimeFormat, with its options, such as dateStyle and timeStyle, "full", "long", "medium" or "short", or year, month, day, hour and minute: util.std.date.formatLocale("2026-12-19", "en-GB", { dateStyle: "full" }) is "Saturday, 19 December 2026". Without a style or a part, weekday, year, month, day, dayPeriod, hour, minute, second or fractionalSecondDigits, it writes the date, the time or both, as the kind has them, as Intl.DateTimeFormat does by default, also with era, hour12 or hourCycle: util.std.date.formatLocale("09:30", "en-GB") is "09:30:00". An option that is undefined is left out. A locale that Intl.DateTimeFormat has not, such as "zz", fails the expression, rather than writing for the host\'s.',
+    'date.duration':
+      'A duration as ISO 8601 text, of an object or of text: util.std.date.duration({ hours: 1, minutes: 30 }) is "PT1H30M".',
+    'date.total':
+      'The length of a duration in a unit, as a number with a fraction, counted from the date given as its third argument if it has years, months or weeks: util.std.date.total("PT1H30M", "minutes") is 90.',
   },
   varies: false,
 };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
-import { date, jsonpath, lodash, uuid } from './util';
+import { jsonpath, lodash, uuid } from './util';
 
 // The CLI Distribution's helpers, the Standard Distribution's (RT-020 to
 // RT-025), which its services.yaml mounts on util. How the engines check and call them is tested
@@ -54,16 +54,6 @@ describe('jsonpath (RT-022)', () => {
 
   it('does not run code in a filter', () => {
     expect(() => jsonpath({ users }, "$.users[?(@.constructor.constructor('return process')())]")).toThrow();
-  });
-});
-
-describe('date (RT-023)', () => {
-  it('parses and formats dates in UTC', () => {
-    expect(date('2026-03-01T23:30:00+11:00').add(1, 'day').format('YYYY-MM-DD HH:mm')).toBe('2026-03-02 12:30');
-  });
-
-  it.each([undefined, null])('refuses %s, for the current time', (value) => {
-    expect(() => date(value)).toThrow('util.date needs a value: the current time would differ on every run');
   });
 });
 

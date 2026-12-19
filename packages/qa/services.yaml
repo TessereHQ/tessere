@@ -70,13 +70,15 @@ services:
   # The expression engines scripts can use. The JavaScript engine's
   # expressions find helpers on util (CORE-051): the whole of lodash, as it
   # is, with the functions that give a different value on every run marked,
-  # and a random UUID from Node.js, which a workflow's steps can't use.
+  # a random UUID from Node.js, which a workflow's steps can't use, and a row
+  # of its own, with a Date, as a database's driver gives one.
   JavaScriptExpressions:
     class: '@tessere/expression-javascript#ExpressionEngine'
     util:
       lodash:
         from: 'lodash#default'
         varies: [random, shuffle, sample, sampleSize, now, uniqueId]
+      row: './dist/Helpers.js#row'
       uuid:
         from: 'node:crypto#randomUUID'
         varies: true

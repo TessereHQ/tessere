@@ -45,7 +45,7 @@ describe('withStd', () => {
     const { std: description } = mounted.description;
 
     expect(description?.description).toBe("Tessere's own helpers, which every engine of every distribution has.");
-    expect(Object.keys(description?.members ?? {})).toEqual(['url', 'base64', 'hash', 'hmac']);
+    expect(Object.keys(description?.members ?? {})).toEqual(['url', 'base64', 'hash', 'hmac', 'date']);
     for (const group of Object.values(description?.members ?? {})) {
       for (const member of Object.values(group.members ?? {})) {
         expect(Object.keys(member)).toEqual(['kind', 'description']);

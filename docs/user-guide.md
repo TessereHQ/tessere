@@ -586,6 +586,7 @@ Besides the names in scope, an expression can use `Math`, `JSON`, `Number`, `Str
 | `util.std.base64.encode(text)`, `.decode(text)` | Base64 for strings                                                                                                                                                  |
 | `util.std.hash.<algorithm>(text)`               | The digest of text, by `sha256`, `sha512`, `sha1` or `md5`, in hex, or in `"base64"` or `"base64url"` as its second argument                                        |
 | `util.std.hmac.<algorithm>(key, text)`          | The HMAC of text with a key, by `sha256` or `sha512`, such as a signature an API asks for, in the same encodings, or with `{ encoding, key }` as its third argument |
+| `util.std.date.<function>(…)`                   | Dates and times, as ISO 8601 text, such as `util.std.date.add(params.day, { days: 30 })`: below                                                                     |
 
 The rest of `util` is the helpers your distribution mounts. The Standard Distribution's are these; a distribution of your organization's may have others of its own:
 
@@ -593,7 +594,6 @@ The rest of `util` is the helpers your distribution mounts. The Standard Distrib
 | --------------------------- | ----------------------------------------------------------------- |
 | `util.lodash`               | [lodash](https://lodash.com), such as `util.lodash.groupBy`       |
 | `util.jsonpath(data, path)` | A JSONPath query, which returns a list of matches                 |
-| `util.date(value)`          | A [Day.js](https://day.js.org) date in UTC                        |
 | `util.uuid()`               | A random UUID. It is an error in a workflow's `Steps` or `Result` |
 
 A value in the path of a URL needs encoding, or a value such as `a/b` or `a?b=1` changes what the URL says: `path = "/people/{{ util.std.url.encode(params.name) }}"`. The values of an `HttpConnector`'s `query` are encoded for you.
@@ -602,11 +602,28 @@ A value in the path of a URL needs encoding, or a value such as `a/b` or `a?b=1`
 
 An HMAC's key is text, whose UTF-8 bytes are the key. A key of bytes, such as a signing secret given in Base64, says how it is written with `key`, `"hex"`, `"base64"` or `"base64url"`: `util.std.hmac.sha256(config.secret, payload, { key: "base64", encoding: "base64" })`. So does a key that is the digest of another HMAC, as in AWS SigV4: `util.std.hmac.sha256(util.std.hmac.sha256(k, a), b, { key: "hex" })`. A key that isn't valid in its encoding fails the expression.
 
+`util.std.date` computes with dates and times, by Temporal, JavaScript's standard API for them. It takes a date as ISO 8601 text, epoch milliseconds or a `Date`, and gives ISO text of the kind it was given: a plain date, `2026-12-19`, a plain time, `09:30:00`, a plain date-time, `2026-12-19T09:30:00`, an instant, `2026-12-19T09:30:00Z` or with its offset, or a zoned date-time, `2026-12-19T10:30:00+01:00[Europe/Amsterdam]`. A duration is ISO 8601 text, `P1DT2H`, or an object, `{ days: 1, hours: 2 }`:
+
+| Expression                                                                              | Gives                                           |
+| --------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `util.std.date.add("2026-01-31", { months: 1 })`                                        | `"2026-02-28"`                                  |
+| `util.std.date.add("2026-03-28T12:00:00[Europe/Amsterdam]", { days: 1 })`               | `"2026-03-29T12:00:00+02:00[Europe/Amsterdam]"` |
+| `util.std.date.diff("2026-01-01", "2026-12-19", "days")`                                | `352`, whole days from the first to the second  |
+| `util.std.date.isBefore(invoice.due, params.today)`                                     | `true` or `false`                               |
+| `util.std.date.startOf("2026-12-19", "month")`                                          | `"2026-12-01"`                                  |
+| `util.std.date.toZone("2026-12-19T09:30:00Z", "Asia/Tokyo")`                            | `"2026-12-19T18:30:00+09:00[Asia/Tokyo]"`       |
+| `util.std.date.toPlainDate(schedule.time, "Europe/Amsterdam")`                          | The day it is in Amsterdam, as `2026-12-19`     |
+| `util.std.date.parts("2026-12-19").dayOfWeek`                                           | `6`, for Saturday                               |
+| `util.std.date.format("2026-12-19T09:30:00Z", "D MMM YYYY, HH:mm", "Europe/Amsterdam")` | `"19 Dec 2026, 10:30"`                          |
+| `util.std.date.formatLocale("2026-12-19", "nl-NL", { dateStyle: "long" })`              | `"19 december 2026"`                            |
+
+`format` takes the tokens of [Day.js](https://day.js.org/docs/en/display/format), such as `YYYY`, `MM`, `DD`, `HH` and `mm`, with other text in brackets, `[at]`. Text that isn't a date, such as `31-12-2026` or `2026-02-30`, fails the expression, as does an unknown time zone: let a schema ask for a `date` first, or ask `util.std.date.isValid(text)`. The [Reference](reference.md#dates-and-times) lists every function.
+
 Calling a helper the distribution doesn't have is an error when you validate, which lists those it has.
 
 An expression can't use `function`, `class`, `new`, `this`, `async`, `import` or `delete`, loops other than `for...of` and `for...in`, or names that aren't in scope, such as `process`. It can only assign to its own local variables. Nothing limits how long an expression runs.
 
-Two things work differently from the JavaScript you may be used to. **Values in scope can't be changed**, also not by a method: `state.lines.sort()` fails when the step runs. Sort a copy, `[...state.lines].sort()` or `state.lines.toSorted()`, and build a new object with spread, `{ ...params, total }`. **There is no clock**: no `Date`, and `util.date` needs a value to start from, such as a parameter or a field of a response, so that a workflow gives the same result when it is replayed. A date arrives as text; `util.date(params.orderedAt).add(30, "day").format("YYYY-MM-DD")` computes with it.
+Two things work differently from the JavaScript you may be used to. **Values in scope can't be changed**, also not by a method: `state.lines.sort()` fails when the step runs. Sort a copy, `[...state.lines].sort()` or `state.lines.toSorted()`, and build a new object with spread, `{ ...params, total }`. **There is no clock**: no `Date`, and `util.std.date` has no current time, so a date comes from a parameter or a field of a response, and a workflow gives the same result when it is replayed. A date arrives as text; `util.std.date.add(params.orderedAt, { days: 30 })` computes with it.
 
 The expressions of a workflow must give the same result for the same input, so that durable workflows, which are planned, can replay them. That is why `util.uuid()`, and any helper the distribution marks as varying, is an error in a workflow's `Steps` and `Result`, and allowed everywhere else. A workflow that needs an id gets it as a parameter, generated in the handler's `params`. The [Reference](reference.md#javascript) has the details.
 
@@ -1600,7 +1617,7 @@ ScheduleListener(jobs)
 
       Workflow(@send-sales-report)
         params
-          day = {{ util.date(schedule.date).subtract(1, 'day').format('YYYY-MM-DD') }}
+          day = {{ util.std.date.subtract(schedule.date, { days: 1 }) }}
 
     Schedule(weekly-digest)
       cron = "0 9 * * MON"
@@ -1645,7 +1662,7 @@ Each time a schedule is due, the listener runs it in an execution of its own, as
 
 The listener's `Session` can read `schedule` too, such as `job = {{ schedule.id }}` below it.
 
-A workflow can't read the clock, so give it the time as a parameter. Use `schedule.time` or `schedule.date`, which say when the run was due, not when it happened to start. That makes a run repeatable: to run a workflow again for a day that went wrong, call it with that day. For the day, use `schedule.date` rather than formatting `schedule.time`, because `util.date` works in UTC, where 00:30 in Amsterdam is still the day before.
+A workflow can't read the clock, so give it the time as a parameter. Use `schedule.time` or `schedule.date`, which say when the run was due, not when it happened to start. That makes a run repeatable: to run a workflow again for a day that went wrong, call it with that day. For the day, use `schedule.date` rather than `schedule.time`, which is in UTC, where 00:30 in Amsterdam is still the day before, or read the time in the schedule's own time zone: `util.std.date.toPlainDate(schedule.time, schedule.timezone)`.
 
 ### Time zones
 

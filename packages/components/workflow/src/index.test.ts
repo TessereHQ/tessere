@@ -1082,8 +1082,8 @@ describe('Result of a step', () => {
 });
 
 describe('values as data (WF-025)', () => {
-  // A date as `util.date` gives one, a Day.js date: fields of its own, and a
-  // toJSON on its prototype that gives its ISO text.
+  // A Day.js date, as a helper of a distribution's own may give one: fields
+  // of its own, and a toJSON on its prototype that gives its ISO text.
   class Stamp {
     readonly $d: Date;
     readonly $isDayjsObject = true;

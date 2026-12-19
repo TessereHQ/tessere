@@ -99,6 +99,10 @@ describe('enginesFor', () => {
       "util.std.url has no 'escape'. It has: decode, encode, query",
     );
     expect(engines.pour?.check('util.std.base64.encode "a"').errors).toEqual([]);
+    expect(engines.js?.check('util.std.date.add(day, { days: 1 })').errors).toEqual([]);
+    expect(engines.pour?.check('util.std.date.today()').errors[0]?.message).toMatch(
+      /^util\.std\.date has no 'today'\. It has: add, between, /,
+    );
     expect(engines.mus?.check('{{util.std.url.query}}').errors).toEqual([]);
     expect(engines.mus?.check('{{util.uuid}}').errors[0]?.message).toBe("util has no 'uuid'. It has: std");
   });

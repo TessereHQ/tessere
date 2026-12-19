@@ -75,12 +75,12 @@ TestSuite
       reply
         outcome = "completed"
 
-  // A date as a value is its whole ISO text, which params and a result that ask for a date refuse.
-  Test(a-date-is-not-text)
+  // A date-time isn't a date, which params and a result that ask for a date refuse.
+  Test(a-date-time-is-not-a-date)
     Workflow(@remind-customers)
       params
         batch = {{ fixtures.batch }}
-        today = {{ util.date("2026-03-10") }}
+        today = {{ util.std.date.fromEpoch(1773100800000) }}
     Expect
       outcome = "rejected"
 
@@ -96,33 +96,27 @@ TestSuite
         batch = {{ fixtures.batch }}
         today = "2026-03-10"
     Expect
-      Check(a-date-is-an-object)
-        value = {{ util.date("2026-03-10") }}
-        type = "object"
-      Check(a-date-in-a-template)
-        value = "{{ util.date('2026-03-10') }}"
-        equals = "Tue, 10 Mar 2026 00:00:00 GMT"
-      Check(a-date-as-text)
-        value = {{ [util.date("2026-03-10").format("YYYY-MM-DD"), util.date("2026-03-10").toISOString()] }}
-        equals = ["2026-03-10", "2026-03-10T00:00:00.000Z"]
-      Check(a-day-in-utc)
-        value = {{ util.date("2026-03-01T00:30:00+01:00").format("YYYY-MM-DD") }}
-        equals = "2026-02-28"
+      Check(a-date-is-text)
+        value = {{ util.std.date.add("2026-03-10", { months: 1 }) }}
+        equals = "2026-04-10"
       Check(the-end-of-a-month)
-        value = {{ util.date("2026-01-31").add(1, "month").format("YYYY-MM-DD") }}
+        value = {{ util.std.date.add("2026-01-31", { months: 1 }) }}
         equals = "2026-02-28"
+      Check(a-day-in-a-time-zone)
+        value = {{ [util.std.date.toPlainDate("2026-03-01T00:30:00+01:00"), util.std.date.toPlainDate("2026-03-01T00:30:00+01:00", "UTC")] }}
+        equals = ["2026-03-01", "2026-02-28"]
       Check(not-a-date)
-        value = {{ [util.date("31-12-2026").format("YYYY-MM-DD"), util.date("31-12-2026").isValid()] }}
-        equals = ["Invalid Date", false]
-      Check(the-same-day)
-        value = {{ [util.date("2026-03-10") === util.date("2026-03-10"), util.date("2026-03-10").isSame(util.date("2026-03-10"))] }}
-        equals = [false, true]
-      Check(no-time-zones)
-        value = {{ typeof util.date("2026-03-10").tz }}
-        equals = "undefined"
-      Check(no-current-time)
-        value = {{ try { return util.date() } catch (error) { return error.message } }}
-        startsWith = "util.date needs a value"
+        value = {{ [util.std.date.isValid("31-12-2026"), util.std.date.isValid("2026-02-30"), util.std.date.isValid("2026-03-10")] }}
+        equals = [false, false, true]
+      Check(not-a-date-fails)
+        value = {{ try { return util.std.date.parse("31-12-2026") } catch (error) { return error.message } }}
+        startsWith = "util.std.date.parse can't read the text as a date"
+      Check(the-same-moment)
+        value = {{ [util.std.date.isSame("2026-03-10T10:00:00+01:00", "2026-03-10T09:00:00Z"), util.std.date.compare("2026-03-10", "2026-03-09")] }}
+        equals = [true, 1]
+      Check(a-date-in-a-template)
+        value = "{{ util.std.date.format('2026-03-10', 'D MMMM YYYY') }}"
+        equals = "10 March 2026"
       Check(rounding)
         value = {{ [util.lodash.round(1.005, 2), Math.round(1.005 * 100) / 100] }}
         equals = [1.01, 1]
