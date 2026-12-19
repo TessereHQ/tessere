@@ -594,7 +594,7 @@ The rest of `util` is the helpers your distribution mounts. The Standard Distrib
 | `util.date(value)`          | A [Day.js](https://day.js.org) date in UTC                        |
 | `util.uuid()`               | A random UUID. It is an error in a workflow's `Steps` or `Result` |
 
-A value in the path of a URL needs encoding, or a value such as `x&other=1` changes what the URL says: `path = "/people/{{ util.std.url.encode(params.name) }}"`. The values of an `HttpConnector`'s `query` are encoded for you.
+A value in the path of a URL needs encoding, or a value such as `a/b` or `a?b=1` changes what the URL says: `path = "/people/{{ util.std.url.encode(params.name) }}"`. The values of an `HttpConnector`'s `query` are encoded for you.
 
 Calling a helper the distribution doesn't have is an error when you validate, which lists those it has.
 
