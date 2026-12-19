@@ -1,5 +1,13 @@
 # @tessere/connector-grpc
 
+## 0.3.1
+
+### Patch Changes
+
+- [#498](https://github.com/TessereHQ/tessere/pull/498) [`e0e2060`](https://github.com/TessereHQ/tessere/commit/e0e20604bb573a5200a0322e81876d792569edbb) Thanks [@northern](https://github.com/northern)! - A `GrpcConnector` whose `address` is a URL, such as `http://inventory:50051`, now keeps the service from starting, with an error that names the connector and the address and says to give `host:port`, rather than failing each call with `GRPC_UNAVAILABLE` and "Last error: undefined".
+
+- [#513](https://github.com/TessereHQ/tessere/pull/513) [`5429621`](https://github.com/TessereHQ/tessere/commit/5429621de24cd540c304265888a9a479773afc92) Thanks [@northern](https://github.com/northern)! - The docs now say how metadata sent more than once under one name arrives: as one text, its values joined with `, `, such as `"a, b"`, as HTTP/2 gives it, and as a list only under a name that ends in `-bin`. In a test of a `GrpcListener`, metadata given as a list now reaches the route as one text joined the same way, and the reply's metadata is joined likewise, as a real call gives them.
+
 ## 0.3.0
 
 ### Minor Changes

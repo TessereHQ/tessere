@@ -1,6 +1,6 @@
 {
   "name": "@tessere/amqp",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "AMQP 1.0 for Tessere's AMQP listener and connector: the connection, the client, formats and failures.",
   "keywords": [
     "tessere",

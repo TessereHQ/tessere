@@ -1,5 +1,61 @@
 # @tessere/tessere
 
+## 0.8.0
+
+### Minor Changes
+
+- [#542](https://github.com/TessereHQ/tessere/pull/542) [`9759f84`](https://github.com/TessereHQ/tessere/commit/9759f844606ec92e6d7bec7f41b803674307a38e) Thanks [@northern](https://github.com/northern)! - **Breaking:** `util.base64` is gone: write `util.std.base64.encode(text)` and `util.std.base64.decode(text)`, Tessere's own, which work as it did, in every distribution and every engine. `@tessere/tessere/util` and `@tessere/tessere-cli/util` no longer export `base64`.
+
+- Released with:
+  - `@tessere/agent` 0.4.0
+  - `@tessere/amqp` 0.2.2
+  - `@tessere/cli` 0.5.0
+  - `@tessere/connector-amqp` 0.3.1
+  - `@tessere/connector-filesystem` 0.3.1
+  - `@tessere/connector-grpc` 0.3.1
+  - `@tessere/connector-http` 0.3.1
+  - `@tessere/connector-kafka` 0.3.1
+  - `@tessere/connector-mcp` 0.4.0
+  - `@tessere/connector-mongodb` 0.3.1
+  - `@tessere/connector-mysql` 0.3.1
+  - `@tessere/connector-neo4j` 0.3.1
+  - `@tessere/connector-openapi` 0.4.0
+  - `@tessere/connector-redis` 0.3.1
+  - `@tessere/connector-soap` 0.3.1
+  - `@tessere/core` 0.6.0
+  - `@tessere/distro` 0.8.0
+  - `@tessere/dsl` 0.5.0
+  - `@tessere/expression-javascript` 0.4.1
+  - `@tessere/expression-mustache` 0.4.1
+  - `@tessere/grpc` 0.2.2
+  - `@tessere/kafka` 0.2.2
+  - `@tessere/listener-amqp` 0.4.0
+  - `@tessere/listener-filesystem` 0.4.0
+  - `@tessere/listener-graphql` 0.4.0
+  - `@tessere/listener-grpc` 0.4.0
+  - `@tessere/listener-http` 0.4.0
+  - `@tessere/listener-kafka` 0.4.0
+  - `@tessere/listener-mcp` 0.4.0
+  - `@tessere/listener-openapi` 0.4.0
+  - `@tessere/listener-schedule` 0.4.0
+  - `@tessere/listener-soap` 0.4.0
+  - `@tessere/logger` 0.3.0
+  - `@tessere/manifest` 0.4.0
+  - `@tessere/model-anthropic` 0.4.0
+  - `@tessere/model-bedrock` 0.3.1
+  - `@tessere/model-openai` 0.4.0
+  - `@tessere/openapi` 0.3.0
+  - `@tessere/runtime` 0.7.0
+  - `@tessere/schema` 0.3.0
+  - `@tessere/sink-otel` 0.3.0
+  - `@tessere/soap` 0.2.2
+  - `@tessere/test` 0.4.1
+  - `@tessere/workflow` 0.3.1
+
+### Patch Changes
+
+- [#519](https://github.com/TessereHQ/tessere/pull/519) [`d2d4406`](https://github.com/TessereHQ/tessere/commit/d2d4406331217405e3caeb818720a7a4ce5572e4) Thanks [@northern](https://github.com/northern)! - A `util.date` in the value of a step, or in a workflow's result, is now its ISO text, such as `2026-03-01T10:00:00.000Z`, as the Reference says, at any depth, with a `Result` or without: a `Result` that asks for `date-time` takes it, and a result with `any` no longer gives the date's insides. The steps after it read that text from `state`; `util.date(state.<id>)` makes it a date again. Any other value with a `toJSON` method is stored as what that method gives, such as a `URL` as its text, except binary data, such as a `Buffer`, which stays as it is. Any other object that isn't a plain one is now stored as a plain object of its own enumerable properties, as JSON writes it, so an `Error`, a `Map`, a `Set` or a `RegExp` is `{}`: `state.<id>.message` of a step that gave an `Error` is gone.
+
 ## 0.7.0
 
 ### Minor Changes

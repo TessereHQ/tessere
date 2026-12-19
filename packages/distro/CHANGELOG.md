@@ -1,5 +1,23 @@
 # @tessere/distro
 
+## 0.8.0
+
+### Minor Changes
+
+- [#542](https://github.com/TessereHQ/tessere/pull/542) [`9759f84`](https://github.com/TessereHQ/tessere/commit/9759f844606ec92e6d7bec7f41b803674307a38e) Thanks [@northern](https://github.com/northern)! - **Breaking:** A distribution's `services.yaml` can no longer mount a `util` helper named `std`, which is Tessere's own: the service definition doesn't load, and `tessere distro check` refuses it. Give such a helper another name. Every expression engine that takes helpers now has `util`, also one the distribution mounts nothing on, so an expression there can no longer declare a variable named `util` of its own.
+
+- [#542](https://github.com/TessereHQ/tessere/pull/542) [`9759f84`](https://github.com/TessereHQ/tessere/commit/9759f844606ec92e6d7bec7f41b803674307a38e) Thanks [@northern](https://github.com/northern)! - Expressions find Tessere's own helpers on `util.std`, in every distribution and every engine, also one that the distribution mounts no helpers on: `util.std.url.encode(text)` and `util.std.url.decode(text)` percent-encode a value for a URL and decode it, as `encodeURIComponent` and `decodeURIComponent` do, `util.std.url.query(object)` gives an encoded query string, without `undefined` and `null` values and with a key for each item of a list, and `util.std.base64.encode(text)` and `util.std.base64.decode(text)` give the Base64 of text and the text again. Malformed text fails the expression with a clear error. `tessere validate`, `tessere export components` and the agent skill know them, with a description of each.
+
+- [#545](https://github.com/TessereHQ/tessere/pull/545) [`008d8ea`](https://github.com/TessereHQ/tessere/commit/008d8eab5a9484860cc8d5e470a56c7d6cecea67) Thanks [@northern](https://github.com/northern)! - Expressions can hash text and sign it with Tessere's own helpers, in every distribution and every engine: `util.std.hash.sha256(text)`, and `sha512`, `sha1` and `md5`, gives the digest of the text's UTF-8 bytes, and `util.std.hmac.sha256(key, text)`, and `sha512`, its HMAC with a key, such as a signature an API asks for. Both give lower-case hex, or Base64 with `"base64"` or `"base64url"` as their last argument. An HMAC's key is text, or bytes written in hex or Base64 when its last argument is `{ key: "hex" }`, `{ key: "base64" }` or `{ key: "base64url" }`, with `encoding` beside it, for a secret given in Base64, or a key that is another HMAC, as AWS SigV4 chains them: `util.std.hmac.sha256(util.std.hmac.sha256(k, a), b, { key: "hex" })`. A key or text that isn't a string, a key that isn't valid in its encoding, or another encoding or option, fails the expression with a clear error. `sha1` and `md5` are for systems that ask for them, not for security. `tessere validate`, `tessere export components` and the agent skill know them, with a description of each.
+
+- [#471](https://github.com/TessereHQ/tessere/pull/471) [`b49fad1`](https://github.com/TessereHQ/tessere/commit/b49fad14dbbfe7347abdb40be877592f54800c5e) Thanks [@northern](https://github.com/northern)! - **Breaking:** The commands of a distribution's maintainer are now part of the `tessere` command of every distribution: `tessere distro init`, `tessere distro update` and `tessere distro check`, with `--dir` as before, and the `tessere-distro` command is gone. Set a distribution up with `npx @tessere/tessere distro init`, with no need to install `@tessere/distro` first, and keep it in step with its own command, such as `node bin/tessere.js distro update`.
+
+### Patch Changes
+
+- [#482](https://github.com/TessereHQ/tessere/pull/482) [`7e8b9a8`](https://github.com/TessereHQ/tessere/commit/7e8b9a8ed5d3dad081fe719882f8d24af5560166) Thanks [@northern](https://github.com/northern)! - `tessere export components --type` prints the `**` of code in a type's documentation, such as the glob `inbox/**/*.csv`, instead of dropping them or taking them for bold.
+
+- [#473](https://github.com/TessereHQ/tessere/pull/473) [`03f82da`](https://github.com/TessereHQ/tessere/commit/03f82da29ec1ed5bd5819a8d2dae264de8c4f5af) Thanks [@northern](https://github.com/northern)! - `tessere distro init` refuses a `package.json` without a name or a version, which the distribution's command needs to run, and says how to set them, instead of setting up a distribution that can't start.
+
 ## 0.7.0
 
 ### Minor Changes

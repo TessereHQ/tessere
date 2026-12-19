@@ -1,5 +1,15 @@
 # @tessere/model-anthropic
 
+## 0.4.0
+
+### Minor Changes
+
+- [#510](https://github.com/TessereHQ/tessere/pull/510) [`49aa2e1`](https://github.com/TessereHQ/tessere/commit/49aa2e129f7eaa60649c941c5b969701501c5ae8) Thanks [@northern](https://github.com/northern)! - **Breaking:** The `timeout` of an `AnthropicModel` and an `OpenAIModel` is now the longest silence, before the reply begins and within it, rather than the time one call may take, as a `BedrockModel`'s already is. A reply that stops halfway now fails the call after `timeout` milliseconds, with `MODEL_CALL_FAILED`, instead of holding it for as long as the connection lasts, while a long reply that keeps coming is never cut off. A reply that stalls before a client following the run was shown any of its text is tried again, up to `retryCount` times.
+
+### Patch Changes
+
+- [#514](https://github.com/TessereHQ/tessere/pull/514) [`d2c8b6d`](https://github.com/TessereHQ/tessere/commit/d2c8b6dc5701b9bdf8b2ae8e895eccdedb232470) Thanks [@northern](https://github.com/northern)! - A `Result` with a `map(...)`, or an object with `additionalProperties = true`, is asked for in the model's instructions, since structured output takes only closed objects, so the model is no longer told that there are no keys to give.
+
 ## 0.3.0
 
 ### Minor Changes
