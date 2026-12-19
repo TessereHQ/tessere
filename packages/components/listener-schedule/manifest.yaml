@@ -28,6 +28,15 @@ types:
             of the run holds them in its `session`, beside the `id`, which can't be one of them; one that is undefined
             is left out.
           x-tessere: { expression: runtime, scope: [schedule] }
+        # The names of the session values that also go on spans (LSN-011).
+        traced:
+          type: array
+          items: { type: string, minLength: 1 }
+          description: >-
+            Names of `Session` values that also go on the span of each run, as `tessere.session.<name>` beside
+            `tessere.session.id`, while telemetry is on, such as `traced = ["correlationId"]`, so that a trace can be
+            found by them. Name only what a trace is found by, never personal data. A name the `Session` doesn't give
+            adds nothing.
         Config:
           type: object
           description: The time zone of its schedules, and how long their runs get to finish when the service stops.
@@ -140,7 +149,13 @@ types:
           result: {}
         additionalProperties: false
     construct:
-      args: [$id, description, enabled, Config, Session, '@Logger', $events, $telemetry, $debug]
+      args:
+        [
+          $id,
+          '@Logger',
+          $events,
+          { description, enabled, config: Config, session: Session, traced, telemetry: $telemetry, debug: $debug },
+        ]
       calls:
         - method: setSchedules
           args: [Schedules]

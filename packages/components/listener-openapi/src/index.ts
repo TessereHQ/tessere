@@ -1,5 +1,5 @@
 export { OpenApiListener } from './OpenApiListener';
-export type { OpenApiListenerConfig, OpenApiListenerEvent } from './OpenApiListener';
+export type { OpenApiListenerConfig, OpenApiListenerEvent, OpenApiListenerOptions } from './OpenApiListener';
 export { OpenApiRoute } from './OpenApiRoute';
 export type { OpenApiRequest } from './Check';
 // The HTTP listener's types, which an OpenApiListener's handlers, calls,

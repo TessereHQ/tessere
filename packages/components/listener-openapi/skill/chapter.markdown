@@ -56,6 +56,7 @@ The start only warns of an operation without a route, `operation.unimplemented`,
 - **Parameters come converted, with their defaults,** by the document's names: `request.params.orderId` is an integer if the document says so, and `request.params["order-id"]` keeps its hyphen. Headers that the document declares are converted too, by their names in lower case. `request` also has `cookies`, and `operation`.
 - **The body gets the defaults of its schema:** a line without a quantity reaches the workflow with 1. Not below a `oneOf`, `anyOf`, `not` or `if`, whose defaults aren't filled in.
 - **What the document doesn't declare gets through:** query parameters and headers as text, and the properties of a body whose schema doesn't say `additionalProperties: false`. So `params = {{ request.body }}` gives a 500 when a client adds a property that the workflow's `Params` don't have. Pass each value, as above.
+- A value of the listener's `Session`, such as a correlation id from a header, is in each log record of the request, and on its span only if `traced` names it, as `traced = ["correlationId"]`, while telemetry is on. Never name personal data.
 - **Only the document checks parameters,** so a text that goes into the address of another call needs a `pattern` or a `format` there: `%2F` reaches the script as `/`.
 
 ## A request that the document refuses

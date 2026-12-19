@@ -131,6 +131,8 @@ Responder(internal-server-error)
 
 Each log record of the request has that id. This responder answers every failure, mistakes in the script too, and doesn't know which it was. For a 502 when the system behind one route is down, give it that `statusCode` and `condition = {{ request.path.startsWith("/orders/") }}`.
 
+The request's span has the id too, while telemetry is on. A value of the listener's `Session`, such as a correlation id from a header, is in each log record, and on the span only if the listener's `traced` names it, as `traced = ["correlationId"]`. Name only what a trace is found by, never personal data.
+
 ## In tests
 
 ```tess

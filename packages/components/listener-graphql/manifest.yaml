@@ -82,6 +82,15 @@ types:
             `session`, beside the `id`, which can't be one of them; one that is undefined is left out. They read the
             request as it came in, before anything else runs.
           x-tessere: { expression: runtime, scope: [request] }
+        # The names of the session values that also go on spans (LSN-011).
+        traced:
+          type: array
+          items: { type: string, minLength: 1 }
+          description: >-
+            Names of `Session` values that also go on the span of each request, as `tessere.session.<name>` beside
+            `tessere.session.id`, while telemetry is on, such as `traced = ["correlationId"]`, so that a trace can be
+            found by them. Name only what a trace is found by, never personal data. A name the `Session` doesn't give
+            adds nothing.
         Config:
           type: object
           description: >-
@@ -376,7 +385,14 @@ types:
           errors: { type: array }
         additionalProperties: false
     construct:
-      args: [$id, Config, '@Logger', $events, { description, session: Session, telemetry: $telemetry, debug: $debug }]
+      args:
+        [
+          $id,
+          Config,
+          '@Logger',
+          $events,
+          { description, session: Session, traced, telemetry: $telemetry, debug: $debug },
+        ]
       calls:
         - method: setErrors
           args: [Errors]

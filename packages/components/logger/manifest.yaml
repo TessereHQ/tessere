@@ -26,7 +26,10 @@ types:
             Its values are evaluated for each record, and read `log`, the record, with its workflow and step as
             `log.workflow`; `session`, of its request, with what the listener's `Session` gave beside its `id`, and
             undefined outside a request; `workflow`, the result of the workflow a handler called; `vars`, what
-            handlers stored; and `config`. A field whose value is undefined is left out.
+            handlers stored; and `config`. A field whose value is undefined is left out. An `OpenTelemetrySink`
+            exports each top-level field as an attribute of the record too, so the layout chooses what of a session
+            leaves the process: name such a field as spans do, such as
+            `"tessere.session.correlationId" = {{ session?.correlationId }}`.
           x-tessere: { expression: runtime, scope: [log, session, workflow, vars] }
         # Any type of kind sink, from any package.
         Sinks:

@@ -8,6 +8,7 @@ import type {
   IWorkflow,
   ListenerContext,
   LogInput,
+  Session,
   WorkflowRequest,
   WorkflowResolver,
 } from '@tessere/core';
@@ -84,7 +85,7 @@ function contextOf(resolve: WorkflowResolver, fail = false): ListenerContext & {
     const run: Run = { values: { ...base, session }, set: {} };
     runs.push(run);
     return fn({
-      session: { id },
+      session: session as Session,
       ...(sessionError === undefined ? {} : { sessionError }),
       values: () => ({ ...run.values, ...run.set }),
       set: (name, value) => {
@@ -710,6 +711,23 @@ describe('App', () => {
         expect.objectContaining({ 'tessere.command.id': 'quote', 'tessere.outcome': 'completed' }),
       ],
     ]);
+  });
+
+  it('puts the session values traced names on the span of a run, and only those (LSN-011)', async () => {
+    const command = new Command('quote', {
+      ...quoteOptions(),
+      session: expr((context) => ({ country: (context.command as Value).arguments?.country, customer: 'Ada' })),
+      traced: ['country'],
+    });
+    const { app, telemetry } = appOf([command]);
+    await run(app, ['quote', '--country', 'NL']);
+
+    const [span] = telemetry.spans;
+    expect(span?.attributes).toMatchObject({ 'tessere.session.id': 's1', 'tessere.session.country': 'NL' });
+    expect(span?.attributes).not.toHaveProperty(['tessere.session.customer']);
+    expect(telemetry.measurements.flatMap(({ attributes }) => Object.keys(attributes))).not.toContain(
+      'tessere.session.country',
+    );
   });
 });
 

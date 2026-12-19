@@ -35,18 +35,19 @@ The listener says what changed; a workflow reads the file, if it needs to, with 
 
 ## The listener
 
-| Entry                 | Default | Meaning                                                                                       |
-| --------------------- | ------- | --------------------------------------------------------------------------------------------- |
-| `description`         |         | A description                                                                                 |
-| `enabled`             | `true`  | Whether it watches anything. Evaluated when the service starts                                |
-| `Config.root`         |         | Required: the directory it watches. Absolute, or relative to the working directory            |
-| `Config.createRoot`   | `false` | Whether to create the root when it doesn't exist                                              |
-| `Config.settle`       | `2000`  | Milliseconds a file's size must stay the same before a change counts; 0 for at once           |
-| `Config.poll`         | `0`     | Milliseconds between looks at the files, for shares that send no notifications; 0 to use them |
-| `Config.concurrency`  | `4`     | How many runs happen at the same time                                                         |
-| `Config.drainTimeout` | `10000` | Milliseconds that runs in flight get to finish when the service stops                         |
-| `Session`             |         | Attributes of each run's session, from `file`                                                 |
-| `Watchers`            |         | Required: one or more `Watcher` blocks                                                        |
+| Entry                 | Default | Meaning                                                                                                                                 |
+| --------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `description`         |         | A description                                                                                                                           |
+| `enabled`             | `true`  | Whether it watches anything. Evaluated when the service starts                                                                          |
+| `Config.root`         |         | Required: the directory it watches. Absolute, or relative to the working directory                                                      |
+| `Config.createRoot`   | `false` | Whether to create the root when it doesn't exist                                                                                        |
+| `Config.settle`       | `2000`  | Milliseconds a file's size must stay the same before a change counts; 0 for at once                                                     |
+| `Config.poll`         | `0`     | Milliseconds between looks at the files, for shares that send no notifications; 0 to use them                                           |
+| `Config.concurrency`  | `4`     | How many runs happen at the same time                                                                                                   |
+| `Config.drainTimeout` | `10000` | Milliseconds that runs in flight get to finish when the service stops                                                                   |
+| `Session`             |         | Attributes of each run's session, from `file`                                                                                           |
+| `traced`              |         | Names of `Session` values that also go on the span of each run, as `tessere.session.<name>`, while telemetry is on. Never personal data |
+| `Watchers`            |         | Required: one or more `Watcher` blocks                                                                                                  |
 
 ## A watcher
 

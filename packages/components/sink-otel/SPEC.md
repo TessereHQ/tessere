@@ -10,21 +10,32 @@ The types this component provides to scripts, and how each is constructed, are d
 
 ## 2. Records
 
-The sink delivers records as OpenTelemetry log records, which a backend shows beside the traces of their service. It takes what it needs from the record itself, not from its stream's layout, as LOG-033 allows a sink whose destination has a model of its own.
+The sink delivers records as OpenTelemetry log records, which a backend shows beside the traces of their service. It takes OpenTelemetry's own fields from the record itself, not from its stream's layout, as LOG-033 allows a sink whose destination has a model of its own (SOTEL-001), and gives the fields that the layout gives as attributes beside its own (SOTEL-008). So a script, and for the system log the distribution, chooses with a layout what more of a record leaves the process, such as a session's correlation id.
 
 - **SOTEL-001** (MUST) The sink MUST map each record as follows:
 
-| OpenTelemetry's field          | From the record                                                                                                                       |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Timestamp                      | `timestamp`                                                                                                                           |
-| Severity                       | `level`: `TRACE` is 1, `DEBUG` 5, `INFO` 9, `WARN` 13, `ERROR` 17 and `FATAL` 21, with the level's name as its text                   |
-| Body                           | `message`                                                                                                                             |
-| Trace id, span id, trace flags | `trace`, so that the record is tied to the span of the code that wrote it, not of the code that delivers it                           |
-| Event name                     | The name of an app record's event                                                                                                     |
-| Attributes                     | `tessere.log.stream`, `tessere.component.id`, `tessere.event.type`, `tessere.session.id`, `tessere.workflow.id` and `tessere.step.id` |
-| `tessere.event.data`           | An app record's event data, or a system record's `event`, as JSON writes it, with a BigInt as its digits, or as text if JSON can't    |
+| OpenTelemetry's field          | From the record                                                                                                                                             |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Timestamp                      | `timestamp`                                                                                                                                                 |
+| Severity                       | `level`: `TRACE` is 1, `DEBUG` 5, `INFO` 9, `WARN` 13, `ERROR` 17 and `FATAL` 21, with the level's name as its text                                         |
+| Body                           | `message`                                                                                                                                                   |
+| Trace id, span id, trace flags | `trace`, so that the record is tied to the span of the code that wrote it, not of the code that delivers it                                                 |
+| Event name                     | The name of an app record's event                                                                                                                           |
+| Attributes                     | `tessere.log.stream`, `tessere.component.id`, `tessere.event.type`, `tessere.session.id`, `tessere.workflow.id`, `tessere.step.id` and `tessere.step.index` |
+| `tessere.event.data`           | An app record's event data, or a system record's `event`, as JSON writes it, with a BigInt as its digits, or as text if JSON can't                          |
 
-The records MUST be exported under the instrumentation scope `@tessere/sink-otel`. A session's attributes, beside its id, MUST NOT be among the attributes: they may be personal data.
+The records MUST be exported under the instrumentation scope `@tessere/sink-otel`. The sink MUST NOT add a session's values other than its id itself: they may be personal data, and only what a layout gives (SOTEL-008) leaves the process.
+
+- **SOTEL-008** (MUST) The sink MUST give a record the fields of what its stream's layout gave for it (LOG-029) as attributes, beside those of SOTEL-001:
+
+| What the layout gave                                                         | The attributes it adds                                                                                                                                                                                                                                                                |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An object                                                                    | Each of its top-level fields, under its own name, as JSON writes it: a string, a number, a boolean or null as it is, an object as a map, a list as a list, a date as its ISO text and a BigInt as its digits, or as Node.js shows it if JSON can't, such as a value that holds itself |
+| The record itself, the same object (CORE-034), for a stream without a layout | None                                                                                                                                                                                                                                                                                  |
+| Anything but an object, such as a list or text                               | None                                                                                                                                                                                                                                                                                  |
+| The record with why the layout failed (LOG-032)                              | Only `layoutFailed`, with why, which the logger gives the sink as the entry's `layoutFailed`, so that none of the record's own fields, such as its whole `session`, leaves the process                                                                                                |
+
+A field that JSON writes as nothing, such as a function, MUST be left out. A field named as one of the attributes of SOTEL-001, or `layoutFailed`, MUST be left out, even for a record that has no value for that attribute, so that a layout neither replaces nor forges them. To give a session's value the name the spans give it (LSN-011), a layout names its field so, such as `"tessere.session.correlationId" = {{ session?.correlationId }}`.
 
 ## 3. Delivery
 
@@ -55,4 +66,4 @@ The sink is tested with an engine of the tests' own, which keeps what it is give
 
 ## Status
 
-`OpenTelemetrySink` implements SOTEL-001 to SOTEL-007. Against a real OpenTelemetry Collector, [end-to-end tests](../../qa/systems/Collector.test.ts) run it, with `npm run test:systems collector` (NFR-024). The Standard Distribution offers it to scripts, for their app log. Whether it also gives the system log to the sink while telemetry is on is open (section 15 of the proposal): a platform that collects stdout would then get every record twice.
+`OpenTelemetrySink` implements SOTEL-001 to SOTEL-008. Against a real OpenTelemetry Collector, [end-to-end tests](../../qa/systems/Collector.test.ts) run it, with `npm run test:systems collector` (NFR-024). The Standard Distribution offers it to scripts, for their app log. Whether it also gives the system log to the sink while telemetry is on is open (section 15 of the proposal): a platform that collects stdout would then get every record twice.

@@ -93,7 +93,7 @@ Steps
 - Names of headers are in lower case. `request` has only `headers`, `method` and `path`, not the arguments.
 - Without the `?? ""`, a call without the header is refused before the workflow runs. That is safe too, but the agent only reads `The arguments could not be mapped`.
 - **An expression in `params` that fails hides every tool,** since it runs for the list of tools too: write `request.headers.authorization?.replace("Bearer ", "")`, with the `?.`.
-- Never put a key in `Session`: each log record has what is there.
+- Never put a key in `Session`: each log record has what is there. The request's span has only the session's id, and a value that `traced` names, as `traced = ["requestId"]`: name only what a trace is found by, never personal data.
 
 ## What the agent gets
 

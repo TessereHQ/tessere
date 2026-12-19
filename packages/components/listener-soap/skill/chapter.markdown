@@ -97,7 +97,7 @@ Responders
       reason = {{ `Something went wrong. Give us this reference: ${session.id}` }}
 ```
 
-`problems` name elements, such as `DeclareGoods/container: doesn't match the pattern of its type`, and not their values. Each log record of the call has the `session.id`. A wrong path, method or media type, and a body above 4 MiB, get a plain HTTP error instead.
+`problems` name elements, such as `DeclareGoods/container: doesn't match the pattern of its type`, and not their values. Each log record of the call has the `session.id`, and so does its span. A value of the listener's `Session` is on the span too only if its `traced` names it, as `traced = ["messageId"]`: never personal data. A wrong path, method or media type, and a body above 4 MiB, get a plain HTTP error instead.
 
 ## Who is calling
 

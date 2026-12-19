@@ -10,6 +10,7 @@ import type {
   IResolver,
   ListenerContext,
   LogInput,
+  Session,
   WorkflowRequest,
   WorkflowResolver,
 } from '@tessere/core';
@@ -201,7 +202,7 @@ function contextOf(resolve: WorkflowResolver, brokenStore = false): ListenerCont
     const run: Run = { values: { ...base, session } };
     runs.push(run);
     return fn({
-      session: { id },
+      session: session as Session,
       ...(sessionError === undefined ? {} : { sessionError }),
       values: () => ({ ...run.values }),
       set: (name, value) => {
@@ -318,7 +319,12 @@ afterEach(async () => {
   }
 });
 
-type ListenerOptions = { responders?: SoapResponder[]; session?: IResolver; debug?: RecordingDebugger };
+type ListenerOptions = {
+  responders?: SoapResponder[];
+  session?: IResolver;
+  traced?: readonly string[];
+  debug?: RecordingDebugger;
+};
 
 function listenerOf(
   config: Partial<SoapListenerConfig> = {},
@@ -333,6 +339,7 @@ function listenerOf(
     {
       description: 'The shop',
       session: options.session,
+      traced: options.traced,
       telemetry: telemetry.handle('SoapListener', 'orders'),
       debug: options.debug?.handle('SoapListener', 'orders'),
     },
@@ -1037,6 +1044,25 @@ describe('SoapListener', () => {
       { route: 'place', operation: 'PlaceOrder', error: 'No session' },
       { error: 'No session' },
     ]);
+  });
+
+  it('puts the session values traced names on the span, and only those (LSN-011)', async () => {
+    const session = expr((values) => ({
+      correlationId: (values as Values).httpHeaders?.['x-correlation-id'],
+      customer: 'Ada',
+    }));
+    const port = await startOf(
+      listenerOf({}, [placeRoute()], { session, traced: ['correlationId'] }),
+      answering({ orderId: '1' }),
+    );
+    await clientOf(port).call({ operation: 'PlaceOrder', body: ORDER, httpHeaders: { 'x-correlation-id': 'c-1' } });
+
+    const [span] = telemetry.spans;
+    expect(span?.attributes).toMatchObject({ 'tessere.session.id': 's1', 'tessere.session.correlationId': 'c-1' });
+    expect(span?.attributes).not.toHaveProperty(['tessere.session.customer']);
+    expect(telemetry.measurements.flatMap(({ attributes }) => Object.keys(attributes))).not.toContain(
+      'tessere.session.correlationId',
+    );
   });
 
   it("records a server span for each call, which continues the caller's trace, and its duration", async () => {

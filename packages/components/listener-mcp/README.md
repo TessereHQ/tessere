@@ -11,6 +11,7 @@ McpListener(shipping-tools)
 
   Session
     clientId = {{ request.headers['x-client-id'] }}
+  traced = ["clientId"]
 
   Tools
     Workflow(@shipping-cost)
@@ -29,7 +30,7 @@ A tool's name, description and input are those of the workflow or agent it calls
 | `allowedHosts`   | See below                         | The host names clients reach the listener by: a list, or one text with commas between them     |
 | `allowedOrigins` | `localhost`, `127.0.0.1`, `[::1]` | The host names of the web pages that may call it: a list, or one text with commas between them |
 
-Each MCP request is handled in an execution of its own, with `request` holding its `method`, `path` and `headers`. Arguments a workflow rejects are given back to the client with what is wrong with them; a workflow that fails is given back without details.
+Each MCP request is handled in an execution of its own, with `request` holding its `method`, `path` and `headers`. Every record of the request holds the `Session` values; its span, while telemetry is on, holds the session's `id`, and only the values that `traced` names, as `tessere.session.<name>`. Name only what a trace is found by, never personal data. Arguments a workflow rejects are given back to the client with what is wrong with them; a workflow that fails is given back without details.
 
 | Event                   | Level | When                                                                       |
 | ----------------------- | ----- | -------------------------------------------------------------------------- |

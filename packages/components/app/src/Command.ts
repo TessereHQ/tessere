@@ -66,6 +66,12 @@ export type CommandOptions = {
   options?: readonly Option[] | undefined;
   /** The session mapping (EXC-004). Undefined for none. */
   session?: IResolver | undefined;
+  /**
+   * The names of the session's values that also go on the span of the
+   * command's run, as `tessere.session.<name>`, beside its id (LSN-011).
+   * Undefined for none.
+   */
+  traced?: readonly string[] | undefined;
   /** Exactly one of `workflow` and `agent`. */
   workflow?: WorkflowCall | undefined;
   agent?: WorkflowCall | undefined;
@@ -112,6 +118,7 @@ export class Command implements IInjectable {
   private readonly arguments: readonly Argument[];
   private readonly options: readonly Option[];
   private readonly session: IResolver | undefined;
+  private readonly traced: readonly string[];
   private readonly call: WorkflowCall;
   private readonly outputs: readonly Output[];
   private readonly failed: Output | undefined;
@@ -134,6 +141,7 @@ export class Command implements IInjectable {
     this.arguments = options.arguments ?? [];
     this.options = options.options ?? [];
     this.session = options.session;
+    this.traced = options.traced ?? [];
     this.call = call;
     const outputs = options.outputs ?? [];
     this.outputs = outputs.filter((output) => output.getId() !== FAILED);
@@ -161,6 +169,11 @@ export class Command implements IInjectable {
   /** The session mapping (EXC-004), if the command has one. */
   getSession(): IResolver | undefined {
     return this.session;
+  }
+
+  /** The names of the session's values that also go on the span of its run (LSN-011). */
+  getTraced(): readonly string[] {
+    return this.traced;
   }
 
   getCall(): WorkflowCall {

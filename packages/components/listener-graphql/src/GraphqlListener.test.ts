@@ -9,6 +9,7 @@ import type {
   ILogger,
   IResolver,
   ListenerContext,
+  Session,
   WorkflowRequest,
   WorkflowResolver,
 } from '@tessere/core';
@@ -119,7 +120,7 @@ function contextOf(resolve: WorkflowResolver, brokenStore = false): ListenerCont
     const run: Run = { values: { ...base, session, workflow: undefined, agent: undefined, vars: {} } };
     runs.push(run);
     return fn({
-      session: { id },
+      session: session as Session,
       ...(sessionError === undefined ? {} : { sessionError }),
       values: () => ({ ...run.values }),
       set: (name, value) => {
@@ -212,6 +213,7 @@ type Given = {
   types?: GraphqlType[];
   errors?: GraphqlErrorForm[];
   session?: IResolver;
+  traced?: readonly string[];
 };
 
 const resolvers = (): Given => ({
@@ -258,7 +260,12 @@ function listenerOf(config: Partial<GraphqlListenerConfig> = {}, given: Given = 
     { port: 0, host: '127.0.0.1', schema: SCHEMA, ...config },
     logger(),
     events,
-    { description: 'The orders API', session: given.session, telemetry: telemetry.handle('GraphqlListener', 'api') },
+    {
+      description: 'The orders API',
+      session: given.session,
+      traced: given.traced,
+      telemetry: telemetry.handle('GraphqlListener', 'api'),
+    },
   );
   listener.setErrors(given.errors);
   listener.setQueries(given.queries);
@@ -1758,6 +1765,24 @@ describe('GraphqlListener', () => {
           }) as unknown,
         }),
       ]);
+    });
+
+    it('puts the session values traced names on the span, and only those (LSN-011)', async () => {
+      const session = expr((values) => ({
+        correlationId: (values.request as { headers: Record<string, string> }).headers['x-correlation-id'],
+        customer: 'Ada',
+      }));
+      const listener = listenerOf({}, { ...resolvers(), session, traced: ['correlationId'] });
+      const url = await startedOf(listener, contextOf(shop().resolve));
+
+      await post(url, { query: ORDER_QUERY, variables: { id: 'o-17' } }, { 'x-correlation-id': 'c-1' });
+
+      const [span] = telemetry.spans;
+      expect(span?.attributes).toMatchObject({ 'tessere.session.id': 's1', 'tessere.session.correlationId': 'c-1' });
+      expect(span?.attributes).not.toHaveProperty(['tessere.session.customer']);
+      expect(telemetry.measurements.flatMap(({ attributes }) => Object.keys(attributes))).not.toContain(
+        'tessere.session.correlationId',
+      );
     });
 
     it('names a span by its method alone for another path, and by its operation type for one without a name', async () => {

@@ -18,7 +18,14 @@ import type {
   WorkflowRequest,
   WorkflowResult,
 } from '@tessere/core';
-import { debugName, NOOP_DEBUGGER, NOOP_SPAN, NOOP_TELEMETRY, WorkflowParamsError } from '@tessere/core';
+import {
+  debugName,
+  NOOP_DEBUGGER,
+  NOOP_SPAN,
+  NOOP_TELEMETRY,
+  sessionAttributes,
+  WorkflowParamsError,
+} from '@tessere/core';
 import type {
   DocumentNode,
   ExecutionResult,
@@ -84,6 +91,12 @@ export type GraphqlListenerOptions = {
   readonly description?: string | undefined;
   /** The session mapping (EXC-004), from `request`. Undefined for none. */
   readonly session?: IResolver | undefined;
+  /**
+   * The names of the session's values that also go on the span of each
+   * request, as `tessere.session.<name>`, beside its id (LSN-011). Undefined
+   * for none.
+   */
+  readonly traced?: readonly string[] | undefined;
   /** A server span for each request, and its duration (OBS-003, OBS-004). Undefined to record nothing. */
   readonly telemetry?: ITelemetry | undefined;
   /**
@@ -802,7 +815,7 @@ export class GraphqlListener implements IListener, IInjectable {
               'url.path': path,
               'url.scheme': 'http',
               'server.port': incoming.port,
-              'tessere.session.id': execution.session.id,
+              ...sessionAttributes(execution.session, this.options.traced),
             },
           })
         : NOOP_SPAN;

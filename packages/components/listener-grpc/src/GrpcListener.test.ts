@@ -7,6 +7,7 @@ import type {
   IResolver,
   ListenerContext,
   LogInput,
+  Session,
   WorkflowRequest,
   WorkflowResolver,
 } from '@tessere/core';
@@ -164,7 +165,7 @@ function contextOf(resolve: WorkflowResolver, brokenStore = false): ListenerCont
     const run: Run = { values: { ...base, session } };
     runs.push(run);
     return fn({
-      session: { id },
+      session: session as Session,
       ...(sessionError === undefined ? {} : { sessionError }),
       values: () => ({ ...run.values }),
       set: (name, value) => {
@@ -298,7 +299,12 @@ afterEach(async () => {
 function listenerOf(
   config: Partial<GrpcListenerConfig> = {},
   routes: GrpcRoute[] = [placeRoute(), getRoute()],
-  options: { responders?: GrpcResponder[]; session?: IResolver; debug?: RecordingDebugger } = {},
+  options: {
+    responders?: GrpcResponder[];
+    session?: IResolver;
+    traced?: readonly string[];
+    debug?: RecordingDebugger;
+  } = {},
 ): GrpcListener {
   const listener = new GrpcListener(
     'orders',
@@ -308,6 +314,7 @@ function listenerOf(
     {
       description: 'The shop',
       session: options.session,
+      traced: options.traced,
       telemetry: telemetry.handle('GrpcListener', 'orders'),
       debug: options.debug?.handle('GrpcListener', 'orders'),
     },
@@ -1104,6 +1111,24 @@ describe('GrpcListener', () => {
       ['rpc.server.call.duration', expect.not.objectContaining({ 'error.type': expect.anything() })],
       ['rpc.server.call.duration', expect.objectContaining({ 'error.type': 'UNIMPLEMENTED' })],
     ]);
+  });
+
+  it('puts the session values traced names on the span, and only those (LSN-011)', async () => {
+    const session = expr((values) => ({
+      correlationId: (values as Values).metadata?.['x-correlation-id'],
+      customer: 'Ada',
+    }));
+    const { resolve } = resolverOf(() => Promise.resolve({ orderId: 'o-1' }));
+    const client = await startOf(listenerOf({}, undefined, { session, traced: ['correlationId'] }), contextOf(resolve));
+
+    await call(client, 'shop.v1.Orders/PlaceOrder', ORDER, [['x-correlation-id', 'c-1']]);
+
+    const [span] = telemetry.spans;
+    expect(span?.attributes).toMatchObject({ 'tessere.session.id': 's1', 'tessere.session.correlationId': 'c-1' });
+    expect(span?.attributes).not.toHaveProperty(['tessere.session.customer']);
+    expect(telemetry.measurements.flatMap(({ attributes }) => Object.keys(attributes))).not.toContain(
+      'tessere.session.correlationId',
+    );
   });
 
   it('records no telemetry while it is off', async () => {

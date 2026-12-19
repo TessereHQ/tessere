@@ -18,6 +18,7 @@ GrpcListener(orders)
 
   Session
     requestId = {{ metadata["x-request-id"] }}
+  traced = ["requestId"]
 
   Handlers
     Handler(check-token)
@@ -57,6 +58,7 @@ A message is written and read by the JSON names of its fields, such as `customer
 | -------------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `description`              |           | A description                                                                                                                                                    |
 | `Session`                  |           | Values of the session of each call, from `request` and `metadata`                                                                                                |
+| `traced`                   |           | Names of `Session` values that also go on the span of each call, as `tessere.session.<name>`, while telemetry is on. Never personal data                         |
 | `Config.port`              |           | Required: the port to listen on                                                                                                                                  |
 | `Config.host`              | `0.0.0.0` | The address to listen on                                                                                                                                         |
 | `Config.proto`             |           | Required: the `.proto` file, `%file("orders.proto")%`, or a list of them, for a file that imports others                                                         |

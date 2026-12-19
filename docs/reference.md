@@ -1241,14 +1241,15 @@ The root block of a script that describes a command-line app, in a distribution 
 
 **`Command(id)`**: the id is the word that selects the command, whatever its case.
 
-| Attribute or block            | What it is                                                                                       | Required |
-| ----------------------------- | ------------------------------------------------------------------------------------------------ | -------- |
-| `description`                 | What the help says of the command                                                                | Yes      |
-| `Arguments`                   | `Argument(id)` blocks: what every line that runs the command must give                           |          |
-| `Options`                     | `Option(id)` blocks: what it may give                                                            |          |
-| `Session`                     | The session's values, from `command` (a run-time expression)                                     |          |
-| `Workflow(@id)`, `Agent(@id)` | Exactly one: the call, with its `params`, which read `command` and `session`                     | Yes      |
-| `Outputs`                     | `Output(id)` blocks, or `Output(@id)` of the app's: the first whose `condition` holds is written |          |
+| Attribute or block            | What it is                                                                                                                                                                              | Required |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| `description`                 | What the help says of the command                                                                                                                                                       | Yes      |
+| `Arguments`                   | `Argument(id)` blocks: what every line that runs the command must give                                                                                                                  |          |
+| `Options`                     | `Option(id)` blocks: what it may give                                                                                                                                                   |          |
+| `Session`                     | The session's values, from `command` (a run-time expression)                                                                                                                            |          |
+| `traced`                      | A list of names of `Session` values that also go on the span of the command's run, as `tessere.session.<name>`, while [telemetry](#telemetry) is on; only the session's `id` without it |          |
+| `Workflow(@id)`, `Agent(@id)` | Exactly one: the call, with its `params`, which read `command` and `session`                                                                                                            | Yes      |
+| `Outputs`                     | `Output(id)` blocks, or `Output(@id)` of the app's: the first whose `condition` holds is written                                                                                        |          |
 
 **`Argument(id)`** and **`Option(id)`**: the id is the name `command.arguments` and `command.options` give its value by.
 
@@ -1389,7 +1390,7 @@ Its values are evaluated for each record, and read:
 | `vars`     | What handlers stored with `store`                                                                                                                  |
 | `config`   | The service's `Config`                                                                                                                             |
 
-A field whose value is undefined is left out, and so is an object that is left empty. A sink writes what the layout gives instead of the record: with the layout above, the `json` format writes `{"@timestamp":"…","message":"The request was answered","event":"request.completed","request_id":"…"}`. A layout that fails for a record doesn't lose it: the record is written as it is, with the error as `layoutFailed`. A layout can't read the request: take what the log needs from it in the listener's `Session`. The system log's records are never laid out.
+A field whose value is undefined is left out, and so is an object that is left empty. A sink writes what the layout gives instead of the record: with the layout above, the `json` format writes `{"@timestamp":"…","message":"The request was answered","event":"request.completed","request_id":"…"}`. An [OpenTelemetrySink](#opentelemetrysink) exports each of its top-level fields as an attribute of the record, beside its own, so the layout is also what of a session leaves the process over OTLP. A layout that fails for a record doesn't lose it: the record is written as it is, with the error as `layoutFailed`. A layout can't read the request: take what the log needs from it in the listener's `Session`. A script can't change how the system log's records are laid out: the distribution gives that log's layout, if it gives one.
 
 ### ConsoleSink
 
@@ -1424,15 +1425,29 @@ Exports log records over OTLP, as OpenTelemetry log records, where the service's
 | `description` | String  |         | —          |
 | `enabled`     | Boolean | `true`  | At start   |
 
-It drops every record while telemetry is off, or `OTEL_LOGS_EXPORTER` is `none`. A record's level is its severity, its message the body, and an app record's event its event name; its event's data, the ids of its component, session, workflow and step, and in a [ForEachStep](#foreachstep)'s run, the item's position, are attributes, named `tessere.event.data`, `tessere.component.id`, `tessere.session.id`, `tessere.workflow.id`, `tessere.step.id` and `tessere.step.index`. The sink ignores the `Logger`'s `layout`, since OpenTelemetry's records have fields of their own. It exports records in batches, when it has 512 or when the oldest has waited a second, one export at a time. An export that fails is tried again after a second, and then twice as long after each failure, up to 30 seconds. Meanwhile it holds 2048 records at most: beyond that, it drops debug records before warnings and errors, and of records of the same level, the latest. `OTEL_BLRP_MAX_EXPORT_BATCH_SIZE`, `OTEL_BLRP_SCHEDULE_DELAY` and `OTEL_BLRP_MAX_QUEUE_SIZE` change these ([Telemetry](#telemetry)). The system log says when the sink fails, drops records, and delivers again ([Log records](#log-records)).
+It drops every record while telemetry is off, or `OTEL_LOGS_EXPORTER` is `none`. A record's level is its severity, its message the body, and an app record's event its event name; its event's data, the ids of its component, session, workflow and step, and in a [ForEachStep](#foreachstep)'s run, the item's position, are attributes, named `tessere.event.data`, `tessere.component.id`, `tessere.session.id`, `tessere.workflow.id`, `tessere.step.id` and `tessere.step.index`.
+
+A session's other values, such as what a listener's `Session` takes from a request, may be personal data, so the sink never adds them itself: the stream's layout says what more leaves the process. When the `Logger`'s `layout`, or the distribution's for the system log, gives an object, each of its top-level fields is an attribute too, under its own name, as JSON writes it: text, numbers, booleans and null as they are, objects as maps and lists as lists. A field that has the name of one of the sink's own attributes, or `layoutFailed`, is left out, so a layout can't replace them. A layout that gives anything but an object adds nothing, and one that fails for a record adds only `layoutFailed`, with why. Name a session's value as a listener's [`traced`](#httplistener) puts it on its spans, so that a backend finds a request's records and its trace by the same attribute:
+
+```text
+Logger
+  layout
+    message = {{ log.message }}
+    "tessere.session.correlationId" = {{ session?.correlationId }}
+  Sinks
+    OpenTelemetrySink
+```
+
+It exports records in batches, when it has 512 or when the oldest has waited a second, one export at a time. An export that fails is tried again after a second, and then twice as long after each failure, up to 30 seconds. Meanwhile it holds 2048 records at most: beyond that, it drops debug records before warnings and errors, and of records of the same level, the latest. `OTEL_BLRP_MAX_EXPORT_BATCH_SIZE`, `OTEL_BLRP_SCHEDULE_DELAY` and `OTEL_BLRP_MAX_QUEUE_SIZE` change these ([Telemetry](#telemetry)). The system log says when the sink fails, drops records, and delivers again ([Log records](#log-records)).
 
 ### HttpListener
 
 Receives HTTP requests and routes them to workflows and agents. It takes an id. [An HttpListener at a glance](#an-httplistener-at-a-glance) shows every entry in its place. [Manifest](../packages/components/listener-http/manifest.yaml)
 
-| Attribute     | Value  | Expression |
-| ------------- | ------ | ---------- |
-| `description` | String | —          |
+| Attribute     | Value                                                                                                            | Expression |
+| ------------- | ---------------------------------------------------------------------------------------------------------------- | ---------- |
+| `description` | String                                                                                                           | —          |
+| `traced`      | A list of names of `Session` values that also go on the span of each request, as `tessere.session.<name>`, below | —          |
 
 | Entry        | Holds                                                                                                                          | Required          |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------ | ----------------- |
@@ -1518,6 +1533,19 @@ HttpListener(api)
 
 `Session` reads `config` and `request`, with the body as it was parsed. An attribute whose value is undefined, such as a header the request doesn't have, is left out, also inside an object. The session's `id` is a UUID that Tessere gives each request: an attribute named `id` is not reported by `tessere validate`, and is dropped for each request, which reports `session.unmapped` and keeps the other attributes. If an expression of `Session` fails, the request is still handled, in a session with only its `id`, without any of the attributes, and the listener reports `session.unmapped` with the error. Workflows can't read the session: pass what a workflow needs through the handler's `params`.
 
+While [telemetry](#telemetry) is on, the span of each request carries the session's `id`, as `tessere.session.id`, and only that. `traced` names the values of `Session` that go on it too, each as `tessere.session.<name>`, so that a trace backend finds a request's trace by them:
+
+```text
+HttpListener(api)
+  Session
+    requestId = {{ request.headers["x-request-id"] }}
+    customer = {{ request.headers["x-customer"] }}
+  traced = ["requestId"]
+  // ...
+```
+
+Text, numbers and booleans go as they are, a list of one of them as a list, and anything else, such as an object, as its JSON text. A name that `Session` doesn't give for a request adds nothing, nor does `id`, which is always there. A session's values may be personal data, and a span leaves the process: name only what a trace is found by, such as a correlation id. Log records carry them over OTLP only as the `Logger`'s `layout` names them ([OpenTelemetrySink](#opentelemetrysink)).
+
 #### An HttpListener at a glance
 
 Every entry of an `HttpListener` in its place, with what each takes. `my-workflow` is a workflow of the service; an `Agent(@id)` call is written as the `Workflow(@id)` call is, and takes its place.
@@ -1544,6 +1572,10 @@ HttpListener(my-listener)
   // request, before anything else. Reads config and request.
   Session
     requestId = {{ request.headers["x-request-id"] }}
+
+  // Optional. Names of Session's values that also go on the span of each
+  // request, as tessere.session.<name>, while telemetry is on.
+  traced = ["requestId"]
 
   // Optional. Each block needs an id, and runs only where a route says
   // Handler(@check-token).
@@ -1986,12 +2018,13 @@ The `Responder` of a [Validator](#validator) differs in two ways: it takes no `c
 
 Serves the operations an OpenAPI document describes, checking requests and responses against it. It takes an id. A draft, described in [the proposal](proposals/openapi-listener.md). [An OpenApiListener at a glance](#an-openapilistener-at-a-glance) shows every entry in its place. [Manifest](../packages/components/listener-openapi/manifest.yaml)
 
-It runs an [HttpListener](#httplistener). Its `Session`, `Handlers` and `Responders`, and the [Handler](#handler), [Responder](#responder), [Stream](#stream) and [Event](#event) blocks in them, are written as an `HttpListener`'s and do the same. It differs in four ways: its `Config` also takes the document; its routes name operations of the document rather than a method and a path; it takes no validators, neither a `Validators` entry of its own nor `Validators` in a handler, since the document checks every request; and its listener-level responders can read `errors`.
+It runs an [HttpListener](#httplistener). Its `Session`, `traced`, `Handlers` and `Responders`, and the [Handler](#handler), [Responder](#responder), [Stream](#stream) and [Event](#event) blocks in them, are written as an `HttpListener`'s and do the same. It differs in four ways: its `Config` also takes the document; its routes name operations of the document rather than a method and a path; it takes no validators, neither a `Validators` entry of its own nor `Validators` in a handler, since the document checks every request; and its listener-level responders can read `errors`.
 
 | Entry                   | Value                                                                                                                                                                                                                                                                                                                  | Required          | Default   | Expression  |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- | --------- | ----------- |
 | `description`           | String                                                                                                                                                                                                                                                                                                                 |                   |           | —           |
 | `Session`               | Attributes of each request's session, from `request` as it came in, before it is checked: every value is text, without defaults, and without `cookies` and `operation`. Read headers and query parameters there, not path parameters: one whose name isn't a plain name, such as `order-id`, isn't under that name yet |                   |           | Per request |
+| `traced`                | A list of names of `Session` values that also go on the span of each request, as `tessere.session.<name>`, as an [HttpListener](#httplistener)'s                                                                                                                                                                       |                   |           | —           |
 | `Config.port`           | Integer, 1 to 65535                                                                                                                                                                                                                                                                                                    | Yes               |           | At start    |
 | `Config.spec`           | The OpenAPI 3.0 or 3.1 document, as data: `%yaml(...)%` or `%json(...)%` of a file of the project, in one file                                                                                                                                                                                                         | Yes               |           | —           |
 | `Config.basePath`       | String starting with `/`: a prefix for every path of the document, such as `/v1`. A `/` at its end is dropped. The document's `servers` are not read                                                                                                                                                                   |                   | None      | At start    |
@@ -2021,6 +2054,7 @@ What is an `HttpListener`'s, and what is the listener's own:
 | `Config.port`, `host`, `drainTimeout`, `keepAlive`                                                                                   | As an `HttpListener`'s                                                                      |
 | `Config.spec`, `basePath`, `checkResponses`                                                                                          | Its own                                                                                     |
 | `Session`                                                                                                                            | As an `HttpListener`'s. It reads the request before it is checked                           |
+| `traced`                                                                                                                             | As an `HttpListener`'s                                                                      |
 | `Handlers`, and a route's `Handlers`: `Workflow`, `Agent`, `params`, `store`, `vars`, `Responders`, `Handler(@id)`, `Responder(@id)` | As an `HttpListener`'s, in the same order, with the same 400 and 500                        |
 | `Stream`, `Event`                                                                                                                    | As an `HttpListener`'s. A response sent as a stream isn't checked against the document      |
 | `Validators`, `Validator`                                                                                                            | Not available                                                                               |
@@ -2259,6 +2293,7 @@ OpenApiListener(api)                        // id required
 
   Session                                   // optional; per request; reads config and request, before the check
     requestId = {{ request.headers['x-request-id'] }}
+  traced = ["requestId"]                    // optional; Session's values also on each request's span
 
   Handlers                                  // optional; reusable handlers, each with an id
     Handler(check-token)
@@ -5012,17 +5047,18 @@ PromptStep(category)
 
 Lets agents elsewhere use workflows and agents as tools, over the Model Context Protocol. It takes an id, which is also the name the server gives itself. [An McpListener at a glance](#an-mcplistener-at-a-glance) shows every entry in its place. [Manifest](../packages/components/listener-mcp/manifest.yaml)
 
-| Entry                   | Value                                                                                                           | Required | Default                           | Expression  |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------- | -------- | --------------------------------- | ----------- |
-| `description`           | String                                                                                                          |          |                                   | —           |
-| `Session`               | Attributes of each request's session, from `request`                                                            |          |                                   | Per request |
-| `Config.port`           | Integer, 0 to 65535. With `0` the system picks a free port, which the system log names when the listener starts | Yes      |                                   | At start    |
-| `Config.host`           | The address to listen on                                                                                        |          | `0.0.0.0`                         | At start    |
-| `Config.path`           | The path MCP requests are sent to. Starts with `/`                                                              |          | `/mcp`                            | At start    |
-| `Config.drainTimeout`   | Milliseconds that requests in progress get to finish when the service stops, 0 or more                          |          | `10000`                           | At start    |
-| `Config.allowedHosts`   | The host names clients reach the listener by, below                                                             |          | Below                             | At start    |
-| `Config.allowedOrigins` | The host names of the web pages that may call it, below                                                         |          | `localhost`, `127.0.0.1`, `[::1]` | At start    |
-| `Tools`                 | One or more of `Workflow(@id)` and `Agent(@id)`, each once, below                                               | Yes      |                                   |             |
+| Entry                   | Value                                                                                                                                            | Required | Default                           | Expression  |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | -------- | --------------------------------- | ----------- |
+| `description`           | String                                                                                                                                           |          |                                   | —           |
+| `Session`               | Attributes of each request's session, from `request`                                                                                             |          |                                   | Per request |
+| `traced`                | A list of names of `Session` values that also go on the span of each request, as `tessere.session.<name>`, as an [HttpListener](#httplistener)'s |          |                                   | —           |
+| `Config.port`           | Integer, 0 to 65535. With `0` the system picks a free port, which the system log names when the listener starts                                  | Yes      |                                   | At start    |
+| `Config.host`           | The address to listen on                                                                                                                         |          | `0.0.0.0`                         | At start    |
+| `Config.path`           | The path MCP requests are sent to. Starts with `/`                                                                                               |          | `/mcp`                            | At start    |
+| `Config.drainTimeout`   | Milliseconds that requests in progress get to finish when the service stops, 0 or more                                                           |          | `10000`                           | At start    |
+| `Config.allowedHosts`   | The host names clients reach the listener by, below                                                                                              |          | Below                             | At start    |
+| `Config.allowedOrigins` | The host names of the web pages that may call it, below                                                                                          |          | `localhost`, `127.0.0.1`, `[::1]` | At start    |
+| `Tools`                 | One or more of `Workflow(@id)` and `Agent(@id)`, each once, below                                                                                | Yes      |                                   |             |
 
 The listener serves MCP's Streamable HTTP transport at `http://<host>:<port><path>`, and nothing else: a client sends each request as a `POST` to exactly that path, and gets its answer as a stream of server-sent events. It keeps no sessions between requests, so every request stands alone, and a client needs no `initialize` first. It introduces itself with its id as its name, and offers tools only: `initialize`, `ping`, `tools/list` and `tools/call` are answered, any other method with the error `Method not found`.
 
@@ -5136,6 +5172,9 @@ McpListener(tools)
   Session
     client = {{ request.headers["x-client-id"] }}
 
+  // Optional. Names of Session's values that also go on the span of each request.
+  traced = ["client"]
+
   // Required, at least one entry. Each workflow or agent once.
   Tools
     // The tool's name is the id.
@@ -5180,14 +5219,15 @@ McpListener(tools)
 
 Starts workflows and agents on a timetable, written as cron expressions. It takes an id. A draft, described in [the proposal](proposals/schedule-listener.md). [Manifest](../packages/components/listener-schedule/manifest.yaml)
 
-| Entry                 | Value                                                                                                   | Required | Default | Expression |
-| --------------------- | ------------------------------------------------------------------------------------------------------- | -------- | ------- | ---------- |
-| `description`         | String                                                                                                  |          |         | —          |
-| `enabled`             | Boolean: whether any of its schedules is due                                                            |          | `true`  | At start   |
-| `Session`             | Attributes of each run's session, from `schedule`                                                       |          |         | Per run    |
-| `Config.timezone`     | String: the time zone of the schedules that name none, of the IANA database, such as `Europe/Amsterdam` |          | `UTC`   | At start   |
-| `Config.drainTimeout` | Integer, milliseconds: how long runs in flight get to finish when the service stops                     |          | `10000` | At start   |
-| `Schedules`           | [Schedule](#schedule) blocks                                                                            | Yes      |         | Per run    |
+| Entry                 | Value                                                                                                                                        | Required | Default | Expression |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ------- | ---------- |
+| `description`         | String                                                                                                                                       |          |         | —          |
+| `enabled`             | Boolean: whether any of its schedules is due                                                                                                 |          | `true`  | At start   |
+| `Session`             | Attributes of each run's session, from `schedule`                                                                                            |          |         | Per run    |
+| `traced`              | A list of names of `Session` values that also go on the span of each run, as `tessere.session.<name>`, as an [HttpListener](#httplistener)'s |          |         | —          |
+| `Config.timezone`     | String: the time zone of the schedules that name none, of the IANA database, such as `Europe/Amsterdam`                                      |          | `UTC`   | At start   |
+| `Config.drainTimeout` | Integer, milliseconds: how long runs in flight get to finish when the service stops                                                          |          | `10000` | At start   |
+| `Schedules`           | [Schedule](#schedule) blocks                                                                                                                 | Yes      |         | Per run    |
 
 Each time a schedule is due is handled in an execution of its own, as a request is, with `schedule` in scope:
 
@@ -5249,6 +5289,7 @@ ScheduleListener(jobs)
     drainTimeout = 10_000                  // optional, milliseconds, 0 or more, default 10000; at start
   Session                                  // optional; per run; reads config and schedule
     job = {{ schedule.id }}
+  traced = ["job"]                         // optional; Session's values also on each run's span
   Schedules                                // required, at least one
     Schedule(daily-report)                 // takes an id, unique in the listener
       description = "Yesterday's sales"    // optional
@@ -5265,18 +5306,19 @@ ScheduleListener(jobs)
 
 Starts workflows and agents when files are created, changed or deleted in a directory. It takes an id. A draft, described in [the proposal](proposals/filesystem.md). [Manifest](../packages/components/listener-filesystem/manifest.yaml)
 
-| Entry                 | Value                                                                                                              | Required | Default | Expression |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------ | -------- | ------- | ---------- |
-| `description`         | String                                                                                                             |          |         | —          |
-| `enabled`             | Boolean: whether it watches anything                                                                               |          | `true`  | At start   |
-| `Session`             | Attributes of each run's session, from `file`                                                                      |          |         | Per run    |
-| `Config.root`         | String: the directory it watches, anywhere on the host: absolute, or relative to the directory the service runs in | Yes      |         | At start   |
-| `Config.createRoot`   | Boolean: whether to create the root when it doesn't exist                                                          |          | `false` | At start   |
-| `Config.settle`       | Integer, milliseconds a file's size must stay the same before a change to it is handled; `0` for at once           |          | `2000`  | At start   |
-| `Config.poll`         | Integer, milliseconds between looks at the files, for a filesystem that sends no notifications; `0` to use them    |          | `0`     | At start   |
-| `Config.concurrency`  | Integer, 1 or more: how many runs happen at the same time                                                          |          | `4`     | At start   |
-| `Config.drainTimeout` | Integer, milliseconds: how long runs in flight get to finish when the service stops                                |          | `10000` | At start   |
-| `Watchers`            | [Watcher](#watcher) blocks                                                                                         | Yes      |         | Per run    |
+| Entry                 | Value                                                                                                                                        | Required | Default | Expression |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ------- | ---------- |
+| `description`         | String                                                                                                                                       |          |         | —          |
+| `enabled`             | Boolean: whether it watches anything                                                                                                         |          | `true`  | At start   |
+| `Session`             | Attributes of each run's session, from `file`                                                                                                |          |         | Per run    |
+| `traced`              | A list of names of `Session` values that also go on the span of each run, as `tessere.session.<name>`, as an [HttpListener](#httplistener)'s |          |         | —          |
+| `Config.root`         | String: the directory it watches, anywhere on the host: absolute, or relative to the directory the service runs in                           | Yes      |         | At start   |
+| `Config.createRoot`   | Boolean: whether to create the root when it doesn't exist                                                                                    |          | `false` | At start   |
+| `Config.settle`       | Integer, milliseconds a file's size must stay the same before a change to it is handled; `0` for at once                                     |          | `2000`  | At start   |
+| `Config.poll`         | Integer, milliseconds between looks at the files, for a filesystem that sends no notifications; `0` to use them                              |          | `0`     | At start   |
+| `Config.concurrency`  | Integer, 1 or more: how many runs happen at the same time                                                                                    |          | `4`     | At start   |
+| `Config.drainTimeout` | Integer, milliseconds: how long runs in flight get to finish when the service stops                                                          |          | `10000` | At start   |
+| `Watchers`            | [Watcher](#watcher) blocks                                                                                                                   | Yes      |         | Per run    |
 
 Each change that a watcher handles is handled in an execution of its own, as a request is, with `file` in scope:
 
@@ -5388,6 +5430,7 @@ FilesystemListener(inbox)
     drainTimeout = 10_000                // optional, milliseconds, 0 or more, default 10000
   Session                                // optional; per change; reads config and file
     file = {{ file.path }}
+  traced = ["file"]                      // optional; Session's values also on each run's span
   Watchers                               // required, at least one
     Watcher(orders)                      // takes an id, unique in the listener
       description = "Text"               // optional
@@ -5412,6 +5455,7 @@ Consumes the messages of [Apache Kafka](https://kafka.apache.org) topics, as a m
 | `description`           | String                                                                                                                                                                                               |          |                   | —           |
 | `enabled`               | Boolean: whether it consumes anything                                                                                                                                                                |          | `true`            | At start    |
 | `Session`               | Attributes of each message's session, from `message`                                                                                                                                                 |          |                   | Per message |
+| `traced`                | A list of names of `Session` values that also go on the span of each message, as `tessere.session.<name>`, as an [HttpListener](#httplistener)'s                                                     |          |                   | —           |
 | `Config`                | The settings of [Connecting to Kafka](#connecting-to-kafka), of which `brokers` is required, and those below                                                                                         | Yes      |                   | At start    |
 | `Config.groupId`        | String: the consumer group it is a member of. Each listener should have one of its own                                                                                                               | Yes      |                   | At start    |
 | `Config.clientId`       | The name it gives Kafka, which the brokers' logs and quotas use                                                                                                                                      |          | The listener's id | At start    |
@@ -5445,7 +5489,7 @@ How keys and values are read, by format:
 
 A key or a value that its format can't read, such as one that isn't JSON, gets the message rejected, with the reason `format`, rather than its run started. A header's bytes that aren't UTF-8 are read as U+FFFD, so that a header no workflow reads never stops a message.
 
-`Session` adds attributes to the session of each message, as an [HttpListener](#httplistener)'s does for a request, from `config` and `message`: an attribute whose value is undefined is left out, and one named `id`, or a `Session` that fails, is reported as `session.unmapped` while the message is still handled. Every record of the run holds the session. A route's `condition` and its call's `params` read `config`, `message` and `session`.
+`Session` adds attributes to the session of each message, as an [HttpListener](#httplistener)'s does for a request, from `config` and `message`: an attribute whose value is undefined is left out, and one named `id`, or a `Session` that fails, is reported as `session.unmapped` while the message is still handled. Every record of the run holds the session. A route's `condition` and its call's `params` read `config`, `message` and `session`. `traced`, such as `traced = ["correlationId"]`, puts the values it names on the span of each message too, as an HttpListener's does.
 
 In that execution the listener runs the route's workflow or agent. Nothing reads its result: it shows in the `workflow.completed` or `agent.completed` event, and in a test as `reply.result`. Nothing waits for the answer either, so each message ends with an event: `message.skipped`, `message.completed`, `message.rejected` or `message.failed`, but for one still waiting to run again when the service stops ([KafkaListener events](#kafkalistener-events)).
 
@@ -5571,16 +5615,17 @@ What happens next is the route's `onFailure`:
 
 Consumes the messages of queues on a broker that speaks [AMQP 1.0](https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-overview-v1.0-os.html), such as RabbitMQ 4, ActiveMQ Classic or ActiveMQ Artemis, and runs a workflow or agent for each. It takes an id. A draft, described in [the proposal](proposals/amqp.md). [Manifest](../packages/components/listener-amqp/manifest.yaml)
 
-| Entry                 | Value                                                                                                                          | Required | Default | Expression  |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------ | -------- | ------- | ----------- |
-| `description`         | String                                                                                                                         |          |         | —           |
-| `enabled`             | Boolean: whether it consumes anything. While it is off, its messages wait in their queues                                      |          | `true`  | At start    |
-| `Session`             | Attributes of each message's session, from `message`                                                                           |          |         | Per message |
-| `Config`              | The settings of [Connecting to an AMQP broker](#connecting-to-an-amqp-broker), of which `brokers` is required, and those below | Yes      |         | At start    |
-| `Config.prefetch`     | Integer, 1 or more: how many messages of each address the broker may send it ahead of their settlement                         |          | `10`    | At start    |
-| `Config.concurrency`  | Integer, 1 or more: how many messages it handles at the same time, of all its addresses                                        |          | `10`    | At start    |
-| `Config.drainTimeout` | Integer, milliseconds, 0 or more: how long runs in progress get to finish when the service stops                               |          | `10000` | At start    |
-| `Routes`              | [Route](#routes-of-an-amqplistener) blocks: the addresses it reads, and what it runs for their messages                        | Yes      |         | Per message |
+| Entry                 | Value                                                                                                                                            | Required | Default | Expression  |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | -------- | ------- | ----------- |
+| `description`         | String                                                                                                                                           |          |         | —           |
+| `enabled`             | Boolean: whether it consumes anything. While it is off, its messages wait in their queues                                                        |          | `true`  | At start    |
+| `Session`             | Attributes of each message's session, from `message`                                                                                             |          |         | Per message |
+| `traced`              | A list of names of `Session` values that also go on the span of each message, as `tessere.session.<name>`, as an [HttpListener](#httplistener)'s |          |         | —           |
+| `Config`              | The settings of [Connecting to an AMQP broker](#connecting-to-an-amqp-broker), of which `brokers` is required, and those below                   | Yes      |         | At start    |
+| `Config.prefetch`     | Integer, 1 or more: how many messages of each address the broker may send it ahead of their settlement                                           |          | `10`    | At start    |
+| `Config.concurrency`  | Integer, 1 or more: how many messages it handles at the same time, of all its addresses                                                          |          | `10`    | At start    |
+| `Config.drainTimeout` | Integer, milliseconds, 0 or more: how long runs in progress get to finish when the service stops                                                 |          | `10000` | At start    |
+| `Routes`              | [Route](#routes-of-an-amqplistener) blocks: the addresses it reads, and what it runs for their messages                                          | Yes      |         | Per message |
 
 Each message a route takes is handled in an execution of its own, as a request is, with `message` in scope:
 
@@ -5607,7 +5652,7 @@ How bodies are read, by format. A body is the bytes of one data section or sever
 
 A body that its format can't read, such as one that isn't JSON, gets the message rejected, with the reason `format`, rather than its run started. A property or an annotation is read as a value of the script, as a `json` body's value is.
 
-`Session` adds attributes to the session of each message, as an [HttpListener](#httplistener)'s does for a request, from `config` and `message`: an attribute whose value is undefined is left out, and one named `id`, or a `Session` that fails, is reported as `session.unmapped` while the message is still handled. Every record of the run holds the session. A route's `condition` and its call's `params` read `config`, `message` and `session`.
+`Session` adds attributes to the session of each message, as an [HttpListener](#httplistener)'s does for a request, from `config` and `message`: an attribute whose value is undefined is left out, and one named `id`, or a `Session` that fails, is reported as `session.unmapped` while the message is still handled. Every record of the run holds the session. A route's `condition` and its call's `params` read `config`, `message` and `session`. `traced`, such as `traced = ["correlationId"]`, puts the values it names on the span of each message too, as an HttpListener's does.
 
 In that execution the listener runs the route's workflow or agent. Nothing reads its result: it shows in the `workflow.completed` or `agent.completed` event, and in a test as `reply.result`. Nothing waits for the answer either, so each message ends with an event: `message.unmatched`, `message.completed`, `message.requeued`, `message.rejected` or `message.failed`, but for one still waiting to run again when the service stops ([AmqpListener events](#amqplistener-events)).
 
@@ -5716,6 +5761,7 @@ Serves the unary methods of [gRPC](https://grpc.io) services, as their `.proto` 
 | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | --------- | ---------- |
 | `description`              | String                                                                                                                                                                                              |          |           | —          |
 | `Session`                  | Attributes of each call's session, from `request` and `metadata`                                                                                                                                    |          |           | Per call   |
+| `traced`                   | A list of names of `Session` values that also go on the span of each call, as `tessere.session.<name>`, as an [HttpListener](#httplistener)'s                                                       |          |           | —          |
 | `Config`                   | The listener's settings, below                                                                                                                                                                      | Yes      |           | At start   |
 | `Config.port`              | Integer, 1 to 65535: the port it listens on                                                                                                                                                         | Yes      |           | At start   |
 | `Config.host`              | String: the address it listens on, such as `127.0.0.1` to take calls only from this machine                                                                                                         |          | `0.0.0.0` | At start   |
@@ -5753,6 +5799,8 @@ GrpcListener(orders)
 
   Session
     requestId = {{ metadata["x-request-id"] }}
+  // Optional. Names of Session's values that also go on the span of each call.
+  traced = ["requestId"]
 
   Handlers
     Handler(check-token)
@@ -5944,6 +5992,7 @@ Serves a [GraphQL](https://graphql.org) schema over HTTP, as [GraphQL over HTTP]
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ---------------------------------- | ----------- |
 | `description`          | String                                                                                                                                                                  |          |                                    | —           |
 | `Session`              | Attributes of each request's session, from `request`                                                                                                                    |          |                                    | Per request |
+| `traced`               | A list of names of `Session` values that also go on the span of each request, as `tessere.session.<name>`, as an [HttpListener](#httplistener)'s                        |          |                                    | —           |
 | `Config`               | The listener's settings, below                                                                                                                                          | Yes      |                                    | At start    |
 | `Config.port`          | Integer, 1 to 65535: the port it listens on                                                                                                                             | Yes      |                                    | At start    |
 | `Config.host`          | String: the address it listens on, such as `127.0.0.1` to take requests only from this machine                                                                          |          | `0.0.0.0`                          | At start    |
@@ -5983,6 +6032,8 @@ GraphqlListener(api)
 
   Session
     requestId = {{ request.headers["x-request-id"] }}
+  // Optional. Names of Session's values that also go on the span of each request.
+  traced = ["requestId"]
 
   Handlers
     Handler(check-token)
@@ -6206,6 +6257,7 @@ Serves the operations of a SOAP service, as its WSDL declares them, in SOAP 1.1 
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | --------- | ---------- |
 | `description`              | String                                                                                                                                                            |          |           | —          |
 | `Session`                  | Attributes of each call's session, from what the call reads (below)                                                                                               |          |           | Per call   |
+| `traced`                   | A list of names of `Session` values that also go on the span of each call, as `tessere.session.<name>`, as an [HttpListener](#httplistener)'s                     |          |           | —          |
 | `Config`                   | The listener's settings, below                                                                                                                                    | Yes      |           | At start   |
 | `Config.port`              | Integer, 1 to 65535: the port it listens on                                                                                                                       | Yes      |           | At start   |
 | `Config.host`              | String: the address it listens on, such as `127.0.0.1` to take calls only from this machine                                                                       |          | `0.0.0.0` | At start   |
@@ -6252,6 +6304,8 @@ SoapListener(orders)
 
   Session
     messageId = {{ addressing?.messageId }}
+  // Optional. Names of Session's values that also go on the span of each call.
+  traced = ["messageId"]
 
   Handlers
     Handler(check-user)
@@ -6534,7 +6588,7 @@ An app record's level is its event's ([Events](#events)). It is written if that 
 
 App records go to the `Logger` block's `Sinks`, or without them to the system log's. System records go to the sinks the distribution sets, from `LOG_LEVEL`; a script can't change them.
 
-A `Logger`'s [layout](#logger) replaces these fields by its own, for app records.
+A `Logger`'s [layout](#logger) replaces these fields by its own, for app records, and the distribution's layout, if it gives one, for system records. An [OpenTelemetrySink](#opentelemetrysink) takes its own fields from the record itself, and the layout's as attributes beside them.
 
 ### Records about sinks
 
@@ -7024,7 +7078,7 @@ A value that can't be used, such as a sampler the service doesn't have, is writt
 | [GraphqlConnector](#graphqlconnector)                                                         | Each attempt of a call, as an HttpConnector's, named for its method and the endpoint's path, `POST /graphql`, with the operation's type and name                                                   | Client   |
 | [SoapConnector](#soapconnector)                                                               | Each attempt of a call, named for its service and operation, `CustomerService/GetCustomer`                                                                                                         | Client   |
 
-Every span carries `tessere.component.type` and, for a block with an id, `tessere.component.id`. A span that failed has the status of an error and `error.type`, the error's code; a request answered with a 5xx fails its span, one answered with a 4xx doesn't, a gRPC call fails it with a status that is the server's error ([Status codes of gRPC](#status-codes-of-grpc)), a SOAP call with a `Receiver` fault, a SoapConnector's attempt with any fault, and a GraphQL request with a field that failed with `INTERNAL_SERVER_ERROR`. A request continues the trace of its `traceparent` header, or for an MCP request of the `traceparent` in its `_meta`, a Kafka message that of its `traceparent` header, a gRPC call that of its `traceparent` metadata, and a SOAP call that of its `traceparent` header. The HttpConnector, OpenApiConnector, GraphqlConnector and McpConnector carry the trace on to the systems they call, the KafkaConnector in the headers of each message it sends, the GrpcConnector in the metadata of each call, and the SoapConnector in the HTTP headers of each call. The attributes of each span, and the conventions it follows, are in its component's SPEC. Those of agents, models and MCP follow conventions of OpenTelemetry's that are still in development, and may change with them.
+Every span carries `tessere.component.type` and, for a block with an id, `tessere.component.id`. The span of a listener's event, and of an app's command, carries the session's `tessere.session.id`, and each of its values that the listener's or the command's `traced` names, as `tessere.session.<name>`, such as `tessere.session.correlationId` for `traced = ["correlationId"]`: text, numbers and booleans as they are, a list of one of them as a list, and anything else as its JSON text. A name the session doesn't have adds nothing, and so does `id`. The spans of workflows and agents carry only the session's id, and metrics none of it. A span that failed has the status of an error and `error.type`, the error's code; a request answered with a 5xx fails its span, one answered with a 4xx doesn't, a gRPC call fails it with a status that is the server's error ([Status codes of gRPC](#status-codes-of-grpc)), a SOAP call with a `Receiver` fault, a SoapConnector's attempt with any fault, and a GraphQL request with a field that failed with `INTERNAL_SERVER_ERROR`. A request continues the trace of its `traceparent` header, or for an MCP request of the `traceparent` in its `_meta`, a Kafka message that of its `traceparent` header, a gRPC call that of its `traceparent` metadata, and a SOAP call that of its `traceparent` header. The HttpConnector, OpenApiConnector, GraphqlConnector and McpConnector carry the trace on to the systems they call, the KafkaConnector in the headers of each message it sends, the GrpcConnector in the metadata of each call, and the SoapConnector in the HTTP headers of each call. The attributes of each span, and the conventions it follows, are in its component's SPEC. Those of agents, models and MCP follow conventions of OpenTelemetry's that are still in development, and may change with them.
 
 ### Metrics
 

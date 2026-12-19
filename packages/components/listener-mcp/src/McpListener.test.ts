@@ -100,7 +100,7 @@ function contextOf(resolve: WorkflowResolver): ListenerContext & { values: Execu
     const all = { ...base, session };
     values.push(all);
     return fn({
-      session: { id: 's1' },
+      session: session as Session,
       ...(sessionError === undefined ? {} : { sessionError }),
       values: () => all,
       set: () => undefined,
@@ -119,6 +119,7 @@ async function serve(
   resolve: WorkflowResolver,
   options: {
     session?: IResolver;
+    traced?: readonly string[];
     path?: string;
     context?: IExecutionContext;
     telemetry?: ITelemetry;
@@ -131,7 +132,6 @@ async function serve(
   const events = new Events();
   const listener = new McpListener(
     'order-tools',
-    'Order tools',
     {
       port: 0,
       host: '127.0.0.1',
@@ -139,12 +139,16 @@ async function serve(
       ...(options.path === undefined ? {} : { path: options.path }),
       ...options.config,
     },
-    options.session,
     logs,
     events,
     options.context,
-    options.telemetry,
-    options.debug,
+    {
+      description: 'Order tools',
+      session: options.session,
+      traced: options.traced,
+      telemetry: options.telemetry,
+      debug: options.debug,
+    },
   );
   listener.setTools(tools);
   const context = contextOf(resolve);
@@ -479,11 +483,10 @@ describe('McpListener', () => {
     await expect(listener.start(contextOf(() => Promise.resolve({})))).rejects.toThrow('is already started');
     const other = new McpListener(
       'other',
-      undefined,
       { port: listener.getPort() ?? 0, host: '127.0.0.1' },
-      undefined,
       new Logs(),
       new Events(),
+      undefined,
     );
     other.setTools(undefined);
     await expect(other.start(contextOf(() => Promise.resolve({})))).rejects.toThrow(
@@ -676,7 +679,7 @@ describe('the Host and Origin headers (LMCP-009, LMCP-010)', () => {
 
   it('fails to be built with a setting that names no host, or an entry that is not a host name', () => {
     const build = (config: Pick<McpListenerConfig, 'allowedHosts' | 'allowedOrigins'>) => () =>
-      new McpListener('order-tools', undefined, { port: 0, ...config }, undefined, new Logs(), new Events());
+      new McpListener('order-tools', { port: 0, ...config }, new Logs(), new Events(), undefined);
     expect(build({ allowedHosts: 'mcp.example.com, https://mcp.example.com' })).toThrow(
       "The MCP listener 'order-tools': each of allowedHosts must be a host name or an IP address, such as " +
         "mcp.example.com, without a scheme or a port, not 'https://mcp.example.com'",
@@ -856,11 +859,11 @@ describe('a call of a tool it is given to handle (inject)', () => {
     const events = new Events();
     const listener = new McpListener(
       'order-tools',
-      undefined,
       { port: 0, ...(options.path === undefined ? {} : { path: options.path }) },
-      options.session,
       new Logs(),
       events,
+      undefined,
+      { session: options.session },
     );
     listener.setTools([boundCustomer]);
     return { listener, events };
@@ -979,6 +982,30 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     ]);
   });
 
+  it('puts the session values traced names on the span, and only those, never on the duration (LSN-011)', async () => {
+    const telemetry = new RecordingTelemetry();
+    const session: IResolver = {
+      resolve: (context) =>
+        Promise.resolve({
+          correlationId: (context.request as { headers: Record<string, string> }).headers['x-correlation-id'],
+          customer: 'Ada',
+        }),
+    };
+    const { rpc } = await serve([plain], () => Promise.resolve({ orders: [] }), {
+      session,
+      traced: ['correlationId'],
+      telemetry: telemetry.handle('McpListener', 'order-tools'),
+    });
+    await rpc('tools/call', { name: 'find-orders', arguments: ORDERS }, { 'x-correlation-id': 'c-1' });
+
+    const [span] = telemetry.spans;
+    expect(span?.attributes).toMatchObject({ 'tessere.session.id': 's1', 'tessere.session.correlationId': 'c-1' });
+    expect(span?.attributes).not.toHaveProperty(['tessere.session.customer']);
+    expect(telemetry.values('mcp.server.operation.duration').map(({ attributes }) => attributes)).toEqual([
+      { 'mcp.method.name': 'tools/call', 'gen_ai.tool.name': 'find-orders' },
+    ]);
+  });
+
   it('continues the trace of the headers of an MCP request without one in its _meta, and lists tools in a span', async () => {
     const telemetry = new RecordingTelemetry();
     const { rpc } = await serve([plain], () => Promise.resolve({}), {
@@ -1031,16 +1058,9 @@ describe('telemetry (OBS-003, OBS-004)', () => {
 
   it('calls a tool it is given to handle in a span too', async () => {
     const telemetry = new RecordingTelemetry();
-    const listener = new McpListener(
-      'order-tools',
-      undefined,
-      { port: 0 },
-      undefined,
-      new Logs(),
-      new Events(),
-      undefined,
-      telemetry.handle('McpListener', 'order-tools'),
-    );
+    const listener = new McpListener('order-tools', { port: 0 }, new Logs(), new Events(), undefined, {
+      telemetry: telemetry.handle('McpListener', 'order-tools'),
+    });
     listener.setTools([plain]);
     await listener.inject(
       contextOf(() => Promise.resolve({})),
@@ -1075,17 +1095,9 @@ describe('debug points (DBG-011)', () => {
   };
 
   function debugged(recording: RecordingDebugger, tools: McpTool[]): McpListener {
-    const listener = new McpListener(
-      'order-tools',
-      undefined,
-      { port: 0 },
-      undefined,
-      new Logs(),
-      new Events(),
-      undefined,
-      undefined,
-      recording.handle('McpListener', 'order-tools'),
-    );
+    const listener = new McpListener('order-tools', { port: 0 }, new Logs(), new Events(), undefined, {
+      debug: recording.handle('McpListener', 'order-tools'),
+    });
     listener.setTools(tools);
     return listener;
   }

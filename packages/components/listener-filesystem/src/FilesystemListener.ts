@@ -15,7 +15,14 @@ import type {
   WorkflowRequest,
   WorkflowResult,
 } from '@tessere/core';
-import { debugName, NOOP_DEBUGGER, NOOP_SPAN, NOOP_TELEMETRY, WorkflowParamsError } from '@tessere/core';
+import {
+  debugName,
+  NOOP_DEBUGGER,
+  NOOP_SPAN,
+  NOOP_TELEMETRY,
+  sessionAttributes,
+  WorkflowParamsError,
+} from '@tessere/core';
 import { Sandbox, SandboxError } from '@tessere/connector-filesystem';
 import { Queue } from './Queue';
 import type { ChangeKind, Watcher } from './Watcher';
@@ -47,6 +54,35 @@ export type FilesystemListenerConfig = Config & {
   concurrency?: number;
   /** Milliseconds to let runs in flight finish when the service stops. 10000 if not given. */
   drainTimeout?: number;
+};
+
+/** What a filesystem listener may take besides its id, its config and what is injected. */
+export type FilesystemListenerOptions = {
+  description?: string | undefined;
+  /** Whether it watches anything. Undefined for true. */
+  enabled?: boolean | undefined;
+  /** The `Session` block: the session's attributes, from `file` (EXC-004). Undefined for none. */
+  session?: IResolver | undefined;
+  /**
+   * The names of the session's values that also go on the span of each
+   * change, as `tessere.session.<name>`, beside its id (LSN-011). Undefined
+   * for none.
+   */
+  traced?: readonly string[] | undefined;
+  /**
+   * The listener's `$telemetry`: a span for each change it handles, and the
+   * durations of runs (OBS-003, OBS-004). Undefined to record nothing.
+   */
+  telemetry?: ITelemetry | undefined;
+  /**
+   * The listener's `$debug`: in debug mode, each change a watcher handles is
+   * a frame, at the watcher, with a point at the change, at its call, and at
+   * a failure of the script before the run starts (DBG-011). Undefined to
+   * report nothing.
+   */
+  debug?: IDebugger | undefined;
+  /** Starts watching files, such as a test's stand-in. `watchFiles`, Chokidar's, if not given. */
+  fileWatcherFactory?: FileWatcherFactory | undefined;
 };
 
 /** A change to a file as expressions read it, as `file`, in the execution that handles it. */
@@ -153,36 +189,36 @@ export class FilesystemListener implements IListener, IInjectable {
   private started: ListenerContext | undefined;
   private fileWatcher: IFileWatcher | undefined;
   private queue: Queue<Task> | undefined;
+  private readonly description: string | undefined;
+  private readonly session: IResolver | undefined;
+  private readonly traced: readonly string[];
+  private readonly telemetry: ITelemetry;
+  private readonly debug: IDebugger;
+  private readonly fileWatcherFactory: FileWatcherFactory;
 
   /**
-   * @param enabled Whether it watches anything. Undefined for true.
-   * @param session The session mapping (EXC-004). Undefined for none.
    * @param logger The system log, for starting and stopping, and for faults
    *   the script did not cause.
-   * @param debug Its debugger handle, `$debug`: in debug mode, each change a
-   *   watcher handles is a frame, at the watcher, with a point at the change,
-   *   at its call, and at a failure of the script before the run starts
-   *   (DBG-011).
-   * @param fileWatcherFactory Starts watching files. Chokidar's, if not given.
    * @throws Error if a number of the config is not a whole number in range.
    */
   constructor(
     private readonly id: string,
-    private readonly description: string | undefined,
-    enabled: boolean | undefined,
     private readonly config: FilesystemListenerConfig,
-    private readonly session: IResolver | undefined,
     private readonly logger: ILogger,
     private readonly events: IEventEmitter<FilesystemListenerEvent>,
-    private readonly telemetry: ITelemetry = NOOP_TELEMETRY,
-    private readonly debug: IDebugger = NOOP_DEBUGGER,
-    private readonly fileWatcherFactory: FileWatcherFactory = watchFiles,
+    options: FilesystemListenerOptions = {},
   ) {
-    this.durations = telemetry.histogram('tessere.listener.run.duration', {
+    this.description = options.description;
+    this.session = options.session;
+    this.traced = options.traced ?? [];
+    this.telemetry = options.telemetry ?? NOOP_TELEMETRY;
+    this.debug = options.debug ?? NOOP_DEBUGGER;
+    this.fileWatcherFactory = options.fileWatcherFactory ?? watchFiles;
+    this.durations = this.telemetry.histogram('tessere.listener.run.duration', {
       description: 'How long the runs a listener starts take',
       duration: true,
     });
-    this.enabled = enabled ?? true;
+    this.enabled = options.enabled ?? true;
     this.settle = this.setting('settle', DEFAULT_SETTLE, 0);
     this.poll = this.setting('poll', 0, 0);
     this.concurrency = this.setting('concurrency', DEFAULT_CONCURRENCY, 1);
@@ -436,7 +472,7 @@ export class FilesystemListener implements IListener, IInjectable {
               attributes: {
                 'tessere.watcher.id': file.watcher,
                 'tessere.file.event': file.event,
-                'tessere.session.id': execution.session.id,
+                ...sessionAttributes(execution.session, this.traced),
               },
             })
           : NOOP_SPAN;

@@ -58,19 +58,21 @@ class Executions {
 
   readonly execute: ExecutionStarter = (input, fn) => {
     this.started += 1;
-    const session: Session = { id: `s${this.started}` };
+    const id = `s${this.started}`;
     const frame = {
-      values: { config: {}, ...input.values, session, workflow: undefined, vars: {} } as ExecutionValues,
+      values: { config: {}, ...input.values, session: { id }, workflow: undefined, vars: {} } as ExecutionValues,
     };
-    return this.storage.run(frame, () =>
-      fn({
+    return this.storage.run(frame, async () => {
+      const session: Session = { id, ...((await input.session?.resolve(frame.values)) as object | undefined) };
+      frame.values = { ...frame.values, session };
+      return fn({
         session,
         values: () => frame.values,
         set: (name, value) => {
           frame.values = { ...frame.values, [name]: value };
         },
-      }),
-    );
+      });
+    });
   };
 }
 
@@ -284,6 +286,8 @@ function listenerOf(
   options: {
     config?: Partial<OpenApiListenerConfig>;
     responders?: HttpResponder[];
+    session?: IResolver;
+    traced?: readonly string[];
     telemetry?: ITelemetry;
     debug?: IDebugger;
   } = {},
@@ -292,14 +296,17 @@ function listenerOf(
   const events = new Events();
   const listener = new OpenApiListener(
     'orders-api',
-    'The orders API',
     { port: 0, host: '127.0.0.1', spec: spec as Record<string, unknown>, ...options.config },
-    undefined,
     logs,
     events,
     undefined,
-    options.telemetry,
-    options.debug,
+    {
+      description: 'The orders API',
+      session: options.session,
+      traced: options.traced,
+      telemetry: options.telemetry,
+      debug: options.debug,
+    },
   );
   listener.setRoutes(routes);
   listener.setResponders(options.responders);
@@ -313,6 +320,8 @@ async function serve(
     config?: Partial<OpenApiListenerConfig>;
     responders?: HttpResponder[];
     workflow?: (id: string, params: WorkflowRequest) => unknown;
+    session?: IResolver;
+    traced?: readonly string[];
     telemetry?: ITelemetry;
     debug?: IDebugger;
   } = {},
@@ -1133,6 +1142,26 @@ describe('telemetry (OBS-003)', () => {
         }) as unknown,
       }),
     ]);
+  });
+});
+
+describe('session values on spans (LSN-011)', () => {
+  it('puts the session values traced names on the span, and only those', async () => {
+    const telemetry = new RecordingTelemetry();
+    const session = resolver(({ request }) => ({
+      correlationId: (request as { headers: Record<string, string> }).headers['x-correlation-id'],
+      customer: 'Ada',
+    }));
+    const { url } = await serve(ordersSpec(), ordersRoutes(), {
+      session,
+      traced: ['correlationId'],
+      telemetry: telemetry.handle('OpenApiListener', 'orders-api'),
+    });
+    expect((await postOrder(url, ORDER, { 'x-correlation-id': 'c-1' })).status).toBe(201);
+
+    const [span] = telemetry.spans;
+    expect(span?.attributes).toMatchObject({ 'tessere.session.id': 's1', 'tessere.session.correlationId': 'c-1' });
+    expect(span?.attributes).not.toHaveProperty(['tessere.session.customer']);
   });
 });
 

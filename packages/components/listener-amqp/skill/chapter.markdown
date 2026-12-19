@@ -20,6 +20,8 @@ AmqpListener(print-room)
   // In each log record of the message's run.
   Session
     job = {{ message.value?.job }}
+  // On the span of each message too, while telemetry is on.
+  traced = ["job"]
   Routes
     Route(approved)
       address = {{ config.amqp.jobs }}

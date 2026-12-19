@@ -19,6 +19,7 @@ AmqpListener(fulfilment)
 
   Session
     correlationId = {{ message.correlationId }}
+  traced = ["correlationId"]
 
   Routes
     Route(placed)
@@ -44,21 +45,22 @@ An address is the broker's: on RabbitMQ 4, `/queues/<queue>`; on ActiveMQ Classi
 
 ## The listener
 
-| Entry                 | Default                                  | Meaning                                                                                                                 |
-| --------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `description`         |                                          | A description                                                                                                           |
-| `enabled`             | `true`                                   | Whether it consumes anything. Evaluated when the service starts                                                         |
-| `Config.brokers`      |                                          | Required: the brokers, as `host:port`, a list, or a text with commas between them, tried in turn                        |
-| `Config.ssl`          | `disable`                                | `require`, to encrypt; `verify`, to encrypt and check the broker's certificate, against `sslCa` or those Node.js trusts |
-| `Config.sslCa`        |                                          | The certificate of the authority to trust, in PEM, for `verify`                                                         |
-| `Config.sslCert`      |                                          | The client's certificate, in PEM, with `sslKey`, its key, for brokers that know their clients by certificate            |
-| `Config.sasl`         | `plain` with `user`, `anonymous` without | How it signs in: with `Config.user` and `Config.password`; as nobody; or `external`, by its certificate                 |
-| `Config.vhost`        |                                          | RabbitMQ's virtual host                                                                                                 |
-| `Config.prefetch`     | `10`                                     | How many messages of each address the broker may send ahead of their settlement                                         |
-| `Config.concurrency`  | `10`                                     | How many messages it handles at the same time                                                                           |
-| `Config.drainTimeout` | `10000`                                  | Milliseconds that runs in progress get to finish when the service stops                                                 |
-| `Session`             |                                          | Attributes of each message's session, from `message`                                                                    |
-| `Routes`              |                                          | Required: one or more `Route` blocks                                                                                    |
+| Entry                 | Default                                  | Meaning                                                                                                                                     |
+| --------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `description`         |                                          | A description                                                                                                                               |
+| `enabled`             | `true`                                   | Whether it consumes anything. Evaluated when the service starts                                                                             |
+| `Config.brokers`      |                                          | Required: the brokers, as `host:port`, a list, or a text with commas between them, tried in turn                                            |
+| `Config.ssl`          | `disable`                                | `require`, to encrypt; `verify`, to encrypt and check the broker's certificate, against `sslCa` or those Node.js trusts                     |
+| `Config.sslCa`        |                                          | The certificate of the authority to trust, in PEM, for `verify`                                                                             |
+| `Config.sslCert`      |                                          | The client's certificate, in PEM, with `sslKey`, its key, for brokers that know their clients by certificate                                |
+| `Config.sasl`         | `plain` with `user`, `anonymous` without | How it signs in: with `Config.user` and `Config.password`; as nobody; or `external`, by its certificate                                     |
+| `Config.vhost`        |                                          | RabbitMQ's virtual host                                                                                                                     |
+| `Config.prefetch`     | `10`                                     | How many messages of each address the broker may send ahead of their settlement                                                             |
+| `Config.concurrency`  | `10`                                     | How many messages it handles at the same time                                                                                               |
+| `Config.drainTimeout` | `10000`                                  | Milliseconds that runs in progress get to finish when the service stops                                                                     |
+| `Session`             |                                          | Attributes of each message's session, from `message`                                                                                        |
+| `traced`              |                                          | Names of `Session` values that also go on the span of each message, as `tessere.session.<name>`, while telemetry is on. Never personal data |
+| `Routes`              |                                          | Required: one or more `Route` blocks                                                                                                        |
 
 ## A route
 

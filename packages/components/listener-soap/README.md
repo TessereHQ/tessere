@@ -18,6 +18,7 @@ SoapListener(orders)
 
   Session
     messageId = {{ addressing?.messageId }}
+  traced = ["messageId"]
 
   Handlers
     Handler(check-user)
@@ -63,6 +64,7 @@ A message is written and read by the local names of its elements, as the WSDL's 
 | -------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `description`              |           | A description                                                                                                                                     |
 | `Session`                  |           | Values of the session of each call, from `request`, `headers`, `httpHeaders`, `soap`, `security`, `addressing` and `client`                       |
+| `traced`                   |           | Names of `Session` values that also go on the span of each call, as `tessere.session.<name>`, while telemetry is on. Never personal data          |
 | `Config.port`              |           | Required: the port to listen on                                                                                                                   |
 | `Config.host`              | `0.0.0.0` | The address to listen on                                                                                                                          |
 | `Config.wsdl`              |           | Required: the WSDL, `%file("orders.wsdl")%`, or a list of it and the WSDLs and schemas it imports                                                 |

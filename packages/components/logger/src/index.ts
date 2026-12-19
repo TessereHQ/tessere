@@ -428,13 +428,14 @@ export class Logger implements ILogger, IEventSubscriber {
 
   // What a sink writes for a record (LOG-029): what its stream's layout gives,
   // evaluated with the execution's values of the moment the record was
-  // written and the record as `log`, or the record itself without a layout.
-  // A layout that fails does not lose the record, which is written as it is,
-  // with the error (LOG-032).
-  private async layOut(record: LogRecord, values: ExecutionValues): Promise<unknown> {
+  // written and the record as `log`, or the record itself, the same object,
+  // without a layout (CORE-034). A layout that fails does not lose the
+  // record, which is written as it is, with the error, which sinks are also
+  // given on its own (LOG-032).
+  private async layOut(record: LogRecord, values: ExecutionValues): Promise<Pick<LogEntry, 'output' | 'layoutFailed'>> {
     const layout = record.stream === 'system' ? this.systemLayout : (this.appLayout ?? this.defaultAppLayout);
     if (layout === undefined) {
-      return record;
+      return { output: record };
     }
     const context: ExecutionValues = {
       config: values.config ?? {},
@@ -444,9 +445,10 @@ export class Logger implements ILogger, IEventSubscriber {
       log: record,
     };
     try {
-      return await evaluate(layout, context);
+      return { output: await evaluate(layout, context) };
     } catch (error) {
-      return { ...record, layoutFailed: messageOf(error) };
+      const layoutFailed = messageOf(error);
+      return { output: { ...record, layoutFailed }, layoutFailed };
     }
   }
 
@@ -517,7 +519,7 @@ export class Logger implements ILogger, IEventSubscriber {
         const { timestamp, level, stream, message, ...fields } = record;
         const full: LogRecord =
           value === undefined ? record : { timestamp, level, stream, message, event: value, ...fields };
-        const entry: LogEntry = { record: full, output: await this.layOut(full, values) };
+        const entry: LogEntry = { record: full, ...(await this.layOut(full, values)) };
         return { entry, sinks: only ?? this.sinksOf(full.stream) };
       }),
     );

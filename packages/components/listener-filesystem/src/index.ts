@@ -3,6 +3,7 @@ export type {
   FileValue,
   FilesystemListenerConfig,
   FilesystemListenerEvent,
+  FilesystemListenerOptions,
   FilesystemReply,
 } from './FilesystemListener';
 export { Queue } from './Queue';

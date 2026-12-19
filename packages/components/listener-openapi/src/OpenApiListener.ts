@@ -1,19 +1,17 @@
 import type {
   Config,
-  IDebugger,
   IEventEmitter,
   IExecutionContext,
   IInjectable,
   IListener,
   ILogger,
-  IResolver,
-  ITelemetry,
   ListenerContext,
 } from '@tessere/core';
 import { BUILT_IN_RESPONSES, HttpListener, Route } from '@tessere/listener-http';
 import type {
   HttpListenerConfig,
   HttpListenerEvent,
+  HttpListenerOptions,
   HttpMethod,
   HttpReply,
   IHttpResponder,
@@ -41,6 +39,14 @@ export type OpenApiListenerConfig = HttpListenerConfig & {
   /** Whether each response is checked against the document before it is sent. Undefined for true. */
   checkResponses?: boolean | undefined;
 };
+
+/**
+ * What an OpenAPI listener may take besides its id, its config and what is
+ * injected: what an HTTP listener may, which it gives the HTTP listener it
+ * runs. Its `debug` reports the points of each request at the routes, calls
+ * and responders of the script (DBG-011).
+ */
+export type OpenApiListenerOptions = HttpListenerOptions;
 
 /**
  * The events an OpenAPI listener emits: the HTTP listener's, and what it
@@ -109,22 +115,15 @@ export class OpenApiListener implements IListener, IInjectable {
   private http: HttpListener | undefined;
 
   /**
-   * @param sessionMapping The `Session` block, as an `HttpListener`'s.
    * @param context The execution context, as an `HttpListener`'s.
-   * @param debug Its debugger handle, `$debug`, which the HTTP listener it
-   *   runs reports the points of each request through, at the routes, calls
-   *   and responders of the script (DBG-011).
    */
   constructor(
     private readonly id: string,
-    private readonly description: string | undefined,
     private readonly config: OpenApiListenerConfig,
-    private readonly sessionMapping: IResolver | undefined,
     private readonly logger: ILogger,
     private readonly events: IEventEmitter<OpenApiListenerEvent>,
-    private readonly context?: IExecutionContext,
-    private readonly telemetry?: ITelemetry,
-    private readonly debug?: IDebugger,
+    private readonly context: IExecutionContext | undefined,
+    private readonly options: OpenApiListenerOptions = {},
   ) {}
 
   getId(): string {
@@ -132,7 +131,7 @@ export class OpenApiListener implements IListener, IInjectable {
   }
 
   getDescription(): string | undefined {
-    return this.description;
+    return this.options.description;
   }
 
   getType(): string {
@@ -304,22 +303,14 @@ export class OpenApiListener implements IListener, IInjectable {
       throw this.cannotStart(problems);
     }
 
-    const http = new HttpListener(
-      this.id,
-      this.config,
-      this.logger,
-      this.events,
-      this.context,
-      { description: this.description, session: this.sessionMapping, telemetry: this.telemetry, debug: this.debug },
-      {
-        name: 'OpenAPI',
-        builtInResponses: NOT_IMPLEMENTED,
-        errorsInBody: true,
-        errorsInScope: true,
-        anyMediaType: true,
-        malformedBodyMessage: 'Malformed request body',
-      },
-    );
+    const http = new HttpListener(this.id, this.config, this.logger, this.events, this.context, this.options, {
+      name: 'OpenAPI',
+      builtInResponses: NOT_IMPLEMENTED,
+      errorsInBody: true,
+      errorsInScope: true,
+      anyMediaType: true,
+      malformedBodyMessage: 'Malformed request body',
+    });
     http.setResponders(this.responders);
     http.setRoutes(routes);
     warnings.forEach((warn) => {

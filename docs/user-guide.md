@@ -3505,6 +3505,19 @@ HttpListener(api)
 
 Every record of the request then holds them in its `session`, beside the `id`, as in `"session": { "id": "…", "requestId": "…" }`. Nothing else of the request reaches the log, so leave out anything that shouldn't be logged, such as an `authorization` header. Workflows can't read the session: pass what a workflow needs through the handler's `params`.
 
+While [telemetry](#traces-and-metrics) is on, the span of each request carries only the session's `id`. To find a request's trace by such a value too, name it in the listener's `traced`, which puts it on the span as `tessere.session.<name>`:
+
+```text
+HttpListener(api)
+  Session
+    requestId = {{ request.headers["x-request-id"] }}
+    tenant = {{ request.headers["x-tenant-id"] }}
+  traced = ["requestId"]
+  // ...
+```
+
+A session's values may be personal data, and a trace leaves the service, so name only what a trace is found by. Every listener, and an app's command, takes `traced`.
+
 ### Levels
 
 Each record has a level: `trace`, `debug`, `info`, `warn`, `error` or `fatal`. A log is written from a minimum level up. Each event has a fixed level, which the Reference lists with [every event](reference.md#events). `LOG_LEVEL` sets the system log's level, `info` by default. For the app log:
@@ -3576,6 +3589,8 @@ Logger
 ```
 
 A layout can't read the request itself: take what the log needs from it in the listener's `Session` block. A script can't change the system log's layout.
+
+Every sink of the app log gets what the layout gives. A `ConsoleSink` writes it in place of the record. An `OpenTelemetrySink` takes the timestamp, level, message and trace from the record itself, and exports each field of the layout as an attribute beside its own, so the layout also says what of a request leaves the service over OTLP ([Logs and traces together](#logs-and-traces-together)). Without a layout, it exports of a session only its `id`.
 
 ### When a sink fails
 
@@ -3663,7 +3678,7 @@ A span that failed says so, with the error's code. A request answered with a 5xx
 
 The metrics follow OpenTelemetry's conventions where it has them: `http.server.request.duration`, `http.client.request.duration`, `db.client.operation.duration`, `gen_ai.client.operation.duration` and `gen_ai.client.token.usage` among them, with Tessere's own beside them, such as `tessere.workflow.duration`. Durations are exported in seconds, as the conventions measure them. The [Reference](reference.md#telemetry) lists them all.
 
-What a trace never holds: the bodies, headers and query strings of requests and responses, the values of a statement's parameters, documents and files, a workflow's parameters, result and state, prompts and answers. Traces are often kept longer, and read by more people, than logs.
+What a trace never holds: the bodies, headers and query strings of requests and responses, the values of a statement's parameters, documents and files, a workflow's parameters, result and state, prompts and answers, and of a session, anything but its `id` and the values that a listener's `traced` names ([Finding a request's records](#finding-a-requests-records)). Traces are often kept longer, and read by more people, than logs.
 
 ### Traces across services
 
@@ -3683,7 +3698,7 @@ A trace that isn't sampled is still carried on to the services it calls, so that
 
 ### Logs and traces together
 
-While telemetry is on, each record written while a span is current has a `trace`, with the ids of its trace and span, so that a backend can show a request's records beside its trace. A [layout](#shaping-records-with-a-layout) reads them as `log.trace`:
+While telemetry is on, each record written while a span is current has a `trace`, with the ids of its trace and span, so that a backend can show a request's records beside its trace. A [layout](#shaping-records-with-a-layout) reads them as `log.trace`, for a sink that writes the layout, such as a `ConsoleSink`:
 
 ```text
 Logger
@@ -3703,6 +3718,23 @@ Logger
 ```
 
 A platform that also collects the service's stdout, as most container platforms do, then gets each record twice: keep one of the two.
+
+The sink ties each record to its trace and span itself, and exports the layout's fields as attributes beside its own, so over OTLP a field such as `trace_id` repeats what the record already has. What a layout adds is what a backend can't find otherwise, such as the id a request came in with. Name it as the listener's `traced` names it on the spans, and a backend finds a request's records and its trace by the same attribute:
+
+```text
+HttpListener(api)
+  Session
+    requestId = {{ request.headers["x-request-id"] }}
+  traced = ["requestId"]
+  // ...
+
+Logger
+  layout
+    message = {{ log.message }}
+    "tessere.session.requestId" = {{ session?.requestId }}
+  Sinks
+    OpenTelemetrySink
+```
 
 ### When something goes wrong
 

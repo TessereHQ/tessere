@@ -136,6 +136,7 @@ function listenerOf(
   options: {
     logs?: Logs;
     session?: IResolver;
+    traced?: readonly string[];
     listener?: HttpListenerExtension;
     telemetry?: ITelemetry;
     debug?: IDebugger;
@@ -149,7 +150,13 @@ function listenerOf(
     options.logs ?? new Logs(),
     events,
     undefined,
-    { description, session: options.session, telemetry: options.telemetry, debug: options.debug },
+    {
+      description,
+      session: options.session,
+      traced: options.traced,
+      telemetry: options.telemetry,
+      debug: options.debug,
+    },
     options.listener,
   );
   return { listener, events, sessions };
@@ -291,6 +298,7 @@ async function serve(
     drainTimeout?: number;
     port?: number;
     session?: IResolver;
+    traced?: readonly string[];
     responders?: HttpResponder[];
     listener?: HttpListenerExtension;
     telemetry?: ITelemetry;
@@ -318,6 +326,7 @@ async function serve(
     {
       logs,
       ...(options.session === undefined ? {} : { session: options.session }),
+      ...(options.traced === undefined ? {} : { traced: options.traced }),
       ...(options.listener === undefined ? {} : { listener: options.listener }),
       ...(options.telemetry === undefined ? {} : { telemetry: options.telemetry }),
       ...(options.debug === undefined ? {} : { debug: options.debug }),
@@ -2224,6 +2233,28 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     expect(inside).toEqual([telemetry.spans[0]?.spanId]);
     const [span] = telemetry.spans;
     expect(span?.endTime).toBeGreaterThanOrEqual(span?.startTime ?? Infinity);
+  });
+
+  it('puts the session values traced names on the span, and only those (LSN-011)', async () => {
+    const telemetry = new RecordingTelemetry();
+    const session = resolver(({ request }) => ({
+      correlationId: (request as { headers: Record<string, string> }).headers['x-correlation-id'],
+      customer: 'Ada',
+    }));
+    const { url } = await serve([route()], () => ({}), {
+      session,
+      traced: ['correlationId'],
+      telemetry: telemetry.handle('HttpListener', 'my-listener'),
+    });
+    await fetch(`${url}/things`, { method: 'POST', headers: { 'x-correlation-id': 'c-1' } });
+
+    const [span] = telemetry.spans;
+    expect(span?.attributes).toMatchObject({ 'tessere.session.id': 's1', 'tessere.session.correlationId': 'c-1' });
+    expect(span?.attributes).not.toHaveProperty(['tessere.session.customer']);
+    // Metrics never carry them (OBS-009).
+    for (const { attributes } of telemetry.values('http.server.request.duration')) {
+      expect(Object.keys(attributes).filter((name) => name.startsWith('tessere.session.'))).toEqual([]);
+    }
   });
 
   it("continues the trace of the request's traceparent", async () => {
