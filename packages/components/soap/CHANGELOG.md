@@ -1,5 +1,11 @@
 # @tessere/soap
 
+## 0.2.2
+
+### Patch Changes
+
+- [#515](https://github.com/TessereHQ/tessere/pull/515) [`21732e6`](https://github.com/TessereHQ/tessere/commit/21732e6d9940d878b281dfa201c3e841bd375d26) Thanks [@northern](https://github.com/northern)! - A SOAP connector's step, or a SOAP listener's responder, without a `body` now sends the empty message for an operation whose element has no content or only optional elements, as `body = {}` does, instead of failing with `body is required`. An element that needs content is still refused.
+
 ## 0.2.1
 
 ### Patch Changes

@@ -1,5 +1,13 @@
 # @tessere/grpc
 
+## 0.2.2
+
+### Patch Changes
+
+- [#499](https://github.com/TessereHQ/tessere/pull/499) [`67963de`](https://github.com/TessereHQ/tessere/commit/67963de750beef0a6970b9f4a647ad74324b4dcd) Thanks [@northern](https://github.com/northern)! - A proto2 message that lacks a `required` field, given to a gRPC connector's step or in a gRPC listener's response, is refused as a value error that names the missing field and where it is, before anything is sent, rather than failing with `GRPC_UNKNOWN` and "Cannot read properties of undefined". `null` counts as not given.
+
+- [#513](https://github.com/TessereHQ/tessere/pull/513) [`5429621`](https://github.com/TessereHQ/tessere/commit/5429621de24cd540c304265888a9a479773afc92) Thanks [@northern](https://github.com/northern)! - The docs now say how metadata sent more than once under one name arrives: as one text, its values joined with `, `, such as `"a, b"`, as HTTP/2 gives it, and as a list only under a name that ends in `-bin`. In a test of a `GrpcListener`, metadata given as a list now reaches the route as one text joined the same way, and the reply's metadata is joined likewise, as a real call gives them.
+
 ## 0.2.1
 
 ### Patch Changes

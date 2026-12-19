@@ -1,5 +1,13 @@
 # @tessere/connector-neo4j
 
+## 0.3.1
+
+### Patch Changes
+
+- [#484](https://github.com/TessereHQ/tessere/pull/484) [`fa12b5a`](https://github.com/TessereHQ/tessere/commit/fa12b5a2663ffcc94fdf1c8d049dfc176eafbdbb) Thanks [@northern](https://github.com/northern)! - A query that returns a ByteArray gives it as Base64 text, as the README says, rather than failing with `NEO4J_INVALID_VALUE`.
+
+- [#506](https://github.com/TessereHQ/tessere/pull/506) [`37fc8c6`](https://github.com/TessereHQ/tessere/commit/37fc8c6e1d3b9311fe2f3cf835acd9cc2a95d7c8) Thanks [@northern](https://github.com/northern)! - A `database` that Neo4j doesn't have now stops the service from starting, naming the database, also when the connector has no `Queries`, rather than failing the first step.
+
 ## 0.3.0
 
 ### Minor Changes

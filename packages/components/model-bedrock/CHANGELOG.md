@@ -1,5 +1,15 @@
 # @tessere/model-bedrock
 
+## 0.3.1
+
+### Patch Changes
+
+- [#514](https://github.com/TessereHQ/tessere/pull/514) [`d2c8b6d`](https://github.com/TessereHQ/tessere/commit/d2c8b6dc5701b9bdf8b2ae8e895eccdedb232470) Thanks [@northern](https://github.com/northern)! - A `Result` with a `map(...)`, or an object with `additionalProperties = true`, is asked for in the model's instructions, since structured output takes only closed objects, so the model is no longer told that there are no keys to give.
+
+- [#481](https://github.com/TessereHQ/tessere/pull/481) [`b64f439`](https://github.com/TessereHQ/tessere/commit/b64f439d9cba53b64133432e0b9ffd7c71d0c105) Thanks [@northern](https://github.com/northern)! - A `BedrockModel` signs its calls with the script's `accessKeyId` and `secretAccessKey` also when the machine has `AWS_BEARER_TOKEN_BEDROCK`, and a service that gives only one of the two is refused when it starts, rather than fail on every call.
+
+- [#551](https://github.com/TessereHQ/tessere/pull/551) [`4bb93b3`](https://github.com/TessereHQ/tessere/commit/4bb93b3877d25fb580de1a45a18d394c05668d2c) Thanks [@dependabot](https://github.com/apps/dependabot)! - Updates `@aws-sdk/client-bedrock-runtime` to `^3.1192.0`.
+
 ## 0.3.0
 
 ### Minor Changes

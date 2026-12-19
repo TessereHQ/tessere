@@ -1,5 +1,13 @@
 # @tessere/connector-http
 
+## 0.3.1
+
+### Patch Changes
+
+- [#493](https://github.com/TessereHQ/tessere/pull/493) [`8cc4d4e`](https://github.com/TessereHQ/tessere/commit/8cc4d4e5ac6a4436e7a32202af978e4d673114fd) Thanks [@northern](https://github.com/northern)! - A `GET` or a `HEAD` with a `body` now fails at once, without being sent, with `A GET request can't have a body`, instead of being tried again `retryCount` times, with a `call.retried` for each, before it fails the same way.
+
+- [#542](https://github.com/TessereHQ/tessere/pull/542) [`9759f84`](https://github.com/TessereHQ/tessere/commit/9759f844606ec92e6d7bec7f41b803674307a38e) Thanks [@northern](https://github.com/northern)! - The agent skill's chapter encodes a value in a call's `path` with `util.std.url.encode`, and still lets a `pattern` refuse `..`, which encoding leaves as it is.
+
 ## 0.3.0
 
 ### Minor Changes

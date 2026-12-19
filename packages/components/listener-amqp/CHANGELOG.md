@@ -1,5 +1,19 @@
 # @tessere/listener-amqp
 
+## 0.4.0
+
+### Minor Changes
+
+- [#543](https://github.com/TessereHQ/tessere/pull/543) [`fbd428f`](https://github.com/TessereHQ/tessere/commit/fbd428ff19753d39063a8454b29240583b9317b4) Thanks [@northern](https://github.com/northern)! - A listener, and an app's `Command`, take `traced`, the names of values of its `Session` that also go on the span of each event, as `tessere.session.<name>`, such as `traced = ["correlationId"]`, so that a trace can be found by a request's correlation id. Without it, a span carries only the session's id.
+
+- [#546](https://github.com/TessereHQ/tessere/pull/546) [`bd3e6af`](https://github.com/TessereHQ/tessere/commit/bd3e6afc02eaecbc0ec502659009058a05aa8bdd) Thanks [@northern](https://github.com/northern)! - **Breaking:** `tessere validate` and the editor now refuse a listener's or a command's `Session` that gives `id`, which only the runtime sets, with `DSL_INVALID_VALUE` at the line that gives it, and a service or app whose script has one no longer starts, rather than accepting the script and leaving `id` out of every session when it runs, with a `session.unmapped` warning in the log. Remove the attribute, or give the value another name, such as `requestId`.
+
+### Patch Changes
+
+- [#525](https://github.com/TessereHQ/tessere/pull/525) [`a258ace`](https://github.com/TessereHQ/tessere/commit/a258ace925bdd181498abf1bee52268c16c90506) Thanks [@northern](https://github.com/northern)! - An AMQP address that the user has no right to, which RabbitMQ refuses by ending the session, now fails a step or an `AmqpListener`'s start at once with `AMQP_NOT_AUTHORIZED`, rather than with `AMQP_TIMEOUT` after the whole timeout, and the connection is no longer opened again and again; the links to other addresses on that session are attached again, and that address's later refusals no longer interrupt them.
+
+- [#520](https://github.com/TessereHQ/tessere/pull/520) [`dae17e0`](https://github.com/TessereHQ/tessere/commit/dae17e09fac81086751b6ce43635c433e228ec2d) Thanks [@northern](https://github.com/northern)! - `tessere validate` reports a route's `retryCount` with `onFailure` `retry`, the default, or `requeue`, which stopped the service from starting. The docs say that `requeue` ignores `retryDelay` and `maxRetryDelay`.
+
 ## 0.3.0
 
 ### Minor Changes

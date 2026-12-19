@@ -1,5 +1,11 @@
 # @tessere/kafka
 
+## 0.2.2
+
+### Patch Changes
+
+- [#524](https://github.com/TessereHQ/tessere/pull/524) [`3e639e7`](https://github.com/TessereHQ/tessere/commit/3e639e7f9c1ed7010cd5630155bd950531bc9fd3) Thanks [@northern](https://github.com/northern)! - A Kafka connector or listener whose password Kafka refuses now stops the service's start at once with `KAFKA_AUTHENTICATION`, rather than with `KAFKA_CONNECTION` once its timeout or its retries end.
+
 ## 0.2.1
 
 ### Patch Changes
