@@ -1125,6 +1125,8 @@ describe('tessere run --watch (CLI-009)', () => {
     try {
       const [port, { running }] = await onFreePort(async (port) => {
         process.env.PORT = String(port);
+        const before = output.errors.length;
+        const loaded = new Set(Object.keys(process.env));
         const started = { running: main(distribution, ['run', '--watch', '--script', 'index.tess']), ended: false };
         void started.running.finally(() => {
           started.ended = true;
@@ -1132,6 +1134,23 @@ describe('tessere run --watch (CLI-009)', () => {
         await until(() => started.ended || process.listenerCount('SIGTERM') > listeners);
         if (started.ended) {
           throw new Error(`The command ended: ${output.errors.join('\n')}`);
+        }
+        // In watch mode the command keeps running when it can't listen, since
+        // it starts again once a file changes, so a taken port shows only in
+        // its errors: stop it, and have onFreePort() try another port. What it
+        // loaded from the .env file goes too, or the next run would see it as
+        // the environment, which takes precedence.
+        const taken = output.errors.slice(before).find((line) => line.includes('EADDRINUSE'));
+        if (taken !== undefined) {
+          process.emit('SIGTERM', 'SIGTERM');
+          await started.running;
+          for (const name of Object.keys(process.env)) {
+            if (!loaded.has(name)) {
+              // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+              delete process.env[name];
+            }
+          }
+          throw new Error(`The port was taken: ${taken}`);
         }
         return started;
       });

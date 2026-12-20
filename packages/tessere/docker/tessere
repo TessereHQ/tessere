@@ -56,21 +56,23 @@
 
 set -euo pipefail
 
+# The script runs on macOS's bash 3.2, so it uses no associative arrays.
 load_project_env() {
   [ -f .env ] || return 0
 
-  local name
-  local -A inherited_environment=()
+  local name i
+  local -a names=() values=()
   while IFS= read -r name; do
-    inherited_environment["$name"]=${!name}
+    names+=("$name")
+    values+=("${!name}")
   done < <(compgen -e)
 
   set -a
   . ./.env
   set +a
 
-  for name in "${!inherited_environment[@]}"; do
-    export "$name=${inherited_environment[$name]}"
+  for i in "${!names[@]}"; do
+    export "${names[$i]}=${values[$i]}"
   done
 }
 

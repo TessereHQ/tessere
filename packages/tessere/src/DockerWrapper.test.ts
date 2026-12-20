@@ -357,10 +357,13 @@ describe('docker/tessere', () => {
     expect((await run(['validate', '--script', 'broken.tess'], { RUN_EXIT: '1' })).status).toBe(1);
   });
 
-  it('says so when Docker is not installed', () => {
+  it('says so when Docker is not installed', async () => {
+    // In an empty folder, so that the script doesn't read the repository's own .env.
+    const cwd = await mkdtemp(join(tmpdir(), 'tessere-docker-'));
+    dirs.push(cwd);
     // bash by its path, since the PATH the script gets has nothing on it.
     const bash = spawnSync('bash', ['-c', 'command -v bash'], { encoding: 'utf8' }).stdout.trim();
-    const result = spawnSync(bash, [wrapper, '--version'], { encoding: 'utf8', env: { PATH: '/nonexistent' } });
+    const result = spawnSync(bash, [wrapper, '--version'], { encoding: 'utf8', cwd, env: { PATH: '/nonexistent' } });
     expect(result.status).toBe(127);
     expect(result.stderr).toContain("tessere: Docker isn't installed, or isn't on the PATH");
   });
