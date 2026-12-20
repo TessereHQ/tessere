@@ -1,0 +1,11 @@
+# Loads the dashboards of /etc/grafana/dashboards.
+apiVersion: 1
+
+providers:
+  - name: hello-telemetry
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/grafana/dashboards

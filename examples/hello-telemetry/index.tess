@@ -1,0 +1,184 @@
+/*
+Telemetry in a Tessere service: the logs, traces and metrics that the Standard
+Distribution gives out of the box, sent over OTLP/HTTP to an OpenTelemetry
+Collector, which routes them to Loki (logs), Jaeger (traces) and Prometheus
+(metrics), with Grafana on top.
+
+The service is a small orders API, and a ScheduleListener that calls it every
+5 seconds, so there is always something to see. Each minute brings 12 ticks:
+
+  10 are answered with 200: orders 1 and 2, in turn
+  :45 asks for order 99, which doesn't exist: a 404. The client span of the
+      call fails, the server span doesn't, since a 4xx is the client's fault
+  :55 asks for order 3, which waits for stock, so its workflow asks the
+      warehouse. Nothing listens there, so the call is refused: it fails its
+      step, the workflow and the request, a 500
+
+Start the Collector, Loki, Jaeger, Prometheus and Grafana with Docker Compose:
+  docker compose -f examples/hello-telemetry/compose.yaml up -d --wait
+
+Then run the service, with telemetry on. Traces, metrics and logs go to
+http://localhost:4318, the OpenTelemetry default, where the Collector listens.
+Metrics are exported every 5 seconds instead of every 60, so the dashboard moves:
+  TESSERE_TELEMETRY=true OTEL_METRIC_EXPORT_INTERVAL=5000 tessere run --script examples/hello-telemetry/index.tess
+
+Add --watch after run to restart it each time you save a file it reads.
+
+Look at what it sends:
+  Grafana     http://localhost:3000   Explore, with Loki, Jaeger or Prometheus,
+                                      and the "Hello, Telemetry" dashboard
+  Jaeger      http://localhost:16686
+  Prometheus  http://localhost:9090
+README.md, next to this file, says more.
+
+And try it by hand, or use the RESTClient script in this directory:
+  curl -H 'x-request-id: my-request' localhost:8080/orders/1    # 200
+  curl -H 'x-request-id: my-request' localhost:8080/orders/99   # 404
+  curl -H 'x-request-id: my-request' localhost:8080/orders/3    # 500
+The request's records and its trace share the id: in Grafana, Explore with
+Loki finds its records with
+  {service_name="Hello, Telemetry"} | tessere_session_requestId="my-request"
+and each record's View trace link opens its trace. README.md has a tour.
+
+To stop the containers use:
+  docker compose -f examples/hello-telemetry/compose.yaml down
+*/
+Service
+  name = "Hello, Telemetry"
+  // Telemetry reports it as the resource's service.version.
+  version = "1.0.0"
+
+  Config
+    port = %env(PORT, "8080")%
+    // Nothing listens on this port, so every call to the warehouse is refused:
+    // the failure this example shows.
+    warehouse_url = %env(WAREHOUSE_URL, "http://127.0.0.1:59999")%
+    orders
+      - id = 1
+        item = "Teapot"
+        status = "shipped"
+      - id = 2
+        item = "Cups"
+        status = "packed"
+      - id = 3
+        item = "Kettle"
+        status = "awaiting stock"
+
+  Logger
+    layout
+      // Puts the request id on every record over OTLP, under the same name as
+      // the spans' attribute.
+      "tessere.session.requestId" = {{ session?.requestId }}
+    Sinks
+      ConsoleSink
+        output = "stderr"
+        format = "pretty"
+      OpenTelemetrySink
+
+  // The service calls its own API, as a client would.
+  HttpConnector(shop)
+    Config
+      baseUrl = "http://127.0.0.1:{{ config.port }}"
+
+  // The warehouse, which order 3 asks for its stock.
+  HttpConnector(warehouse)
+    Config
+      baseUrl = {{ config.warehouse_url }}
+
+  // Listeners start in the order they are written: the API comes first, so it
+  // listens before the first tick calls it.
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+    // The request id of each request, on its records and on its server span.
+    Session
+      requestId = {{ request.headers["x-request-id"] }}
+    traced = ["requestId"]
+    Routes
+      Route(order)
+        method = "GET"
+        path = "/orders/{id}"
+        Handlers
+          Handler
+            Validators
+              Validator
+                Path
+                  id: integer
+                Responder
+                  statusCode = 404
+            Workflow(@order)
+              params
+                id = {{ request.params.id }}
+            Responders
+              Responder(unknown)
+                condition = {{ workflow.outcome === "unknown" }}
+                statusCode = 404
+                body
+                  message = "No such order"
+              Responder(found)
+                body = {{ workflow.order }}
+
+  // Every 5 seconds, a tick that calls the API.
+  ScheduleListener(jobs)
+    // The tick's own records and its "schedule tick" span carry the request id
+    // of the request it sends.
+    Session
+      requestId = "tick-{{ schedule.time }}"
+    traced = ["requestId"]
+    Schedules
+      Schedule(tick)
+        cron = "*/5 * * * * *"
+        timezone = "UTC"
+        Workflow(@tick)
+          params
+            time = {{ schedule.time }}
+
+  // Asks for order 1 or 2 in turn; at :45 for order 99, at :55 for order 3.
+  Workflow(tick)
+    Params
+      time: date-time
+    Result: any
+    Steps
+      DataStep(n)
+        resolver = {{ Number(params.time.slice(17, 19)) / 5 }}
+      DataStep(id)
+        resolver = {{ state.n === 9 ? 99 : state.n === 11 ? 3 : (state.n % 2) + 1 }}
+      ConnectorStep(ask)
+        connector = @shop
+        options
+          method = "GET"
+          path = "/orders/{{ state.id }}"
+          headers
+            x-request-id = "tick-{{ params.time }}"
+      LogStep(answered)
+        level = "info"
+        message = "Order {{ state.id }}: {{ state.ask.status }}"
+      LogStep(refused)
+        condition = {{ state.ask.status >= 400 }}
+        level = "warn"
+        message = "Order {{ state.id }} was answered with {{ state.ask.status }}"
+
+  // Finds an order. Order 3 awaits stock, so it asks the warehouse.
+  Workflow(order)
+    Params
+      id: integer
+    Result
+      outcome: "found" | "unknown"
+      order?: any
+    Steps
+      DataStep(order)
+        resolver = {{ config.orders.find((order) => order.id === params.id) ?? null }}
+      HaltStep(unknown)
+        condition = {{ state.order === null }}
+        resolver
+          outcome = "unknown"
+      ConnectorStep(stock)
+        condition = {{ state.order.status === "awaiting stock" }}
+        connector = @warehouse
+        options
+          method = "GET"
+          path = "/stock/{{ state.order.id }}"
+      DataStep(result)
+        resolver
+          outcome = "found"
+          order = {{ state.order }}

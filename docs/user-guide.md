@@ -3681,6 +3681,8 @@ TESSERE_TELEMETRY=true tessere run --script service/index.tess
 
 With `OTEL_TRACES_EXPORTER=console`, the spans are written to stdout instead, among the log's lines.
 
+[examples/hello-telemetry](../examples/hello-telemetry) runs a service whose logs, traces and metrics go through a collector to Loki, Jaeger and Prometheus, with Grafana on top.
+
 ### What is recorded
 
 | Work                                             | Span                                                                                     |
