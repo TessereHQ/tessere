@@ -26,7 +26,8 @@
  * package to `reports/coverage/packages/<folder>/`, each as HTML (`index.html`), LCOV (`lcov.info`)
  * and JSON (`coverage-final.json`, `coverage-summary.json`). A summary per package is printed, and
  * the run fails if a package's tests cover less than the minimum below (NFR-016), or less than its
- * floor while it is exempt.
+ * floor while it is exempt. When tests fail, Jest's failure summary is the last output: coverage
+ * isn't reported, and the run exits with Jest's status.
  */
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { basename, join, relative, resolve, sep } from 'node:path';
@@ -104,9 +105,16 @@ const status = spawn(
   [...roots, ...rest, ...coverageArgs],
   ['--experimental-vm-modules', '--disable-warning=ExperimentalWarning'],
 );
-// Report coverage after failing tests too, as Jest does.
+// A failing run's coverage is incomplete, and its summary would push Jest's failures off the
+// screen, so coverage is reported only when the tests pass.
+if (status) {
+  if (coverage) {
+    console.error("Tests failed: see Jest's summary above. Coverage isn't reported for a failing run.");
+  }
+  process.exit(status);
+}
 const met = coverage && existsSync(join(reportDir, 'coverage-final.json')) ? reportPackages() : true;
-process.exit(status || (met ? 0 : 1));
+process.exit(met ? 0 : 1);
 
 // Writes a report for each package from the coverage of all of them, prints a summary, and checks
 // each package against the minimum. Returns whether every package meets it.

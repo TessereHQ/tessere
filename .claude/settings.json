@@ -22,5 +22,9 @@
     "network": {
       "allowLocalBinding": true
     }    
+  },
+  "statusLine": {
+    "type": "command",
+    "command": "input=$(cat); dir=$(echo \"$input\" | jq -r '.workspace.current_dir // .cwd'); case \"$dir\" in \"$HOME\"*) disp=\"~${dir#\"$HOME\"}\";; *) disp=\"$dir\";; esac; br=$(git -C \"$dir\" --no-optional-locks symbolic-ref --short HEAD 2>/dev/null); if [ -n \"$br\" ]; then printf '%s (%s)' \"$disp\" \"$br\"; else printf '%s' \"$disp\"; fi"
   }
 }
