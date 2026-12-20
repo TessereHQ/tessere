@@ -1,6 +1,7 @@
 import { request as httpRequest } from 'node:http';
 import type { IncomingHttpHeaders } from 'node:http';
-import { connect } from 'node:net';
+import { connect, Server as NetServer } from 'node:net';
+import { jest } from '@jest/globals';
 import { readEnvelope, readFault } from './Envelope';
 import type { Envelope, SoapFault } from './Envelope';
 import { NS } from './Names';
@@ -940,21 +941,40 @@ describe('SoapServer over HTTP', () => {
     // One kept alive after a call, and one that has carried none, as a
     // browser's spare connection.
     expect((await post(port, envelope('1.1', PLACE))).status).toBe(200);
+    // The client connecting only means the kernel completed the handshake, and
+    // stopping before the server has accepted it resets the connection, so wait
+    // for the server to take it.
+    let accepted = (): void => undefined;
+    const acceptance = new Promise<void>((resolve) => {
+      accepted = resolve;
+    });
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- called with its server below
+    const emit = NetServer.prototype.emit as (event: string | symbol, ...rest: unknown[]) => boolean;
+    const watch = jest.spyOn(NetServer.prototype, 'emit').mockImplementation(function (
+      this: NetServer,
+      event: string | symbol,
+      ...rest: unknown[]
+    ) {
+      const handled = emit.call(this, event, ...rest);
+      if (event === 'connection') {
+        accepted();
+      }
+      return handled;
+    });
+    const errors: Error[] = [];
     const spare = connect(port, '127.0.0.1');
+    spare.on('error', (error) => errors.push(error));
     const closed = new Promise<void>((resolve) => {
       spare.on('close', () => {
         resolve();
       });
     });
-    await new Promise<void>((resolve) => {
-      spare.once('connect', () => {
-        resolve();
-      });
-    });
-    await new Promise((resolve) => setImmediate(resolve));
+    await acceptance;
+    watch.mockRestore();
     const started = Date.now();
     await server.stop();
     await closed;
+    expect(errors).toEqual([]);
     expect(cutOff).toEqual([]);
     expect(Date.now() - started).toBeLessThan(1_000);
   });
