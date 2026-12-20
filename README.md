@@ -7,7 +7,7 @@
 
 ## What is Tessere?
 
-Tessere is a server-side application framework with its own DSL. A service is a script, one or more `.tess` files. The DSL is an indentation-based configuration language that declares what the service listens for, such as HTTP requests that map to routes, Kafka topics or a cron schedule. These listeners trigger workflows composed of steps that can call other systems through connectors, run other workflows, connect to a database, etc. The `tessere` command run a `.tess` file and checks the script for syntax errors and runs it as a service.
+Tessere is a server-side application framework with its own DSL. A service is a script, one or more `.tess` files. The DSL is an indentation-based configuration language that declares what the service listens for, such as HTTP requests that map to routes, Kafka topics or a cron schedule. These listeners trigger workflows composed of steps that can call other systems through connectors, run other workflows, connect to a database, etc. The `tessere` command run a `.tess` file and checks the script for syntax errors and runs it as a service. Logic is added through expressions, which are just JavaScript.
 
 ## What it offers
 
@@ -172,13 +172,9 @@ The VS Code extension provides syntax highlighting for `.tess` and `.test.tess` 
 - [Examples](examples): scripts to run and to start from.
 - [Specification](SPEC.md): the whole design, including what is planned, as requirements.
 
-## How it is built
-
-Tessere is a set of npm packages under the `@tessere` scope. `@tessere/core` defines the contracts, such as what a listener or a connector is. Each component, such as `@tessere/listener-http`, implements one of them, in a package of its own. `@tessere/runtime` loads a distribution's components, builds the service a script describes, and runs it. `@tessere/distro` provides the `tessere` command, and is what every distribution is built on. A distribution, such as the Standard Distribution, `@tessere/tessere`, is the runtime and the `tessere` command with a chosen set of components. [Internals](docs/internals.md) explains how the parts fit together.
-
 ## Status
 
-Tessere is in active development and experimental. The core system (listeners, connectors, workflows and a variety of integrations) is implemented in a self-contained runtime a.k.a. The Standard Distribution. Work is ongoing on extending anf enhancing this core system. While Tessere is released under major version `0` (zero), breaking changes might occur. Once Tessere reaches major version `1` (one), only changes will be introduced that are fully backward compatibile within that major version.
+Tessere is in active development and experimental. The core system (listeners, connectors, workflows and a variety of integrations) is implemented in a self-contained runtime known as the **Standard Distribution**. Work is ongoing on extending and enhancing this core system. While Tessere is released under major version `0` (zero), breaking changes might occur. Once Tessere reaches major version `1` (one), only changes will be introduced that are fully backward compatibile within that major version.
 
 ## Development with Generative AI
 
@@ -186,7 +182,7 @@ Tessere is implemented primarily through generative AI paired with human archite
 
 ## Contributing
 
-[CONTRIBUTING.md](CONTRIBUTING.md) describes the repository, how to set it up, the commands that build and check it, and how packages are published.
+The project does currently not accept outside contributions, however, [CONTRIBUTING.md](CONTRIBUTING.md) describes the repository, how to set it up, the commands that build and check it, and how packages are published.
 
 ## License
 
