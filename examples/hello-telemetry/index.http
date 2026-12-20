@@ -1,0 +1,11 @@
+### An order that is found: 200
+GET http://localhost:8080/orders/1
+x-request-id: my-request
+
+### An order that doesn't exist: 404
+GET http://localhost:8080/orders/99
+x-request-id: my-request
+
+### An order that waits for stock, so asks the warehouse, which refuses: 500
+GET http://localhost:8080/orders/3
+x-request-id: my-request

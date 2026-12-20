@@ -1,0 +1,67 @@
+TestSuite
+  description = "Hello, Telemetry"
+
+  Test(asks-for-order-1-at-the-start-of-the-minute)
+    Mocks
+      Connector(@shop)
+        Call
+          times = 1
+          request
+            method = "GET"
+            path = "/orders/1"
+            headers
+              x-request-id = "tick-2026-12-15T07:00:00.000Z"
+          response
+            status = 200
+    Listener(@jobs)
+      event
+        schedule = "tick"
+        time = "2026-12-15T07:00:00Z"
+    Expect
+      reply
+        outcome = "completed"
+
+  Test(asks-for-an-unknown-order-at-45-seconds)
+    Mocks
+      Connector(@shop)
+        Call
+          times = 1
+          request
+            method = "GET"
+            path = "/orders/99"
+            headers
+              x-request-id = "tick-2026-12-15T07:00:45.000Z"
+          response
+            status = 404
+    Listener(@jobs)
+      event
+        schedule = "tick"
+        time = "2026-12-15T07:00:45Z"
+    Expect
+      reply
+        outcome = "completed"
+
+  Test(fails-for-order-3-when-the-warehouse-does-not-answer)
+    Mocks
+      Connector(@warehouse)
+        Call
+          error
+            message = "Failed to execute HTTP request"
+    Listener(@api)
+      event
+        method = "GET"
+        path = "/orders/3"
+    Expect
+      reply
+        statusCode = 500
+
+  Test(finds-order-1)
+    Listener(@api)
+      event
+        method = "GET"
+        path = "/orders/1"
+    Expect
+      reply
+        statusCode = 200
+        body
+          item = "Teapot"

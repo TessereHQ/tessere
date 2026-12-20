@@ -1,0 +1,12 @@
+# Prometheus is pushed to, over OTLP, and scrapes nothing: no scrape configs.
+otlp:
+  # Labels service_name and service_version on every metric. The job label is
+  # the service's name already, and instance its instance id.
+  promote_resource_attributes:
+    - service.name
+    - service.version
+
+storage:
+  tsdb:
+    # Recommended for OTLP, whose points can arrive out of order.
+    out_of_order_time_window: 30m

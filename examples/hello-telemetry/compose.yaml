@@ -1,0 +1,132 @@
+# The telemetry backends of examples/hello-telemetry. The service runs on the
+# host and exports its logs, traces and metrics over OTLP/HTTP to the
+# OpenTelemetry Collector at http://localhost:4318, which routes each signal:
+#
+#   logs    -> Grafana Loki
+#   traces  -> Jaeger
+#   metrics -> Prometheus (which takes them over OTLP; it scrapes nothing)
+#
+# Grafana has all three as data sources, with links between a log line and its
+# trace, and a dashboard of the service's metrics. From the repository's root:
+#
+#   docker compose -f examples/hello-telemetry/compose.yaml up -d --wait
+#   TESSERE_TELEMETRY=true OTEL_METRIC_EXPORT_INTERVAL=5000 tessere run --script examples/hello-telemetry/index.tess
+#
+# Then open Grafana at http://localhost:3000 (no login), Jaeger at
+# http://localhost:16686 or Prometheus at http://localhost:9090.
+#
+# Everything is kept in memory, so each start begins empty. Stop it with:
+#
+#   docker compose -f examples/hello-telemetry/compose.yaml down
+#
+# With OTLP_PORT, GRAFANA_PORT, JAEGER_PORT, JAEGER_OTLP_PORT, PROMETHEUS_PORT
+# or LOKI_PORT set, that service listens on that port of the host instead of
+# 4318, 3000, 16686, 14318, 9090 or 3100. Change the service's endpoint to
+# match. Every port is bound to the host's loopback only: Grafana has no login.
+name: tessere-hello-telemetry
+
+services:
+  loki:
+    image: grafana/loki:3.7.11
+    command: ['-config.file=/etc/loki/loki.yaml']
+    ports:
+      - '127.0.0.1:${LOKI_PORT:-3100}:3100'
+    volumes:
+      - ./loki.yaml:/etc/loki/loki.yaml:ro
+    # Writable by Loki, which doesn't run as root.
+    tmpfs:
+      - /loki:mode=1777
+    # Loki's image has no shell to run a health check in: Grafana's checks
+    # that Loki is ready too.
+
+  otel-collector:
+    image: otel/opentelemetry-collector:0.167.0
+    depends_on:
+      - loki
+      - jaeger
+      - prometheus
+    ports:
+      - '127.0.0.1:${OTLP_PORT:-4318}:4318'
+    volumes:
+      - ./otel-collector.yaml:/etc/otelcol/config.yaml:ro
+    # The Collector's image holds nothing but the Collector, no shell to run a
+    # health check in: Grafana's checks that it is up too.
+
+  jaeger:
+    # Not newer: Jaeger 2.21 removed the HTTP API that Grafana's Jaeger data
+    # source calls (/api/services, /api/traces), and no setting brings it
+    # back. Stay on 2.20 until grafana/grafana-jaeger-datasource searches
+    # through Jaeger's /api/v3 (its issue #87).
+    image: jaegertracing/jaeger:2.20.0
+    # Without a configuration, Jaeger runs its all-in-one one: traces in
+    # memory, OTLP on 4317 and 4318, its UI on 16686.
+    ports:
+      - '127.0.0.1:${JAEGER_PORT:-16686}:16686'
+      # Only to send traces straight to Jaeger, without the Collector, on
+      # another port of the host so that it doesn't clash with the Collector's.
+      - '127.0.0.1:${JAEGER_OTLP_PORT:-14318}:4318'
+    # The image declares /tmp a volume: keep it from leaving an anonymous one.
+    tmpfs:
+      - /tmp:mode=1777
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:13133/status']
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      # Metrics are pushed to it over OTLP, at /api/v1/otlp/v1/metrics.
+      - '--web.enable-otlp-receiver'
+    ports:
+      - '127.0.0.1:${PROMETHEUS_PORT:-9090}:9090'
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    # Writable by Prometheus, which runs as nobody, and keeps the image's
+    # volume from leaving an anonymous one.
+    tmpfs:
+      - /prometheus:mode=1777
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:9090/-/ready']
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  grafana:
+    image: grafana/grafana:13.3.3
+    depends_on:
+      - loki
+      - otel-collector
+      - jaeger
+      - prometheus
+    environment:
+      # No login: whoever opens it is an administrator. Only for trying it out.
+      GF_AUTH_ANONYMOUS_ENABLED: 'true'
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: 'true'
+      # The data source plugins are bundled in the image. Without this, Grafana
+      # fetches their latest versions from grafana.com at each start.
+      GF_PLUGINS_PREINSTALL_AUTO_UPDATE: 'false'
+    ports:
+      - '127.0.0.1:${GRAFANA_PORT:-3000}:3000'
+    volumes:
+      - ./grafana/datasources.yaml:/etc/grafana/provisioning/datasources/datasources.yaml:ro
+      - ./grafana/dashboards.yaml:/etc/grafana/provisioning/dashboards/dashboards.yaml:ro
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro
+    # Ready once Grafana answers. It checks Loki and the Collector too, which
+    # can't check themselves, so that `up -d --wait` waits for the whole stack.
+    # Loki says it is ready a few seconds after it starts, hence the start
+    # period.
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'wget -q -O /dev/null http://127.0.0.1:3000/api/health && wget -q -O /dev/null http://loki:3100/ready && wget -q -O /dev/null http://otel-collector:13133/',
+        ]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 10s

@@ -1,0 +1,49 @@
+# Loki, Jaeger and Prometheus as Grafana's data sources, linked: a log line
+# opens its trace, and a trace its logs. Grafana expands $ in this file, so a
+# literal one is written $$.
+apiVersion: 1
+
+datasources:
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    jsonData:
+      derivedFields:
+        # Loki keeps an OTLP log record's trace id as structured metadata,
+        # trace_id.
+        - name: TraceID
+          matcherType: label
+          matcherRegex: '^trace_id$'
+          datasourceUid: jaeger
+          url: '$${__value.raw}'
+          urlDisplayLabel: View trace
+
+  - name: Jaeger
+    uid: jaeger
+    type: jaeger
+    access: proxy
+    url: http://jaeger:16686
+    jsonData:
+      tracesToLogsV2:
+        datasourceUid: loki
+        spanStartTimeShift: '-1m'
+        spanEndTimeShift: '1m'
+        filterByTraceID: true
+        customQuery: true
+        # The service's name is written out: Jaeger drops service.name from a
+        # span's process tags, so the query can't read it from the span.
+        query: '{service_name="Hello, Telemetry"} | trace_id="$${__span.traceId}"'
+      nodeGraph:
+        enabled: true
+
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    jsonData:
+      # The service's metric export interval in this example.
+      timeInterval: 5s
