@@ -9,10 +9,17 @@ The service is a small orders API, and a ScheduleListener that calls it every
 
   10 are answered with 200: orders 1 and 2, in turn
   :45 asks for order 99, which doesn't exist: a 404. The client span of the
-      call fails, the server span doesn't, since a 4xx is the client's fault
+      call, HttpConnector(@shop), fails; the server span, HttpListener(api),
+      doesn't, since a 4xx is the client's fault
   :55 asks for order 3, which waits for stock, so its workflow asks the
       warehouse. Nothing listens there, so the call is refused: it fails its
-      step, the workflow and the request, a 500
+      span, HttpConnector(@warehouse), and the spans above it up to the
+      handler's, then the route's and the request's: a 500
+
+A trace has a span for each block that acts, named as this script writes it:
+ScheduleListener(jobs) > Schedule(clock) > Workflow(@customer) > ... >
+ConnectorStep(ask) > HttpConnector(@shop) > HttpListener(api) > Route(order) >
+Handler > Workflow(@order) ... README.md draws it.
 
 Start the Collector, Loki, Jaeger, Prometheus and Grafana with Docker Compose:
   docker compose -f examples/hello-telemetry/compose.yaml up -d --wait

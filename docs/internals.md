@@ -567,12 +567,14 @@ const response = await this.telemetry.span(
 ```
 
 - **A listener** starts the span of each event it handles, with `kind: 'server'`, and continues the caller's trace with `parent: this.telemetry.extract(headers)`. Run the execution inside it, with `span.run`, so that what the event's workflows record are its children, and its events' records carry its ids. A listener that nothing calls, such as a schedule, gives `root: true`. Give the span the session's attributes with Core's `sessionAttributes(execution.session, traced)`: `tessere.session.id`, and the values that the script's `traced` names, as `tessere.session.<name>` (LSN-011). Take `traced` as an attribute of the listener, beside its `Session`, and never put a session's other values on a span, nor any on a metric.
-- **Names** follow OpenTelemetry's conventions where it has them, such as `GET /orders/{id}` for a request: few distinct values, never a value of the event. Its attributes describe the work, never the data it handles: no bodies, headers, query strings, parameters, rows, prompts or results (NFR-002).
+- **Names mirror the script** (OBS-011): a span for each block of the script that acts while the event is handled, named as the script writes the block, nested as the blocks nest, and none for a block that only holds others. Take the name and the attributes that say which block it is from Core's `blockSpan(type, id, { reference, source })`: the name as `debugName` gives it, as the block's frame in the debugger is named, such as `Route(order)`, `Handler` for a block without an id, and, with `reference`, the `@` form, `HttpConnector(@shop)`, for a block that the script reaches through a reference, such as a step's `connector = @shop`; `tessere.block.type`, `tessere.block.id` and, from the block's `source`, `code.file.path` and `code.line.number`. A name has one value for each block, never a value of the event. The protocol's span, the event's `server` span and the call's `client` span, keeps its kind and the attributes of its conventions, such as `http.route`, which a trace view reads where the name used to say it; every other span is `internal`.
+- **Nest through the current span.** The code that tries a block starts its span, a child of the current one, and runs the block's work in it, so that the blocks inside are its children. A block that has a condition gets `tessere.condition`, and a span whose condition is false ends at once and doesn't fail. A call block and what it runs are one span: a handler's `Workflow(@order)` is the workflow's own span, which the workflow names. An agent that starts a tool gives the tool's span its call's attributes under Core's `TOOL_CALL`, as a listener gives a run its progress channel under `PROGRESS`; the run or the call puts them on its own span.
+- **Build them once, while telemetry is on.** A block's name and attributes are the same for every event, so build them the first time you record the block's span, and keep them, as the workflow's `ConnectorStep` keeps its frame's: never while telemetry is off (OBS-006).
 - **Failures** go through `span.fail(error)`, which sets `error.type` from the error's code. Fail a span for what is the component's or its system's fault, not a 4xx, which is the client's.
 - **Metrics** are instruments the handle gives, `histogram`, `counter`, `upDownCounter` and `observableUpDownCounter`, taken once, in the constructor. A duration is recorded in milliseconds, with `duration: true`, and exported in seconds. Their attributes are few: ids, methods, routes, outcomes, never a session.
 - **While telemetry is off**, nothing is built for it (OBS-006): check `this.telemetry.enabled` before starting a span, use `NOOP_SPAN` or run the work directly when it is false, and record measurements only when it is true. Attributes set after a span starts are built only when `span.isRecording()` is true, which is false while telemetry is off or the trace isn't sampled. Test it with `new RecordingTelemetry(false)`, whose handles are off but still record what they are asked to ([the rule](../packages/components/SPEC.md#telemetry)).
 
-Names of spans, attributes and metrics are part of the component's public interface, as its events' are: list them in a `Telemetry` section of its SPEC. Test them with Core's `RecordingTelemetry`, which keeps what a component records, with the parents of its spans: give the component `telemetry.handle('HttpConnector', 'shop')`, and read `telemetry.named('GET')` or `telemetry.values('http.client.request.duration')`.
+Names of spans, attributes and metrics are part of the component's public interface, as its events' are: list them in a `Telemetry` section of its SPEC. Test them with Core's `RecordingTelemetry`, which keeps what a component records, with the parents of its spans: give the component `telemetry.handle('HttpConnector', 'shop')`, and read `telemetry.named('HttpConnector(@shop)')` or `telemetry.values('http.client.request.duration')`.
 
 ### The system log
 
@@ -758,6 +760,25 @@ A model type calls an LLM provider for agents and prompt steps. It is of kind `m
 
 ```ts
 export class MistralModel extends AbstractModel {
+  constructor(
+    id: string,
+    description: string | undefined,
+    private readonly config: MistralModelConfig,
+    events: IEventEmitter<ModelEvent>,
+    telemetry?: ITelemetry,
+    source?: SourceLocation,
+  ) {
+    // `source`, where the script writes the model, goes to AbstractModel, which
+    // names the span of each call with it: `MistralModel(@mistral)`.
+    super(id, description, events, telemetry, source);
+  }
+
+  // The type as scripts write it, which names the model's spans and frames.
+  // Without it, they are named `Model(@mistral)`.
+  getType(): string {
+    return 'MistralModel';
+  }
+
   getModel(): string {
     return this.config.model;
   }
@@ -770,7 +791,7 @@ export class MistralModel extends AbstractModel {
 }
 ```
 
-Stream the reply from the provider, and call `request.onText` with each piece of its text as it arrives, so that a client can follow the run (MDL-007); a long reply then doesn't run into an HTTP timeout either. Mark the public fields of your `call.completed`, as the existing model types do.
+Stream the reply from the provider, and call `request.onText` with each piece of its text as it arrives, so that a client can follow the run (MDL-007); a long reply then doesn't run into an HTTP timeout either. Its manifest passes `$source` last in `construct.args`, as `AnthropicModel`'s does: `args: [$id, description, Config, $events, $telemetry, $source]`. Mark the public fields of your `call.completed`, as the existing model types do.
 
 The [agent SPEC, section 3](../packages/components/agent/SPEC.md#3-models) lists what every model type does: send the conversation unchanged, send back a reply it made in the provider's own form (`native`), never force a tool call, convert schemas with `toStrict` and `toStructuredOutput`, ask in the instructions for a `Result` that `isOpen` finds open where the provider's structured output takes only closed objects, and use the same names for the same settings. Its manifest declares `call.completed` and `call.failed` as `AnthropicModel`'s does. Test it against a local stand-in for the provider's API, through the SDK's `baseURL`, as `@tessere/model-anthropic` does. Supporting another provider changes nothing else: not the DSL, not the agents.
 

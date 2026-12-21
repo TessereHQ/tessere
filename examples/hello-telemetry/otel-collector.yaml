@@ -23,6 +23,18 @@ extensions:
 
 # No processors: the batch processor is deprecated, and the service's SDK
 # batches what it exports already.
+#
+# To get OpenTelemetry's span names back for the server and client spans, such
+# as GET /orders/{id} where Tessere names them HttpListener(api) and
+# HttpConnector(@shop), uncomment the processor below and its line in the
+# traces pipeline. The names Tessere gave stay in original_span_name. The block
+# spans, such as Route(order), carry none of the attributes the conventions name
+# a span by, so they keep their names, and so does a schedule's span.
+#
+# processors:
+#   transform/semconv:
+#     trace_statements:
+#       - set_semconv_span_name("1.37.0", "original_span_name")
 service:
   extensions: [health_check]
   pipelines:
@@ -31,6 +43,7 @@ service:
       exporters: [otlp_http/loki]
     traces:
       receivers: [otlp]
+      # processors: [transform/semconv]
       exporters: [otlp_http/jaeger]
     metrics:
       receivers: [otlp]

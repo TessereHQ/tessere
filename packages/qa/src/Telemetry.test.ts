@@ -16,8 +16,11 @@ jest.setTimeout(30_000);
 // calls another service, makes one trace, from the request down to the call,
 // which the engine exports to a receiver of the test's own that speaks OTLP
 // over HTTP (NFR-017), and the log records the request writes carry the
-// trace's ids. The other service is the test's own too. The script is
-// written to a directory of the test's own (NFR-018).
+// trace's ids. The other service is the test's own too. So are the model and
+// the MCP server of an agent, whose tools' spans are the workflow's run and
+// the MCP connector's calls, which carry the tool call's attributes that the
+// agent gives them at run time. The scripts are written to a directory of the
+// test's own (NFR-018).
 
 type AnyValue = {
   stringValue?: string;
@@ -209,6 +212,223 @@ const CORRELATED = `Service
               Responder
                 body = {{ ({ ok: true }) }}
 `;
+
+// A shipping desk: an agent whose tools are a workflow and the tools of two
+// MCP connectors, one of them with a prefix, which the model sees before the
+// server's name of the tool. Its model and the MCP server are the test's own.
+const DESK = `Service
+  name = "Shipping desk"
+
+  Config
+    port = %env(PORT, "8080")%
+    anthropic_url = %env(ANTHROPIC_URL)%
+    mcp_url = %env(MCP_URL)%
+
+  AnthropicModel(claude)
+    Config
+      apiKey = "test-key"
+      model = "claude-test"
+      baseUrl = {{ config.anthropic_url }}
+      retryCount = 0
+
+  McpConnector(shipping)
+    Config
+      url = {{ config.mcp_url }}
+
+  McpConnector(carrier)
+    Config
+      url = {{ config.mcp_url }}
+
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+
+    Routes
+      Route(ask)
+        method = "POST"
+        path = "/ask"
+
+        Handlers
+          Handler
+            Agent(@assistant)
+              params
+                question = {{ request.body?.question }}
+
+            Responders
+              Responder
+                body = {{ agent }}
+
+  Agent(assistant)
+    description = "Answers questions about parcels"
+    model = @claude
+    instructions = "You answer questions about parcels with your tools."
+    prompt = {{ params.question }}
+
+    Params
+      question: string
+
+    Result
+      answer: string
+
+    Tools
+      Workflow(@shipping-cost)
+      Connector(@shipping)
+        include = ["delivery-time"]
+      Connector(@carrier)
+        include = ["track-parcel"]
+        prefix = "carrier_"
+
+  Workflow(shipping-cost)
+    description = "What shipping a parcel costs, in euros"
+
+    Params
+      weight: number
+      country: string
+
+    Result
+      cost: number
+      resolver = {{ ({ cost: state.cost }) }}
+
+    Steps
+      DataStep(cost)
+        resolver = {{ params.country == "NL" ? 4.5 + params.weight : 19.95 }}
+`;
+
+type ContentBlock = { type: 'text'; text: string } | { type: 'tool_use'; id: string; name: string; input: unknown };
+
+// A stand-in for Anthropic's Messages API on a free port, which streams the
+// next of `replies` back to each request as server-sent events, as the API
+// does, and keeps the requests.
+async function anthropicStandIn(
+  replies: ((request: { messages: { role: string; content: unknown }[] }) => {
+    content: ContentBlock[];
+    stop: string;
+  })[],
+): Promise<{ server: Server; url: string; requests: unknown[] }> {
+  const requests: unknown[] = [];
+  const server = createServer((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on('data', (chunk: Buffer) => chunks.push(chunk));
+    request.on('end', () => {
+      const asked = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Parameters<(typeof replies)[number]>[0];
+      requests.push(asked);
+      const { content, stop } = replies.shift()?.(asked) ?? { content: [], stop: 'end_turn' };
+      const events: string[] = [];
+      const event = (type: string, data: Record<string, unknown>) =>
+        events.push(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
+      event('message_start', {
+        message: {
+          id: `msg_${String(requests.length)}`,
+          type: 'message',
+          role: 'assistant',
+          model: 'claude-test',
+          content: [],
+          stop_reason: null,
+          stop_sequence: null,
+          usage: { input_tokens: 10, output_tokens: 0 },
+        },
+      });
+      content.forEach((block, index) => {
+        if (block.type === 'text') {
+          event('content_block_start', { index, content_block: { type: 'text', text: '' } });
+          event('content_block_delta', { index, delta: { type: 'text_delta', text: block.text } });
+        } else {
+          event('content_block_start', { index, content_block: { ...block, input: {} } });
+          event('content_block_delta', {
+            index,
+            delta: { type: 'input_json_delta', partial_json: JSON.stringify(block.input) },
+          });
+        }
+        event('content_block_stop', { index });
+      });
+      event('message_delta', { delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: 7 } });
+      event('message_stop', {});
+      response.writeHead(200, { 'content-type': 'text/event-stream' });
+      response.end(events.join(''));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, requests };
+}
+
+// The tools of the stand-in MCP server, and what each gives.
+const MCP_TOOLS = {
+  'delivery-time': {
+    description: 'How many working days a parcel takes to arrive',
+    properties: { country: { type: 'string' } },
+    result: { days: 3 },
+  },
+  'track-parcel': {
+    description: 'Where a parcel is',
+    properties: { parcel: { type: 'string' } },
+    result: { status: 'in transit' },
+  },
+};
+
+// A stand-in MCP server on a free port, over Streamable HTTP without
+// sessions: it answers JSON-RPC's initialize, lists MCP_TOOLS and calls
+// them, and keeps each call it is sent, with its _meta, which carries the
+// caller's trace on (SEP-414).
+async function mcpStandIn(): Promise<{
+  server: Server;
+  url: string;
+  calls: { name: string; meta: Record<string, string> | undefined }[];
+}> {
+  const calls: { name: string; meta: Record<string, string> | undefined }[] = [];
+  const server = createServer((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on('data', (chunk: Buffer) => chunks.push(chunk));
+    request.on('end', () => {
+      // No stream of the server's own, which a client may open with GET.
+      if (request.method !== 'POST') {
+        response.writeHead(405).end();
+        return;
+      }
+      const message = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+        id?: number;
+        method: string;
+        params?: { protocolVersion?: string; name?: string; _meta?: Record<string, string> };
+      };
+      // A notification, such as notifications/initialized, has no answer.
+      if (message.id === undefined) {
+        response.writeHead(202).end();
+        return;
+      }
+      const answer = (result: unknown) => {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }));
+      };
+      const { params } = message;
+      if (message.method === 'initialize') {
+        answer({
+          protocolVersion: params?.protocolVersion,
+          capabilities: { tools: {} },
+          serverInfo: { name: 'parcels', version: '1.0.0' },
+        });
+      } else if (message.method === 'tools/list') {
+        answer({
+          tools: Object.entries(MCP_TOOLS).map(([name, { description, properties }]) => ({
+            name,
+            description,
+            inputSchema: { type: 'object', properties },
+          })),
+        });
+      } else if (message.method === 'tools/call') {
+        const name = params?.name ?? '';
+        calls.push({ name, meta: params?._meta });
+        const { result } = MCP_TOOLS[name as keyof typeof MCP_TOOLS];
+        answer({ content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result });
+      } else {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(
+          JSON.stringify({ jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'Method not found' } }),
+        );
+      }
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, calls };
+}
 
 const INCOMING = { traceId: '4bf92f3577b34da6a3ce929d0e0e4736', spanId: '00f067aa0ba902b7' };
 
@@ -547,5 +767,203 @@ describe('telemetry', () => {
     });
     expect(Object.values(onRecord)).not.toContain('Ada');
     expect(completed).toMatchObject({ traceId: server?.traceId, spanId: server?.spanId });
+  });
+
+  it("makes an agent's tools the spans of the run and the calls they start, with the tool call's attributes on them", async () => {
+    const collector = await serve(() => ({ status: 200, type: 'application/json', body: '{}' }));
+    closing.push(
+      () =>
+        new Promise((resolve) =>
+          collector.server.close(() => {
+            resolve();
+          }),
+        ),
+    );
+    // The model asks for the three tools at once, the workflow and one of
+    // each connector, and then answers with what they gave.
+    const model = await anthropicStandIn([
+      () => ({
+        content: [
+          { type: 'tool_use', id: 'toolu_cost', name: 'shipping-cost', input: { weight: 2, country: 'NL' } },
+          { type: 'tool_use', id: 'toolu_days', name: 'delivery-time', input: { country: 'NL' } },
+          { type: 'tool_use', id: 'toolu_track', name: 'carrier_track-parcel', input: { parcel: 'P-1' } },
+        ],
+        stop: 'tool_use',
+      }),
+      ({ messages }) => {
+        const results = (messages.at(-1)?.content ?? []) as { tool_use_id: string; content: unknown }[];
+        const answered = results.map(({ tool_use_id: id }) => id).sort();
+        return {
+          content: [{ type: 'text', text: JSON.stringify({ answer: `Answered with ${answered.join(', ')}` }) }],
+          stop: 'end_turn',
+        };
+      },
+    ]);
+    closing.push(
+      () =>
+        new Promise((resolve) => {
+          model.server.closeAllConnections();
+          model.server.close(() => {
+            resolve();
+          });
+        }),
+    );
+    const mcp = await mcpStandIn();
+    closing.push(
+      () =>
+        new Promise((resolve) => {
+          mcp.server.closeAllConnections();
+          mcp.server.close(() => {
+            resolve();
+          });
+        }),
+    );
+    const dir = await mkdtemp(join(tmpdir(), 'tessere-telemetry-'));
+    closing.push(() => rm(dir, { recursive: true, force: true }));
+    const script = join(dir, 'index.tess');
+    await writeFile(script, DESK);
+
+    for (const name of Object.keys(saved)) {
+      Reflect.deleteProperty(process.env, name);
+    }
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = collector.url;
+    process.env.OTEL_EXPORTER_OTLP_PROTOCOL = 'http/json';
+    const [port, runtime] = await onFreePort(async (port) => {
+      const runtime = await Runtime.create(distribution, {
+        env: {
+          LOG_LEVEL: 'fatal',
+          TESSERE_TELEMETRY: 'true',
+          PORT: String(port),
+          ANTHROPIC_URL: model.url,
+          MCP_URL: mcp.url,
+        },
+      });
+      try {
+        expect((await runtime.start(script)).diagnostics).toEqual([]);
+        return runtime;
+      } catch (error) {
+        await runtime.close();
+        throw error;
+      }
+    });
+    let answer: unknown;
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/ask`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ question: 'What does a 2 kg parcel to the Netherlands cost, and when does it arrive?' }),
+      });
+      answer = await response.json();
+    } finally {
+      await runtime.close();
+    }
+    // Each tool ran, and its result went back to the model.
+    expect(answer).toEqual({ answer: 'Answered with toolu_cost, toolu_days, toolu_track' });
+    expect(mcp.calls.map(({ name }) => name).sort()).toEqual(['delivery-time', 'track-parcel']);
+
+    type Traces = { resourceSpans: { scopeSpans: { spans: OtlpSpan[] }[] }[] };
+    const spans = collector.requests
+      .filter(({ path }) => path === '/v1/traces')
+      .flatMap(({ body }) =>
+        (JSON.parse(body) as Traces).resourceSpans.flatMap(({ scopeSpans }) =>
+          scopeSpans.flatMap(({ spans: own }) => own),
+        ),
+      );
+    const byId = new Map(spans.map((span) => [span.spanId, span]));
+    const pathOf = (span: OtlpSpan): string => {
+      const parent = byId.get(span.parentSpanId ?? '');
+      return parent === undefined ? span.name : `${pathOf(parent)} > ${span.name}`;
+    };
+
+    // The agent's run holds its model's calls, client spans, and its tools'
+    // spans, which are those of what each tool starts: the workflow's run,
+    // with its step inside, and each connector's call, a client span, as
+    // the script reaches each through a reference. The connectors' listings
+    // of their tools, as the run starts, are client spans of theirs too.
+    // The agent has no span of its own for a tool.
+    const agent = 'HttpListener(api) > Route(ask) > Handler > Agent(@assistant)';
+    const tree = spans.map((span): [string, number] => [pathOf(span), span.kind]);
+    expect(tree.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))).toEqual([
+      ['HttpListener(api)', 2],
+      ['HttpListener(api) > Route(ask)', 1],
+      ['HttpListener(api) > Route(ask) > Handler', 1],
+      [agent, 1],
+      [`${agent} > AnthropicModel(@claude)`, 3],
+      [`${agent} > AnthropicModel(@claude)`, 3],
+      [`${agent} > McpConnector(@carrier)`, 3],
+      [`${agent} > McpConnector(@carrier)`, 3],
+      [`${agent} > McpConnector(@shipping)`, 3],
+      [`${agent} > McpConnector(@shipping)`, 3],
+      [`${agent} > Workflow(@shipping-cost)`, 1],
+      [`${agent} > Workflow(@shipping-cost) > DataStep(cost)`, 1],
+      ['HttpListener(api) > Route(ask) > Handler > Responder', 1],
+    ]);
+    expect(spans.filter(({ name }) => name.startsWith('execute_tool'))).toEqual([]);
+
+    const attributesNamed = (name: string, method?: string): Record<string, unknown>[] =>
+      spans
+        .filter((span) => span.name === name)
+        .map((span) => attributesOf(span.attributes))
+        .filter((attributes) => method === undefined || attributes['mcp.method.name'] === method);
+    const TOOL_ATTRIBUTES = ['gen_ai.operation.name', 'gen_ai.tool.name', 'gen_ai.tool.call.id', 'tessere.tool.name'];
+    const toolAttributesOf = (attributes: Record<string, unknown>) =>
+      Object.fromEntries(Object.entries(attributes).filter(([key]) => TOOL_ATTRIBUTES.includes(key)));
+
+    // The run keeps its own operation, and the model's calls are chats.
+    expect(attributesNamed('Agent(@assistant)')).toEqual([
+      expect.objectContaining({ 'gen_ai.operation.name': 'invoke_agent', 'gen_ai.agent.name': 'assistant' }),
+    ]);
+    for (const call of attributesNamed('AnthropicModel(@claude)')) {
+      expect(call).toMatchObject({ 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'claude-test' });
+      expect(call['gen_ai.tool.call.id']).toBeUndefined();
+    }
+
+    // The workflow's run is the tool's span, with the tool call's
+    // attributes, which its step doesn't carry.
+    const [run] = attributesNamed('Workflow(@shipping-cost)');
+    expect(toolAttributesOf(run ?? {})).toEqual({
+      'gen_ai.operation.name': 'execute_tool',
+      'gen_ai.tool.name': 'shipping-cost',
+      'gen_ai.tool.call.id': 'toolu_cost',
+    });
+    expect(run).toMatchObject({ 'tessere.workflow.id': 'shipping-cost' });
+    const [step] = attributesNamed('DataStep(cost)');
+    expect(toolAttributesOf(step ?? {})).toEqual({});
+
+    // A connector's call of a tool is the tool's span: the tool's name is the
+    // server's, and with a prefix, the model's is tessere.tool.name. The
+    // agent gave the call's id to the connector through the service's
+    // executions, at run time.
+    const [days] = attributesNamed('McpConnector(@shipping)', 'tools/call');
+    expect(toolAttributesOf(days ?? {})).toEqual({
+      'gen_ai.operation.name': 'execute_tool',
+      'gen_ai.tool.name': 'delivery-time',
+      'gen_ai.tool.call.id': 'toolu_days',
+    });
+    const [track] = attributesNamed('McpConnector(@carrier)', 'tools/call');
+    expect(toolAttributesOf(track ?? {})).toEqual({
+      'gen_ai.operation.name': 'execute_tool',
+      'gen_ai.tool.name': 'track-parcel',
+      'gen_ai.tool.call.id': 'toolu_track',
+      'tessere.tool.name': 'carrier_track-parcel',
+    });
+    // A listing is no tool's call.
+    const listings = [
+      ...attributesNamed('McpConnector(@shipping)', 'tools/list'),
+      ...attributesNamed('McpConnector(@carrier)', 'tools/list'),
+    ];
+    expect(listings.map(toolAttributesOf)).toEqual([{}, {}]);
+
+    // Each call carried its own span's trace on to the server.
+    const traceparentOf = (name: string): string => {
+      const call = spans.find(
+        (span) => span.name === name && attributesOf(span.attributes)['mcp.method.name'] === 'tools/call',
+      );
+      return `00-${call?.traceId ?? 'none'}-${call?.spanId ?? 'none'}-01`;
+    };
+    expect(Object.fromEntries(mcp.calls.map(({ name, meta }) => [name, meta?.traceparent]))).toEqual({
+      'delivery-time': traceparentOf('McpConnector(@shipping)'),
+      'track-parcel': traceparentOf('McpConnector(@carrier)'),
+    });
   });
 });

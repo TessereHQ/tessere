@@ -3685,25 +3685,58 @@ With `OTEL_TRACES_EXPORTER=console`, the spans are written to stdout instead, am
 
 ### What is recorded
 
-| Work                                             | Span                                                                                     |
-| ------------------------------------------------ | ---------------------------------------------------------------------------------------- |
-| A request to an HTTP or OpenAPI listener         | Its method and the route's path, as the script writes it: `GET /orders/{id}`             |
-| A request to an MCP listener                     | `tools/call <tool>`, or `tools/list`                                                     |
-| A run of a schedule, or of a filesystem listener | `schedule <id>`, `watch <id>`: each starts a trace of its own                            |
-| A workflow                                       | `workflow <id>`                                                                          |
-| A step that runs                                 | `step <id>`, with the file and the line where the script declares it                     |
-| An agent's run, and each tool it calls           | `invoke_agent <id>`, `execute_tool <tool>`                                               |
-| A call to a model                                | `chat <model>`, with the tokens it used                                                  |
-| A call to an HTTP API                            | Its method, `GET`, for each attempt                                                      |
-| A statement or a MongoDB operation               | Its operation and the query's id, `SELECT order-by-id`, or its collection, `find orders` |
-| A Redis command                                  | The command, `HGETALL`, for each attempt                                                 |
-| A call to an MCP server                          | `tools/call <tool>`, or `tools/list`                                                     |
+A trace mirrors the script. Each block that acts while an event is handled has a span, named as the script writes the block, nested as the blocks nest, so that a span is found in the script by its name. This request to a service that has a `Route(order)`, whose handler calls a workflow, gives:
 
-A span that failed says so, with the error's code. A request answered with a 5xx fails its span; one answered with a 4xx doesn't, since the fault is the client's. A skipped step has no span.
+```text
+HttpListener(api)                    server
+└─ Route(order)
+   └─ Handler
+      ├─ Validator                   tessere.validator.passed = true
+      ├─ Workflow(@order)
+      │  ├─ DataStep(order)
+      │  ├─ HaltStep(unknown)        tessere.condition = false
+      │  ├─ ConnectorStep(stock)
+      │  │  └─ HttpConnector(@warehouse)   client
+      │  └─ DataStep(result)
+      ├─ Responder(unknown)          tessere.condition = false
+      └─ Responder(found)
+```
+
+- **A block's span is named as the script writes it:** `Route(order)`, and `Handler` for a block without an id. A block the script reaches through a reference has an `@`, as in the debugger's call stack: a handler's `Workflow(@order)` is the run of `Workflow(order)`, and a step's `HttpConnector(@warehouse)` the call of `HttpConnector(warehouse)`. A call block and what it runs are one span. A name never holds anything of a request, such as its path or an item's index.
+- **Blocks that only hold others have none:** `Routes`, `Handlers`, `Steps`, `Session`, and the `Service` itself, which is the resource: `service.name`, which a trace view shows in front of each row.
+- **The span of an event is the outermost of the service's work:** an `HttpListener(api)`, `OpenApiListener`, `GrpcListener`, `SoapListener`, `GraphqlListener` or `McpListener` span for a request or a call, a `KafkaListener` or `AmqpListener` span for a message, and a `ScheduleListener`, `FilesystemListener` or app `Command` span, which starts a trace of its own, for a run. It keeps what the protocol's conventions call it by in attributes: `http.request.method` and `http.route`, `rpc.service` and `rpc.method`, `graphql.operation.name`, `messaging.destination.name`, `mcp.method.name`. A Kafka or AMQP listener's span holds a span for each route it tried, and a message no route took has the listener's span alone, with a `Route` span for each route of its topic, whose `tessere.condition` is false.
+- **A call to another system is the innermost span of the call**, `client` or `producer`: `HttpConnector(@warehouse)`, `OpenApiConnector(@stock)`, `McpConnector(@github)`, `GrpcConnector(@stock)`, `SoapConnector(@crm)`, `RedisConnector(@cache)`, `KafkaConnector(@bus)`. A connector with declared queries, such as a PostgresConnector's, has a span for the call, `PostgresConnector(@db)`, which covers its retries, and `Query(@order-by-id)`, the client span of each attempt, with `db.operation.name` and `tessere.query.id`. A connector gives a span for each attempt it makes, a Kafka or an AMQP connector one for each send, since neither sends again.
+- **A step that runs, and its workflow**, such as `Workflow(@order)` and `ConnectorStep(stock)`, with the file and the line where the script writes them, `code.file.path` and `code.line.number`; the line counts from 1, as your editor does. A switch's span is `SwitchStep(price)`, which names the case it took in `tessere.step.case`, and holds the span of the case that ran, `Case(premium)` or `Default`. A for-each's span holds the span of each run of its step, told apart by `tessere.step.index`.
+- **An agent** is `Agent(@support)`, a call to a model is `AnthropicModel(@claude)`, with the tokens it used, and each tool it calls is the span of what the tool starts, `Workflow(@find-order)` or `McpConnector(@github)`, which carries `gen_ai.tool.name`.
+- **A GraphQL request** has a span for each field that the script resolves, `Query(orders)` and `Field(Order.customer)`, one for each field by its path, however many items a list has, with `tessere.field.count` for how many it resolved.
+
+**Conditions.** A block whose condition is evaluated has a span, with the result as `tessere.condition`. A span whose condition is false ends at once, and doesn't fail: a step skipped, a responder that didn't hold, an app's output that doesn't apply. So a trace shows what a request was tried against, and why a block didn't run. A block that was never tried has no span, such as the responders after the one that answered. A validator's `condition` is a check, so its span has `tessere.validator.passed` instead. A switch's cases that don't run have none.
+
+**Failures.** A span that failed says so, with the error's code. An error is recorded on the span of the block where it occurred, such as the connector's call that was refused, and fails the spans it passes through, such as the step, the workflow and the handler, up to the block that handles it. A request answered with a 5xx fails its route's span and the listener's; one answered with a 4xx doesn't, since the fault is the client's. A run whose parameters are refused is a failed call: its `Workflow(@order)` span has the error, `WORKFLOW_INVALID_PARAMS`, and no steps. A condition or a mapping of a route that throws fails the route's span with its own error.
 
 The metrics follow OpenTelemetry's conventions where it has them: `http.server.request.duration`, `http.client.request.duration`, `db.client.operation.duration`, `gen_ai.client.operation.duration` and `gen_ai.client.token.usage` among them, with Tessere's own beside them, such as `tessere.workflow.duration`. Durations are exported in seconds, as the conventions measure them. The [Reference](reference.md#telemetry) lists them all.
 
 What a trace never holds: the bodies, headers and query strings of requests and responses, the values of a statement's parameters, documents and files, a workflow's parameters, result and state, prompts and answers, and of a session, anything but its `id` and the values that a listener's `traced` names ([Finding a request's records](#finding-a-requests-records)). Traces are often kept longer, and read by more people, than logs.
+
+### Operations in a trace view
+
+A trace view that lists a service's operations by the names of its server spans shows one for each listener, `HttpListener(api)`, and not one for each route. To see each route's figures:
+
+- **Use Tessere's own metrics**, which don't change: `http.server.request.duration` by `http.route` gives each route's rate, errors and latency.
+- **Search by attribute**, which names the route: `http.route`, `tessere.route.id`, `rpc.method` or `messaging.destination.name`, such as `{ span.http.route = "/orders/{id}" }` in TraceQL. A list of traces that shows each trace by its first span shows `HttpListener(api)` for each request: search by `http.route`, or by `tessere.schedule.id` for a schedule.
+- **Make an attribute a dimension of span metrics**: `http.route` among the `dimensions` of the Collector's spanmetrics connector, or of Tempo's metrics-generator. Where a backend reads internal spans too, such as Jaeger's Monitor tab with its span kind set to Internal, `Route(order)` is an operation.
+- **Name the spans as OpenTelemetry's conventions do, in the Collector:** the transform processor's `set_semconv_span_name` gives server, client, database and messaging spans such as `GET /orders/{id}`, and keeps Tessere's name in an attribute. The block spans have none of those attributes, so they keep their names.
+
+```yaml
+processors:
+  transform/semconv:
+    trace_statements:
+      - set_semconv_span_name("1.37.0", "original_span_name")
+```
+
+What a trace has moved: whatever is keyed on a span's name, such as sampling rules, TraceQL queries, saved searches and alerts on span metrics by name. Key it on `http.route`, `tessere.route.id`, `tessere.workflow.id` or `tessere.step.id` instead, which don't change when a block is renamed. Blocks without ids share a name, so every `Handler` is one entry of an operation list: `tessere.component.id` and `code.line.number` tell them apart.
+
+A trace holds more spans than one that only names the protocol's calls, a span for each block that acts, and a large GraphQL response a large trace. There is no setting to leave the block spans out: sample whole traces to record less ([Sampling](#sampling)).
 
 ### Traces across services
 
@@ -3719,7 +3752,7 @@ OTEL_TRACES_SAMPLER=parentbased_traceidratio
 OTEL_TRACES_SAMPLER_ARG=0.1
 ```
 
-A trace that isn't sampled is still carried on to the services it calls, so that theirs agree. To keep every trace that failed, whatever the rate, sample in the collector, once the traces have ended.
+A trace that isn't sampled is still carried on to the services it calls, so that theirs agree. To keep every trace that failed, whatever the rate, sample in the collector, once the traces have ended. A rule that matches a span by its name, such as `GET /orders/{id}`, matches its `http.route` attribute instead.
 
 ### Logs and traces together
 
@@ -3843,7 +3876,7 @@ It waits for a debugger to set its breakpoints before it starts its listeners, s
 
 **Breakpoints** go on routes, the `Workflow` or `Agent` a handler calls, responders, workflows, agents and their tools, and steps, and in test files on tests and mocks: click beside the line of the definition. One on any other line, such as an attribute's, stays hollow, and says where breakpoints go. A breakpoint on a route pauses when the route takes a request, a message, a schedule's run or a file; on a responder, before the response it gives is sent; on a call, a workflow or an agent, before it runs; on an agent's tool, before the tool runs; and on a step, before the step runs. A breakpoint can have a condition, an expression as you would write it between `{{ }}`, such as `params.amount > 100`, which pauses only where it is true. Write `(mus){{ … }}` for another engine. It can have a hit count too: `3` pauses from the third time it is reached on, `== 3` the third time only, and `% 10` every tenth time. A logpoint writes a message to the Debug Console in place of pausing, with expressions between `{ }`, such as `Order {params.id} for {params.amount}`.
 
-**What a paused request shows.** Each request, message or other event is a thread, named after it, such as `GET /orders/42`, or `orders[3]@12` for the Kafka message at offset 12 of partition 3, and pauses by itself: the service goes on with the others. Its call stack goes from where it is paused down to its route, such as `Workflow(round)` at a step, `Workflow(convert)` at the step that runs it, and `Route(convert)` at its call. Each frame shows what its definition sees, by the names its expressions use: `request`, `message`, `schedule` or `file` at a route; `params` and `state` at a step; an agent's `params`, and at each of its turns the `request` sent to its model and the model's `reply`; a connector call's `request`, and its `response` after it; and **Config**, the service's config. The Debug Console and watches evaluate expressions against them, written as in a condition.
+**What a paused request shows.** Each request, message or other event is a thread, named after it, such as `GET /orders/42`, or `orders[3]@12` for the Kafka message at offset 12 of partition 3, and pauses by itself: the service goes on with the others. Its call stack goes from where it is paused down to its route, such as `Workflow(@round)` at a step, `Workflow(@convert)` at the step that runs it, and `Route(convert)` at its call. Each frame shows what its definition sees, by the names its expressions use: `request`, `message`, `schedule` or `file` at a route; `params` and `state` at a step; an agent's `params`, and at each of its turns the `request` sent to its model and the model's `reply`; a connector call's `request`, and its `response` after it; and **Config**, the service's config. The Debug Console and watches evaluate expressions against them, written as in a condition.
 
 **Stepping.** Step Over goes to the next definition of the same workflow, from one turn of an agent to the next, or to the route once the workflow is done. Step Into goes into the workflow a handler calls, a sub-workflow, an agent's tools, the steps of a bundle, or a step's connector or model call. Step Out goes back to what ran it. The steps of a concurrent bundle, and the tools an agent runs at once, each run on a thread of their own, which Step Into pauses too.
 

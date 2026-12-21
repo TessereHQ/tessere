@@ -77,9 +77,10 @@ type Logs = { resourceLogs?: { resource?: Resource; scopeLogs?: { logRecords?: L
 const DURATION_BOUNDS = [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10];
 
 // An order service, whose route runs a workflow of one step, which calls
-// nothing: a request makes three spans, one in another. Its app log goes to
-// the collector alone, from info, for the record of the request's end, as
-// startService gives the system log fatal.
+// nothing: a request makes a span for each block that acts, six, named as
+// the script writes them and nested as it nests them (OBS-011). Its app log
+// goes to the collector alone, from info, for the record of the request's
+// end, as startService gives the system log fatal.
 const SCRIPT = `Service
   name = "Orders"
   version = "2.1.0"
@@ -323,7 +324,7 @@ describe('the OpenTelemetry Collector', () => {
       const missing = async () => {
         const { spans, metrics, records } = await decodedOf(name);
         return [
-          spans.some((span) => span.name === 'GET /orders/{id}') ? [] : ["the request's span"],
+          spans.some((span) => span.name === 'HttpListener(api)') ? [] : ["the request's span"],
           metrics.some((metric) => metric.name === 'http.server.request.duration') ? [] : ["the request's duration"],
           records.some(({ eventName }) => eventName === 'request.completed') ? [] : ['the record of its end'],
         ].flat();
@@ -340,8 +341,11 @@ describe('the OpenTelemetry Collector', () => {
       }
       const { resources, spans, metrics, records } = await decodedOf(name);
 
-      // The request's span continues the caller's trace, the workflow's is in
-      // it, and the step's in the workflow's, all in the one trace.
+      // The request's span, the listener's, continues the caller's trace, and
+      // the spans of the blocks that acted are in it, as the script nests
+      // them: the route, its handler, the workflow the handler runs, named
+      // with its @, with its step, and the handler's responder, all internal
+      // and all in the one trace.
       const named = (spanName: string): Span => {
         const span = spans.find((candidate) => candidate.name === spanName);
         if (span === undefined) {
@@ -349,13 +353,27 @@ describe('the OpenTelemetry Collector', () => {
         }
         return span;
       };
-      const server = named('GET /orders/{id}');
-      const workflow = named('workflow lookup');
-      const step = named('step order');
+      expect(spans.map((span) => span.name).sort()).toEqual([
+        'DataStep(order)',
+        'Handler',
+        'HttpListener(api)',
+        'Responder',
+        'Route(get-order)',
+        'Workflow(@lookup)',
+      ]);
+      const server = named('HttpListener(api)');
+      const route = named('Route(get-order)');
+      const handler = named('Handler');
+      const workflow = named('Workflow(@lookup)');
+      const step = named('DataStep(order)');
+      const responder = named('Responder');
       expect(server).toMatchObject({ traceId: incoming.traceId, parentSpanId: incoming.spanId, kind: 2 });
       expect(server.spanId).toMatch(/^[0-9a-f]{16}$/);
-      expect(workflow).toMatchObject({ parentSpanId: server.spanId, kind: 1 });
+      expect(route).toMatchObject({ parentSpanId: server.spanId, kind: 1 });
+      expect(handler).toMatchObject({ parentSpanId: route.spanId, kind: 1 });
+      expect(workflow).toMatchObject({ parentSpanId: handler.spanId, kind: 1 });
       expect(step).toMatchObject({ parentSpanId: workflow.spanId, kind: 1 });
+      expect(responder).toMatchObject({ parentSpanId: handler.spanId, kind: 1 });
       expect(new Set(spans.map(({ traceId }) => traceId))).toEqual(new Set([incoming.traceId]));
       // An integer, which OTLP/JSON writes as a string, and a string.
       expect(valueOf(server.attributes, 'http.response.status_code')).toEqual({ intValue: '200' });
