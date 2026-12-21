@@ -399,6 +399,7 @@ Requirements for every component:
   - A component MUST build a span's name only while telemetry is on (OBS-006), and SHOULD build it once for each block.
   - A component MUST NOT offer a setting that leaves some of these spans out: sampling whole traces is the way to record less.
   - How errors, a route's outcome, a listener's own events, aliases and replacements show in these spans is the same for every component: [packages/components/SPEC.md](packages/components/SPEC.md#telemetry) says how.
+- **OBS-015** (MUST) **Masked at the source.** In a value that a span holds by `traced` or by capture, a component MUST mask what a schema marks `sensitive` as `‹sensitive›`. The engine MUST mask the value of each of the script's secrets as `‹secret›` wherever it appears in a string it records on a span: in every attribute, set when the span starts or after, in its status message, and in the causes of its error, as DBG-014 masks them for the debugger. What it doesn't catch MUST be said where it applies, in the user guide too: a value derived from a secret, such as a header of Basic authentication, a token signed with a secret, or one fetched at run time; a secret that another system's error text holds escaped, such as inside JSON; and the secrets of a service written in TypeScript, which has no script for the engine to take them from.
 
 #### Each component stands on its own
 
@@ -1497,11 +1498,11 @@ Open: whether components use the OpenTelemetry API directly or a Core abstractio
 
 These requirements apply to every layer.
 
-- **NFR-002** (MUST) **Secrets.** Secrets MUST NOT be required in scripts, MUST NOT appear in logs or error responses, and SHOULD be redacted in snapshots shown to users and in the debugger.
+- **NFR-002** (MUST) **Secrets.** Secrets MUST NOT be required in scripts, MUST NOT appear in logs, traces or error responses, and SHOULD be redacted in snapshots shown to users and in the debugger. In traces, no component puts a secret on a span, and the telemetry engine masks the script's secrets in every string it records, as text; what isn't caught is OBS-015's.
 - **NFR-003** (MUST) **Expression safety.** Evaluating an expression MUST NOT be able to run arbitrary code or access anything outside the execution's state. Script authors are trusted ([OQ-2](#oq-2-expression-language)): this protects against mistakes in scripts and against data from outside, not against a script's author. Expression evaluation SHOULD be bounded in time and memory.
 - **NFR-004** (MUST) **Secure defaults.** Debug ports, administrative endpoints and verbose error output MUST be off by default.
 
-Related requirements in the layers: CONN-004 and DSL-004 (secrets by reference), WF-024 (redaction), RSP-002 (no internal details in error responses), DBG-008 (debugger off in production), DBG-014 (secrets and sensitive values masked in the debugger), DBG-018 (the debug session's token), RT-004 (non-root images), CPG-002 (SQL fixed when a script is written).
+Related requirements in the layers: CONN-004 and DSL-004 (secrets by reference), WF-024 (redaction), RSP-002 (no internal details in error responses), DBG-008 (debugger off in production), DBG-014 (secrets and sensitive values masked in the debugger), TOTEL-021 (secrets masked in traces), DBG-018 (the debug session's token), RT-004 (non-root images), CPG-002 (SQL fixed when a script is written).
 
 A connector whose requests hold statements in a language of their own, such as SQL, fixes them when the script is written and sends the values of a run apart from them, so that data can't change a statement: the PostgreSQL connector's SQL can't be an expression, which `tessere validate` refuses in it, and the values reach the database only as parameters, never in the text of a statement (CPG-002).
 

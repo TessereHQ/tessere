@@ -172,6 +172,15 @@ export type TelemetryService = {
   readonly worker?: { readonly number: number; readonly count: number } | undefined;
   /** Whether this is the primary of a service on several workers, which runs no listeners. */
   readonly primary?: boolean | undefined;
+  /**
+   * The values of the script's secrets read so far, which the provider masks
+   * as `‹secret›` wherever they appear in a string it records on a span
+   * (NFR-002), with `Secrets`. Read when the provider records, since it
+   * starts before the service is built, and the list grows as the build
+   * reads them. Undefined for a service without a script, such as one in
+   * TypeScript, whose provider masks nothing.
+   */
+  readonly secrets?: readonly string[] | undefined;
 };
 
 /**

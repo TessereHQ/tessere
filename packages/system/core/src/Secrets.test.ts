@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
-import { SECRET_MASK } from '@tessere/core';
+import { SECRET_MASK } from './Debugger';
 import { Secrets } from './Secrets';
 
 describe('the secrets of a script', () => {
@@ -9,6 +9,10 @@ describe('the secrets of a script', () => {
       `key ${SECRET_MASK}, then ${SECRET_MASK} and ${SECRET_MASK}${SECRET_MASK}`,
     );
     expect(secrets.mask('nothing here')).toBe('nothing here');
+  });
+
+  it('masks a secret whatever its length', () => {
+    expect(new Secrets(['7']).mask('order 17')).toBe(`order 1${SECRET_MASK}`);
   });
 
   it("masks the strings of a value at any depth, but not the names of its entries, which are the protocol's", () => {

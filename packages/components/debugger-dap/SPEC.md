@@ -60,7 +60,7 @@ The session reads and writes the protocol's messages itself: it needs only their
 
 ## 7. Masking
 
-- **DDAP-019** (MUST) The session MUST replace each value of the script's secrets that the runtime gives it, wherever it appears in what it sends, with `‹secret›` (DBG-014): in variables, their names, values of expressions, the clipboard, thread and frame names, `stopped` events and error messages. A value is masked before it is quoted, and every string of a message's body is masked again before it is sent. A value derived from a secret, such as a part of it, isn't caught.
+- **DDAP-019** (MUST) The session MUST replace each value of the script's secrets that the runtime gives it, wherever it appears in what it sends, with `‹secret›` (DBG-014): in variables, their names, values of expressions, the clipboard, thread and frame names, `stopped` events and error messages. A value is masked before it is quoted, and every string of a message's body is masked again before it is sent, with Core's `Secrets`, which the telemetry engine masks them with too. A value derived from a secret, such as a part of it, isn't caught.
 - **DDAP-020** (MUST) The session MUST log nothing of what points expose.
 
 What a schema marks `sensitive` is masked by the components, in what their points expose (WF-024), and so in what expressions read there.
@@ -90,7 +90,7 @@ The session reports no debug points of its own: it is where the points of every 
 
 ## 13. Unit tests
 
-The session is tested with a DAP client of the tests' own, over a socket on a free port, against handles that the tests drive, which report frames and points as the components do (NFR-017), with an execution context and an expression engine of their own: connecting, the token, one debugger at a time, a connection that asks nothing taking nothing, breakpoints and where they go, conditions, hit counts, logpoints, stepping over, into and out across frames and threads, concurrent threads, pausing, variables, evaluating, failures, masking, paths, leaving and ending, timeouts, and the app log, from the events the tests give it. Its modules, the protocol's framing, variables, secrets, breakpoints, evaluating and threads, have tests of their own.
+The session is tested with a DAP client of the tests' own, over a socket on a free port, against handles that the tests drive, which report frames and points as the components do (NFR-017), with an execution context and an expression engine of their own: connecting, the token, one debugger at a time, a connection that asks nothing taking nothing, breakpoints and where they go, conditions, hit counts, logpoints, stepping over, into and out across frames and threads, concurrent threads, pausing, variables, evaluating, failures, masking, paths, leaving and ending, timeouts, and the app log, from the events the tests give it. Its modules, the protocol's framing, variables, breakpoints, evaluating and threads, have tests of their own, and `Secrets` has Core's.
 
 ## Status
 

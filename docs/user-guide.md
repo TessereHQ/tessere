@@ -3718,6 +3718,8 @@ The metrics follow OpenTelemetry's conventions where it has them: `http.server.r
 
 What a trace never holds: the bodies, headers and query strings of requests and responses, the values of a statement's parameters, documents and files, a workflow's parameters, result and state, prompts and answers, and of a session, anything but its `id` and the values that a listener's `traced` names ([Finding a request's records](#finding-a-requests-records)). Traces are often kept longer, and read by more people, than logs.
 
+A span that failed carries its error's message, which may quote what another system answered, but never a secret of the script: the values that its `%secret(NAME)%` placeholders read are recorded as `‹secret›` wherever they appear in what a span records, its attributes and its error's message among them. A secret is masked as it is written, so some copies of it aren't caught: a value made from a secret, such as a header of Basic authentication, a token signed with a secret, or one fetched while the service runs; a secret that another system's error quotes escaped, such as inside JSON; and the secrets of a service written in TypeScript, which has no script to give them.
+
 ### Operations in a trace view
 
 A trace view that lists a service's operations by the names of its server spans shows one for each listener, `HttpListener(api)`, and not one for each route. To see each route's figures:

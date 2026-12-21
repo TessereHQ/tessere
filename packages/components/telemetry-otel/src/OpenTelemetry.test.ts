@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 import { context, trace } from '@opentelemetry/api';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
-import { NOOP_TELEMETRY, type ILogger, type TelemetryService } from '@tessere/core';
+import { NOOP_TELEMETRY, SECRET_MASK, type ILogger, type TelemetryService } from '@tessere/core';
 import { OpenTelemetry } from './OpenTelemetry';
 
 // These tests run the real SDK and its exporters, against a receiver of the
@@ -381,6 +381,90 @@ describe('OpenTelemetry', () => {
       expect(attributesOf(failed.attributes)['tessere.component.id']).toBeUndefined();
       expect(receiver.span('status').status).toEqual({ code: 2 });
       expect(attributesOf(receiver.span('status').attributes)).toMatchObject({ 'error.type': '503' });
+    });
+
+    describe("the script's secrets", () => {
+      // A service whose secrets the build reads as it goes, as the runtime's.
+      function withSecrets(secrets: string[]): TelemetryService {
+        return {
+          ...SERVICE,
+          get secrets() {
+            return secrets;
+          },
+        };
+      }
+
+      it('are masked in every string a span records: its attributes, at its start and after, its error and its status', async () => {
+        const telemetry = await started(withSecrets(['hunter2', 's3cr3t']));
+        const handle = telemetry.forComponent(CONNECTOR);
+        const cause = new Error('connect to user:s3cr3t@db failed');
+        const error = Object.assign(new Error('Login with hunter2 refused', { cause }), { code: 'E_hunter2' });
+
+        await expect(
+          handle.span(
+            'call',
+            { kind: 'client', attributes: { 'url.full': 'https://user:hunter2@shop/orders', port: 8080 } },
+            (span) => {
+              span.setAttributes({ 'tessere.step.case': 'key s3cr3t', tags: ['a', 'hunter2'], ok: true });
+              throw error;
+            },
+          ),
+        ).rejects.toBe(error);
+        const text = handle.startSpan('text');
+        text.fail('hunter2');
+        text.end();
+        await telemetry.flush();
+
+        const call = receiver.span('call');
+        expect(attributesOf(call.attributes)).toEqual({
+          'tessere.component.type': 'HttpConnector',
+          'tessere.component.id': 'shop',
+          'url.full': `https://user:${SECRET_MASK}@shop/orders`,
+          port: 8080,
+          'tessere.step.case': `key ${SECRET_MASK}`,
+          tags: ['a', SECRET_MASK],
+          ok: true,
+          'error.type': `E_${SECRET_MASK}`,
+        });
+        expect(call.status).toEqual({ code: 2, message: `Login with ${SECRET_MASK} refused` });
+        // What the error's cause holds isn't recorded at all.
+        expect(JSON.stringify(receiver.spans())).not.toMatch(/hunter2|s3cr3t/);
+        expect(attributesOf(receiver.span('text').attributes)).toMatchObject({ 'error.type': SECRET_MASK });
+      });
+
+      it('are read when a span records, since the build reads them after the engine starts', async () => {
+        const secrets: string[] = [];
+        const telemetry = await started(withSecrets(secrets));
+        const handle = telemetry.forComponent(CONNECTOR);
+
+        handle.startSpan('before', { attributes: { key: 'hunter2' } }).end();
+        secrets.push('hunter2');
+        handle.startSpan('after', { attributes: { key: 'hunter2' } }).end();
+        await telemetry.flush();
+
+        expect(attributesOf(receiver.span('before').attributes)).toMatchObject({ key: 'hunter2' });
+        expect(attributesOf(receiver.span('after').attributes)).toMatchObject({ key: SECRET_MASK });
+      });
+
+      it('leave every other value as it is, and a service without secrets records as before', async () => {
+        const telemetry = await started();
+        const handle = telemetry.forComponent(CONNECTOR);
+
+        await expect(
+          handle.span('call', { attributes: { key: 'hunter2', tags: ['hunter2'] } }, () => {
+            throw new Error('Login with hunter2 refused');
+          }),
+        ).rejects.toThrow();
+        await telemetry.flush();
+
+        const call = receiver.span('call');
+        expect(attributesOf(call.attributes)).toMatchObject({
+          key: 'hunter2',
+          tags: ['hunter2'],
+          'error.type': 'Error',
+        });
+        expect(call.status).toEqual({ code: 2, message: 'Login with hunter2 refused' });
+      });
     });
 
     it('ends a span whose start it was given on the clock of its start, never before it', async () => {

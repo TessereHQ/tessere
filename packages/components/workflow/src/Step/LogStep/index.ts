@@ -1,7 +1,7 @@
 import type { IEventEmitter, IResolver } from '@tessere/core';
 import { DomainError } from '@tessere/core';
 import type { StepContext, StepOutcome } from '../../Context';
-import { describeValue } from '../../Runner';
+import { describeKind } from '../../Runner';
 import { AbstractStep } from '../AbstractStep';
 import type { StepOptions } from '../AbstractStep';
 
@@ -15,7 +15,7 @@ export class LogStepError extends DomainError {
     readonly stepId: string,
     readonly value: unknown,
   ) {
-    super(`The message of step '${stepId}' must give text that isn't empty, not ${describeValue(value)}`);
+    super(`The message of step '${stepId}' must give text that isn't empty, not ${describeKind(value)}`);
     this.name = 'LogStepError';
   }
 }

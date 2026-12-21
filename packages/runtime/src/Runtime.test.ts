@@ -1386,12 +1386,39 @@ describe('the telemetry of a service (FW-017)', () => {
         name: 'Hello',
         version: '1.4.0',
         distribution: { name: '@tessere/test-distribution', version: '0.0.0' },
+        secrets: [],
         worker: { number: 1, count: 1 },
       },
     ]);
     expect(telemetry.flushes).toBe(0);
     await runtime.close();
     expect(telemetry.flushes).toBe(1);
+  });
+
+  it("gives the provider the script's secrets as the build reads them, after the provider started", async () => {
+    const script = await writeScript(
+      HELLO.replace('    greeting = "Hello"', '    greeting = "Hello"\n    token = %secret(TOKEN)%'),
+    );
+    const [, runtime] = await onFreePort(async (port) => {
+      const runtime = await Runtime.create(traced, { env: { ...env, PORT: String(port), TOKEN: 't0ken' } });
+      running.push(runtime);
+      await runtime.start(script);
+      return runtime;
+    });
+    const [service] = recorded(runtime).services;
+    expect(service?.secrets).toEqual(['t0ken']);
+  });
+
+  it('gives the provider no secrets before the build has read them', async () => {
+    const runtime = await Runtime.create(traced, { env: { ...env, TOKEN: 't0ken' } });
+    const { model } = await runtime.validate(
+      await writeScript(HELLO.replace('    greeting = "Hello"', '    greeting = "Hello"\n    token = %secret(TOKEN)%')),
+    );
+    if (model !== null) {
+      await runtime.startTelemetry(model, { worker: { number: 1, count: 1 } });
+    }
+    expect(recorded(runtime).services[0]?.secrets).toEqual([]);
+    await runtime.close();
   });
 
   it('names the worker a service runs in, on several', async () => {
@@ -1422,7 +1449,12 @@ describe('the telemetry of a service (FW-017)', () => {
       await runtime.startTelemetry(model, { primary: true });
     }
     expect(recorded(runtime).services).toEqual([
-      { name: 'Hello', distribution: { name: '@tessere/test-distribution', version: '0.0.0' }, primary: true },
+      {
+        name: 'Hello',
+        distribution: { name: '@tessere/test-distribution', version: '0.0.0' },
+        secrets: [],
+        primary: true,
+      },
     ]);
     await runtime.close();
   });

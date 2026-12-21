@@ -17,13 +17,12 @@ import type {
   ILogger,
   SourceLocation,
 } from '@tessere/core';
-import { APP_LOG_LEVEL, LogLevel, parseLogLevel, ScopeKey } from '@tessere/core';
+import { APP_LOG_LEVEL, LogLevel, parseLogLevel, ScopeKey, Secrets } from '@tessere/core';
 import { Breakpoints, hitTest, messageParts, NO_PLACE } from './Breakpoints';
 import type { Breakpoint, HitTest, MessagePart } from './Breakpoints';
 import { Evaluator } from './Evaluator';
 import { encode, MessageReader } from './Protocol';
 import type { Event, Message, Request, Response } from './Protocol';
-import { Secrets } from './Secrets';
 import { Run, stepsTo, Thread } from './Threads';
 import type { Frame, Step, Stop } from './Threads';
 import { plain, Variables } from './Variables';
