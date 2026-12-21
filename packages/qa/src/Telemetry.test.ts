@@ -368,6 +368,74 @@ describe('telemetry', () => {
     });
   });
 
+  it('gives the line a workflow and its step are written on, counted from 1, as code.line.number', async () => {
+    const collector = await serve(() => ({ status: 200, type: 'application/json', body: '{}' }));
+    closing.push(
+      () =>
+        new Promise((resolve) =>
+          collector.server.close(() => {
+            resolve();
+          }),
+        ),
+    );
+    const shop = await serve(() => ({ status: 200, type: 'application/json', body: '{"item":"tea"}' }));
+    closing.push(
+      () =>
+        new Promise((resolve) =>
+          shop.server.close(() => {
+            resolve();
+          }),
+        ),
+    );
+    const dir = await mkdtemp(join(tmpdir(), 'tessere-telemetry-'));
+    closing.push(() => rm(dir, { recursive: true, force: true }));
+    const script = join(dir, 'index.tess');
+    await writeFile(script, ORDERS);
+
+    for (const name of Object.keys(saved)) {
+      Reflect.deleteProperty(process.env, name);
+    }
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = collector.url;
+    process.env.OTEL_EXPORTER_OTLP_PROTOCOL = 'http/json';
+    jest.spyOn(process.stdout, 'write').mockImplementation((_chunk: unknown, ...rest: unknown[]) => {
+      const done = rest.find((arg) => typeof arg === 'function') as (() => void) | undefined;
+      done?.();
+      return true;
+    });
+    const [port, runtime] = await onFreePort(async (port) => {
+      const runtime = await Runtime.create(distribution, {
+        env: { LOG_LEVEL: 'fatal', TESSERE_TELEMETRY: 'true', PORT: String(port), SHOP_URL: shop.url },
+      });
+      try {
+        expect((await runtime.start(script)).diagnostics).toEqual([]);
+        return runtime;
+      } catch (error) {
+        await runtime.close();
+        throw error;
+      }
+    });
+    try {
+      await fetch(`http://127.0.0.1:${port}/orders/42`);
+    } finally {
+      await runtime.close();
+    }
+
+    type Traces = { resourceSpans: { scopeSpans: { spans: OtlpSpan[] }[] }[] };
+    const spans = collector.requests
+      .filter(({ path }) => path === '/v1/traces')
+      .flatMap(({ body }) =>
+        (JSON.parse(body) as Traces).resourceSpans.flatMap(({ scopeSpans }) =>
+          scopeSpans.flatMap(({ spans: own }) => own),
+        ),
+      );
+    // The line of a block in the script, as an editor shows it: from 1.
+    const lineOf = (text: string): number => ORDERS.split('\n').findIndex((line) => line.includes(text)) + 1;
+    const attributesNamed = (name: string) => attributesOf(spans.find((span) => span.name === name)?.attributes ?? []);
+    expect(lineOf('Workflow(lookup)')).toBeGreaterThan(1);
+    expect(attributesNamed('workflow lookup')['code.line.number']).toBe(lineOf('Workflow(lookup)'));
+    expect(attributesNamed('step order')['code.line.number']).toBe(lineOf('ConnectorStep(order)'));
+  });
+
   it("puts the Session values a script chooses on a request's span, through traced, and on its log records, through the layout", async () => {
     const collector = await serve(() => ({ status: 200, type: 'application/json', body: '{}' }));
     closing.push(
