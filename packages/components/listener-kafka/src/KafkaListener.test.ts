@@ -1038,6 +1038,9 @@ describe('KafkaListener', () => {
     await until(() => events.names().includes('message.rejected'));
     expect(events.data('message.rejected')[0]).toMatchObject({ route: 'placed', reason, problems, action: 'skip' });
     expect(telemetry.named('KafkaListener(shop)')[0]?.failure).toMatchObject({ type: reason });
+    // The metric says why, as the span does.
+    await until(() => telemetry.values('messaging.process.duration').length === 1);
+    expect(telemetry.values('messaging.process.duration')[0]?.attributes).toMatchObject({ 'error.type': reason });
     // The route's span fails with the message's, but for a condition or a
     // mapping that throws, whose error occurred in the route, and is on its
     // span. A condition that throws gives no result, and a route without one

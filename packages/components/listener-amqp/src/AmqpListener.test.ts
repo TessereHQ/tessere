@@ -856,6 +856,9 @@ describe('AmqpListener', () => {
     // either, and the condition of the route that rejects a message it can't
     // read isn't evaluated.
     expect(telemetry.named('AmqpListener(shop)')[0]?.failure).toMatchObject({ type: reason });
+    // The metric says why, as the span does.
+    await until(() => telemetry.values('messaging.process.duration').length === 1);
+    expect(telemetry.values('messaging.process.duration')[0]?.attributes).toMatchObject({ 'error.type': reason });
     const [placed] = telemetry.named('Route(placed)');
     expect(placed?.failure).toEqual(
       reason === 'condition'

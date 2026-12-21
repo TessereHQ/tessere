@@ -127,6 +127,8 @@ type Decision = {
   readonly reply: AmqpReply;
   readonly settlement: Settlement | undefined;
   readonly reason?: string;
+  // For a rejection, its reason, whenever it was decided.
+  readonly rejected?: string;
   readonly again?: number;
 };
 
@@ -558,7 +560,7 @@ export class AmqpListener implements IListener, IInjectable {
                 outcome === 'completed'
                   ? undefined
                   : decision.again === undefined
-                    ? (rejection?.reason ?? route.getCall().kind)
+                    ? (decision.rejected ?? route.getCall().kind)
                     : 'internal',
               'tessere.component.id': this.id,
             });
@@ -782,6 +784,7 @@ export class AmqpListener implements IListener, IInjectable {
       reply: { route: route.getId(), outcome: 'rejected', action },
       settlement: settlementOf(action),
       reason: `${reason}: ${text}`,
+      rejected: reason,
     };
   }
 
