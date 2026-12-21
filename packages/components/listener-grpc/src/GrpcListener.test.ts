@@ -1623,6 +1623,24 @@ describe('spans that mirror the script (OBS-011)', () => {
     ]);
   });
 
+  it('starts the span of a call on the performance clock, which the spans under it start by', async () => {
+    // A wall clock a minute ahead of the performance clock, as after its
+    // host was suspended.
+    const wall = jest.spyOn(Date, 'now').mockImplementation(() => performance.timeOrigin + performance.now() + 60_000);
+    try {
+      const { resolve } = resolverOf(() => Promise.resolve({ orderId: 'o-1' }));
+      const before = performance.timeOrigin + performance.now();
+      expect((await listenerOf().inject(contextOf(resolve), PLACE)).code).toBe('OK');
+
+      const [call] = telemetry.named('GrpcListener(orders)');
+      const [place] = telemetry.named('Route(place)');
+      expect(call?.startTime).toBeGreaterThanOrEqual(before);
+      expect(call?.startTime).toBeLessThanOrEqual(place?.startTime ?? -Infinity);
+    } finally {
+      wall.mockRestore();
+    }
+  });
+
   it('records an error on the span of the block where it occurred, and fails the spans it passes through', async () => {
     const rejected = new WorkflowParamsError('place-order', [{ path: '/customerId', message: 'is required' }]);
     const cases: [string, GrpcRoute, WorkflowResolver, [string, string | undefined, unknown][]][] = [

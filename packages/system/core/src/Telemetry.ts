@@ -41,7 +41,13 @@ export type SpanOptions = {
   root?: boolean | undefined;
   /** Other traces the span relates to, such as the run a resumed one continues. */
   links?: readonly TraceParent[] | undefined;
-  /** When the work began, in milliseconds since the epoch (NFR-014), if before the span starts. */
+  /**
+   * When the work began, if before the span starts, such as a request's
+   * arrival: in milliseconds since the epoch (NFR-014) on the performance
+   * clock, `performance.timeOrigin + performance.now()`, to a fraction of a
+   * millisecond, as the telemetry times its spans. Not `Date.now()`, which
+   * runs apart from it: a span could start after its children.
+   */
   startTime?: number | undefined;
 };
 
@@ -55,7 +61,11 @@ export interface ISpan {
    * status has the error's message, if it has one.
    */
   fail(error: unknown): void;
-  /** Ends the span, now or at `time`, in milliseconds since the epoch. Ending it again does nothing. */
+  /**
+   * Ends the span, now or at `time`, on the clock of `startTime`: in
+   * milliseconds since the epoch on the performance clock. Never before its
+   * start. Ending it again does nothing.
+   */
   end(time?: number): void;
   /** Runs `fn` with the span current, so that the spans `fn` starts are its children. */
   run<T>(fn: () => T): T;

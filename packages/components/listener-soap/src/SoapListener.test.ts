@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { request as httpRequest } from 'node:http';
 import { connect as netConnect } from 'node:net';
 import { connect as tlsConnect } from 'node:tls';
@@ -1606,6 +1606,24 @@ describe('spans that mirror the script (OBS-011)', () => {
       expect.objectContaining({ 'tessere.condition': true, 'code.line.number': 61 }),
       expect.objectContaining({ 'tessere.condition': false }),
     ]);
+  });
+
+  it('starts the span of a call on the performance clock, which the spans under it start by', async () => {
+    // A wall clock a minute ahead of the performance clock, as after its
+    // host was suspended.
+    const wall = jest.spyOn(Date, 'now').mockImplementation(() => performance.timeOrigin + performance.now() + 60_000);
+    try {
+      const { resolve } = resolverOf(() => Promise.resolve({ orderId: '1' }));
+      const before = performance.timeOrigin + performance.now();
+      expect((await listenerOf().inject(contextOf(resolve), PLACING)).status).toBe(200);
+
+      const [call] = telemetry.named('SoapListener(orders)');
+      const [place] = telemetry.named('Route(place)');
+      expect(call?.startTime).toBeGreaterThanOrEqual(before);
+      expect(call?.startTime).toBeLessThanOrEqual(place?.startTime ?? -Infinity);
+    } finally {
+      wall.mockRestore();
+    }
   });
 
   it('records an error on the span of the block where it occurred, and fails the spans it passes through', async () => {

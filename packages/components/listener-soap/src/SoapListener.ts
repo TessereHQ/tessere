@@ -197,9 +197,9 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-// Milliseconds since `start`, in milliseconds since the epoch, to a tenth.
+// Milliseconds since `start`, a time on the performance clock, to a tenth.
 function since(start: number): number {
-  return Math.round((Date.now() - start) * 10) / 10;
+  return Math.round((performance.timeOrigin + performance.now() - start) * 10) / 10;
 }
 
 function pick(data: Readonly<Record<string, unknown>>, names: readonly string[]): Record<string, unknown> {

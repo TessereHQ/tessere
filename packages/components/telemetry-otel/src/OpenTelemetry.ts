@@ -1,5 +1,6 @@
 import {
   context,
+  createContextKey,
   defaultTextMapSetter,
   isSpanContextValid,
   logs,
@@ -89,6 +90,26 @@ const GETTER: TextMapGetter<TraceCarrier> = {
 // The context each `TraceParent` stands for: what the propagators extracted
 // from an incoming event.
 const PARENTS = new WeakMap<TraceParent, Context>();
+
+// A trace's anchor to the wall clock, in the context of each of its spans:
+// what to add to a time on the performance clock to give its time since the
+// epoch. Spans take their times from the performance clock, which has a
+// fraction of a millisecond, so that a child never starts before its parent
+// and siblings keep their order, as the clock of the start times that
+// components give does. But that clock drifts from the wall clock, the one
+// of log records and of other services' spans, over the life of a process,
+// and stops while its host is suspended. So a span without a parent of its
+// own, which starts a trace or continues one from another service, takes
+// the difference between the two clocks when it starts, and every span
+// started under it takes its parent's: within a trace, times are on one
+// clock, and each trace is on the wall clock's time when it started.
+const OFFSET = createContextKey('@tessere/telemetry-otel: offset from the performance clock');
+
+// The performance clock's time, in milliseconds since the epoch, to a
+// fraction of a millisecond.
+function performanceNow(): number {
+  return performance.timeOrigin + performance.now();
+}
 
 // The attributes that have a value: undefined ones are left out, as the
 // contract says.
@@ -316,8 +337,10 @@ class Span implements ISpan {
     private readonly span: OtelSpan,
     // The context the span is current in, for `run`.
     private readonly current: Context,
-    // When the work began, if the component gave it.
-    private readonly startedAt: number | undefined,
+    // When it started, on the performance clock.
+    private readonly startedAt: number,
+    // Its trace's offset from the performance clock to the wall clock.
+    private readonly offset: number,
   ) {}
 
   setAttributes(attributes: TelemetryAttributes): void {
@@ -346,17 +369,9 @@ class Span implements ISpan {
   end(time?: number): void {
     if (!this.ended) {
       this.ended = true;
-      // The SDK ends a span whose start it was given at the system clock's
-      // time, which runs apart from the performance clock, that components
-      // and OpenTelemetry's instrumentations take times from, by a few
-      // milliseconds: enough to end a short span before it started. So it
-      // ends at the performance clock's time, and never before its start.
-      const end =
-        time ??
-        (this.startedAt === undefined
-          ? undefined
-          : Math.max(this.startedAt, performance.timeOrigin + performance.now()));
-      this.span.end(end);
+      // On the clock of its start, the performance clock, anchored as its
+      // trace is, and never before its start, of which the SDK would warn.
+      this.span.end(Math.max(this.startedAt, time ?? performanceNow()) + this.offset);
     }
   }
 
@@ -421,6 +436,13 @@ class Handle implements ITelemetry {
         links.push({ context: spanContext });
       }
     }
+    // On the performance clock, as a start the component gives is, and
+    // anchored to the wall clock as its trace is: by its parent's offset, or,
+    // for a span with no parent of its own here, the clocks' difference now.
+    const now = performanceNow();
+    const inherited = options.root === true ? undefined : base.getValue(OFFSET);
+    const offset = typeof inherited === 'number' ? inherited : Date.now() - now;
+    const startedAt = options.startTime ?? now;
     const span = this.engine.tracer(backend, this.scope).startSpan(
       name,
       {
@@ -428,11 +450,11 @@ class Handle implements ITelemetry {
         attributes: { ...this.component, ...attributesOf(options.attributes) },
         ...(links.length === 0 ? {} : { links }),
         ...(options.root === true ? { root: true } : {}),
-        ...(options.startTime === undefined ? {} : { startTime: options.startTime }),
+        startTime: startedAt + offset,
       },
       base,
     );
-    return new Span(span, trace.setSpan(base, span), options.startTime);
+    return new Span(span, trace.setSpan(base, span).setValue(OFFSET, offset), startedAt, offset);
   }
 
   extract(carrier: TraceCarrier): TraceParent | undefined {

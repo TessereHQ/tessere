@@ -28,7 +28,10 @@ export type ServerCall = {
   readonly metadata: MetadataValues;
   /** Aborted when the client goes away, or the call's deadline passes, before it is answered. */
   readonly signal: AbortSignal;
-  /** When it arrived, in milliseconds since the epoch. */
+  /**
+   * When it arrived, in milliseconds since the epoch on the performance
+   * clock, `performance.timeOrigin + performance.now()`, as a span's start is.
+   */
   readonly arrivedAt: number;
 };
 
@@ -254,7 +257,7 @@ export class GrpcServer {
         bytes,
         metadata: readMetadata(call.metadata),
         signal: controller.signal,
-        arrivedAt: Date.now(),
+        arrivedAt: performance.timeOrigin + performance.now(),
       })
         .then(
           (answer) => {

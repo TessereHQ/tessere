@@ -634,6 +634,27 @@ describe('KafkaListener', () => {
     await shop.stop();
   });
 
+  it('starts the span of a message on the performance clock, which the spans under it start by', async () => {
+    // A wall clock a minute ahead of the performance clock, as after its
+    // host was suspended.
+    const wall = jest.spyOn(Date, 'now').mockImplementation(() => performance.timeOrigin + performance.now() + 60_000);
+    try {
+      const shop = listener({}, [route('placed')]);
+      await shop.start(contextOf(resolverOf().resolve));
+      const before = performance.timeOrigin + performance.now();
+      handlers().message(message(0, 7, { orderId: 'o-7' }));
+      await until(() => events.names().includes('message.completed'));
+
+      const [span] = telemetry.named('KafkaListener(shop)');
+      const [placed] = telemetry.named('Route(placed)');
+      expect(span?.startTime).toBeGreaterThanOrEqual(before);
+      expect(span?.startTime).toBeLessThanOrEqual(placed?.startTime ?? -Infinity);
+      await shop.stop();
+    } finally {
+      wall.mockRestore();
+    }
+  });
+
   it('records no telemetry while it is off', async () => {
     // Its handles still record what they are asked for, so any span or measurement shows.
     telemetry = new RecordingTelemetry(false);

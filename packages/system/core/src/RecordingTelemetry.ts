@@ -35,9 +35,9 @@ export type RecordedSpan = {
   readonly links: readonly TraceIds[];
   /** Its attributes, as they are now, with the component's type and id. */
   readonly attributes: Readonly<Record<string, TelemetryValue>>;
-  /** In milliseconds since the epoch. */
+  /** In milliseconds since the epoch, on the performance clock, as `SpanOptions.startTime` is. */
   readonly startTime: number;
-  /** In milliseconds since the epoch. Undefined until it ends. */
+  /** On the clock of its start. Undefined until it ends. */
   readonly endTime: number | undefined;
   /** How it failed: its `error.type`, and the error's message. Undefined for a span that hasn't failed. */
   readonly failure: { readonly type: string; readonly message?: string } | undefined;
@@ -266,7 +266,7 @@ export class RecordingTelemetry implements ITelemetryProvider {
         ...(component.id === undefined ? {} : { 'tessere.component.id': component.id }),
         ...defined(options.attributes),
       },
-      startTime: options.startTime ?? Date.now(),
+      startTime: options.startTime ?? performance.timeOrigin + performance.now(),
       endTime: undefined,
       failure: undefined,
     };
@@ -292,12 +292,11 @@ export class RecordingTelemetry implements ITelemetryProvider {
       },
       end: (time) => {
         if (!ended()) {
-          // As @tessere/telemetry-otel ends a span: at the performance
-          // clock's time, which components take a span's start from, such
-          // as a request's arrival, and never before its start. Date.now(),
-          // to the whole millisecond and running apart from that clock, can
-          // be before a short span started.
-          record.endTime = time ?? Math.max(record.startTime, performance.timeOrigin + performance.now());
+          // As @tessere/telemetry-otel ends a span: on the performance
+          // clock, which spans start by, and never before its start.
+          // Date.now(), to the whole millisecond and running apart from that
+          // clock, can be before a short span started.
+          record.endTime = Math.max(record.startTime, time ?? performance.timeOrigin + performance.now());
         }
       },
       run: (fn) => this.storage.run(record, fn),
