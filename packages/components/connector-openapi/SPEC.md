@@ -6,7 +6,7 @@ The design, with the alternatives considered, is in [the proposal](../../../docs
 
 ## 1. Manifest
 
-The type `OpenApiConnector`, of kind `connector`, is declared in [manifest.yaml](manifest.yaml) (CORE-016), constructed as `(id, description, Config, $events, $telemetry, $source)`, then `checkDocument()`. Its `Config` holds `spec`, the document, and the settings of an `HttpConnector`: `baseUrl`, `headers`, `timeout`, `retryCount` and `retryDelay`. Its `request`, what a `ConnectorStep` gives it in `options` (CONN-008), is `operationId`, or `method` and `path`; and `params`, `query`, `headers`, `cookies` and `body`, each evaluated for each run. Its settings, request, response, errors and events are described in the [Reference](../../../docs/reference.md#openapiconnector).
+The type `OpenApiConnector`, of kind `connector`, is declared in [manifest.yaml](manifest.yaml) (CORE-016), constructed as `(id, description, Config, $events, $telemetry, { source: $source })`, then `checkDocument()`. Its `Config` holds `spec`, the document, and the settings of an `HttpConnector`: `baseUrl`, `headers`, `timeout`, `retryCount` and `retryDelay`. Its `request`, what a `ConnectorStep` gives it in `options` (CONN-008), is `operationId`, or `method` and `path`; and `params`, `query`, `headers`, `cookies` and `body`, each evaluated for each run. Its settings, request, response, errors and events are described in the [Reference](../../../docs/reference.md#openapiconnector).
 
 ## 2. Behavior
 

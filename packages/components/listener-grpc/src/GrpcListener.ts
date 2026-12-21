@@ -566,6 +566,11 @@ export class GrpcListener implements IListener, IInjectable {
             });
           }
           return outcome.answer;
+        } catch (error) {
+          // An error that escapes, such as one of a debug point, fails the
+          // call's span as it fails the route's.
+          span.fail(error);
+          throw error;
         } finally {
           span.end();
         }

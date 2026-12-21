@@ -19,6 +19,12 @@ export type OpenApiConnectorConfig = HttpConnectorConfig & {
  */
 export type OpenApiConnectorEvent = HttpConnectorEvent | 'document.checked' | 'call.rejected';
 
+/** What an `OpenApiConnector` may be made without. */
+export type OpenApiConnectorOptions = {
+  /** Where the script defines the connector, its `$source`, for its spans. Undefined for one made in code. */
+  readonly source?: SourceLocation | undefined;
+};
+
 const TYPE = 'OpenApiConnector';
 
 // The problems of a request's errors, one by one, for an event: where each
@@ -64,8 +70,6 @@ export class OpenApiConnector implements IConnector<OpenApiConnectorRequest, Htt
    * @param telemetry The connector's `$telemetry`, which the HTTP connector
    *   it calls through records each attempt's span in, named for this
    *   connector, `OpenApiConnector(@stock)`. Undefined to record nothing.
-   * @param source Where the script defines the connector, its `$source`, for
-   *   its spans. Undefined for one made in code.
    */
   constructor(
     private readonly id: string,
@@ -73,10 +77,10 @@ export class OpenApiConnector implements IConnector<OpenApiConnectorRequest, Htt
     private readonly config: OpenApiConnectorConfig,
     private readonly events: IEventEmitter<OpenApiConnectorEvent>,
     telemetry?: ITelemetry,
-    source?: SourceLocation,
+    options: OpenApiConnectorOptions = {},
   ) {
     const { spec: _spec, ...http } = config;
-    this.http = new HttpConnector(id, description, http, events, telemetry, { source, spanType: TYPE });
+    this.http = new HttpConnector(id, description, http, events, telemetry, { source: options.source, spanType: TYPE });
   }
 
   getId(): string {

@@ -1671,6 +1671,31 @@ describe('spans that mirror the script (OBS-011)', () => {
     }
   });
 
+  it('fails the spans of the route and the call for an error that escapes them, such as one of a debug point', async () => {
+    const debug = new RecordingDebugger();
+    const handle = debug.handle.bind(debug);
+    // The reply's point, after the listener's own answers, which hold what fails before.
+    debug.handle = (type, id) => {
+      const given = handle(type, id);
+      return {
+        ...given,
+        point: (point) =>
+          point.name === 'reply' ? Promise.reject(new Error('the debugger is gone')) : given.point(point),
+      };
+    };
+    const listener = listenerOf({}, [placeRoute()], { debug });
+    // The server answers what escapes the listener with its own Receiver fault.
+    expect(await listener.inject(answering({ orderId: '1' }), PLACING)).toMatchObject({
+      status: 500,
+      fault: { code: 'Receiver' },
+    });
+    const failed = { type: 'Error', message: 'the debugger is gone' };
+    expect(tree().slice(0, 2)).toEqual([
+      ['SoapListener(orders)', undefined, failed],
+      ['Route(place)', 'SoapListener(orders)', failed],
+    ]);
+  });
+
   it('fails the span of a replacement that fails, and of a fault the script did not cause, on the route and the call', async () => {
     const notImplemented = new SoapResponder({ id: 'not-implemented', fault: failing('No fault') });
     const listener = listenerOf({}, [placeRoute()], { responders: [notImplemented] });

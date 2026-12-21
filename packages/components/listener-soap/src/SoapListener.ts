@@ -736,6 +736,11 @@ export class SoapListener implements IListener, IInjectable {
     return span.run(async () => {
       try {
         return await fn(span);
+      } catch (error) {
+        // An error that escapes, such as one of a debug point, fails the
+        // call's span as it fails the route's.
+        span.fail(error);
+        throw error;
       } finally {
         span.end();
       }

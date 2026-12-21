@@ -398,6 +398,7 @@ Requirements for every component:
   - The span of an incoming event MUST be the outermost span of the service's work, the child of the trace the event carries, if it carries one. The span of a call to another system MUST be the innermost of the call, the one whose trace context goes on to that system. Both MUST keep the kind, and the attributes, that their protocol's conventions give them, including those the conventions' span name is made of. Every other span MUST be `internal`.
   - A component MUST build a span's name only while telemetry is on (OBS-006), and SHOULD build it once for each block.
   - A component MUST NOT offer a setting that leaves some of these spans out: sampling whole traces is the way to record less.
+  - How errors, a route's outcome, a listener's own events, aliases and replacements show in these spans is the same for every component: [packages/components/SPEC.md](packages/components/SPEC.md#telemetry) says how.
 
 #### Each component stands on its own
 

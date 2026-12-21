@@ -1198,7 +1198,100 @@ describe('telemetry (OBS-003, OBS-004, OBS-011)', () => {
     ).toEqual([['Agent(@shipping-assistant)', expect.any(String), 'failed']]);
   });
 
-  it('starts no span for a tool that fails or that it does not have, and its run goes on', async () => {
+  it('records the failed span of a tool whose bound parameters have no value, as its call block, and its run goes on', async () => {
+    const telemetry = new RecordingTelemetry();
+    const given: unknown[] = [];
+    const unbound = resolver(() => ({ country: undefined }));
+    const billing = agent(scripted(), { id: 'billing', params: undefined, result: undefined, telemetry });
+    const tools = [
+      new ToolCall('shipping-cost', probe('shipping-cost', given), undefined, unbound, at(5)),
+      new ToolCall('billing', billing, undefined, unbound, at(6)),
+    ];
+    const model = scripted(
+      { calls: [call('shipping-cost', { weight: 2 }), call('billing', {})] },
+      { calls: [call('shipping-cost', { weight: 3 }, 'call-again')] },
+      { text: '{"answer":"sorry"}' },
+    );
+    await agent(model, { tools, telemetry }).run(ask('?'), {});
+
+    // Neither target ran, so neither started a span: the agent records
+    // the call blocks', named as the targets' spans are.
+    expect(given).toEqual([]);
+    const [run] = telemetry.named('Agent(@shipping-assistant)');
+    expect(run).toMatchObject({ failure: undefined, attributes: { 'tessere.outcome': 'completed' } });
+    const message = "The params of the tool 'shipping-cost' give no value for 'country'";
+    const [first, again] = telemetry.named('Workflow(@shipping-cost)');
+    expect(first).toMatchObject({
+      kind: 'internal',
+      parentSpanId: run?.spanId,
+      endTime: expect.any(Number),
+      failure: { type: 'Error', message },
+    });
+    expect(first?.attributes).toEqual({
+      'tessere.component.type': 'Agent',
+      'tessere.component.id': 'shipping-assistant',
+      'tessere.block.type': 'Workflow',
+      'tessere.block.id': 'shipping-cost',
+      'code.file.path': 'index.tess',
+      'code.line.number': 6,
+      ...toolCall('shipping-cost', 'call-shipping-cost'),
+    });
+    expect(again?.attributes['gen_ai.tool.call.id']).toBe('call-again');
+    const [sub] = telemetry.named('Agent(@billing)');
+    expect(sub).toMatchObject({ parentSpanId: run?.spanId, failure: { type: 'Error' } });
+    expect(sub?.attributes).toMatchObject({ 'tessere.block.type': 'Agent', 'code.line.number': 7 });
+    expect(telemetry.spans).toHaveLength(4);
+
+    // While telemetry is off, it records nothing.
+    const off = new RecordingTelemetry(false);
+    const quiet = scripted({ calls: [call('shipping-cost', { weight: 2 })] }, { text: '{"answer":"sorry"}' });
+    await agent(quiet, { tools: [tools[0] as AgentTool], telemetry: off }).run(ask('?'), {});
+    expect(off.spans).toEqual([]);
+  });
+
+  it("records the failed span of a connector's tool whose connector refuses the call before it goes out", async () => {
+    const telemetry = new RecordingTelemetry();
+    const closed = Object.assign(new Tracker(), {
+      getType: () => 'McpConnector',
+      // It throws rather than giving a promise: no call went out.
+      callTool: (): Promise<ProvidedToolResult> => {
+        throw new Error('The connector is closed');
+      },
+    });
+    // One that fails once its call is under way fails its own span.
+    const failing = new Tracker(undefined, () => Promise.reject(new Error('The server went away')));
+    const model = scripted(
+      { calls: [call('parcels_track', { code: 'NL1' }, 'call-1'), call('cancel', {}, 'call-2')] },
+      { text: '{"answer":"sorry"}' },
+    );
+    const tools = [
+      new ConnectorTools('parcels', closed, ['track'], 'parcels_', at(7)),
+      new ConnectorTools('carrier', failing, ['cancel'], undefined, at(8)),
+    ];
+    await agent(model, { tools, telemetry }).run(ask('?'), {});
+
+    const [run] = telemetry.named('Agent(@shipping-assistant)');
+    expect(run?.failure).toBeUndefined();
+    expect(telemetry.spans.map(({ name }) => name).sort()).toEqual([
+      'Agent(@shipping-assistant)',
+      'McpConnector(@parcels)',
+    ]);
+    const [refused] = telemetry.named('McpConnector(@parcels)');
+    expect(refused).toMatchObject({
+      kind: 'internal',
+      parentSpanId: run?.spanId,
+      failure: { type: 'Error', message: 'The connector is closed' },
+    });
+    expect(refused?.attributes).toMatchObject({
+      'tessere.block.type': 'McpConnector',
+      'tessere.block.id': 'parcels',
+      'code.line.number': 8,
+      ...toolCall('track', 'call-1'),
+      'tessere.tool.name': 'parcels_track',
+    });
+  });
+
+  it('starts no span for a tool whose run fails, or that it does not have, and its run goes on', async () => {
     const telemetry = new RecordingTelemetry();
     const events = new Events();
     const given: unknown[] = [];

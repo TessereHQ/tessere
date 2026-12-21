@@ -127,8 +127,8 @@ Service
 
   // Every 5 seconds, a run that calls the API.
   ScheduleListener(jobs)
-    // The run's own records and its "schedule clock" span carry the request id
-    // of the request it sends.
+    // The run's own records and its ScheduleListener(jobs) span carry the
+    // request id of the request it sends.
     Session
       requestId = "clock-{{ schedule.time }}"
     traced = ["requestId"]

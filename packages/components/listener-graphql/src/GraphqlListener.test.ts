@@ -1736,6 +1736,8 @@ describe('GraphqlListener', () => {
         ['Query(order)', 'GraphqlListener(api)'],
       ]);
       expect(telemetry.spans.filter(({ endTime }) => endTime === undefined)).toEqual([]);
+      // Its item was still running when the request ended.
+      expect(telemetry.named('Query(order)')[0]?.attributes['tessere.field.count']).toBe(0);
     });
 
     it('serves after a stop, when started again', async () => {
@@ -2353,7 +2355,10 @@ describe('spans that mirror the script (OBS-011)', () => {
       handlers: [new GraphqlHandler({ store: expr((values) => ((values as Values).args?.id === 'o-2' ? 7 : {})) })],
       value: failing('value'),
     });
-    const orders = valued('orders', () => [{ id: 'o-1', status: 7 }]);
+    const orders = valued('orders', () => [
+      { id: 'o-1', status: 7 },
+      { id: 'o-2', status: 8 },
+    ]);
     const listener = listenerOf({ schema: NESTED }, { queries: [order, orders], errors: [internal, notImplemented] });
 
     const reply = await listener.inject(contextOf(shop().resolve), {
@@ -2370,6 +2375,7 @@ describe('spans that mirror the script (OBS-011)', () => {
       ['health', 'Not implemented'],
       ['one', 'Internal error'],
       ['orders.0.status', 'Internal error'],
+      ['orders.1.status', 'Internal error'],
       ['three', 'Internal error'],
       ['two', 'Internal error'],
     ]);
@@ -2382,6 +2388,7 @@ describe('spans that mirror the script (OBS-011)', () => {
             .map(({ name, failure, attributes }) => [name, failure, attributes['tessere.condition']]);
     const [request] = telemetry.named('GraphqlListener(api)');
     const [one, two, three] = telemetry.named('Query(order)');
+    const [listed] = telemetry.named('Query(orders)');
     const value = { type: 'Error', message: 'value' };
     const store = { type: 'Error', message: 'The store of a handler must give an object' };
     // Where the field failed: in its span, or its handler's. Its condition
@@ -2397,17 +2404,18 @@ describe('spans that mirror the script (OBS-011)', () => {
       ['Handler', undefined, undefined],
       ['Error(internal)', undefined, false],
     ]);
-    // For a field without a resolver, which has no span, the request's
-    // holds it: Query.health, which none resolves, and Order.status, whose
-    // value doesn't fit.
+    // For a field without a resolver, which has no span, the span of the
+    // nearest field above it holds it, or the request's for a root field:
+    // Query.health, which none resolves, in the request's, and Order.status,
+    // whose value doesn't fit, in Query(orders)'s, one span for both orders.
     expect(inside(request)).toEqual([
       ['Query(order)', value, undefined],
       ['Query(order)', store, undefined],
       ['Query(order)', value, undefined],
       ['Error(not-implemented)', undefined, undefined],
       ['Query(orders)', undefined, undefined],
-      ['Error(internal)', undefined, true],
     ]);
+    expect(inside(listed)).toEqual([['Error(internal)', undefined, true]]);
     expect(telemetry.named('Error(internal)')[0]?.attributes).toMatchObject({
       'tessere.block.type': 'Error',
       'tessere.block.id': 'internal',

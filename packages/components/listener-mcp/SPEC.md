@@ -61,6 +61,8 @@ McpListener(assistant)                server   mcp.method.name = tools/call, gen
 
 A request that the listener refuses (LMCP-009), or one to another path, is not handled as an MCP request, and has neither.
 
+Its events are emitted in the listener's span, which their records carry: `tool.completed`, `tool.rejected` and `tool.failed`, and `progress.event.failed`, whose form fails in the tool's run, but which is the listener's event. On the HTTP transport, `session.unmapped` and `request.rejected` are emitted before the JSON-RPC method is read, so before the span starts, and have none. A tool it is given to handle (`inject`) has its span from the start, so its `session.unmapped` is in it too.
+
 MCP's conventions are still in development, so the names of their attributes and of the histogram may change (OBS-008).
 
 ## Status

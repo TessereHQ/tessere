@@ -120,7 +120,7 @@ export class OpenAIModel extends AbstractModel {
 
   /**
    * @param telemetry The type's `$telemetry`, which records each call in a
-   *   span named after the model, such as `OpenAIModel(@claude)` (OBS-003,
+   *   span named after the model, such as `OpenAIModel(@gpt)` (OBS-003,
    *   OBS-011). Undefined to record nothing.
    * @param source Where the model is written, which its span names
    *   (`$source`).

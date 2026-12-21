@@ -306,12 +306,25 @@ KafkaListener(orders)                 consumer   messaging.destination.name = or
 
 ### 5.6 Apps
 
+A command that completes tries its outputs in order, and never an `Output(failed)` (APP-010):
+
 ```text
 Command(hello)                                 starts a trace   tessere.command.id = hello
 ├─ Workflow(@greet) > …
-├─ Output(failed)                              tessere.condition = false
+├─ Output(json)                                tessere.condition = false
 └─ Output(done)
 ```
+
+A command that fails tries only the outputs that replace the default, the command's `Output(failed)`, then the app's (APP-012):
+
+```text
+Command(hello)                                 starts a trace   failed
+├─ Workflow(@greet) > …                        failed
+├─ Output(failed)                              tessere.condition = false
+└─ Output(failed)                              the app's
+```
+
+(As drafted, this section had one tree with `Output(failed)` false, then `Output(done)`, a shape no run has.)
 
 ### 5.7 Connectors
 

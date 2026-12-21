@@ -533,7 +533,7 @@ describe('OpenApiConnector', () => {
         { spec, baseUrl, ...overrides },
         new Events(),
         telemetry.handle('OpenApiConnector', 'warehouse'),
-        { file: 'shop.tess', importChain: [], line: 41, column: 2 },
+        { source: { file: 'shop.tess', importChain: [], line: 41, column: 2 } },
       );
 
     it('makes each attempt a client span named for the connector as the script reaches it, with the operation', async () => {

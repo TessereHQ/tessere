@@ -530,24 +530,27 @@ export class McpListener implements IListener, IInjectable {
       );
     }
     const request: McpRequest = { method: 'POST', path: this.config.path ?? '/mcp', headers };
-    return context.execute({ values: { request }, session: this.session }, (execution) => {
-      if (execution.sessionError !== undefined) {
-        this.events.emit('session.unmapped', { error: execution.sessionError });
-      }
-      return this.current.run(execution, async (): Promise<McpReply> => {
+    return context.execute({ values: { request }, session: this.session }, (execution) =>
+      this.current.run(execution, async (): Promise<McpReply> => {
         const { content, structuredContent, isError } = await this.inSpan(
           'tools/call',
           name as string,
           undefined,
-          (span) => this.call(tool, args, context, undefined, span),
+          (span) => {
+            // In the listener's span, as the call is: it is the call's event.
+            if (execution.sessionError !== undefined) {
+              this.events.emit('session.unmapped', { error: execution.sessionError });
+            }
+            return this.call(tool, args, context, undefined, span);
+          },
         );
         return {
           content,
           ...(isRecord(structuredContent) ? { structuredContent } : {}),
           ...(isError === undefined ? {} : { isError }),
         };
-      });
-    });
+      }),
+    );
   }
 
   // One MCP server for one request, as the SDK's stateless serving asks for:

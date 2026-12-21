@@ -132,6 +132,20 @@ type Tool = { frames: ToolFrames } & (
 // a thread of its own, for a call that runs beside others (DBG-011).
 type ToolFrames = { readonly alone: DebugFrame; readonly parallel: DebugFrame };
 
+// The attributes of a tool's call, which its span carries (OBS-011, CORE-054):
+// `gen_ai.operation.name`, `execute_tool` as OpenTelemetry's conventions for
+// generative AI give it, the tool's name, as the system that runs it names
+// it, and the call's id. Where that name isn't the one the model used, such
+// as a connector's tool with a `prefix`, the model's is `tessere.tool.name`.
+function toolCallAttributes(call: ToolCallPart, name: string): TelemetryAttributes {
+  return {
+    'gen_ai.operation.name': 'execute_tool',
+    'gen_ai.tool.name': name,
+    'gen_ai.tool.call.id': call.id,
+    ...(name === call.name ? {} : { 'tessere.tool.name': call.name }),
+  };
+}
+
 // How far a run got, for its end's debug point: the turns it took.
 type RunCount = { turns: number };
 
@@ -163,6 +177,10 @@ export class Agent implements IWorkflow {
   // The name and attributes of its runs' span, built the first time it runs
   // while telemetry is on (OBS-006, OBS-011).
   private named: BlockSpan | undefined;
+  // The name and attributes of the span of each of its tools' call blocks,
+  // for a call that fails before its run or call starts, built the first
+  // time one does while telemetry is on.
+  private readonly toolSpans = new Map<AgentTool, BlockSpan>();
 
   /**
    * @param instructions The system prompt, the same on every run.
@@ -633,9 +651,10 @@ export class Agent implements IWorkflow {
   // A call has no span of the agent's: the tool's span is that of the run or
   // the call it starts, such as `Workflow(@find-order)` or
   // `McpConnector(@github)`, which its component starts, and to which the
-  // agent gives the tool call's attributes (OBS-011, CORE-054). A tool the
-  // model names but the agent doesn't have has no block, and so no span: its
-  // `tool.failed`, in the run's span, names it.
+  // agent gives the tool call's attributes (OBS-011, CORE-054). Only for a
+  // call that fails before that starts does the agent record it (`refused`).
+  // A tool the model names but the agent doesn't have has no block, and so
+  // no span: its `tool.failed`, in the run's span, names it.
   //
   // In debug mode, each call of a tool of the agent's is a frame, at the
   // tool's entry in its Tools, in which its workflow or agent runs, or its
@@ -699,6 +718,7 @@ export class Agent implements IWorkflow {
       });
     }
     if (params === undefined) {
+      this.refused(tool.call, call, call.name, unbound);
       return failed({ error: 'The tool failed' }, messageOf(unbound), unbound);
     }
     try {
@@ -772,9 +792,18 @@ export class Agent implements IWorkflow {
     if (this.debug.enabled) {
       await this.debug.point({ name: 'call', values: { request: { tool: tool.remote, args } } });
     }
+    // A connector that refuses the call before it goes out, by throwing
+    // rather than giving a promise, starts no span of its own.
+    let pending: Promise<ProvidedToolResult>;
+    try {
+      pending = this.asTool(call, tool.remote, () => tool.tools.call(tool.remote, args, signal));
+    } catch (error) {
+      this.refused(tool.tools, call, tool.remote, error);
+      pending = Promise.reject(error as Error);
+    }
     let result: ProvidedToolResult;
     try {
-      result = await this.asTool(call, tool.remote, () => tool.tools.call(tool.remote, args, signal));
+      result = await pending;
     } catch (error) {
       if (this.debug.enabled) {
         await this.debug.point({ name: 'response', values: {}, error });
@@ -789,23 +818,44 @@ export class Agent implements IWorkflow {
 
   // Runs `fn`, the run or the call that a tool starts, with the tool call's
   // attributes under `TOOL_CALL`, which its component puts on its span, the
-  // tool's (OBS-011, CORE-054): `gen_ai.operation.name`, `execute_tool` as
-  // OpenTelemetry's conventions for generative AI give it, the tool's name,
-  // as the system that runs it names it, and the call's id. Where that name
-  // isn't the one the model used, such as a connector's tool with a
-  // `prefix`, the model's is `tessere.tool.name`. While telemetry is off,
-  // nothing is given (OBS-006).
+  // tool's (OBS-011, CORE-054). While telemetry is off, nothing is given
+  // (OBS-006).
   private asTool<T>(call: ToolCallPart, name: string, fn: () => Promise<T>): Promise<T> {
     if (!this.telemetry.enabled) {
       return fn();
     }
-    const attributes: TelemetryAttributes = {
-      'gen_ai.operation.name': 'execute_tool',
-      'gen_ai.tool.name': name,
-      'gen_ai.tool.call.id': call.id,
-      ...(name === call.name ? {} : { 'tessere.tool.name': call.name }),
-    };
-    return this.context.withValue(TOOL_CALL, attributes, fn);
+    return this.context.withValue(TOOL_CALL, toolCallAttributes(call, name), fn);
+  }
+
+  // Records the span of a tool's call block, whose call failed before its run
+  // or call started, and so before that started a span, the tool's: a
+  // bound parameter without a value (AGT-011), or a connector that refused
+  // the call before it went out. An error is recorded on the span of the
+  // block where it occurred (OBS-011): named as the tool's span is, such as
+  // `Workflow(@find-order)` or `McpConnector(@github)`, internal, since no
+  // call went out, at the entry in the agent's `Tools`, with the tool call's
+  // attributes, failed, and ended at once. While telemetry is off, nothing
+  // is recorded (OBS-006).
+  private refused(entry: AgentTool, call: ToolCallPart, name: string, error: unknown): void {
+    if (!this.telemetry.enabled) {
+      return;
+    }
+    let named = this.toolSpans.get(entry);
+    if (named === undefined) {
+      const type =
+        entry instanceof ConnectorTools
+          ? entry.getConnectorType()
+          : entry.getTarget() instanceof Agent
+            ? 'Agent'
+            : 'Workflow';
+      named = blockSpan(type, entry.getId(), { reference: true, source: entry.getSource() });
+      this.toolSpans.set(entry, named);
+    }
+    const span = this.telemetry.startSpan(named.name, {
+      attributes: { ...toolCallAttributes(call, name), ...named.attributes },
+    });
+    span.fail(error);
+    span.end();
   }
 
   // Runs `fn`, the tools of a turn, with what this run shares with the code

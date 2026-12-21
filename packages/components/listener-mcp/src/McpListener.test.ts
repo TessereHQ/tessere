@@ -1160,6 +1160,27 @@ describe('telemetry (OBS-003, OBS-004, OBS-011)', () => {
       expect.objectContaining({ name: 'McpListener(order-tools)', traceId: TRACE_ID, parentSpanId: PARENT_ID }),
     ]);
   });
+
+  it("emits the events of a call it is given to handle in the listener's span, a session mapping that fails too", async () => {
+    const telemetry = new RecordingTelemetry();
+    const events = new Events();
+    events.current = () => telemetry.current()?.spanId;
+    const listener = new McpListener('order-tools', { port: 0 }, new Logs(), events, undefined, {
+      telemetry: telemetry.handle('McpListener', 'order-tools'),
+      session: { resolve: () => Promise.reject(new Error('No headers')) },
+    });
+    listener.setTools([plain]);
+    await listener.inject(
+      contextOf(() => Promise.resolve({})),
+      { tool: 'find-orders', arguments: ORDERS },
+    );
+    const [server] = telemetry.named('McpListener(order-tools)');
+    expect(server?.spanId).toBeDefined();
+    expect(events.spans).toEqual([
+      ['session.unmapped', server?.spanId],
+      ['tool.completed', server?.spanId],
+    ]);
+  });
 });
 
 describe('debug points (DBG-011)', () => {

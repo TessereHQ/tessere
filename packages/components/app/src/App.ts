@@ -657,7 +657,9 @@ export class App implements IApp {
   // Undefined `message` says only that the command failed: the log says why.
   // Each output tried has a span inside the command's: the command's, with
   // the `@` if it is the app's reached through a reference, and the app's,
-  // which replaces the default, without it. The default has none.
+  // which replaces the default, without it. Each is tried once: the app's
+  // isn't tried again when the command's is that output, reached through a
+  // reference. The default has none.
   private async fail(
     command: Command,
     execution: Execution,
@@ -666,9 +668,10 @@ export class App implements IApp {
     message?: string,
   ): Promise<number> {
     const own = command.getFailedOutput();
+    const shared = this.outputs.find((output) => output.getId() === FAILED);
     const replacements: [Output | undefined, boolean][] = [
       [own, own !== undefined && this.outputs.includes(own)],
-      [this.outputs.find((output) => output.getId() === FAILED), false],
+      [shared === own ? undefined : shared, false],
     ];
     try {
       execution.set('error', error);

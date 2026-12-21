@@ -133,15 +133,7 @@ export class RequestSpans {
     const [own = '', ...above] = keysOf(path);
     let shared = this.fields.get(own);
     if (shared === undefined) {
-      let parent = this.span;
-      for (const key of above) {
-        const found = this.fields.get(key);
-        if (found !== undefined) {
-          parent = found.span;
-          break;
-        }
-      }
-      shared = this.open(parent, name(), true);
+      shared = this.open(this.above(above), name(), true);
       this.fields.set(own, shared);
     }
     return shared;
@@ -150,16 +142,19 @@ export class RequestSpans {
   /**
    * What holds the blocks tried for the items of a field without a
    * resolver, such as an error of the listener's that replaces its own: the
-   * request's span, for each path apart. Undefined once the operation has run.
+   * span of the nearest field above it that has one, where a field's span
+   * would be, or else the request's, for each path apart, so that the items
+   * of a field share the spans of the blocks tried for them. Undefined once
+   * the operation has run.
    */
   anchor(path: Path): SharedSpan | undefined {
     if (this.closed) {
       return undefined;
     }
-    const [own = ''] = keysOf(path);
+    const [own = '', ...above] = keysOf(path);
     let anchor = this.anchors.get(own);
     if (anchor === undefined) {
-      anchor = new SharedSpan(this.span, false);
+      anchor = new SharedSpan(this.above(above), false);
       this.anchors.set(own, anchor);
     }
     return anchor;
@@ -188,6 +183,18 @@ export class RequestSpans {
     for (const shared of this.opened) {
       shared.end();
     }
+  }
+
+  // The span of the nearest of the fields `keys` names that has one,
+  // nearest first, or else the request's.
+  private above(keys: readonly string[]): ISpan {
+    for (const key of keys) {
+      const found = this.fields.get(key);
+      if (found !== undefined) {
+        return found.span;
+      }
+    }
+    return this.span;
   }
 
   // Starts a span inside `parent`, on the clock it ends by.

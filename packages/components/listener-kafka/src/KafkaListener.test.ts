@@ -57,6 +57,8 @@ type FakeProducer = {
   options: KafkaProducerOptions | undefined;
   topics: Set<string>;
   sent: { topic: string; records: readonly ProducedRecord[] }[];
+  // The span current at each send that succeeds, and whether it had ended then.
+  spans: { spanId: string | undefined; ended: boolean }[];
   // How many sends fail before one succeeds.
   failures: number;
   closed: number;
@@ -131,6 +133,9 @@ jest.unstable_mockModule('./Client', () => ({
           return Promise.reject(new Error('NOT_ENOUGH_REPLICAS'));
         }
         producer.sent.push({ topic, records });
+        const spanId = telemetry.current()?.spanId;
+        const ended = telemetry.spans.find((span) => span.spanId === spanId)?.endTime !== undefined;
+        producer.spans.push({ spanId, ended });
         return Promise.resolve(records.map(() => ({ partition: 0, offset: 0 })));
       },
       close: () => {
@@ -361,6 +366,7 @@ beforeEach(() => {
     options: undefined,
     topics: new Set(['shop.orders', 'shop.returns', 'shop.orders.dead']),
     sent: [],
+    spans: [],
     failures: 0,
     closed: 0,
   };
@@ -913,6 +919,12 @@ describe('KafkaListener', () => {
       deadLetter: 'shop.orders.dead',
       attempts: 1,
     });
+    // The send is the route's work, in its span, which has failed and ends after it.
+    const [placed] = telemetry.named('Route(placed)');
+    expect(producer.spans).toEqual([{ spanId: placed?.spanId, ended: false }]);
+    expect(placed?.failure).toMatchObject({ type: 'PG_CONNECTION' });
+    // The send has no span of its own.
+    expect(telemetry.spans.map(({ name }) => name)).toEqual(['KafkaListener(shop)', 'Route(placed)']);
     await shop.stop();
     expect(commits()).toEqual([{ topic: 'shop.orders', partition: 1, offset: 10 }]);
   });

@@ -74,15 +74,27 @@ The type takes its telemetry handle as `$telemetry` (FW-016), which records noth
 
 Its spans mirror the script (OBS-011, [Telemetry](../SPEC.md#telemetry)):
 
+A command that completes:
+
 ```text
 Command(hello)                                 starts a trace   tessere.command.id = hello
 ├─ Workflow(@greet) > …
-├─ Output(failed)                              tessere.condition = false
+├─ Output(json)                                tessere.condition = false
 └─ Output(done)
 ```
 
+A command whose workflow fails, which tries only the outputs that replace the default, the command's `Output(failed)`, then the app's:
+
+```text
+Command(hello)                                 starts a trace   failed
+├─ Workflow(@greet) > …                        failed
+├─ Output(failed)                              tessere.condition = false
+└─ Output(failed)                              the app's
+```
+
 - **A command's run** is in a span that starts a trace of its own, since nothing calls it, named for the command as the script writes it, `Command(hello)`, with `tessere.block.type`, `tessere.block.id`, and, for a command written in a script, `code.file.path` and `code.line.number`, where it is written (its `$source`); and `tessere.command.id`, `tessere.session.id`, `tessere.session.<name>` for each `Session` value that the command's `traced` names (LSN-011), `tessere.outcome`, `completed` or `failed`, and `tessere.exit_code`. It holds the span of the run of the workflow or agent its call starts, `Workflow(@greet)` or `Agent(@assistant)`, which that names: the call and its run are one span. A command that fails fails the span. `App` is the resource, which telemetry names with its `name`, and has no span of its own. All its spans are `internal`.
-- **Each output tried** has a span inside the command's, named as the script writes it, `Output(done)`, `Output` for one without an id, and `Output(@json)` for one of the app's that the command reaches through a reference, with `tessere.block.type`, `tessere.block.id`, the output's `code.file.path` and `code.line.number`, and, for one with a condition, its result as `tessere.condition`. A span whose condition is false ends at once, and doesn't fail; the outputs after the one written are never tried, and have none. An output whose expressions fail, or whose value can't be written, fails its span. When a command fails, the command's `Output(failed)` and the app's are tried the same way, the app's, which replaces the default, named without the `@`; the default output, which no block writes, has none. The app builds each span's name and attributes once, the first time telemetry records one.
+- **Each output tried** has a span inside the command's, named as the script writes it, `Output(done)`, `Output` for one without an id, and `Output(@json)` for one of the app's that the command reaches through a reference, with `tessere.block.type`, `tessere.block.id`, the output's `code.file.path` and `code.line.number`, and, for one with a condition, its result as `tessere.condition`. A span whose condition is false ends at once, and doesn't fail; the outputs after the one written are never tried, and have none. An output whose expressions fail, or whose value can't be written, fails its span. A command that completes never tries an `Output(failed)`. When a command fails, only the outputs that replace the default are tried, the same way: the command's `Output(failed)`, then the app's, which is named without the `@`. When the command's is the app's, reached through a reference, it is tried once, as `Output(@failed)`. The default output, which no block writes, has none. The app builds each span's name and attributes once, the first time telemetry records one.
+- **Its events** (APP-015) are emitted in the command's span, never an output's: `command.started`, `command.completed`, `command.failed` and `session.unmapped`. `command.rejected`, for a line the CLI can't read, is emitted before any span, since no command runs; so is the `command.failed` of a command for which no execution could be started.
 - **`tessere.command.duration`**, a histogram of the duration of each run, with `tessere.command.id` and `tessere.outcome`.
 
 ## Unit tests

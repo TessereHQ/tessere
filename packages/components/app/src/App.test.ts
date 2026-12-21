@@ -842,6 +842,24 @@ describe('App', () => {
       ]);
     });
 
+    it("tries the app's Output(failed) once when the command reaches it through a reference, and its condition doesn't hold", async () => {
+      const resolver = resolverOf(() => Promise.reject(new Error('Down')));
+      const shared = new Output({
+        id: 'failed',
+        condition: expr((context) => (context.error as { code?: unknown }).code === 'HEAVY'),
+        stderr: expr(() => 'Heavy'),
+      });
+      const { app, telemetry } = appOf([new Command('quote', quoteOptions([shared]))], { outputs: [shared] });
+      // The default is written, as when the app's is tried alone.
+      expect((await run(app, ['quote', '--country', 'NL'], contextOf(resolver.resolve))).stderr).toBe(
+        'teashop quote: Down\n',
+      );
+      expect(tree(telemetry)).toEqual([
+        ['Command(quote)', undefined, undefined],
+        ['Output(@failed)', 'Command(quote)', false],
+      ]);
+    });
+
     it('gives the default output, which no block writes, no span, and fails the span of an output whose expressions fail', async () => {
       const resolver = resolverOf(() => Promise.reject(new Error('Down')));
       const broken = new Output({
