@@ -1,5 +1,14 @@
-import type { Config, IConnector, IEventEmitter, IHistogram, ILogger, ITelemetry } from '@tessere/core';
-import { NOOP_TELEMETRY } from '@tessere/core';
+import type {
+  BlockSpan,
+  Config,
+  IConnector,
+  IEventEmitter,
+  IHistogram,
+  ILogger,
+  ITelemetry,
+  SourceLocation,
+} from '@tessere/core';
+import { blockSpan, NOOP_TELEMETRY } from '@tessere/core';
 import type {
   ClientReply,
   ClientTlsSettings,
@@ -73,6 +82,8 @@ export type GrpcConnectorOptions = {
   readonly description?: string | undefined;
   /** A client span for each attempt of a call, and its duration (OBS-003, OBS-004). Undefined to record nothing. */
   readonly telemetry?: ITelemetry | undefined;
+  /** Where the script defines the connector, its `$source`, for its spans. Undefined for one made in code. */
+  readonly source?: SourceLocation | undefined;
 };
 
 const TYPE = 'GrpcConnector';
@@ -125,6 +136,10 @@ export class GrpcConnector implements IConnector<GrpcConnectorRequest, GrpcConne
   private readonly telemetry: ITelemetry;
   private readonly durations: IHistogram;
   private readonly serverAddress: { readonly address: string | undefined; readonly port: number | undefined };
+  private readonly source: SourceLocation | undefined;
+  // The name and attributes of each attempt's span, built the first time
+  // telemetry is on, and kept, since they are the same for every call.
+  private named: BlockSpan | undefined;
 
   /**
    * @param logger The system log, for its warnings.
@@ -175,6 +190,7 @@ export class GrpcConnector implements IConnector<GrpcConnectorRequest, GrpcConne
     this.retryDelay = config.retryDelay ?? DEFAULT_RETRY_DELAY;
     this.description = options.description;
     this.telemetry = options.telemetry ?? NOOP_TELEMETRY;
+    this.source = options.source;
     this.client = new GrpcClient({
       address: config.address,
       what: this.what,
@@ -329,7 +345,10 @@ export class GrpcConnector implements IConnector<GrpcConnectorRequest, GrpcConne
     }
   }
 
-  // One attempt of a call, in a client span of its own, which carries its
+  // One attempt of a call, in a client span of its own, named for the
+  // connector as the script reaches it, through a reference,
+  // `GrpcConnector(@stock)` (OBS-011), with the attributes that the
+  // conventions' name is made of, the service and the method. It carries its
   // trace on in the call's metadata.
   private async attempt(
     call: { method: GrpcMethod; bytes: Uint8Array; metadata: MetadataEntries; timeout: number },
@@ -347,13 +366,18 @@ export class GrpcConnector implements IConnector<GrpcConnectorRequest, GrpcConne
       'server.address': this.serverAddress.address,
       'server.port': this.serverAddress.port,
     };
+    this.named ??= blockSpan(TYPE, this.id, { reference: true, source: this.source });
+    const named = this.named;
     const start = performance.now();
     // The span fails with the status's name, as OpenTelemetry's conventions
     // for RPC say: the error leaves the span as a value, so that the span
     // doesn't take its code instead.
     const outcome = await this.telemetry.span(
-      method.fullName,
-      { kind: 'client', attributes: { ...attributes, 'tessere.attempt': attempt > 1 ? attempt : undefined } },
+      named.name,
+      {
+        kind: 'client',
+        attributes: { ...named.attributes, ...attributes, 'tessere.attempt': attempt > 1 ? attempt : undefined },
+      },
       async (span): Promise<{ reply: ClientReply } | { error: unknown; status: StatusName }> => {
         const carrier: Record<string, string> = {};
         this.telemetry.inject(carrier);

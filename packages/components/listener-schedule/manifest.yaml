@@ -154,7 +154,16 @@ types:
           $id,
           '@Logger',
           $events,
-          { description, enabled, config: Config, session: Session, traced, telemetry: $telemetry, debug: $debug },
+          {
+            description,
+            enabled,
+            config: Config,
+            session: Session,
+            traced,
+            telemetry: $telemetry,
+            debug: $debug,
+            source: $source,
+          },
         ]
       calls:
         - method: setSchedules

@@ -366,6 +366,7 @@ type OtlpSpan = {
 };
 type Traces = { resourceSpans: { scopeSpans: { spans: OtlpSpan[] }[] }[] };
 
+const INTERNAL = 1;
 const SERVER = 2;
 const CLIENT = 3;
 const MESSAGE_ID = /^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -596,11 +597,40 @@ describe('a SOAP listener and connector', () => {
     const spans = receiver.traces.flatMap(({ resourceSpans }) =>
       resourceSpans.flatMap(({ scopeSpans }) => scopeSpans.flatMap(({ spans: own }) => own)),
     );
-    const request = spans.find(({ name }) => name === 'POST /orders11');
-    expect(request).toBeDefined();
-    const trace = spans.filter(({ traceId }) => traceId === request?.traceId);
-    const sent = trace.find(({ name, kind }) => name === 'ShopService/PlaceOrder' && kind === CLIENT);
-    const served = trace.find(({ name, kind }) => name === 'ShopService/PlaceOrder' && kind === SERVER);
+    const sent = spans.find(
+      ({ name, attributes }) =>
+        name === 'SoapConnector(@orders11)' && attributesOf(attributes)['rpc.method'] === 'PlaceOrder',
+    );
+    const trace = spans.filter(({ traceId }) => traceId === sent?.traceId);
+    // The API's spans mirror its script (OBS-011), from its listener down to
+    // the connector's call, whose direct child is the server span of the
+    // SOAP listener, with its workflow inside.
+    const byId = new Map(trace.map((span) => [span.spanId, span]));
+    const pathOf = (span: OtlpSpan): string => {
+      const parent = byId.get(span.parentSpanId ?? '');
+      return parent === undefined ? span.name : `${pathOf(parent)} > ${span.name}`;
+    };
+    const handler = 'HttpListener(api) > Route(call-orders11) > Handler';
+    const call = `${handler} > Workflow(@via-orders11) > ConnectorStep(call) > SoapConnector(@orders11)`;
+    const tree = trace.map((span): [string, number] => [pathOf(span), span.kind]);
+    expect(tree.sort(([a], [b]) => (a < b ? -1 : 1))).toEqual([
+      ['HttpListener(api)', SERVER],
+      ['HttpListener(api) > Route(call-orders11)', INTERNAL],
+      [handler, INTERNAL],
+      [`${handler} > Responder`, INTERNAL],
+      [`${handler} > Workflow(@via-orders11)`, INTERNAL],
+      [`${handler} > Workflow(@via-orders11) > ConnectorStep(call)`, INTERNAL],
+      [call, CLIENT],
+      [`${call} > ShopService/PlaceOrder`, SERVER],
+      [`${call} > ShopService/PlaceOrder > Workflow(@place-order)`, INTERNAL],
+      [`${call} > ShopService/PlaceOrder > Workflow(@place-order) > DataStep(placed)`, INTERNAL],
+    ]);
+    const request = trace.find(({ name }) => name === 'HttpListener(api)');
+    expect(attributesOf(request?.attributes ?? [])).toMatchObject({
+      'http.request.method': 'POST',
+      'http.route': '/orders11',
+    });
+    const served = trace.find(({ name }) => name === 'ShopService/PlaceOrder');
     expect(served?.parentSpanId).toBe(sent?.spanId);
     expect(attributesOf(sent?.attributes ?? [])).toMatchObject({
       'rpc.system': 'soap',
@@ -616,8 +646,5 @@ describe('a SOAP listener and connector', () => {
       'tessere.route.id': 'place-order',
       'tessere.component.id': 'shop',
     });
-    expect(
-      trace.some(({ name, parentSpanId }) => name === 'workflow place-order' && parentSpanId === served?.spanId),
-    ).toBe(true);
   });
 });

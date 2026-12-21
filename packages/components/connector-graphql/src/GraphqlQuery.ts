@@ -1,6 +1,10 @@
+import type { SourceLocation } from '@tessere/core';
+
 /** What a `GraphqlQuery` may be made without. */
 export type GraphqlQueryOptions = {
   readonly description?: string | undefined;
+  /** Where the script defines the query, its `$source`, for its spans. Undefined for one made in code. */
+  readonly source?: SourceLocation | undefined;
 };
 
 /**
@@ -25,5 +29,9 @@ export class GraphqlQuery {
 
   getDescription(): string | undefined {
     return this.options.description;
+  }
+
+  getSource(): SourceLocation | undefined {
+    return this.options.source;
   }
 }

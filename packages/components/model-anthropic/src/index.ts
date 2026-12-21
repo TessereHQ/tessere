@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import type { ClientOptions } from '@anthropic-ai/sdk';
-import type { Config, IEventEmitter, ITelemetry } from '@tessere/core';
+import type { Config, IEventEmitter, ITelemetry, SourceLocation } from '@tessere/core';
 import { AbstractModel, isOpen, outputInstruction, toStrict, toStructuredOutput } from '@tessere/agent';
 import type { AssistantMessage, ModelEvent, ModelMessage, ModelReply, ModelRequest, ModelStop } from '@tessere/agent';
 
@@ -121,8 +121,11 @@ export class AnthropicModel extends AbstractModel {
   private readonly client: Anthropic;
 
   /**
-   * @param telemetry The type's `$telemetry`, which records each call
-   *   (OBS-003). Undefined to record nothing.
+   * @param telemetry The type's `$telemetry`, which records each call in a
+   *   span named after the model, such as `AnthropicModel(@claude)` (OBS-003,
+   *   OBS-011). Undefined to record nothing.
+   * @param source Where the model is written, which its span names
+   *   (`$source`).
    */
   constructor(
     id: string,
@@ -130,8 +133,9 @@ export class AnthropicModel extends AbstractModel {
     private readonly config: AnthropicModelConfig,
     events: IEventEmitter<ModelEvent>,
     telemetry?: ITelemetry,
+    source?: SourceLocation,
   ) {
-    super(id, description, events, telemetry);
+    super(id, description, events, telemetry, source);
     // The SDK traces its own calls through OpenTelemetry's global tracer
     // provider, which the engine registers. The model's own span is the
     // call's, as it is for every provider (AGT-041), so the SDK's is off.
@@ -144,7 +148,7 @@ export class AnthropicModel extends AbstractModel {
     });
   }
 
-  /** Its type as scripts write it (CORE-001), which names the debug frame of a prompt step's calls. */
+  /** Its type as scripts write it (CORE-001), which names its spans and the debug frame of a prompt step's calls. */
   getType(): string {
     return 'AnthropicModel';
   }

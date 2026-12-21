@@ -1,10 +1,12 @@
 import type {
+  BlockSpan,
   Config,
   IDebugger,
   IEventEmitter,
   IExecutionContext,
   IHistogram,
   IResolver,
+  ISpan,
   ITelemetry,
   IWorkflow,
   LogLevel,
@@ -18,6 +20,7 @@ import type {
   WorkflowSignature,
 } from '@tessere/core';
 import {
+  blockSpan,
   debugName,
   DomainError,
   errorType,
@@ -26,6 +29,7 @@ import {
   NOOP_TELEMETRY,
   parseLogLevel,
   PROGRESS,
+  TOOL_CALL,
   WorkflowParamsError,
 } from '@tessere/core';
 import { checkValue, redact, toData } from '@tessere/schema';
@@ -33,13 +37,14 @@ import type { IStep, StepOutcome } from './Context';
 import { DebugValues } from './Debug';
 import { assertSchema, ParamsChecker } from './Params';
 import type { WorkflowParams } from './Params';
-import { errorData, inScope, since, sourceAttributes, StepFailure, StepRunner, storedValue } from './Runner';
+import { errorData, inScope, since, StepFailure, StepRunner, storedValue } from './Runner';
 import type { WorkflowEvent } from './Runner';
 import { ForEachStep } from './Step/ForEachStep';
 
 export type {
   IStep,
   IStepRunner,
+  StepBlock,
   StepContext,
   StepItem,
   StepOutcome,
@@ -48,7 +53,7 @@ export type {
   StepStart,
 } from './Context';
 export { DebugValues } from './Debug';
-export { sourceAttributes, StepConditionError, StepResultError, StepRunner } from './Runner';
+export { StepConditionError, StepResultError, StepRunner } from './Runner';
 export type { WorkflowEvent } from './Runner';
 export { State, StateError, StateDuplicateError, StateNotFoundError } from './State';
 export type { IWorkflowState, WorkflowSnapshot } from './State';
@@ -115,9 +120,9 @@ export type WorkflowOptions = {
    */
   formats?: SchemaFormats | undefined;
   /**
-   * The workflow's `$telemetry`, in which each run and each step that runs
-   * gets a span (OBS-003), and each run's duration is recorded (OBS-004).
-   * Undefined to record nothing.
+   * The workflow's `$telemetry`, in which each run and each step that is
+   * tried gets a span (OBS-003, OBS-011), and each run's duration is
+   * recorded (OBS-004). Undefined to record nothing.
    */
   telemetry?: ITelemetry | undefined;
   /**
@@ -158,6 +163,9 @@ export class Workflow implements IWorkflow {
   private readonly values: DebugValues;
   private readonly source: SourceLocation | undefined;
   private readonly durations: IHistogram;
+  // The name and attributes of its runs' spans, built the first time it runs
+  // while telemetry is on, and kept: they are the same for every run.
+  private named: BlockSpan | undefined;
 
   /**
    * @param context The execution context, `$context`, in which the workflow
@@ -248,15 +256,54 @@ export class Workflow implements IWorkflow {
    * by its id, also when one of them halted or failed. A test reads it.
    */
   async runWithState(request: WorkflowRequest | undefined, config: Config): Promise<WorkflowRun> {
+    // While telemetry is off, nothing is built for it (OBS-006).
+    if (!this.telemetry.enabled) {
+      return this.runIn(NOOP_SPAN, false, request, config);
+    }
+    // The run has a span, named as the script reaches the workflow, always
+    // through a reference, such as `Workflow(@order)`, in which its events are
+    // emitted and its steps run (OBS-003, OBS-011). It starts before the
+    // parameters are checked, so that a run whose parameters are refused has
+    // one, which fails, as a call that failed. A run that an agent started as
+    // its tool puts the tool call's attributes on its span, its own winning,
+    // and runs its steps without them (CORE-054).
+    this.named ??= blockSpan('Workflow', this.id, { reference: true, source: this.source });
+    const tool = this.context.get(TOOL_CALL);
+    const span = this.telemetry.startSpan(this.named.name, {
+      attributes: {
+        ...tool,
+        ...this.named.attributes,
+        'tessere.workflow.id': this.id,
+        'tessere.session.id': this.context.session()?.id,
+      },
+    });
+    const run = () => span.run(() => this.runIn(span, true, request, config));
+    return tool === undefined || Object.keys(tool).length === 0 ? run() : this.context.withValue(TOOL_CALL, {}, run);
+  }
+
+  // Runs the workflow in its span, which it ends: checks its parameters, then
+  // runs it in its scope and its frame. `on` says whether telemetry is on.
+  private async runIn(
+    span: ISpan,
+    on: boolean,
+    request: WorkflowRequest | undefined,
+    config: Config,
+  ): Promise<WorkflowRun> {
     // Check the parameters against `Params`, and its rules. The caller turns
     // the error into its own response, such as a 500 from an HTTP listener,
     // whose script gave them (LSN-009), or a tool's result that tells a model
     // what is wrong with its arguments. The workflow has not started, so it
-    // emits nothing.
+    // emits nothing, and opens no frame, but its span fails.
     let params: WorkflowRequest;
     try {
       params = await this.params.check(request, config);
     } catch (error) {
+      if (on) {
+        span.fail(error);
+        // A run whose parameters are refused is a call that failed (OBS-011).
+        span.setAttributes({ 'tessere.outcome': 'failed' });
+      }
+      span.end();
       return error instanceof WorkflowParamsError
         ? { kind: 'rejected', error }
         : { kind: 'failed', error, state: Object.freeze({}) };
@@ -265,92 +312,78 @@ export class Workflow implements IWorkflow {
     // A workflow that a step runs has steps of its own: the caller's step is
     // not one of them, so its records name none until one of its own runs,
     // nor the item of a for-each step's run that calls it.
-    // The run has a span, in which its events are emitted and its steps run
-    // (OBS-003), and a debug frame, in which its steps report their points
-    // (DBG-011).
-    const frame = { name: debugName('Workflow', this.id), source: this.source };
+    // The run has a debug frame, in which its steps report their points
+    // (DBG-011), named as its span is.
+    const frame = { name: debugName('Workflow', this.id, { reference: true }), source: this.source };
     return inScope(this.context, { workflowId: this.id, stepId: undefined, index: undefined }, this.logLevel, () =>
-      this.debug.frame(frame, () => this.runChecked(params, config)),
+      this.debug.frame(frame, () => this.runChecked(span, on, params, config)),
     );
   }
 
-  // Runs the workflow with parameters it has checked, in its scope and its
-  // frame.
-  private runChecked(params: WorkflowRequest, config: Config): Promise<WorkflowRun> {
-    // While telemetry is off, nothing is built for it (OBS-006).
-    const on = this.telemetry.enabled;
-    const span = on
-      ? this.telemetry.startSpan(`workflow ${this.id}`, {
-          attributes: {
-            'tessere.workflow.id': this.id,
-            'tessere.session.id': this.context.session()?.id,
-            ...sourceAttributes(this.source),
-          },
-        })
-      : NOOP_SPAN;
-    return span.run(async (): Promise<WorkflowRun> => {
-      const start = performance.now();
-      // A client following the run sees it start once its parameters are
-      // accepted, so that a rejected request is still answered as one.
-      this.context.get(PROGRESS)?.started(this.id);
-      // Values the schemas mark sensitive are left out of the events (WF-024).
-      this.events.emit('workflow.started', () => ({ params: redact(this.params.getSchema(), params) }));
+  // Runs the workflow with parameters it has checked, in its span, which it
+  // ends, its scope and its frame.
+  private async runChecked(span: ISpan, on: boolean, params: WorkflowRequest, config: Config): Promise<WorkflowRun> {
+    const start = performance.now();
+    // A client following the run sees it start once its parameters are
+    // accepted, so that a rejected request is still answered as one.
+    this.context.get(PROGRESS)?.started(this.id);
+    // Values the schemas mark sensitive are left out of the events (WF-024).
+    this.events.emit('workflow.started', () => ({ params: redact(this.params.getSchema(), params) }));
+    if (this.debug.enabled) {
+      await this.debug.point({ name: 'start', source: this.source, values: { params: this.values.params(params) } });
+    }
+    const state: { values: Readonly<Record<string, unknown>> } = { values: Object.freeze({}) };
+    try {
+      const result = await this.runSteps(params, config, state);
+      const duration = since(start);
+      this.events.emit('workflow.completed', () => ({ result: redact(this.result, result), duration }));
       if (this.debug.enabled) {
-        await this.debug.point({ name: 'start', source: this.source, values: { params: this.values.params(params) } });
+        await this.debug.point({
+          name: 'end',
+          values: {
+            params: this.values.params(params),
+            state: this.values.state(state.values),
+            result: this.values.result(result),
+          },
+        });
       }
-      const state: { values: Readonly<Record<string, unknown>> } = { values: Object.freeze({}) };
-      try {
-        const result = await this.runSteps(params, config, state);
-        const duration = since(start);
-        this.events.emit('workflow.completed', () => ({ result: redact(this.result, result), duration }));
-        if (this.debug.enabled) {
-          await this.debug.point({
-            name: 'end',
-            values: {
-              params: this.values.params(params),
-              state: this.values.state(state.values),
-              result: this.values.result(result),
-            },
-          });
-        }
-        if (on) {
-          span.setAttributes({ 'tessere.outcome': 'completed' });
-          this.durations.record(duration, { 'tessere.workflow.id': this.id, 'tessere.outcome': 'completed' });
-        }
-        return { kind: 'completed', result, state: state.values };
-      } catch (thrown) {
-        const failure = thrown instanceof StepFailure ? thrown : undefined;
-        const error = failure === undefined ? thrown : failure.error;
-        const duration = since(start);
-        // The end of a run that failed reports its failure: one outside its
-        // steps, such as of its Result, first here (DBG-011).
-        if (this.debug.enabled) {
-          const left = failure?.values ?? state.values;
-          await this.debug.point({
-            name: 'end',
-            values: { params: this.values.params(params), state: this.values.state(left) },
-            error,
-          });
-        }
-        this.events.emit('workflow.failed', () => ({
-          ...(failure === undefined ? {} : { step: failure.step }),
-          error: errorData(error),
-          duration,
-        }));
-        if (on) {
-          span.fail(error);
-          span.setAttributes({ 'tessere.outcome': 'failed' });
-          this.durations.record(duration, {
-            'tessere.workflow.id': this.id,
-            'tessere.outcome': 'failed',
-            'error.type': errorType(error),
-          });
-        }
-        return { kind: 'failed', error, state: failure?.values ?? state.values };
-      } finally {
-        span.end();
+      if (on) {
+        span.setAttributes({ 'tessere.outcome': 'completed' });
+        this.durations.record(duration, { 'tessere.workflow.id': this.id, 'tessere.outcome': 'completed' });
       }
-    });
+      return { kind: 'completed', result, state: state.values };
+    } catch (thrown) {
+      const failure = thrown instanceof StepFailure ? thrown : undefined;
+      const error = failure === undefined ? thrown : failure.error;
+      const duration = since(start);
+      // The end of a run that failed reports its failure: one outside its
+      // steps, such as of its Result, first here (DBG-011).
+      if (this.debug.enabled) {
+        const left = failure?.values ?? state.values;
+        await this.debug.point({
+          name: 'end',
+          values: { params: this.values.params(params), state: this.values.state(left) },
+          error,
+        });
+      }
+      this.events.emit('workflow.failed', () => ({
+        ...(failure === undefined ? {} : { step: failure.step }),
+        error: errorData(error),
+        duration,
+      }));
+      if (on) {
+        span.fail(error);
+        span.setAttributes({ 'tessere.outcome': 'failed' });
+        this.durations.record(duration, {
+          'tessere.workflow.id': this.id,
+          'tessere.outcome': 'failed',
+          'error.type': errorType(error),
+        });
+      }
+      return { kind: 'failed', error, state: failure?.values ?? state.values };
+    } finally {
+      span.end();
+    }
   }
 
   /**

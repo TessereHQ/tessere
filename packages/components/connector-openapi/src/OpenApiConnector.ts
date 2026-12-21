@@ -1,4 +1,4 @@
-import type { IConnector, IEventEmitter, ITelemetry } from '@tessere/core';
+import type { IConnector, IEventEmitter, ITelemetry, SourceLocation } from '@tessere/core';
 import { HttpConnector, HttpConnectorRequestError } from '@tessere/connector-http';
 import type { HttpConnectorConfig, HttpConnectorEvent, HttpConnectorResponse } from '@tessere/connector-http';
 import { OpenApiDocumentError, readDocument } from '@tessere/openapi';
@@ -18,6 +18,8 @@ export type OpenApiConnectorConfig = HttpConnectorConfig & {
  * it sends, that the document was read, and a request it didn't send.
  */
 export type OpenApiConnectorEvent = HttpConnectorEvent | 'document.checked' | 'call.rejected';
+
+const TYPE = 'OpenApiConnector';
 
 // The problems of a request's errors, one by one, for an event: where each
 // is, its code and its message, as the OpenAPI listener reports those of a
@@ -60,8 +62,10 @@ export class OpenApiConnector implements IConnector<OpenApiConnectorRequest, Htt
 
   /**
    * @param telemetry The connector's `$telemetry`, which the HTTP connector
-   *   it calls through records each attempt's span in, named for the
-   *   operation's path. Undefined to record nothing.
+   *   it calls through records each attempt's span in, named for this
+   *   connector, `OpenApiConnector(@stock)`. Undefined to record nothing.
+   * @param source Where the script defines the connector, its `$source`, for
+   *   its spans. Undefined for one made in code.
    */
   constructor(
     private readonly id: string,
@@ -69,9 +73,10 @@ export class OpenApiConnector implements IConnector<OpenApiConnectorRequest, Htt
     private readonly config: OpenApiConnectorConfig,
     private readonly events: IEventEmitter<OpenApiConnectorEvent>,
     telemetry?: ITelemetry,
+    source?: SourceLocation,
   ) {
     const { spec: _spec, ...http } = config;
-    this.http = new HttpConnector(id, description, http, events, telemetry);
+    this.http = new HttpConnector(id, description, http, events, telemetry, { source, spanType: TYPE });
   }
 
   getId(): string {
@@ -83,7 +88,7 @@ export class OpenApiConnector implements IConnector<OpenApiConnectorRequest, Htt
   }
 
   getType(): string {
-    return 'OpenApiConnector';
+    return TYPE;
   }
 
   getConfig(): OpenApiConnectorConfig {

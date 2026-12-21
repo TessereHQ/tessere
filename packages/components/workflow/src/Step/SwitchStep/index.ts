@@ -1,6 +1,6 @@
 import type { DebugFrame, IResolver, SourceLocation } from '@tessere/core';
 import { debugName } from '@tessere/core';
-import type { IStep, IStepRunner, StepContext, StepOutcome, StepStart } from '../../Context';
+import type { IStep, IStepRunner, StepBlock, StepContext, StepOutcome, StepStart } from '../../Context';
 import { AbstractStep } from '../AbstractStep';
 import type { StepOptions } from '../AbstractStep';
 
@@ -13,7 +13,10 @@ export type SwitchCaseOptions = {
   /** The values the case matches, any of them. */
   oneOf?: readonly unknown[] | undefined;
   description?: string | undefined;
-  /** Where the case is written, `$source`, which its debug frame names. Undefined for one written in code. */
+  /**
+   * Where the case is written, `$source`, which its debug frame and its span
+   * name. Undefined for one written in code.
+   */
   source?: SourceLocation | undefined;
 };
 
@@ -85,8 +88,8 @@ export type SwitchStepOptions = StepOptions & {
   default?: SwitchCase | undefined;
 };
 
-// A case the switch can run, as the events and the debugger name it.
-type Branch = { part: SwitchCase; label: string; frame: DebugFrame };
+// A case the switch can run, as the events, the debugger and its span name it.
+type Branch = { part: SwitchCase; label: string; frame: DebugFrame; block: StepBlock };
 
 /**
  * Chooses one of several steps by a value, and stores the value of the step
@@ -103,9 +106,12 @@ type Branch = { part: SwitchCase; label: string; frame: DebugFrame };
  *
  * Its `step.started` and its span say which case runs, as `case`: the case's
  * id, else its position among the cases, from 0, as text, or `default`; never
- * the value. The step of the case has no events or span of its own: it runs
- * in the scope of the switch. In debug mode, it runs in a frame of its own,
- * named after the switch and the case (DBG-011).
+ * the value. Its span holds the span of the case that runs, named as the
+ * script writes it, `Case(premium)`, `Case` for one without an id, or
+ * `Default`, which holds the span of the case's step (OBS-011). The step of
+ * the case has no events of its own: it runs in the scope of the switch. In
+ * debug mode, it runs in a frame of its own, named after the switch and the
+ * case (DBG-011).
  */
 export class SwitchStep extends AbstractStep {
   private readonly branches: readonly Branch[];
@@ -127,13 +133,19 @@ export class SwitchStep extends AbstractStep {
       const own = part.getId();
       const label = own ?? String(index);
       const shown = own === undefined ? `Case ${label}` : `Case(${own})`;
-      return { part, label, frame: { name: `${name} › ${shown}`, source: part.getSource() } };
+      const source = part.getSource();
+      return { part, label, frame: { name: `${name} › ${shown}`, source }, block: { type: 'Case', id: own, source } };
     });
     const fallback = options.default;
     this.fallback =
       fallback === undefined
         ? undefined
-        : { part: fallback, label: 'default', frame: { name: `${name} › Default`, source: fallback.getSource() } };
+        : {
+            part: fallback,
+            label: 'default',
+            frame: { name: `${name} › Default`, source: fallback.getSource() },
+            block: { type: 'Default', source: fallback.getSource() },
+          };
   }
 
   getCases(): readonly SwitchCase[] {
@@ -168,7 +180,7 @@ export class SwitchStep extends AbstractStep {
       return { kind: 'value', value: null, checked: false };
     }
     const outcome = await runner.debug.frame(branch.frame, () =>
-      runner.runPart(branch.part.getStep(), context, this.id),
+      runner.runBlock(branch.block, () => runner.runPart(branch.part.getStep(), context, this.id)),
     );
     if (outcome.kind === 'value' || outcome.kind === 'halt') {
       return outcome;

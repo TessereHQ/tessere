@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
 import type { IEventEmitter, LogInput } from '@tessere/core';
+import { RecordingTelemetry } from '@tessere/core';
 import type { ModelEvent, ModelRequest } from '@tessere/agent';
 import { AnthropicModel, PROVIDER } from '.';
 
@@ -422,6 +423,37 @@ describe('AnthropicModel', () => {
       tools: [],
     });
     expect(reply.message.text).toBe('Slowly');
+  });
+
+  it('records each call in a client span named after it, as the script reaches it, with its provider', async () => {
+    answers.push({ content: [{ type: 'text', text: 'Hi' }] });
+    const telemetry = new RecordingTelemetry();
+    const named = new AnthropicModel(
+      'claude',
+      undefined,
+      { apiKey: 'test-key', model: 'claude-test', baseUrl, retryCount: 0 },
+      new Events(),
+      telemetry.handle('AnthropicModel', 'claude'),
+      { file: 'index.tess', importChain: [], line: 6, column: 3 },
+    );
+    await named.generate({ instructions: '', messages: [{ role: 'user', text: 'Hi' }], tools: [] });
+    // A model is reached through a reference, `model = @claude` (OBS-011).
+    expect(telemetry.spans).toEqual([
+      expect.objectContaining({
+        name: 'AnthropicModel(@claude)',
+        kind: 'client',
+        failure: undefined,
+        attributes: expect.objectContaining({
+          'tessere.block.type': 'AnthropicModel',
+          'tessere.block.id': 'claude',
+          'code.file.path': 'index.tess',
+          'code.line.number': 7,
+          'gen_ai.operation.name': 'chat',
+          'gen_ai.provider.name': 'anthropic',
+          'gen_ai.request.model': 'claude-test',
+        }),
+      }),
+    ]);
   });
 
   it('defaults its address to Anthropic', () => {

@@ -297,7 +297,12 @@ function connector(config: Partial<SoapConnectorConfig> = {}, telemetry_ = telem
     { wsdl: CRM, endpoint: 'CustomerServiceSoap', retryDelay: 1, ...config },
     logger(logged),
     emitter(emitted),
-    { description: 'The CRM', telemetry: telemetry_.handle('SoapConnector', 'crm') },
+    {
+      description: 'The CRM',
+      telemetry: telemetry_.handle('SoapConnector', 'crm'),
+      // Line 12 of the script, as an editor counts.
+      source: { file: 'shop.tess', importChain: [], line: 11, column: 2 },
+    },
   );
   made.push(made_);
   return made_;
@@ -752,10 +757,10 @@ describe('SoapConnector', () => {
     expect(error.message).toContain("can't be reached");
     expect(emitted.map(([name]) => name)).toEqual(['call.retried', 'call.retried', 'call.failed']);
     expect(emitted[0]).toEqual(['call.retried', { operation: 'GetCustomer', attempt: 1, error: expect.any(String) }]);
-    expect(telemetry.spans.map((span) => [span.attributes['tessere.attempt'], span.failure])).toEqual([
-      [undefined, { type: 'SOAP_UNAVAILABLE' }],
-      [2, { type: 'SOAP_UNAVAILABLE' }],
-      [3, { type: 'SOAP_UNAVAILABLE' }],
+    expect(telemetry.spans.map((span) => [span.name, span.attributes['tessere.attempt'], span.failure])).toEqual([
+      ['SoapConnector(@crm)', undefined, { type: 'SOAP_UNAVAILABLE' }],
+      ['SoapConnector(@crm)', 2, { type: 'SOAP_UNAVAILABLE' }],
+      ['SoapConnector(@crm)', 3, { type: 'SOAP_UNAVAILABLE' }],
     ]);
   });
 
@@ -964,21 +969,29 @@ describe('SoapConnector', () => {
     expect(received[0]?.headers.authorization).toBe(`Basic ${Buffer.from('crm:pw').toString('base64')}`);
   });
 
-  it("carries the trace on in the HTTP headers, in place of a step's own, and records a client span and its duration", async () => {
+  it("carries the trace on in the HTTP headers, in place of a step's own, and records a client span named for the connector as the script reaches it, and its duration", async () => {
     const { port, received } = await serve(answering(200, CUSTOMER));
     const made_ = connector({ address: at(port) });
     await telemetry
-      .handle('Test')
-      .span('step', {}, () =>
+      .handle('ConnectorStep', 'customer')
+      .span('ConnectorStep(customer)', {}, () =>
         made_.do({ operation: 'GetCustomer', body: { customerId: 7 }, httpHeaders: { TraceParent: 'mine' } }),
       );
 
     const traceparent = received[0]?.headers.traceparent;
     expect(traceparent).toMatch(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/);
-    const span = telemetry.spans.find((recorded) => recorded.kind === 'client');
+    const [step, span] = telemetry.spans;
     expect(span).toMatchObject({
-      name: 'CustomerService/GetCustomer',
+      name: 'SoapConnector(@crm)',
+      kind: 'client',
+      parentSpanId: step?.spanId,
       attributes: {
+        'tessere.component.type': 'SoapConnector',
+        'tessere.component.id': 'crm',
+        'tessere.block.type': 'SoapConnector',
+        'tessere.block.id': 'crm',
+        'code.file.path': 'shop.tess',
+        'code.line.number': 12,
         'rpc.system': 'soap',
         'rpc.service': 'CustomerService',
         'rpc.method': 'GetCustomer',

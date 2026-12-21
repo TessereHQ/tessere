@@ -1,4 +1,5 @@
-import type { Config, IConnector, IEventEmitter, ITelemetry } from '@tessere/core';
+import type { BlockSpan, Config, IConnector, IEventEmitter, ITelemetry, SourceLocation } from '@tessere/core';
+import { blockSpan } from '@tessere/core';
 import { HttpConnector, HttpConnectorMethod, HttpConnectorRequestError } from '@tessere/connector-http';
 import type { HttpConnectorEvent, HttpConnectorHeaders, HttpConnectorResponse } from '@tessere/connector-http';
 import type { DocumentNode, GraphQLSchema, OperationDefinitionNode, OperationType } from '@tessere/graphql';
@@ -42,8 +43,14 @@ export type GraphqlConnectorOptions = {
   readonly description?: string | undefined;
   /** The documents steps send by id. Undefined for none. */
   readonly queries?: readonly GraphqlQuery[] | undefined;
-  /** A client span for each attempt of a call, the HTTP connector's. Undefined to record nothing. */
+  /**
+   * A client span for each attempt of a call, the HTTP connector's, and, for
+   * a call of one of its queries, a span of the call, which holds them.
+   * Undefined to record nothing.
+   */
   readonly telemetry?: ITelemetry | undefined;
+  /** Where the script defines the connector, its `$source`, for its spans. Undefined for one made in code. */
+  readonly source?: SourceLocation | undefined;
 };
 
 /** What a step gives the connector, in its `options` (CONN-008). */
@@ -81,6 +88,8 @@ export type GraphqlConnectorResponse = {
 export type GraphqlConnectorEvent = HttpConnectorEvent | 'call.rejected';
 
 const TYPE = 'GraphqlConnector';
+// The type of a connector's query, as the script writes it inside its connector.
+const QUERY_TYPE = 'Query';
 const REQUEST_KEYS = new Set(['query', 'document', 'operationName', 'variables', 'headers']);
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
@@ -146,6 +155,11 @@ export class GraphqlConnector implements IConnector<GraphqlConnectorRequest, Gra
   // Each document checked, by its text: those of the queries, and those of
   // steps once they are first sent.
   private readonly documents = new Map<string, DocumentNode>();
+  // The name and attributes of the span of a call of a query, and of each
+  // query's, built the first time telemetry is on, and kept, since they are
+  // the same for every call.
+  private named: BlockSpan | undefined;
+  private readonly queryNames = new Map<GraphqlQuery, BlockSpan>();
 
   /**
    * @throws Error if the endpoint isn't an HTTP URL, or a setting of the
@@ -171,7 +185,17 @@ export class GraphqlConnector implements IConnector<GraphqlConnectorRequest, Gra
     }
     this.schema = config.schema === undefined ? undefined : loadSchema(config.schema, this.what);
     const { endpoint: _endpoint, schema: _schema, ...http } = config;
-    this.http = new HttpConnector(id, options.description, { ...http, baseUrl: url.origin }, events, options.telemetry);
+    this.http = new HttpConnector(
+      id,
+      options.description,
+      { ...http, baseUrl: url.origin },
+      events,
+      options.telemetry,
+      {
+        source: options.source,
+        spanType: TYPE,
+      },
+    );
     this.path = `${url.pathname}${url.search}`;
     this.pathname = url.pathname;
     this.queries = options.queries ?? [];
@@ -227,6 +251,22 @@ export class GraphqlConnector implements IConnector<GraphqlConnectorRequest, Gra
    *   GraphQL's.
    */
   async do(request: GraphqlConnectorRequest): Promise<GraphqlConnectorResponse> {
+    // While telemetry is off, nothing is built for it (OBS-006).
+    const telemetry = this.options.telemetry;
+    const query = telemetry?.enabled === true ? this.declared(request) : undefined;
+    if (telemetry === undefined || query === undefined) {
+      return this.send(request, undefined);
+    }
+    // A call of one of its queries has a span of its own, which covers its
+    // retries and holds the query's span for each attempt (OBS-011).
+    this.named ??= blockSpan(TYPE, this.id, { reference: true, source: this.options.source });
+    const { name, attributes } = this.named;
+    return telemetry.span(name, { attributes }, () => this.send(request, this.querySpan(query)));
+  }
+
+  // Sends a request, with the span of each attempt named for the query it
+  // sends, if given, and else for the connector.
+  private async send(request: GraphqlConnectorRequest, span: BlockSpan | undefined): Promise<GraphqlConnectorResponse> {
     let prepared: Prepared;
     try {
       prepared = this.prepare(request);
@@ -268,6 +308,7 @@ export class GraphqlConnector implements IConnector<GraphqlConnectorRequest, Gra
           eventPath: this.pathname,
           eventFields: fields,
           spanAttributes: { 'graphql.operation.type': type, 'graphql.operation.name': operationName },
+          span,
         },
       );
     } catch (error) {
@@ -307,6 +348,23 @@ export class GraphqlConnector implements IConnector<GraphqlConnectorRequest, Gra
       );
     }
     return { status: response.status, headers: response.headers, ...read };
+  }
+
+  // The query of the connector's that a request sends, if it sends one.
+  private declared(request: GraphqlConnectorRequest): GraphqlQuery | undefined {
+    const query: unknown = isRecord(request) ? request.query : undefined;
+    return query instanceof GraphqlQuery && this.queries.includes(query) ? query : undefined;
+  }
+
+  // The name and attributes of a query's span, as the script reaches it,
+  // `Query(@orders)`, built once for each query.
+  private querySpan(query: GraphqlQuery): BlockSpan {
+    let named = this.queryNames.get(query);
+    if (named === undefined) {
+      named = blockSpan(QUERY_TYPE, query.getId(), { reference: true, source: query.getSource() });
+      this.queryNames.set(query, named);
+    }
+    return named;
   }
 
   // What a call sends: its document, checked, the operation that runs and

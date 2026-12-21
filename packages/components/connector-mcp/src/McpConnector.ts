@@ -1,14 +1,17 @@
 import type {
+  BlockSpan,
   Config,
   IConnector,
   IEventEmitter,
+  IExecutionContext,
   IHistogram,
   ITelemetry,
   IToolProvider,
   ProvidedTool,
   ProvidedToolResult,
+  SourceLocation,
 } from '@tessere/core';
-import { DomainError, errorType, NOOP_TELEMETRY } from '@tessere/core';
+import { blockSpan, DomainError, errorType, NOOP_TELEMETRY, TOOL_CALL } from '@tessere/core';
 import {
   Client,
   ProtocolError,
@@ -53,6 +56,18 @@ export type McpConnectorConfig = Config & {
   retryDelay?: number;
   /** Milliseconds a listing of the server's tools is kept. 300000 if not given. */
   toolsTtl?: number;
+};
+
+/** What an `McpConnector` may be made without. */
+export type McpConnectorOptions = {
+  /** Where the script defines the connector, its `$source`, for its spans. Undefined for one made in code. */
+  readonly source?: SourceLocation | undefined;
+  /**
+   * The service's executions, its `$context`, from which the span of a call
+   * of a tool takes the attributes that an agent that calls the tool gives it,
+   * under `TOOL_CALL` (OBS-011). Undefined for none.
+   */
+  readonly context?: IExecutionContext | undefined;
 };
 
 /** What a ConnectorStep asks of the connector: one call of one tool. */
@@ -274,6 +289,9 @@ export class McpConnector implements IConnector<McpConnectorRequest, McpConnecto
   // The last listing of the server's tools, and when it was made.
   private listing: { tools: readonly Tool[]; at: number } | undefined;
   private readonly durations: IHistogram;
+  // The name and attributes of each attempt's span, built the first time
+  // telemetry is on, and kept, since they are the same for every call.
+  private named: BlockSpan | undefined;
 
   /**
    * @param telemetry The connector's `$telemetry`: a client span for each
@@ -290,6 +308,7 @@ export class McpConnector implements IConnector<McpConnectorRequest, McpConnecto
     private readonly config: McpConnectorConfig,
     private readonly events: IEventEmitter<McpConnectorEvent>,
     private readonly telemetry: ITelemetry = NOOP_TELEMETRY,
+    private readonly options: McpConnectorOptions = {},
   ) {
     this.durations = telemetry.histogram('mcp.client.operation.duration', {
       description: 'Duration of the MCP requests a client sends',
@@ -542,10 +561,14 @@ export class McpConnector implements IConnector<McpConnectorRequest, McpConnecto
     throw new McpConnectorRequestError(`Failed to ${what}`, this.id, call.operation, call.tool, lastError, attempts);
   }
 
-  // One attempt in a client span of its own, named as MCP's conventions name
-  // it, `tools/call lookup` or `tools/list`, whose trace goes on to the
-  // server in the request's `_meta` (SEP-414). An attempt that fails fails the
-  // span, and so does a tool that reports a failure, as `tool_error`.
+  // One attempt in a client span of its own, named for the connector as the
+  // script reaches it, through a reference, `McpConnector(@github)`
+  // (OBS-011), with the attributes that MCP's conventions name it by,
+  // `mcp.method.name` and `gen_ai.tool.name`, whose trace goes on to the
+  // server in the request's `_meta` (SEP-414). A call of a tool that an agent
+  // makes is the span of the agent's tool, which takes the attributes the
+  // agent gives it, under its own. An attempt that fails fails the span, and
+  // so does a tool that reports a failure, as `tool_error`.
   private async traced<T>(call: Call, fn: (meta: Record<string, string>) => Promise<T>): Promise<T> {
     // While telemetry is off, nothing is built for it (OBS-006).
     if (!this.telemetry.enabled) {
@@ -557,12 +580,17 @@ export class McpConnector implements IConnector<McpConnectorRequest, McpConnecto
       'server.address': this.url.hostname,
       'server.port': this.url.port === '' ? (this.url.protocol === 'https:' ? 443 : 80) : Number(this.url.port),
     };
+    this.named ??= blockSpan(TYPE, this.id, { reference: true, source: this.options.source });
+    const named = this.named;
+    // An agent's tool call, such as its gen_ai.tool.call.id; the server's
+    // name for the tool stays the connector's gen_ai.tool.name.
+    const tool = call.operation === 'tools/call' ? this.options.context?.get(TOOL_CALL) : undefined;
     const start = performance.now();
     let failure: string | undefined;
     try {
       return await this.telemetry.span(
-        call.tool === undefined ? call.operation : `${call.operation} ${call.tool}`,
-        { kind: 'client', attributes },
+        named.name,
+        { kind: 'client', attributes: { ...tool, ...named.attributes, ...attributes } },
         async (span) => {
           const meta: Record<string, string> = {};
           this.telemetry.inject(meta);

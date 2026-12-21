@@ -9,6 +9,7 @@ import type {
 } from '@tessere/core';
 import { BUILT_IN_RESPONSES, HttpListener, Route } from '@tessere/listener-http';
 import type {
+  Handler,
   HttpListenerConfig,
   HttpListenerEvent,
   HttpListenerOptions,
@@ -44,7 +45,8 @@ export type OpenApiListenerConfig = HttpListenerConfig & {
  * What an OpenAPI listener may take besides its id, its config and what is
  * injected: what an HTTP listener may, which it gives the HTTP listener it
  * runs. Its `debug` reports the points of each request at the routes, calls
- * and responders of the script (DBG-011).
+ * and responders of the script (DBG-011), and its `telemetry` and `source`
+ * give the span of each request, named for the OpenAPI listener (OBS-011).
  */
 export type OpenApiListenerOptions = HttpListenerOptions;
 
@@ -111,6 +113,7 @@ function routePathOf(prefix: string, operation: Operation): { path: string; alia
  */
 export class OpenApiListener implements IListener, IInjectable {
   private routes: readonly OpenApiRoute[] = [];
+  private handlers: readonly Handler[] = [];
   private responders: readonly IHttpResponder[] = [];
   private http: HttpListener | undefined;
 
@@ -140,6 +143,11 @@ export class OpenApiListener implements IListener, IInjectable {
 
   getConfig(): Config {
     return this.config;
+  }
+
+  /** Sets the listener-level handlers, as an `HttpListener`'s, which run only where a route refers to one. */
+  setHandlers(handlers: readonly Handler[] | undefined): void {
+    this.handlers = handlers ?? [];
   }
 
   /** Sets the listener-level responders, as an `HttpListener`'s, and `not-implemented`. */
@@ -231,7 +239,8 @@ export class OpenApiListener implements IListener, IInjectable {
     }
 
     // A route of the HTTP listener for each operation it serves, with the
-    // check of its operation.
+    // check of its operation. One for an operation without a route of the
+    // script is no block of it, so it has no span of its own (OBS-011).
     const compiler = new Compiler(document);
     const prefix = prefixOf(this.config.basePath);
     const checkResponses = this.config.checkResponses ?? true;
@@ -292,6 +301,7 @@ export class OpenApiListener implements IListener, IInjectable {
               check,
               fields: route === undefined ? named : { route: route.getId(), ...named },
               source: route?.getSource(),
+              block: route !== undefined,
             },
           ),
         );
@@ -303,14 +313,19 @@ export class OpenApiListener implements IListener, IInjectable {
       throw this.cannotStart(problems);
     }
 
+    // Its spans are named for this listener, `OpenApiListener(orders)`, and
+    // its blocks for the script's, a listener-level handler reached through
+    // an alias as `Handler(@lookup)` (OBS-011).
     const http = new HttpListener(this.id, this.config, this.logger, this.events, this.context, this.options, {
       name: 'OpenAPI',
+      type: this.getType(),
       builtInResponses: NOT_IMPLEMENTED,
       errorsInBody: true,
       errorsInScope: true,
       anyMediaType: true,
       malformedBodyMessage: 'Malformed request body',
     });
+    http.setHandlers(this.handlers);
     http.setResponders(this.responders);
     http.setRoutes(routes);
     warnings.forEach((warn) => {

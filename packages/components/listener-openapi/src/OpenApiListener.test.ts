@@ -11,6 +11,7 @@ import type {
   ITelemetry,
   ListenerContext,
   Session,
+  SourceLocation,
   WorkflowRequest,
 } from '@tessere/core';
 import { Handler, HttpResponder, WorkflowCall } from '@tessere/listener-http';
@@ -286,10 +287,12 @@ function listenerOf(
   options: {
     config?: Partial<OpenApiListenerConfig>;
     responders?: HttpResponder[];
+    handlers?: Handler[];
     session?: IResolver;
     traced?: readonly string[];
     telemetry?: ITelemetry;
     debug?: IDebugger;
+    source?: SourceLocation;
   } = {},
 ) {
   const logs = new Logs();
@@ -306,9 +309,11 @@ function listenerOf(
       traced: options.traced,
       telemetry: options.telemetry,
       debug: options.debug,
+      source: options.source,
     },
   );
   listener.setRoutes(routes);
+  listener.setHandlers(options.handlers);
   listener.setResponders(options.responders);
   return { listener, logs, events };
 }
@@ -319,11 +324,13 @@ async function serve(
   options: {
     config?: Partial<OpenApiListenerConfig>;
     responders?: HttpResponder[];
+    handlers?: Handler[];
     workflow?: (id: string, params: WorkflowRequest) => unknown;
     session?: IResolver;
     traced?: readonly string[];
     telemetry?: ITelemetry;
     debug?: IDebugger;
+    source?: SourceLocation;
   } = {},
 ): Promise<Served> {
   const { listener, logs, events } = listenerOf(spec, routes, options);
@@ -1121,26 +1128,123 @@ describe('a request it is given to handle (inject)', () => {
   });
 });
 
-describe('telemetry (OBS-003)', () => {
-  it("handles a request in the HTTP listener's server span, named for its operation's path, with its operationId", async () => {
+describe('telemetry (OBS-003, OBS-011)', () => {
+  const at = (line: number): SourceLocation => ({ file: 'index.tess', importChain: [], line, column: 3 });
+
+  // Each span, in the order they started, with the name of its parent, and
+  // how it failed, if it did.
+  function tree(telemetry: RecordingTelemetry): [string, string | undefined, unknown][] {
+    return telemetry.spans.map((span) => [
+      span.name,
+      telemetry.spans.find(({ spanId }) => spanId === span.parentSpanId)?.name,
+      span.failure,
+    ]);
+  }
+
+  it('handles a request in a server span named for the OpenAPI listener, with the spans of its route, handlers and responders', async () => {
     const telemetry = new RecordingTelemetry();
-    const { url } = await serve(ordersSpec(), ordersRoutes(), {
+    const routes = ordersRoutes().map(
+      (route) => new OpenApiRoute(route.getId(), route.getOperation(), route.getHandlers(), at(8)),
+    );
+    const { url } = await serve(ordersSpec(), routes, {
       telemetry: telemetry.handle('OpenApiListener', 'orders-api'),
+      source: at(2),
     });
     expect((await postOrder(url, ORDER)).status).toBe(201);
 
-    expect(telemetry.spans).toEqual([
+    expect(telemetry.spans[0]).toEqual(
       expect.objectContaining({
-        name: 'POST /orders',
+        name: 'OpenApiListener(orders-api)',
         kind: 'server',
         attributes: expect.objectContaining({
           'tessere.component.type': 'OpenApiListener',
+          'tessere.block.type': 'OpenApiListener',
+          'tessere.block.id': 'orders-api',
+          'code.file.path': 'index.tess',
+          'code.line.number': 3,
+          'http.request.method': 'POST',
           'http.route': '/orders',
           'tessere.route.id': 'createOrder',
           'tessere.operation.id': 'createOrder',
           'http.response.status_code': 201,
         }) as unknown,
       }),
+    );
+    expect(tree(telemetry)).toEqual([
+      ['OpenApiListener(orders-api)', undefined, undefined],
+      ['Route(createOrder)', 'OpenApiListener(orders-api)', undefined],
+      ['Handler(check-token)', 'Route(createOrder)', undefined],
+      ['Responder', 'Handler(check-token)', undefined],
+      ['Handler', 'Route(createOrder)', undefined],
+      ['Responder(created)', 'Handler', undefined],
+    ]);
+    expect(telemetry.named('Route(createOrder)')[0]?.attributes).toMatchObject({
+      'tessere.block.type': 'Route',
+      'tessere.block.id': 'createOrder',
+      'code.line.number': 9,
+    });
+    expect(telemetry.named('Responder')[0]?.attributes).toMatchObject({ 'tessere.condition': false });
+  });
+
+  it('names a listener-level handler that a route reaches through an alias with its @', async () => {
+    const telemetry = new RecordingTelemetry();
+    const lookup = handler({ id: 'lookup', responders: [responder({ body: () => ({ id: 7, status: 'open' }) })] });
+    const { url } = await serve(ordersSpec(), [new OpenApiRoute('get-order', 'orders.get', [lookup])], {
+      telemetry: telemetry.handle('OpenApiListener', 'orders-api'),
+      handlers: [lookup],
+    });
+    expect((await fetch(`${url}/orders/7`)).status).toBe(200);
+    expect(tree(telemetry)).toEqual([
+      ['OpenApiListener(orders-api)', undefined, undefined],
+      ['Route(get-order)', 'OpenApiListener(orders-api)', undefined],
+      ['Handler(@lookup)', 'Route(get-order)', undefined],
+      ['Responder', 'Handler(@lookup)', undefined],
+    ]);
+  });
+
+  it("has a span for the responders that replace the listener's own responses, but none of a route for an operation the script doesn't implement", async () => {
+    const telemetry = new RecordingTelemetry();
+    const routes = [
+      new OpenApiRoute('get-order', 'orders.get', [
+        handler({ responders: [responder({ body: () => ({ id: 7, status: 'open' }) })] }),
+      ]),
+    ];
+    const { url } = await serve(ordersSpec(), routes, {
+      telemetry: telemetry.handle('OpenApiListener', 'orders-api'),
+      responders: [
+        responder({ id: 'not-implemented', statusCode: 501, body: () => ({ message: 'Later' }) }),
+        responder({ id: 'bad-request', body: () => ({ message: 'Bad' }) }),
+      ],
+    });
+    // The route the listener makes for createOrder is no block of the script.
+    expect((await postOrder(url, ORDER)).status).toBe(501);
+    // The document's check refuses the request, in its route.
+    expect((await fetch(`${url}/orders/0`)).status).toBe(400);
+    expect(tree(telemetry)).toEqual([
+      ['OpenApiListener(orders-api)', undefined, { type: '501' }],
+      ['Responder(not-implemented)', 'OpenApiListener(orders-api)', undefined],
+      ['OpenApiListener(orders-api)', undefined, undefined],
+      ['Route(get-order)', 'OpenApiListener(orders-api)', undefined],
+      ['Responder(bad-request)', 'Route(get-order)', undefined],
+    ]);
+  });
+
+  it('fails the span of a route whose response the document refuses, with a 500 the listener gives in it', async () => {
+    const telemetry = new RecordingTelemetry();
+    const routes = [
+      new OpenApiRoute('get-order', 'orders.get', [handler({ responders: [responder({ body: () => ({ id: 7 }) })] })]),
+    ];
+    const { url } = await serve(ordersSpec(), routes, {
+      telemetry: telemetry.handle('OpenApiListener', 'orders-api'),
+      responders: [responder({ id: 'internal-server-error', body: () => ({ message: 'Sorry' }) })],
+    });
+    expect((await fetch(`${url}/orders/7`)).status).toBe(500);
+    expect(tree(telemetry)).toEqual([
+      ['OpenApiListener(orders-api)', undefined, { type: '500' }],
+      ['Route(get-order)', 'OpenApiListener(orders-api)', { type: '500' }],
+      ['Handler', 'Route(get-order)', undefined],
+      ['Responder', 'Handler', undefined],
+      ['Responder(internal-server-error)', 'Route(get-order)', undefined],
     ]);
   });
 });

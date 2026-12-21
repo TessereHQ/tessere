@@ -20,6 +20,13 @@ export type RouteExtension = {
    * `route`, such as the operation it implements as well.
    */
   fields?: Readonly<Record<string, string>> | undefined;
+  /**
+   * Whether the route is a block of the script, whose requests have a span
+   * of the route's own (OBS-011). Undefined for true. False for a route that
+   * a listener built on the HTTP listener makes itself, such as the OpenAPI
+   * listener's for an operation without a `Route`, which no block is.
+   */
+  block?: boolean | undefined;
 };
 
 /**
@@ -75,6 +82,11 @@ export class Route {
   /** Where the route is written. Undefined for one written in code. */
   getSource(): SourceLocation | undefined {
     return this.extension.source;
+  }
+
+  /** Whether the route is a block of the script, which has a span of its own, unless its extension says otherwise. */
+  isBlock(): boolean {
+    return this.extension.block ?? true;
   }
 
   /** What every event that names the route says of it: its id, as `route`, unless its extension says otherwise. */

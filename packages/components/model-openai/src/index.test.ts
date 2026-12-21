@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
 import type { IEventEmitter, LogInput } from '@tessere/core';
+import { RecordingTelemetry } from '@tessere/core';
 import type { ModelEvent, ModelRequest } from '@tessere/agent';
 import { OpenAIModel, PROVIDER } from '.';
 
@@ -524,6 +525,37 @@ describe('OpenAIModel', () => {
       tools: [],
     });
     expect(reply.message.text).toBe('Slowly');
+  });
+
+  it('records each call in a client span named after it, as the script reaches it, with its provider', async () => {
+    answers.push({ output: [message('Hi')] });
+    const telemetry = new RecordingTelemetry();
+    const named = new OpenAIModel(
+      'gpt',
+      undefined,
+      { apiKey: 'test-key', model: 'gpt-test', baseUrl, retryCount: 0 },
+      new Events(),
+      telemetry.handle('OpenAIModel', 'gpt'),
+      { file: 'index.tess', importChain: [], line: 6, column: 3 },
+    );
+    await named.generate({ instructions: '', messages: [{ role: 'user', text: 'Hi' }], tools: [] });
+    // A model is reached through a reference, `model = @gpt` (OBS-011).
+    expect(telemetry.spans).toEqual([
+      expect.objectContaining({
+        name: 'OpenAIModel(@gpt)',
+        kind: 'client',
+        failure: undefined,
+        attributes: expect.objectContaining({
+          'tessere.block.type': 'OpenAIModel',
+          'tessere.block.id': 'gpt',
+          'code.file.path': 'index.tess',
+          'code.line.number': 7,
+          'gen_ai.operation.name': 'chat',
+          'gen_ai.provider.name': 'openai',
+          'gen_ai.request.model': 'gpt-test',
+        }),
+      }),
+    ]);
   });
 
   it('defaults its address to OpenAI', () => {

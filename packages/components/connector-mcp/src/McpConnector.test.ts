@@ -1,9 +1,17 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server as HttpServer, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
-import type { IEventEmitter } from '@tessere/core';
-import { isToolProvider, RecordingTelemetry } from '@tessere/core';
+import type {
+  ExecutionScope,
+  ExecutionValues,
+  IEventEmitter,
+  IExecutionContext,
+  ScopeKey,
+  SourceLocation,
+} from '@tessere/core';
+import { isToolProvider, RecordingTelemetry, TOOL_CALL } from '@tessere/core';
 import { Client } from '@modelcontextprotocol/client';
 import { createMcpHandler, ProtocolError, ProtocolErrorCode, Server } from '@modelcontextprotocol/server';
 import { toNodeHandler } from '@modelcontextprotocol/node';
@@ -748,35 +756,77 @@ describe('McpConnector', () => {
   });
 });
 
-describe('telemetry (OBS-003, OBS-004)', () => {
-  function traced(server: ServerState, telemetry: RecordingTelemetry): McpConnector {
+// The service's executions, as far as the connector reads them: the values
+// set under a key for the code running now, as an agent sets a tool call's.
+class Context implements IExecutionContext {
+  private readonly storage = new AsyncLocalStorage<ReadonlyMap<unknown, unknown>>();
+
+  session(): undefined {
+    return undefined;
+  }
+
+  values(): ExecutionValues {
+    return { config: {} };
+  }
+
+  scope(): ExecutionScope {
+    return {};
+  }
+
+  get<T>(key: ScopeKey<T>): T | undefined {
+    return this.storage.getStore()?.get(key) as T | undefined;
+  }
+
+  trace(): undefined {
+    return undefined;
+  }
+
+  within<T>(_scope: ExecutionScope, fn: () => T): T {
+    return fn();
+  }
+
+  withValue<V, T>(key: ScopeKey<V>, value: V, fn: () => T): T {
+    return this.storage.run(new Map([...(this.storage.getStore() ?? []), [key, value]]), fn);
+  }
+}
+
+describe('telemetry (OBS-003, OBS-004, OBS-011)', () => {
+  // Where the script defines the connector: line 31, as an editor counts.
+  const source: SourceLocation = { file: 'assistant.tess', importChain: [], line: 30, column: 2 };
+
+  function traced(server: ServerState, telemetry: RecordingTelemetry, context?: IExecutionContext): McpConnector {
     return new McpConnector(
       'remote',
       'A remote server',
       { url: server.url },
       new Events(),
       telemetry.handle('McpConnector', 'remote'),
+      { source, context },
     );
   }
 
-  it("calls a tool in a client span beneath the caller's, and sends its trace in the request's _meta", async () => {
+  it("calls a tool in a client span named for the connector as the script reaches it, beneath the caller's, and sends its trace in the request's _meta", async () => {
     const server = await serve();
     const telemetry = new RecordingTelemetry();
     const remote = traced(server, telemetry);
     await telemetry
       .handle('ConnectorStep', 'echo')
-      .span('step echo', {}, () => remote.callTool('echo', { text: 'hi' }));
+      .span('ConnectorStep(echo)', {}, () => remote.callTool('echo', { text: 'hi' }));
 
     const [step, call] = telemetry.spans;
     const { port } = new URL(server.url);
     expect(call).toEqual(
       expect.objectContaining({
-        name: 'tools/call echo',
+        name: 'McpConnector(@remote)',
         kind: 'client',
         parentSpanId: step?.spanId,
         attributes: {
           'tessere.component.type': 'McpConnector',
           'tessere.component.id': 'remote',
+          'tessere.block.type': 'McpConnector',
+          'tessere.block.id': 'remote',
+          'code.file.path': 'assistant.tess',
+          'code.line.number': 31,
           'mcp.method.name': 'tools/call',
           'gen_ai.tool.name': 'echo',
           'server.address': '127.0.0.1',
@@ -787,19 +837,80 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     );
     expect(server.metas).toEqual([{ traceparent: `00-${call?.traceId ?? ''}-${call?.spanId ?? ''}-01` }]);
     expect(telemetry.values('mcp.client.operation.duration').map(({ attributes }) => attributes)).toEqual([
-      expect.objectContaining({
+      {
+        'tessere.component.id': 'remote',
         'mcp.method.name': 'tools/call',
         'gen_ai.tool.name': 'echo',
-        'tessere.component.id': 'remote',
-      }),
+        'server.address': '127.0.0.1',
+        'server.port': Number(port),
+      },
     ]);
   });
 
-  it('lists the tools in a span of its own', async () => {
+  it("puts the attributes an agent gives its tool's call on the call's span, under its own, which name the tool as the server does", async () => {
+    const server = await serve();
+    const telemetry = new RecordingTelemetry();
+    const context = new Context();
+    const remote = traced(server, telemetry, context);
+    const toolCall = {
+      'gen_ai.operation.name': 'execute_tool',
+      'gen_ai.tool.name': 'remote_echo',
+      'gen_ai.tool.call.id': 'call-1',
+      'tessere.tool.name': 'remote_echo',
+      'mcp.method.name': 'tools/list',
+    };
+    await remote.listTools();
+    await context.withValue(TOOL_CALL, toolCall, () => remote.callTool('echo', { text: 'hi' }));
+
+    const [listing, call] = telemetry.spans;
+    expect(listing?.attributes).not.toHaveProperty('gen_ai.tool.call.id');
+    expect(call?.name).toBe('McpConnector(@remote)');
+    expect(call?.attributes).toEqual(
+      expect.objectContaining({
+        'gen_ai.operation.name': 'execute_tool',
+        'gen_ai.tool.call.id': 'call-1',
+        'tessere.tool.name': 'remote_echo',
+        'gen_ai.tool.name': 'echo',
+        'mcp.method.name': 'tools/call',
+        'tessere.block.type': 'McpConnector',
+      }),
+    );
+    expect(telemetry.values('mcp.client.operation.duration').at(-1)?.attributes).not.toHaveProperty(
+      'gen_ai.tool.call.id',
+    );
+  });
+
+  it("puts the attributes an agent gives on the span of each attempt of a tool's call", async () => {
+    const server = await serve();
+    const telemetry = new RecordingTelemetry();
+    const context = new Context();
+    const remote = new McpConnector(
+      'remote',
+      undefined,
+      { url: server.url, retryCount: 1 },
+      new Events(),
+      telemetry.handle('McpConnector', 'remote'),
+      { context },
+    );
+    await remote.listTools();
+    server.unavailable.set('tools/call', 1);
+    await context.withValue(TOOL_CALL, { 'gen_ai.tool.call.id': 'call-1' }, () => remote.callTool('echo', {}));
+
+    const calls = telemetry.spans.filter(({ attributes }) => attributes['mcp.method.name'] === 'tools/call');
+    expect(calls.map(({ name, attributes }) => [name, attributes['gen_ai.tool.call.id']])).toEqual([
+      ['McpConnector(@remote)', 'call-1'],
+      ['McpConnector(@remote)', 'call-1'],
+    ]);
+    expect(Object.keys(calls[0]?.attributes ?? {}).filter((name) => name.startsWith('code.'))).toEqual([]);
+  });
+
+  it('lists the tools in a span of its own, named for the connector too', async () => {
     const server = await serve();
     const telemetry = new RecordingTelemetry();
     await traced(server, telemetry).listTools();
-    expect(telemetry.spans.map(({ name }) => name)).toEqual(['tools/list']);
+    expect(telemetry.spans.map(({ name, attributes }) => [name, attributes['mcp.method.name']])).toEqual([
+      ['McpConnector(@remote)', 'tools/list'],
+    ]);
     expect(server.metas).toEqual([
       { traceparent: expect.stringMatching(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/) as unknown },
     ]);

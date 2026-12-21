@@ -9,12 +9,16 @@ import type {
   IEventEmitter,
   IExecutionContext,
   IProgress,
+  ITelemetry,
+  IWorkflow,
   ProgressRun,
   IResolver,
   Schema,
   LogInput,
   ScopeKey,
   Session,
+  SourceLocation,
+  TelemetryAttributes,
 } from '@tessere/core';
 import {
   APP_LOG_LEVEL,
@@ -22,9 +26,11 @@ import {
   RecordingDebugger,
   RecordingTelemetry,
   SENSITIVE_MASK,
+  TOOL_CALL,
   WorkflowParamsError,
 } from '@tessere/core';
 import { Workflow, WorkflowResultError } from '@tessere/workflow';
+import { AbstractModel } from './AbstractModel';
 import { Agent } from './Agent';
 import type { AgentParams, AgentResult, AgentTool } from './Agent';
 import { ConnectorTools } from './ConnectorTools';
@@ -99,20 +105,24 @@ class Events implements IEventEmitter {
 type Turn = { text?: string; pieces?: string[]; calls?: ToolCallPart[]; stop?: ModelReply['stop']; usage?: number };
 
 // A model that plays these turns in order, keeping each request it is given,
-// and the scope it was called in.
+// the scope it was called in, and what it was given under TOOL_CALL.
 function scripted(...turns: (Turn | ((request: ModelRequest) => Turn))[]): IModel & {
   requests: ModelRequest[];
   scopes: ExecutionScope[];
+  toolCalls: (TelemetryAttributes | undefined)[];
 } {
   const requests: ModelRequest[] = [];
   const scopes: ExecutionScope[] = [];
+  const toolCalls: (TelemetryAttributes | undefined)[] = [];
   return {
     requests,
     scopes,
+    toolCalls,
     getId: () => 'model',
     generate(request) {
       requests.push({ ...request, messages: [...request.messages] });
       scopes.push(store.scope());
+      toolCalls.push(store.get(TOOL_CALL));
       const next = turns.shift();
       if (next === undefined) {
         return Promise.reject(new Error('The script has no more turns'));
@@ -807,6 +817,8 @@ describe('Agent, followed through a progress channel', () => {
 // keeps the calls it is given, and the signal of each.
 class Tracker implements IToolProvider {
   readonly calls: { name: string; args: unknown; signal: AbortSignal | undefined }[] = [];
+  // What each call was given under TOOL_CALL.
+  readonly given: (TelemetryAttributes | undefined)[] = [];
   listings = 0;
 
   constructor(
@@ -829,6 +841,7 @@ class Tracker implements IToolProvider {
 
   callTool(name: string, args: Readonly<Record<string, unknown>>, signal?: AbortSignal): Promise<ProvidedToolResult> {
     this.calls.push({ name, args, signal });
+    this.given.push(store.get(TOOL_CALL));
     return this.answer(name, signal);
   }
 }
@@ -975,78 +988,297 @@ describe('Agent, with the tools of a connector', () => {
   });
 });
 
-describe('telemetry (OBS-003, OBS-004)', () => {
-  it('runs in an invoke_agent span, with each tool it calls in an execute_tool span, its workflow beneath', async () => {
+// A model of kind `model` that plays a scripted model's turns, as a model
+// type does its provider's, through `AbstractModel`, which records its calls.
+class Played extends AbstractModel {
+  constructor(
+    private readonly played: IModel,
+    telemetry: ITelemetry,
+    source?: SourceLocation,
+  ) {
+    super('claude', undefined, new Events(), telemetry, source);
+  }
+
+  getType(): string {
+    return 'AnthropicModel';
+  }
+
+  getModel(): string {
+    return 'claude-test';
+  }
+
+  protected call(request: ModelRequest): Promise<ModelReply> {
+    return this.played.generate(request);
+  }
+}
+
+// A workflow that an agent calls as a tool, which keeps what it was given
+// under TOOL_CALL each time it runs, and starts no span: what a tool's
+// component does with them is its own.
+function probe(id: string, given: unknown[], run: () => Promise<unknown> = () => Promise.resolve('ok')): IWorkflow {
+  return {
+    getId: () => id,
+    getDescription: () => 'A probe',
+    getSignature: () => ({ id, description: 'A probe' }),
+    run: () => {
+      given.push(store.get(TOOL_CALL));
+      return run();
+    },
+  };
+}
+
+describe('telemetry (OBS-003, OBS-004, OBS-011)', () => {
+  const at = (line: number) => ({ file: 'index.tess', importChain: [], line, column: 3 });
+  const toolCall = (name: string, id: string) => ({
+    'gen_ai.operation.name': 'execute_tool',
+    'gen_ai.tool.name': name,
+    'gen_ai.tool.call.id': id,
+  });
+
+  it('runs in an Agent(@id) span, in which its model is called and its tools run, with no span of its own for a tool', async () => {
     const telemetry = new RecordingTelemetry();
-    const model = scripted(
-      { calls: [call('shipping-cost', { weight: 2, country: 'DE' })] },
-      { text: '{"answer":"€9.50"}' },
+    const model = new Played(
+      scripted({ calls: [call('shipping-cost', { weight: 2, country: 'DE' })] }, { text: '{"answer":"€9.50"}' }),
+      telemetry.handle('AnthropicModel', 'claude'),
+      at(40),
     );
     const shipping = new Workflow('shipping-cost', store, new Events(), {
       params: { schema: shippingParams },
       result: { resolver: resolver(() => ({ cost: 9.5 })) },
       telemetry: telemetry.handle('Workflow', 'shipping-cost'),
     });
-    const tool = new ToolCall('shipping-cost', shipping, undefined, undefined);
-    await agent(model, { tools: [tool], telemetry }).run(ask('What does it cost?'), {});
+    const tool = new ToolCall('shipping-cost', shipping, undefined, undefined, at(5));
+    await agent(model, { tools: [tool], telemetry, source: at(2) }).run(ask('What does it cost?'), {});
 
-    const [run] = telemetry.named('invoke_agent shipping-assistant');
+    // The run's span is named as the script reaches the agent, through a
+    // reference, and says where the agent is written, counted from 1.
+    const [run] = telemetry.named('Agent(@shipping-assistant)');
+    expect(run).toMatchObject({ kind: 'internal', parentSpanId: undefined, failure: undefined });
     expect(run?.attributes).toEqual({
       'tessere.component.type': 'Agent',
       'tessere.component.id': 'shipping-assistant',
+      'tessere.block.type': 'Agent',
+      'tessere.block.id': 'shipping-assistant',
+      'code.file.path': 'index.tess',
+      'code.line.number': 3,
       'gen_ai.operation.name': 'invoke_agent',
       'gen_ai.agent.name': 'shipping-assistant',
       'tessere.outcome': 'completed',
       'tessere.agent.turns': 2,
     });
-    const [tool_] = telemetry.named('execute_tool shipping-cost');
-    expect(tool_?.parentSpanId).toBe(run?.spanId);
-    expect(tool_?.attributes).toMatchObject({
-      'gen_ai.operation.name': 'execute_tool',
-      'gen_ai.tool.name': 'shipping-cost',
-      'gen_ai.tool.call.id': 'call-shipping-cost',
-    });
-    expect(telemetry.named('workflow shipping-cost')[0]?.parentSpanId).toBe(tool_?.spanId);
+    // Each turn's model call is a client span beneath it.
+    const calls = telemetry.named('AnthropicModel(@claude)');
+    expect(calls.map(({ kind, parentSpanId }) => [kind, parentSpanId])).toEqual([
+      ['client', run?.spanId],
+      ['client', run?.spanId],
+    ]);
+    // The tool's span is its workflow's run, with the tool call's attributes.
+    const [shippingRun] = telemetry.named('Workflow(@shipping-cost)');
+    expect(shippingRun?.parentSpanId).toBe(run?.spanId);
+    expect(shippingRun?.attributes).toMatchObject(toolCall('shipping-cost', 'call-shipping-cost'));
+    expect(telemetry.spans).toHaveLength(4);
     expect(telemetry.values('tessere.agent.duration').map(({ attributes }) => attributes)).toEqual([
       { 'gen_ai.agent.name': 'shipping-assistant', 'tessere.outcome': 'completed' },
     ]);
   });
 
-  it('records no telemetry while it is off', async () => {
-    const telemetry = new RecordingTelemetry(false);
+  it("gives each tool its call's attributes while it runs, and the model none", async () => {
+    const telemetry = new RecordingTelemetry();
+    const given: unknown[] = [];
+    // Two calls of one tool at once each give their own.
     const model = scripted(
-      { calls: [call('shipping-cost', { weight: 2, country: 'DE' })] },
-      { text: '{"answer":"€9.50"}' },
+      { calls: [call('probe', {}, 'call-1'), call('probe', {}, 'call-2')] },
+      { calls: [call('probe', {}, 'call-3')] },
+      { text: '{"answer":"done"}' },
+    );
+    const tool = new ToolCall('probe', probe('probe', given), undefined, undefined);
+    await agent(model, { tools: [tool], telemetry }).run(ask('?'), {});
+
+    expect(given).toEqual([toolCall('probe', 'call-1'), toolCall('probe', 'call-2'), toolCall('probe', 'call-3')]);
+    expect(model.toolCalls).toEqual([undefined, undefined, undefined]);
+    expect(telemetry.spans.map(({ name }) => name)).toEqual(['Agent(@shipping-assistant)']);
+  });
+
+  it("gives a connector's tool its name on the connector's system, and with a prefix, the model's as tessere.tool.name", async () => {
+    const telemetry = new RecordingTelemetry();
+    const parcels = new Tracker();
+    const carrier = new Tracker();
+    const model = scripted(
+      { calls: [call('parcels_track', { code: 'NL1' }, 'call-1'), call('cancel', {}, 'call-2')] },
+      { text: '{"answer":"done"}' },
+    );
+    const tools = [
+      new ConnectorTools('parcels', parcels, ['track'], 'parcels_'),
+      new ConnectorTools('carrier', carrier, ['cancel'], undefined),
+    ];
+    await agent(model, { tools, telemetry }).run(ask('?'), {});
+
+    expect(parcels.given).toEqual([{ ...toolCall('track', 'call-1'), 'tessere.tool.name': 'parcels_track' }]);
+    expect(carrier.given).toEqual([toolCall('cancel', 'call-2')]);
+    expect(telemetry.spans.map(({ name }) => name)).toEqual(['Agent(@shipping-assistant)']);
+  });
+
+  it("puts a tool call's attributes on the span of an agent it runs as a tool, under its own, and gives what that runs none", async () => {
+    const telemetry = new RecordingTelemetry();
+    const given: unknown[] = [];
+    const inner = scripted({ calls: [call('probe', {}, 'call-inner')] }, { text: 'Billed.' });
+    const billing = agent(inner, {
+      id: 'billing',
+      params: undefined,
+      result: undefined,
+      prompt: resolver(() => 'Bill it'),
+      tools: [new ToolCall('probe', probe('probe', given), undefined, undefined)],
+      telemetry,
+      source: at(12),
+    });
+    const outer = scripted({ calls: [call('billing', {}, 'call-outer')] }, { text: '{"answer":"done"}' });
+    const tool = new ToolCall('billing', billing, undefined, undefined, at(6));
+    await agent(outer, { tools: [tool], telemetry }).run(ask('?'), {});
+
+    const [run] = telemetry.named('Agent(@shipping-assistant)');
+    const [sub] = telemetry.named('Agent(@billing)');
+    expect(sub?.parentSpanId).toBe(run?.spanId);
+    // Its own gen_ai.operation.name wins.
+    expect(sub?.attributes).toEqual({
+      'tessere.component.type': 'Agent',
+      'tessere.component.id': 'billing',
+      'tessere.block.type': 'Agent',
+      'tessere.block.id': 'billing',
+      'code.file.path': 'index.tess',
+      'code.line.number': 13,
+      'gen_ai.operation.name': 'invoke_agent',
+      'gen_ai.agent.name': 'billing',
+      'gen_ai.tool.name': 'billing',
+      'gen_ai.tool.call.id': 'call-outer',
+      'tessere.outcome': 'completed',
+      'tessere.agent.turns': 2,
+    });
+    // Its model is called with nothing under the key, and its own tool gets
+    // its own call's attributes.
+    expect(inner.toolCalls).toEqual([{}, {}]);
+    expect(given).toEqual([toolCall('probe', 'call-inner')]);
+    expect(run?.attributes['gen_ai.tool.name']).toBeUndefined();
+  });
+
+  it('fails the span of a run whose parameters are refused, which holds nothing', async () => {
+    const telemetry = new RecordingTelemetry();
+    const model = scripted();
+    const events = new Events();
+    const error = await agent(model, { telemetry, events })
+      .run({ other: 1 }, {})
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(WorkflowParamsError);
+    expect(telemetry.spans).toEqual([
+      expect.objectContaining({
+        name: 'Agent(@shipping-assistant)',
+        failure: { type: 'WORKFLOW_INVALID_PARAMS', message: (error as Error).message },
+        endTime: expect.any(Number),
+      }),
+    ]);
+    expect(telemetry.spans[0]?.attributes['tessere.outcome']).toBe('failed');
+    // The run never started.
+    expect(model.requests).toEqual([]);
+    expect(events.emitted).toEqual([]);
+    expect(telemetry.values('tessere.agent.duration')).toEqual([]);
+
+    // A rule that can't be evaluated fails it too.
+    const broken = new RecordingTelemetry();
+    const rule = {
+      id: 'broken',
+      condition: resolver(() => {
+        throw new TypeError('not a function');
+      }),
+      error: {},
+    };
+    await expect(
+      agent(scripted(), { telemetry: broken, params: { ...question, rules: [rule] } }).run(ask('?'), {}),
+    ).rejects.toThrow();
+    expect(
+      broken.spans.map(({ name, failure, attributes }) => [name, failure?.type, attributes['tessere.outcome']]),
+    ).toEqual([['Agent(@shipping-assistant)', expect.any(String), 'failed']]);
+  });
+
+  it('starts no span for a tool that fails or that it does not have, and its run goes on', async () => {
+    const telemetry = new RecordingTelemetry();
+    const events = new Events();
+    const given: unknown[] = [];
+    const broken = probe('broken', given, () => Promise.reject(new TypeError('not a function')));
+    const model = scripted({ calls: [call('broken', {}), call('nope', {})] }, { text: '{"answer":"sorry"}' });
+    await agent(model, { tools: [new ToolCall('broken', broken, undefined, undefined)], telemetry, events }).run(
+      ask('?'),
+      {},
+    );
+
+    expect(telemetry.spans.map(({ name, failure }) => [name, failure])).toEqual([
+      ['Agent(@shipping-assistant)', undefined],
+    ]);
+    expect(given).toEqual([toolCall('broken', 'call-broken')]);
+    // A tool it doesn't have has only its tool.failed, which names it.
+    const failed = events.named('tool.failed').map(({ data }) => (data as { tool: string }).tool);
+    expect(failed.sort()).toEqual(['broken', 'nope']);
+  });
+
+  it('records no telemetry, and gives its tools nothing, while it is off', async () => {
+    const telemetry = new RecordingTelemetry(false);
+    const given: unknown[] = [];
+    const model = new Played(
+      scripted(
+        { calls: [call('shipping-cost', { weight: 2, country: 'DE' }), call('probe', {})] },
+        { text: '{"answer":"€9.50"}' },
+      ),
+      telemetry.handle('AnthropicModel', 'claude'),
+      at(40),
     );
     const shipping = new Workflow('shipping-cost', store, new Events(), {
       params: { schema: shippingParams },
       result: { resolver: resolver(() => ({ cost: 9.5 })) },
       telemetry: telemetry.handle('Workflow', 'shipping-cost'),
     });
-    const tool = new ToolCall('shipping-cost', shipping, undefined, undefined);
-    expect(await agent(model, { tools: [tool], telemetry }).run(ask('What does it cost?'), {})).toEqual({
+    const tools = [
+      new ToolCall('shipping-cost', shipping, undefined, undefined),
+      new ToolCall('probe', probe('probe', given), undefined, undefined),
+    ];
+    expect(await agent(model, { tools, telemetry, source: at(2) }).run(ask('What does it cost?'), {})).toEqual({
       answer: '€9.50',
     });
-    // Neither the run nor the tool it calls starts a span, and no duration is recorded.
+    // Neither the run, its model nor the tools it calls starts a span, and no duration is recorded.
     expect(telemetry.spans).toEqual([]);
     expect(telemetry.measurements).toEqual([]);
+    expect(given).toEqual([undefined]);
   });
 
-  it('fails the span of a tool that fails, or that does not exist, and the run goes on', async () => {
+  it("holds a prompt step's calls of its model in the step's span", async () => {
     const telemetry = new RecordingTelemetry();
-    const broken = new Workflow('broken', store, new Events(), {
-      result: {
-        resolver: resolver(() => {
-          throw new TypeError('not a function');
-        }),
-      },
+    const model = new Played(scripted({ text: 'orders' }), telemetry.handle('AnthropicModel', 'claude'), at(40));
+    const team = new PromptStep(
+      'team',
+      undefined,
+      model,
+      'Be brief',
+      resolver(() => 'Which team?'),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      store,
+      at(31),
+    );
+    const triage = new Workflow('triage', store, new Events(), {
+      steps: [team],
+      telemetry: telemetry.handle('Workflow', 'triage'),
     });
-    const model = scripted({ calls: [call('broken', {}), call('nope', {})] }, { text: '{"answer":"sorry"}' });
-    await agent(model, { tools: [new ToolCall('broken', broken, undefined, undefined)], telemetry }).run(ask('?'), {});
+    await triage.run({}, {});
 
-    expect(telemetry.named('execute_tool broken')[0]?.failure?.type).toBe('TypeError');
-    expect(telemetry.named('execute_tool nope')[0]?.failure?.type).toBe('unknown_tool');
-    expect(telemetry.named('invoke_agent shipping-assistant')[0]?.failure).toBeUndefined();
+    const [step] = telemetry.named('PromptStep(team)');
+    const [modelCall] = telemetry.named('AnthropicModel(@claude)');
+    expect(modelCall).toMatchObject({ kind: 'client', parentSpanId: step?.spanId });
+    expect(modelCall?.attributes).toMatchObject({
+      'tessere.block.type': 'AnthropicModel',
+      'tessere.block.id': 'claude',
+      'code.line.number': 41,
+      'gen_ai.operation.name': 'chat',
+      'gen_ai.request.model': 'claude-test',
+    });
   });
 
   it('fails the span of a run that fails, with its code', async () => {
@@ -1082,23 +1314,23 @@ describe('debug points (DBG-011)', () => {
 
     // The tool's frame holds its workflow's run, on the run's thread.
     const [run, toolFrame, shippingRun] = recording.frames;
-    expect(run).toMatchObject({ name: 'Agent(shipping-assistant)', source: at(2), parent: undefined });
-    expect(toolFrame).toMatchObject({ name: 'Workflow(shipping-cost)', source: at(5), concurrent: false });
+    expect(run).toMatchObject({ name: 'Agent(@shipping-assistant)', source: at(2), parent: undefined });
+    expect(toolFrame).toMatchObject({ name: 'Workflow(@shipping-cost)', source: at(5), concurrent: false });
     expect(toolFrame?.parent).toBe(run);
     expect(toolFrame?.threadId).toBe(run?.threadId);
-    expect(shippingRun).toMatchObject({ name: 'Workflow(shipping-cost)', source: at(20) });
+    expect(shippingRun).toMatchObject({ name: 'Workflow(@shipping-cost)', source: at(20) });
     expect(shippingRun?.parent).toBe(toolFrame);
     expect(recording.trace()).toEqual([
-      'start Agent(shipping-assistant)',
-      'turn Agent(shipping-assistant)',
-      'reply Agent(shipping-assistant)',
-      'tool Workflow(shipping-cost)',
-      'start Workflow(shipping-cost)',
-      'end Workflow(shipping-cost)',
-      'end Workflow(shipping-cost)',
-      'turn Agent(shipping-assistant)',
-      'reply Agent(shipping-assistant)',
-      'end Agent(shipping-assistant)',
+      'start Agent(@shipping-assistant)',
+      'turn Agent(@shipping-assistant)',
+      'reply Agent(@shipping-assistant)',
+      'tool Workflow(@shipping-cost)',
+      'start Workflow(@shipping-cost)',
+      'end Workflow(@shipping-cost)',
+      'end Workflow(@shipping-cost)',
+      'turn Agent(@shipping-assistant)',
+      'reply Agent(@shipping-assistant)',
+      'end Agent(@shipping-assistant)',
     ]);
 
     // Breakpoints pause at its start and at its tools; the rest only stepping reaches.
@@ -1210,9 +1442,9 @@ describe('debug points (DBG-011)', () => {
 
     const [run, ...tools] = recording.frames;
     expect(tools.map(({ concurrent, threadName }) => ({ concurrent, threadName }))).toEqual([
-      { concurrent: true, threadName: 'Agent(shipping-assistant) › Workflow(shipping-cost)' },
-      { concurrent: true, threadName: 'Agent(shipping-assistant) › Workflow(shipping-cost)' },
-      { concurrent: false, threadName: 'Agent(shipping-assistant)' },
+      { concurrent: true, threadName: 'Agent(@shipping-assistant) › Workflow(@shipping-cost)' },
+      { concurrent: true, threadName: 'Agent(@shipping-assistant) › Workflow(@shipping-cost)' },
+      { concurrent: false, threadName: 'Agent(@shipping-assistant)' },
     ]);
     expect(new Set(tools.map(({ threadId }) => threadId)).size).toBe(3);
     expect(tools[2]?.threadId).toBe(run?.threadId);
@@ -1262,7 +1494,7 @@ describe('debug points (DBG-011)', () => {
     });
     await expect(assistant.run(ask('?'), {})).rejects.toBeInstanceOf(WorkflowResultError);
 
-    expect(recording.frames.map(({ name }) => name)).toEqual(['Agent(shipping-assistant)', 'Workflow(broken)']);
+    expect(recording.frames.map(({ name }) => name)).toEqual(['Agent(@shipping-assistant)', 'Workflow(@broken)']);
     expect(recording.named('tool').map(({ values }) => values.tool)).toEqual(['broken']);
     const [toolEnd, runEnd] = recording.named('end');
     expect(toolEnd?.values).toEqual({});
@@ -1310,14 +1542,14 @@ describe('debug points (DBG-011)', () => {
     await agent(model, { tools: [tools], debug: recording }).run(ask('Where is it?'), {});
 
     expect(recording.trace().slice(3, 7)).toEqual([
-      'tool Connector(parcels)',
-      'call McpConnector(parcels)',
-      'response McpConnector(parcels)',
-      'end Connector(parcels)',
+      'tool Connector(@parcels)',
+      'call McpConnector(@parcels)',
+      'response McpConnector(@parcels)',
+      'end Connector(@parcels)',
     ]);
     const [toolFrame, callFrame] = recording.frames.slice(1);
-    expect(toolFrame).toMatchObject({ name: 'Connector(parcels)', source: at(7) });
-    expect(callFrame).toMatchObject({ name: 'McpConnector(parcels)', source: at(7) });
+    expect(toolFrame).toMatchObject({ name: 'Connector(@parcels)', source: at(7) });
+    expect(callFrame).toMatchObject({ name: 'McpConnector(@parcels)', source: at(7) });
     expect(callFrame?.parent).toBe(toolFrame);
     expect(recording.named('tool')[0]).toMatchObject({
       source: at(7),
@@ -1357,14 +1589,14 @@ describe('debug points (DBG-011)', () => {
     await triage.run({}, {});
 
     expect(recording.trace()).toEqual([
-      'start Workflow(triage)',
-      'step Workflow(triage)',
-      'call AnthropicModel(model)',
-      'reply AnthropicModel(model)',
-      'end Workflow(triage)',
+      'start Workflow(@triage)',
+      'step Workflow(@triage)',
+      'call AnthropicModel(@model)',
+      'reply AnthropicModel(@model)',
+      'end Workflow(@triage)',
     ]);
     const [run, calls] = recording.frames;
-    expect(calls).toMatchObject({ name: 'AnthropicModel(model)', source: at(31) });
+    expect(calls).toMatchObject({ name: 'AnthropicModel(@model)', source: at(31) });
     expect(calls?.parent).toBe(run);
     expect(recording.named('call')[0]?.values).toEqual({
       request: { instructions: 'Be brief', messages: [{ role: 'user', text: 'Which team?' }], tools: [] },
@@ -1394,7 +1626,7 @@ describe('debug points (DBG-011)', () => {
       debug: failing.handle('Workflow', 'triage'),
     });
     await expect(unscripted.run({}, {})).rejects.toThrow('The script has no more turns');
-    expect(failing.frames[1]?.name).toBe('Model(model)');
+    expect(failing.frames[1]?.name).toBe('Model(@model)');
     expect(failing.named('reply')[0]).toMatchObject({
       values: {},
       error: new Error('The script has no more turns'),

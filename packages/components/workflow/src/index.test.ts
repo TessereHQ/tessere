@@ -20,9 +20,10 @@ import {
   RecordingDebugger,
   RecordingTelemetry,
   SENSITIVE_MASK,
+  TOOL_CALL,
   WorkflowParamsError,
 } from '@tessere/core';
-import type { Schema } from '@tessere/core';
+import type { RecordedSpan, Schema } from '@tessere/core';
 import type {
   ForEachStepOptions,
   IStep,
@@ -2099,7 +2100,7 @@ describe('Workflow.runStep', () => {
   });
 });
 
-describe('telemetry (OBS-003, OBS-004)', () => {
+describe('telemetry (OBS-003, OBS-004, OBS-011)', () => {
   const source = (line: number) => ({ file: 'index.tess', importChain: [], line, column: 3 });
 
   // Records, for each event, the span that was current when it was emitted.
@@ -2126,7 +2127,32 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     });
   }
 
-  it('runs a workflow in a span, and each step that runs in a span of its own beneath it', async () => {
+  // The spans beneath a span, at any depth, as `name` or `name > child`
+  // trees, in the order they started.
+  function tree(telemetry: RecordingTelemetry, parent: RecordedSpan): unknown[] {
+    return telemetry.childrenOf(parent).map((span) => {
+      const children = tree(telemetry, span);
+      return children.length === 0 ? span.name : [span.name, children];
+    });
+  }
+
+  // A step without an id, as the step of a switch's case or of a for-each is.
+  const gives = (value: unknown, options: { condition?: IResolver; source?: ReturnType<typeof source> } = {}) =>
+    new DataStep(
+      undefined as unknown as string,
+      resolver(() => value),
+      options,
+    );
+
+  function only(spans: readonly RecordedSpan[]): RecordedSpan {
+    const [span] = spans;
+    if (span === undefined || spans.length > 1) {
+      throw new Error(`Expected one span, not ${String(spans.length)}`);
+    }
+    return span;
+  }
+
+  it('runs a workflow in a span, named as the script reaches it, and each step it tries in a span beneath it', async () => {
     const telemetry = new RecordingTelemetry();
     const order = traced(
       [
@@ -2138,18 +2164,19 @@ describe('telemetry (OBS-003, OBS-004)', () => {
         new DataStep(
           'skipped',
           resolver(() => 'never'),
-          { condition: resolver(() => false) },
+          { condition: resolver(() => false), source: source(16) },
         ),
         new DataStep(
           'price',
           resolver(() => 12),
+          { condition: resolver(() => true) },
         ),
       ],
       telemetry,
     );
     await store.start('s1', () => order.run({}, {}));
 
-    const [run] = telemetry.named('workflow order');
+    const run = only(telemetry.named('Workflow(@order)'));
     expect(run).toEqual(
       expect.objectContaining({
         kind: 'internal',
@@ -2157,6 +2184,8 @@ describe('telemetry (OBS-003, OBS-004)', () => {
         attributes: {
           'tessere.component.type': 'Workflow',
           'tessere.component.id': 'order',
+          'tessere.block.type': 'Workflow',
+          'tessere.block.id': 'order',
           'tessere.workflow.id': 'order',
           'tessere.session.id': 's1',
           'code.file.path': 'index.tess',
@@ -2166,20 +2195,30 @@ describe('telemetry (OBS-003, OBS-004)', () => {
         failure: undefined,
       }),
     );
-    if (run === undefined) {
-      return;
-    }
-    // A step whose condition doesn't hold didn't run, so it has no span.
-    expect(telemetry.childrenOf(run).map(({ name }) => name)).toEqual(['step stock', 'step price']);
-    expect(telemetry.named('step stock')[0]?.attributes).toEqual({
-      'tessere.component.type': 'Workflow',
-      'tessere.component.id': 'order',
-      'tessere.step.id': 'stock',
-      'tessere.step.type': 'DataStep',
-      'tessere.workflow.id': 'order',
-      'code.file.path': 'index.tess',
-      'code.line.number': 15,
+    // A step whose condition is false has a span too, which says so.
+    expect(tree(telemetry, run)).toEqual(['DataStep(stock)', 'DataStep(skipped)', 'DataStep(price)']);
+    expect(only(telemetry.named('DataStep(stock)'))).toMatchObject({
+      kind: 'internal',
+      attributes: {
+        'tessere.component.type': 'Workflow',
+        'tessere.component.id': 'order',
+        'tessere.block.type': 'DataStep',
+        'tessere.block.id': 'stock',
+        'tessere.step.id': 'stock',
+        'tessere.step.type': 'DataStep',
+        'tessere.workflow.id': 'order',
+        'code.file.path': 'index.tess',
+        'code.line.number': 15,
+      },
     });
+    // Only a step with a condition says what it gave.
+    expect(telemetry.named('DataStep(stock)')[0]?.attributes).not.toHaveProperty('tessere.condition');
+    expect(telemetry.named('DataStep(skipped)')[0]).toMatchObject({
+      attributes: { 'tessere.condition': false, 'code.line.number': 17 },
+      failure: undefined,
+    });
+    expect(telemetry.named('DataStep(price)')[0]?.attributes).toMatchObject({ 'tessere.condition': true });
+    expect(telemetry.named('DataStep(price)')[0]?.attributes).not.toHaveProperty('code.line.number');
     expect(telemetry.spans.every(({ endTime }) => endTime !== undefined)).toBe(true);
   });
 
@@ -2192,18 +2231,49 @@ describe('telemetry (OBS-003, OBS-004)', () => {
           'stock',
           resolver(() => 3),
         ),
+        new DataStep(
+          'skipped',
+          resolver(() => 'never'),
+          { condition: resolver(() => false) },
+        ),
       ],
       telemetry,
       events,
     ).run({}, {});
 
-    const [run, step] = telemetry.spans;
+    const [run, step, skipped] = telemetry.spans;
     expect(events.spans).toEqual([
       ['workflow.started', run?.spanId],
       ['step.started', step?.spanId],
       ['step.completed', step?.spanId],
+      ['step.skipped', skipped?.spanId],
       ['workflow.completed', run?.spanId],
     ]);
+  });
+
+  it("evaluates a step's condition, and what it chooses, in its span", async () => {
+    const telemetry = new RecordingTelemetry();
+    const seen: Record<string, string | undefined> = {};
+    const current = (name: string, value: unknown) =>
+      resolver(() => {
+        seen[name] = telemetry.current()?.spanId;
+        return value;
+      });
+    await traced(
+      [
+        new DataStep(
+          'skipped',
+          resolver(() => 'never'),
+          { condition: current('condition', false) },
+        ),
+        new SwitchStep('price', current('value', 'gold'), [new SwitchCase('premium', [gives(30)], { equals: 'gold' })]),
+      ],
+      telemetry,
+    ).run({}, {});
+    expect(seen).toEqual({
+      condition: telemetry.named('DataStep(skipped)')[0]?.spanId,
+      value: telemetry.named('SwitchStep(price)')[0]?.spanId,
+    });
   });
 
   it('marks failed the span of a step that fails, with its error, and those of the steps and the run around it', async () => {
@@ -2230,12 +2300,45 @@ describe('telemetry (OBS-003, OBS-004)', () => {
 
     const failure = { type: 'WORKFLOW_STEP_INVALID_RESULT', message: "The value of step 'inner' is not valid: " };
     const [run, bundle, inner] = telemetry.spans;
-    expect(inner?.name).toBe('step inner');
+    expect([run?.name, bundle?.name, inner?.name]).toEqual([
+      'Workflow(@order)',
+      'BundleStep(bundle)',
+      'DataStep(inner)',
+    ]);
     expect(inner?.parentSpanId).toBe(bundle?.spanId);
     expect([run?.failure, bundle?.failure, inner?.failure]).toEqual([failure, failure, failure]);
     expect(run?.attributes['tessere.outcome']).toBe('failed');
     expect(events.spans).toContainEqual(['step.failed', inner?.spanId]);
     expect(events.spans).toContainEqual(['workflow.failed', run?.spanId]);
+  });
+
+  it("nests a bundle's steps beneath its span, whether they run one after another or at once", async () => {
+    for (const concurrent of [false, true]) {
+      const telemetry = new RecordingTelemetry();
+      await traced(
+        [
+          new BundleStep(
+            'rates',
+            [
+              new DataStep(
+                'eur',
+                resolver(() => 1),
+              ),
+              new DataStep(
+                'usd',
+                resolver(() => 2),
+              ),
+            ],
+            resolver(() => 'rates'),
+            { concurrent },
+          ),
+        ],
+        telemetry,
+      ).run({}, {});
+      expect(tree(telemetry, only(telemetry.named('Workflow(@order)')))).toEqual([
+        ['BundleStep(rates)', ['DataStep(eur)', 'DataStep(usd)']],
+      ]);
+    }
   });
 
   it('runs a workflow that a step calls beneath the span of that step', async () => {
@@ -2253,20 +2356,20 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     );
     await traced([new WorkflowStep('call', inner, {})], telemetry).run({}, {});
 
-    const [call] = telemetry.named('step call');
-    const [innerRun] = telemetry.named('workflow inner');
-    expect(innerRun?.parentSpanId).toBe(call?.spanId);
-    expect(telemetry.named('step greeting')[0]?.parentSpanId).toBe(innerRun?.spanId);
+    expect(tree(telemetry, only(telemetry.named('Workflow(@order)')))).toEqual([
+      ['WorkflowStep(call)', [['Workflow(@inner)', ['DataStep(greeting)']]]],
+    ]);
   });
 
   it('says on the span of a halt step that it ended the workflow', async () => {
     const telemetry = new RecordingTelemetry();
     await traced([new HaltStep('done', { resolver: resolver(() => 'early') })], telemetry).run({}, {});
-    expect(telemetry.named('step done')[0]?.attributes['tessere.step.halted']).toBe(true);
+    expect(telemetry.named('HaltStep(done)')[0]?.attributes['tessere.step.halted']).toBe(true);
   });
 
-  it('makes no span for a run whose parameters are rejected, nor for a condition that fails', async () => {
+  it('fails the span of a run whose parameters are refused, which runs no step and opens no frame', async () => {
     const telemetry = new RecordingTelemetry();
+    const recording = new RecordingDebugger();
     const strict = new Workflow('strict', store, new Events(store), {
       params: { schema: object({ name: { type: 'string' } }) },
       steps: [
@@ -2276,10 +2379,50 @@ describe('telemetry (OBS-003, OBS-004)', () => {
         ),
       ],
       telemetry: telemetry.handle('Workflow', 'strict'),
+      debug: recording.handle('Workflow', 'strict'),
     });
     await expect(strict.run({}, {})).rejects.toBeInstanceOf(WorkflowParamsError);
-    expect(telemetry.spans).toEqual([]);
+    expect(telemetry.spans).toEqual([
+      expect.objectContaining({
+        name: 'Workflow(@strict)',
+        attributes: expect.objectContaining({ 'tessere.workflow.id': 'strict', 'tessere.outcome': 'failed' }),
+        failure: { type: 'WORKFLOW_INVALID_PARAMS', message: expect.any(String) },
+        endTime: expect.any(Number),
+      }),
+    ]);
+    expect(recording.frames).toEqual([]);
+    // A run that didn't start has no duration.
+    expect(telemetry.values('tessere.workflow.duration')).toEqual([]);
 
+    // A rule that can't be evaluated, rather than one that doesn't hold, fails it too.
+    telemetry.spans.length = 0;
+    const broken = new Workflow('broken', store, new Events(store), {
+      params: {
+        schema: object({}),
+        rules: [
+          {
+            id: 'r',
+            condition: resolver(() => {
+              throw new TypeError('no rule');
+            }),
+            error: {},
+          },
+        ],
+      },
+      telemetry: telemetry.handle('Workflow', 'broken'),
+    });
+    await expect(broken.run({}, {})).rejects.toThrow('no rule');
+    expect(telemetry.spans).toEqual([
+      expect.objectContaining({
+        name: 'Workflow(@broken)',
+        attributes: expect.objectContaining({ 'tessere.outcome': 'failed' }),
+        failure: { type: 'Error', message: "The rule 'r' of workflow 'broken' cannot be evaluated: no rule" },
+      }),
+    ]);
+  });
+
+  it('fails the span of a step whose condition fails, which says nothing of the condition', async () => {
+    const telemetry = new RecordingTelemetry();
     const broken = traced(
       [
         new DataStep(
@@ -2291,7 +2434,69 @@ describe('telemetry (OBS-003, OBS-004)', () => {
       telemetry,
     );
     await expect(broken.run({}, {})).rejects.toBeInstanceOf(StepConditionError);
-    expect(telemetry.spans.map(({ name }) => name)).toEqual(['workflow order']);
+    expect(telemetry.spans.map(({ name, failure }) => [name, failure?.type])).toEqual([
+      ['Workflow(@order)', 'WORKFLOW_INVALID_CONDITION'],
+      ['DataStep(a)', 'WORKFLOW_INVALID_CONDITION'],
+    ]);
+    expect(telemetry.named('DataStep(a)')[0]?.attributes).not.toHaveProperty('tessere.condition');
+  });
+
+  it("gives a run that an agent started as its tool the tool call's attributes, beneath its own, and none to its steps (CORE-054)", async () => {
+    const telemetry = new RecordingTelemetry();
+    const seen: unknown[] = [];
+    const inner = traced(
+      [
+        new DataStep(
+          'greeting',
+          resolver(() => {
+            seen.push(store.get(TOOL_CALL));
+            return 'Hello';
+          }),
+        ),
+      ],
+      telemetry,
+      new Events(store),
+      'inner',
+    );
+    const tool = {
+      'gen_ai.operation.name': 'execute_tool',
+      'gen_ai.tool.name': 'order',
+      'gen_ai.tool.call.id': 'call-1',
+      'tessere.workflow.id': 'the tool',
+    };
+    await store.withValue(TOOL_CALL, tool, () => traced([new WorkflowStep('call', inner)], telemetry).run({}, {}));
+
+    expect(telemetry.named('Workflow(@order)')[0]?.attributes).toMatchObject({
+      'gen_ai.operation.name': 'execute_tool',
+      'gen_ai.tool.name': 'order',
+      'gen_ai.tool.call.id': 'call-1',
+      'tessere.workflow.id': 'order',
+    });
+    const inside = telemetry.spans.filter(({ name }) => name !== 'Workflow(@order)');
+    expect(inside.map(({ name }) => name)).toEqual(['WorkflowStep(call)', 'Workflow(@inner)', 'DataStep(greeting)']);
+    expect(inside.some(({ attributes }) => 'gen_ai.tool.name' in attributes)).toBe(false);
+    expect(seen).toEqual([{}]);
+  });
+
+  it("builds each span's name and place once, the first time telemetry is on", async () => {
+    const telemetry = new RecordingTelemetry(false);
+    const where = jest.fn(() => source(14));
+    const step: IStep = {
+      getId: () => 'stock',
+      getType: () => 'DataStep',
+      getSource: where,
+      run: () => Promise.resolve({ kind: 'value', value: 3 }),
+    };
+    const order = traced([step], telemetry);
+    await order.run({}, {});
+    expect(where).not.toHaveBeenCalled();
+
+    const on = new RecordingTelemetry();
+    const recorded = traced([step], on);
+    await recorded.run({}, {});
+    await recorded.run({}, {});
+    expect(where).toHaveBeenCalledTimes(1);
+    expect(on.named('DataStep(stock)').map(({ attributes }) => attributes['code.line.number'])).toEqual([15, 15]);
   });
 
   it("records each run's duration, with its outcome and, for one that failed, its error", async () => {
@@ -2336,13 +2541,30 @@ describe('telemetry (OBS-003, OBS-004)', () => {
           resolver(() => 3),
         ),
         new DataStep(
+          'skipped',
+          resolver(() => 0),
+          { condition: resolver(() => false) },
+        ),
+        new SwitchStep(
           'price',
-          resolver(() => 12),
+          resolver(() => 'gold'),
+          [new SwitchCase('premium', [gives(12)], { equals: 'gold' })],
+        ),
+        new ForEachStep(
+          'users',
+          resolver(() => [1]),
+          [gives(1)],
+        ),
+        new DataStep(
+          'last',
+          resolver(({ state }) => (state as { price: number }).price),
         ),
       ],
       telemetry,
     );
-    expect(await order.run({}, {})).toBe(12);
+    await expect(store.withValue(TOOL_CALL, { 'gen_ai.tool.name': 'order' }, () => order.run({}, {}))).resolves.toBe(
+      12,
+    );
     // Neither the run nor its steps start a span, and no duration is recorded.
     expect(telemetry.spans).toEqual([]);
     expect(telemetry.measurements).toEqual([]);
@@ -2420,14 +2642,14 @@ describe('debug points (DBG-011)', () => {
     expect(await order.run({ sku: 'A1' }, {})).toBe(12);
 
     expect(recording.frames.map(({ name, source, threadName }) => ({ name, source, threadName }))).toEqual([
-      { name: 'Workflow(order)', source: at(10), threadName: 'Workflow(order)' },
+      { name: 'Workflow(@order)', source: at(10), threadName: 'Workflow(@order)' },
     ]);
     expect(recording.trace()).toEqual([
-      'start Workflow(order)',
-      'step Workflow(order)',
-      'step Workflow(order)',
-      'step Workflow(order)',
-      'end Workflow(order)',
+      'start Workflow(@order)',
+      'step Workflow(@order)',
+      'step Workflow(@order)',
+      'step Workflow(@order)',
+      'end Workflow(@order)',
     ]);
     const [start, stock, skipped, price, end] = recording.points;
     expect(start).toMatchObject({ source: at(10), values: { params: { sku: 'A1' } } });
@@ -2514,12 +2736,12 @@ describe('debug points (DBG-011)', () => {
     await expect(order.run({}, {})).rejects.toBe(failure);
 
     expect(recording.trace()).toEqual([
-      'start Workflow(order)',
-      'step Workflow(order)',
-      'step Workflow(order)',
+      'start Workflow(@order)',
+      'step Workflow(@order)',
+      'step Workflow(@order)',
       'step BundleStep(bundle)',
       'failure BundleStep(bundle)',
-      'end Workflow(order)',
+      'end Workflow(@order)',
     ]);
     expect(recording.named('failure')).toHaveLength(1);
     expect(recording.named('failure')[0]).toMatchObject({
@@ -2585,11 +2807,11 @@ describe('debug points (DBG-011)', () => {
     expect(await order.run({}, {})).toBe('rates');
 
     expect(recording.frames.map(({ name, threadName, parent }) => [name, threadName, parent?.name])).toEqual([
-      ['Workflow(order)', 'Workflow(order)', undefined],
-      ['BundleStep(serial)', 'Workflow(order)', 'Workflow(order)'],
-      ['BundleStep(rates)', 'Workflow(order)', 'Workflow(order)'],
-      ['DataStep(eur)', 'Workflow(order) › DataStep(eur)', 'BundleStep(rates)'],
-      ['DataStep(usd)', 'Workflow(order) › DataStep(usd)', 'BundleStep(rates)'],
+      ['Workflow(@order)', 'Workflow(@order)', undefined],
+      ['BundleStep(serial)', 'Workflow(@order)', 'Workflow(@order)'],
+      ['BundleStep(rates)', 'Workflow(@order)', 'Workflow(@order)'],
+      ['DataStep(eur)', 'Workflow(@order) › DataStep(eur)', 'BundleStep(rates)'],
+      ['DataStep(usd)', 'Workflow(@order) › DataStep(usd)', 'BundleStep(rates)'],
     ]);
     expect(recording.frames[1]).toMatchObject({ source: at(12), concurrent: false });
     expect(recording.frames[3]).toMatchObject({ source: at(16), concurrent: true });
@@ -2615,14 +2837,14 @@ describe('debug points (DBG-011)', () => {
     await debugged([new WorkflowStep('call', inner, { source: at(12) })], recording).run({}, {});
 
     const [outer, called] = recording.frames;
-    expect(called).toMatchObject({ name: 'Workflow(inner)', parent: outer, threadId: outer?.threadId });
+    expect(called).toMatchObject({ name: 'Workflow(@inner)', parent: outer, threadId: outer?.threadId });
     expect(recording.trace()).toEqual([
-      'start Workflow(order)',
-      'step Workflow(order)',
-      'start Workflow(inner)',
-      'step Workflow(inner)',
-      'end Workflow(inner)',
-      'end Workflow(order)',
+      'start Workflow(@order)',
+      'step Workflow(@order)',
+      'start Workflow(@inner)',
+      'step Workflow(@inner)',
+      'end Workflow(@inner)',
+      'end Workflow(@order)',
     ]);
   });
 
@@ -2635,13 +2857,13 @@ describe('debug points (DBG-011)', () => {
     expect(await order.run({}, {})).toEqual({ status: 200, body: { path: '/hi' } });
 
     const [run, call] = recording.frames;
-    expect(call).toMatchObject({ name: 'HttpConnector(hello)', source: at(12), parent: run });
+    expect(call).toMatchObject({ name: 'HttpConnector(@hello)', source: at(12), parent: run });
     expect(recording.trace()).toEqual([
-      'start Workflow(order)',
-      'step Workflow(order)',
-      'call HttpConnector(hello)',
-      'response HttpConnector(hello)',
-      'end Workflow(order)',
+      'start Workflow(@order)',
+      'step Workflow(@order)',
+      'call HttpConnector(@hello)',
+      'response HttpConnector(@hello)',
+      'end Workflow(@order)',
     ]);
     // A breakpoint on the step pauses before it; the call's points are reached by stepping.
     expect(recording.named('call')[0]).toMatchObject({ values: { request: { path: '/hi' } } });
@@ -2656,12 +2878,12 @@ describe('debug points (DBG-011)', () => {
       debugged([new ConnectorStep('call', connector(failure), { source: at(12) })], recording).run({}, {}),
     ).rejects.toBe(failure);
     expect(recording.trace()).toEqual([
-      'start Workflow(order)',
-      'step Workflow(order)',
-      'call HttpConnector(hello)',
-      'response HttpConnector(hello)',
-      'failure Workflow(order)',
-      'end Workflow(order)',
+      'start Workflow(@order)',
+      'step Workflow(@order)',
+      'call HttpConnector(@hello)',
+      'response HttpConnector(@hello)',
+      'failure Workflow(@order)',
+      'end Workflow(@order)',
     ]);
     expect(recording.named('response')[0]).toMatchObject({ values: {}, error: failure });
     expect(recording.named('failure')[0]).toMatchObject({ source: at(12), error: failure });
@@ -2909,16 +3131,123 @@ describe('SwitchStep', () => {
       telemetry: telemetry.handle('Workflow', 'order'),
     });
     await order.run({}, { tier: 'gold' });
-    expect(telemetry.named('step price')[0]?.attributes).toMatchObject({
+    expect(telemetry.named('SwitchStep(price)')[0]?.attributes).toMatchObject({
       'tessere.step.id': 'price',
       'tessere.step.case': 'premium',
     });
-    expect(telemetry.spans.map(({ name }) => name)).toEqual(['workflow order', 'step price']);
 
     expect(pricing().getSteps()).toHaveLength(3);
     expect(() =>
       workflow([pricing(new SwitchCase(undefined, gives(0, { result: { type: 'nope' } as unknown as Schema })))]),
     ).toThrow('The Result schema of a DataStep');
+  });
+
+  it("runs only the case it chose in a span beneath its own, named as the script writes it, and the case's step in it", async () => {
+    const telemetry = new RecordingTelemetry();
+    const order = (step: IStep) =>
+      new Workflow('order', store, new Events(store), {
+        steps: [step],
+        telemetry: telemetry.handle('Workflow', 'order'),
+      });
+    // The spans of the run's switch, as a tree.
+    const tree = (span: RecordedSpan | undefined): unknown[] =>
+      span === undefined
+        ? []
+        : telemetry.childrenOf(span).map((child) => {
+            const children = tree(child);
+            return children.length === 0 ? child.name : [child.name, children];
+          });
+    const spans = async (step: IStep, tier: unknown) => {
+      telemetry.spans.length = 0;
+      await order(step).run({}, { tier });
+      return tree(telemetry.named('Workflow(@order)')[0]);
+    };
+    await expect(spans(pricing(), 'gold')).resolves.toEqual([['SwitchStep(price)', [['Case(premium)', ['DataStep']]]]]);
+    await expect(spans(pricing(), 'silver')).resolves.toEqual([['SwitchStep(price)', [['Case', ['DataStep']]]]]);
+    await expect(spans(pricing(), 'bronze')).resolves.toEqual([['SwitchStep(price)', [['Default', ['DataStep']]]]]);
+    // Without a case that matches, nothing runs inside it.
+    await expect(spans(pricing(null), 'bronze')).resolves.toEqual(['SwitchStep(price)']);
+
+    const placed = new SwitchStep(
+      'price',
+      resolver(() => 'gold'),
+      [
+        new SwitchCase(
+          'premium',
+          [
+            new DataStep(
+              undefined as unknown as string,
+              resolver(() => 30),
+              { condition: resolver(() => false), source: at(16) },
+            ),
+          ],
+          { equals: 'gold', source: at(14) },
+        ),
+      ],
+      { source: at(12) },
+    );
+    await expect(spans(placed, 'gold')).resolves.toEqual([['SwitchStep(price)', [['Case(premium)', ['DataStep']]]]]);
+    expect(telemetry.named('Case(premium)')[0]).toMatchObject({
+      kind: 'internal',
+      attributes: {
+        'tessere.component.type': 'Workflow',
+        'tessere.component.id': 'order',
+        'tessere.block.type': 'Case',
+        'tessere.block.id': 'premium',
+        'code.file.path': 'index.tess',
+        'code.line.number': 15,
+      },
+      failure: undefined,
+    });
+    // The case's step is in the switch's scope, and its condition was false.
+    expect(telemetry.named('DataStep')[0]).toMatchObject({
+      attributes: {
+        'tessere.component.type': 'Workflow',
+        'tessere.component.id': 'order',
+        'tessere.block.type': 'DataStep',
+        'tessere.step.id': 'price',
+        'tessere.workflow.id': 'order',
+        'tessere.condition': false,
+        'code.line.number': 17,
+      },
+      failure: undefined,
+    });
+    expect(telemetry.named('DataStep')[0]?.attributes).not.toHaveProperty('tessere.block.id');
+  });
+
+  it("fails the spans of the case and the switch with the error of the case's step", async () => {
+    const telemetry = new RecordingTelemetry();
+    const failure = new TypeError('no price');
+    const step = new SwitchStep(
+      'price',
+      resolver(() => 'gold'),
+      [
+        new SwitchCase(
+          'premium',
+          [
+            new DataStep(
+              undefined as unknown as string,
+              resolver(() => {
+                throw failure;
+              }),
+            ),
+          ],
+          { equals: 'gold' },
+        ),
+      ],
+    );
+    await expect(
+      new Workflow('order', store, new Events(store), {
+        steps: [step],
+        telemetry: telemetry.handle('Workflow', 'order'),
+      }).run({}, {}),
+    ).rejects.toBe(failure);
+    expect(telemetry.spans.map(({ name, failure: failed }) => [name, failed])).toEqual(
+      ['Workflow(@order)', 'SwitchStep(price)', 'Case(premium)', 'DataStep'].map((name) => [
+        name,
+        { type: 'TypeError', message: 'no price' },
+      ]),
+    );
   });
 
   it('runs the step of the case it chose in a frame of its own, and shows the case at its point', async () => {
@@ -2950,14 +3279,14 @@ describe('SwitchStep', () => {
     });
     expect(await order.run({}, {})).toBe(20);
     expect(recording.frames.map(({ name, source, parent }) => [name, source, parent?.name])).toEqual([
-      ['Workflow(order)', at(10), undefined],
-      ['SwitchStep(price) › Case 1', at(16), 'Workflow(order)'],
+      ['Workflow(@order)', at(10), undefined],
+      ['SwitchStep(price) › Case 1', at(16), 'Workflow(@order)'],
     ]);
     expect(recording.trace()).toEqual([
-      'start Workflow(order)',
-      'step Workflow(order)',
+      'start Workflow(@order)',
+      'step Workflow(@order)',
       'step SwitchStep(price) › Case 1',
-      'end Workflow(order)',
+      'end Workflow(@order)',
     ]);
     expect(recording.named('step')[0]).toMatchObject({ source: at(12), values: { case: '1' } });
     expect(recording.named('step')[1]).toMatchObject({ source: at(18) });
@@ -3279,7 +3608,7 @@ describe('ForEachStep', () => {
     ]);
   });
 
-  it("runs each item in a span of its own, beneath the for-each's, with its index", async () => {
+  it("runs each item in the span of its step, beneath the for-each's, named for the step, with its index", async () => {
     const telemetry = new RecordingTelemetry();
     const failure = new Error('no such user');
     const order = (step: IStep) =>
@@ -3290,24 +3619,36 @@ describe('ForEachStep', () => {
     await order(
       users(
         ['a', 'b'],
-        each(({ item }) => item, { source: at(14) }),
+        each(({ item }) => item, { source: at(14), condition: resolver(({ index }) => index === 0) }),
       ),
     ).run({}, {});
-    const [forEach] = telemetry.named('step users');
+    const [forEach] = telemetry.named('ForEachStep(users)');
     if (forEach === undefined) {
       throw new Error('The for-each step has no span');
     }
+    // The index is an attribute, never part of the name; the second item's
+    // step was skipped, which its span says.
     expect(
-      telemetry.childrenOf(forEach).map(({ name, attributes }) => [name, attributes['tessere.step.index']]),
+      telemetry
+        .childrenOf(forEach)
+        .map(({ name, attributes }) => [name, attributes['tessere.step.index'], attributes['tessere.condition']]),
     ).toEqual([
-      ['step users item', 0],
-      ['step users item', 1],
+      ['DataStep', 0, true],
+      ['DataStep', 1, false],
     ]);
-    expect(telemetry.named('step users item')[0]?.attributes).toMatchObject({
-      'tessere.step.id': 'users',
-      'tessere.workflow.id': 'order',
-      'code.line.number': 15,
+    expect(telemetry.named('DataStep')[0]).toMatchObject({
+      kind: 'internal',
+      attributes: {
+        'tessere.block.type': 'DataStep',
+        'tessere.step.id': 'users',
+        'tessere.workflow.id': 'order',
+        'code.file.path': 'index.tess',
+        'code.line.number': 15,
+      },
     });
+    expect(telemetry.spans.every(({ endTime, failure: failed }) => endTime !== undefined && failed === undefined)).toBe(
+      true,
+    );
 
     telemetry.spans.length = 0;
     await expect(
@@ -3320,8 +3661,8 @@ describe('ForEachStep', () => {
         ),
       ).run({}, {}),
     ).rejects.toBe(failure);
-    expect(telemetry.named('step users item')[0]?.failure).toMatchObject({ message: 'no such user' });
-    expect(telemetry.named('step users')[0]?.failure).toMatchObject({ message: 'no such user' });
+    expect(telemetry.named('DataStep')[0]?.failure).toMatchObject({ message: 'no such user' });
+    expect(telemetry.named('ForEachStep(users)')[0]?.failure).toMatchObject({ message: 'no such user' });
   });
 
   it('runs each item in a frame of its own, whose points show the item, masked by Item, and its index', async () => {
@@ -3358,20 +3699,20 @@ describe('ForEachStep', () => {
     expect(
       recording.frames.map(({ name, source, parent, concurrent }) => [name, source, parent?.name, concurrent]),
     ).toEqual([
-      ['Workflow(order)', at(10), undefined, false],
-      ['ForEachStep(charges) › Item 0', at(16), 'Workflow(order)', false],
+      ['Workflow(@order)', at(10), undefined, false],
+      ['ForEachStep(charges) › Item 0', at(16), 'Workflow(@order)', false],
       ['BundleStep', at(16), 'ForEachStep(charges) › Item 0', false],
-      ['ForEachStep(charges) › Item 1', at(16), 'Workflow(order)', false],
+      ['ForEachStep(charges) › Item 1', at(16), 'Workflow(@order)', false],
       ['BundleStep', at(16), 'ForEachStep(charges) › Item 1', false],
     ]);
     expect(recording.trace()).toEqual([
-      'start Workflow(order)',
-      'step Workflow(order)',
+      'start Workflow(@order)',
+      'step Workflow(@order)',
       'step ForEachStep(charges) › Item 0',
       'step BundleStep',
       'step ForEachStep(charges) › Item 1',
       'step BundleStep',
-      'end Workflow(order)',
+      'end Workflow(@order)',
     ]);
     const [forEach, first, charge] = recording.named('step');
     expect(forEach).toMatchObject({ source: at(12) });

@@ -287,4 +287,4 @@ types:
             error: { type: string }
             duration: { type: number, description: Milliseconds }
     construct:
-      args: [$id, Config, '@Logger', $events, { description, telemetry: $telemetry }]
+      args: [$id, Config, '@Logger', $events, { description, telemetry: $telemetry, source: $source }]

@@ -1,5 +1,14 @@
-import type { Config, IConnector, IEventEmitter, IHistogram, ITelemetry, TelemetryAttributes } from '@tessere/core';
-import { DomainError, errorType, NOOP_TELEMETRY } from '@tessere/core';
+import type {
+  BlockSpan,
+  Config,
+  IConnector,
+  IEventEmitter,
+  IHistogram,
+  ITelemetry,
+  SourceLocation,
+  TelemetryAttributes,
+} from '@tessere/core';
+import { blockSpan, DomainError, errorType, NOOP_TELEMETRY } from '@tessere/core';
 import {
   buildHeaders,
   mergeHeaders,
@@ -87,11 +96,32 @@ export type HttpCallOptions = {
   /** More attributes for the span of each attempt, such as the operation it is of. */
   readonly spanAttributes?: TelemetryAttributes | undefined;
   /**
+   * The name and attributes of the block whose span each attempt is, in place
+   * of the connector's, as `blockSpan` gives them, such as a GraphQL
+   * connector's query, `Query(@orders)` (OBS-011). A connector built on this
+   * one gives it only while telemetry is on, since it is built for telemetry
+   * (OBS-006).
+   */
+  readonly span?: BlockSpan | undefined;
+  /**
    * Whether the call is safe to repeat, in place of what its method says,
    * such as a GraphQL query, which is sent with POST, or a GraphQL mutation,
    * which is never safe to repeat. Undefined to go by the method.
    */
   readonly idempotent?: boolean | undefined;
+};
+
+/** What an `HttpConnector` may be made without. */
+export type HttpConnectorOptions = {
+  /** Where the script defines the connector, its `$source`. Undefined for one made in code. */
+  readonly source?: SourceLocation | undefined;
+  /**
+   * The type of the block that each attempt's span is named for, for a
+   * connector built on this one, which gives its own id and source too, so
+   * that the span is its own, such as `OpenApiConnector(@stock)` (OBS-011).
+   * `HttpConnector` if not given.
+   */
+  readonly spanType?: string | undefined;
 };
 
 export type HttpConnectorResponse = {
@@ -166,6 +196,9 @@ export class HttpConnector implements IConnector<HttpConnectorRequest, HttpConne
   protected readonly retryCount: number;
   protected readonly retryDelay: number;
   private readonly durations: IHistogram;
+  // The name and attributes of each attempt's span, built the first time
+  // telemetry is on, and kept, since they are the same for every call.
+  private named: BlockSpan | undefined;
 
   /**
    * @param telemetry The connector's `$telemetry`: a client span for each
@@ -178,6 +211,7 @@ export class HttpConnector implements IConnector<HttpConnectorRequest, HttpConne
     config: HttpConnectorConfig,
     private readonly events: IEventEmitter<HttpConnectorEvent>,
     private readonly telemetry: ITelemetry = NOOP_TELEMETRY,
+    private readonly options: HttpConnectorOptions = {},
   ) {
     const retryCount = config.retryCount;
     const retryDelay = config.retryDelay;
@@ -308,10 +342,13 @@ export class HttpConnector implements IConnector<HttpConnectorRequest, HttpConne
   }
 
   // One attempt of a call, in a client span of its own, as the HTTP
-  // conventions have it, named for its method, and for the path's template if
-  // a connector built on this one gives it, as `GET /stock/{item}`. The span's
-  // trace goes on to the other system in the attempt's headers. A status of
-  // 400 and above fails the span, as does an attempt that gets no response.
+  // conventions have it, named for the connector as the script reaches it,
+  // through a reference, `HttpConnector(@shop)`, or for the block that a
+  // connector built on this one gives, such as `OpenApiConnector(@stock)`
+  // (OBS-011), with the attributes that the conventions' name is made of, the
+  // method and the path's template. The span's trace goes on to the other
+  // system in the attempt's headers. A status of 400 and above fails the span,
+  // as does an attempt that gets no response.
   private async attempt(
     url: URL,
     init: RequestInit,
@@ -327,13 +364,15 @@ export class HttpConnector implements IConnector<HttpConnectorRequest, HttpConne
     const method = String(init.method);
     const port = url.port === '' ? (url.protocol === 'https:' ? 443 : 80) : Number(url.port);
     const counted = { 'http.request.method': method, 'server.address': url.hostname, 'server.port': port };
+    const block = options.span ?? this.block();
     const begun = performance.now();
     try {
       const response = await this.telemetry.span(
-        options.eventPath === undefined ? method : `${method} ${options.eventPath}`,
+        block.name,
         {
           kind: 'client',
           attributes: {
+            ...block.attributes,
             ...counted,
             'url.full': call.url,
             'url.template': options.eventPath,
@@ -371,6 +410,16 @@ export class HttpConnector implements IConnector<HttpConnectorRequest, HttpConne
       });
       throw error;
     }
+  }
+
+  // The name and attributes of the connector's own span, or of the connector
+  // built on it, by its type: the same for every call, so built once.
+  private block(): BlockSpan {
+    this.named ??= blockSpan(this.options.spanType ?? this.getType(), this.id, {
+      reference: true,
+      source: this.options.source,
+    });
+    return this.named;
   }
 
   // Reports a call that failed for good, and gives the error to throw for it.

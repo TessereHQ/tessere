@@ -207,7 +207,7 @@ types:
           '@Logger',
           $events,
           $context,
-          { description, session: Session, traced, telemetry: $telemetry, debug: $debug },
+          { description, session: Session, traced, telemetry: $telemetry, debug: $debug, source: $source },
         ]
       calls:
         - method: setTools

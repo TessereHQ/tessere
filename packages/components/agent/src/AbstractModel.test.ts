@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
-import type { IEventEmitter, ITelemetry, LogInput } from '@tessere/core';
+import type { IEventEmitter, ITelemetry, LogInput, SourceLocation } from '@tessere/core';
 import { RecordingTelemetry } from '@tessere/core';
 import { AbstractModel } from './AbstractModel';
 import type { ModelEvent } from './AbstractModel';
@@ -18,8 +18,9 @@ class Stub extends AbstractModel {
     events: Recorder,
     private readonly answer: () => Promise<ModelReply>,
     telemetry?: ITelemetry,
+    source?: SourceLocation,
   ) {
-    super('stub', 'A stand-in', events, telemetry);
+    super('stub', 'A stand-in', events, telemetry, source);
   }
   getModel(): string {
     return 'stub-1';
@@ -84,18 +85,25 @@ describe('AbstractModel telemetry (OBS-003, OBS-004)', () => {
     usage: { input: 10, output: 2, cached: 4 },
   };
 
-  it('makes each call in a chat client span, with what it used and nothing that was said', async () => {
+  it('makes each call in a client span named after it, with what it used and nothing that was said', async () => {
     const telemetry = new RecordingTelemetry();
-    const model = new Stub(new Recorder(), () => Promise.resolve(reply), telemetry.handle('StubModel', 'stub'));
+    const source = { file: 'index.tess', importChain: [], line: 4, column: 3 };
+    const model = new Stub(new Recorder(), () => Promise.resolve(reply), telemetry.handle('StubModel', 'stub'), source);
     await model.generate({ ...request, instructions: 'the secret instructions' });
 
+    // A model is reached through a reference, `model = @stub`, so its span
+    // is named so (OBS-011): `Model` for a model type that gives no type.
     expect(telemetry.spans).toEqual([
       expect.objectContaining({
-        name: 'chat stub-1',
+        name: 'Model(@stub)',
         kind: 'client',
         attributes: {
           'tessere.component.type': 'StubModel',
           'tessere.component.id': 'stub',
+          'tessere.block.type': 'Model',
+          'tessere.block.id': 'stub',
+          'code.file.path': 'index.tess',
+          'code.line.number': 5,
           'gen_ai.operation.name': 'chat',
           'gen_ai.request.model': 'stub-1',
           'gen_ai.response.finish_reasons': ['end'],
@@ -107,6 +115,7 @@ describe('AbstractModel telemetry (OBS-003, OBS-004)', () => {
       }),
     ]);
     expect(JSON.stringify(telemetry.spans)).not.toContain('secret');
+    // The metrics keep only the conventions' attributes.
     expect(telemetry.values('gen_ai.client.token.usage').map(({ value, attributes }) => [value, attributes])).toEqual([
       [10, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'stub-1', 'gen_ai.token.type': 'input' }],
       [2, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'stub-1', 'gen_ai.token.type': 'output' }],
@@ -136,7 +145,25 @@ describe('AbstractModel telemetry (OBS-003, OBS-004)', () => {
     expect(telemetry.measurements).toEqual([]);
   });
 
-  it('names no provider unless the model type gives one', () => {
-    expect(new Stub(new Recorder(), () => Promise.resolve(reply)).getProvider()).toBeUndefined();
+  it('names no provider, and is a Model, unless the model type says otherwise', () => {
+    const model = new Stub(new Recorder(), () => Promise.resolve(reply));
+    expect(model.getProvider()).toBeUndefined();
+    expect(model.getType()).toBe('Model');
+  });
+
+  it("names its spans after the model type's own type, without a place for a model written in code", async () => {
+    const telemetry = new RecordingTelemetry();
+    const model = Object.assign(
+      new Stub(new Recorder(), () => Promise.resolve(reply), telemetry.handle('AnthropicModel', 'stub')),
+      { getType: () => 'AnthropicModel' },
+    );
+    expect(model.getType()).toBe('AnthropicModel');
+    await model.generate(request);
+    await model.generate(request);
+    expect(telemetry.spans.map(({ name, attributes }) => [name, attributes['tessere.block.type']])).toEqual([
+      ['AnthropicModel(@stub)', 'AnthropicModel'],
+      ['AnthropicModel(@stub)', 'AnthropicModel'],
+    ]);
+    expect(telemetry.spans[0]?.attributes).not.toHaveProperty('code.line.number');
   });
 });

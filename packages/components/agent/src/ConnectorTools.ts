@@ -55,11 +55,12 @@ export class ConnectorTools {
     }
     this.provider = target;
     this.prefix = prefix ?? '';
-    // The frame of a call, named after the connector as the script writes it,
-    // such as `McpConnector(github)`, as a connector step's call is.
+    // The frame of a call, named after the connector as the script reaches
+    // it, through a reference, such as `McpConnector(@github)`, as a
+    // connector step's call is.
     const { getType } = target as { getType?: unknown };
     const type = typeof getType === 'function' ? String(getType.call(target)) : 'Connector';
-    this.frame = { name: debugName(type, id), source };
+    this.frame = { name: debugName(type, id, { reference: true }), source };
   }
 
   getId(): string {

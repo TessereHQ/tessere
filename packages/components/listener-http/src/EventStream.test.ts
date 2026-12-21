@@ -5,16 +5,25 @@ import type {
   ExecutionScope,
   ExecutionStarter,
   ExecutionValues,
+  IDebugger,
   IEventEmitter,
   IExecutionContext,
   ILogger,
   IProgress,
+  ITelemetry,
   ScopeKey,
   Session,
   WorkflowRequest,
   WorkflowResolver,
 } from '@tessere/core';
-import { PROGRESS, ProgressEventForm, ProgressOptions, WorkflowParamsError } from '@tessere/core';
+import {
+  PROGRESS,
+  ProgressEventForm,
+  ProgressOptions,
+  RecordingDebugger,
+  RecordingTelemetry,
+  WorkflowParamsError,
+} from '@tessere/core';
 import { Handler } from './Handler';
 import { HttpListener } from './HttpListener';
 import { HttpResponder } from './HttpResponder';
@@ -131,6 +140,8 @@ async function serve(
     keepAlive?: number;
     drainTimeout?: number;
     validators?: Validator[];
+    telemetry?: ITelemetry;
+    debug?: IDebugger;
   } = {},
 ): Promise<{ url: string; events: Events; listener: HttpListener; warnings: string[] }> {
   const runtime = new Runtime();
@@ -147,6 +158,10 @@ async function serve(
     },
     events,
     runtime,
+    {
+      ...(options.telemetry === undefined ? {} : { telemetry: options.telemetry }),
+      ...(options.debug === undefined ? {} : { debug: options.debug }),
+    },
   );
   const params = {
     resolve: ({ request }: Record<string, unknown>) => Promise.resolve((request as { body: unknown }).body),
@@ -448,6 +463,97 @@ describe('a streaming call', () => {
       name: 'request.cancelled',
       data: { route: 'ask', agent: 'assistant', method: 'POST', path: '/ask' },
     });
+  });
+});
+
+describe('the spans of a stream (OBS-011)', () => {
+  it('ends the span of the responder whose response ends a stream, and of its handler, with the stream', async () => {
+    const telemetry = new RecordingTelemetry();
+    const debug = new RecordingDebugger();
+    debug.pauseAt(({ name }) => name === 'reply');
+    const { url } = await serve(shippingAssistant, {
+      telemetry: telemetry.handle('HttpListener', 'api'),
+      debug: debug.handle('HttpListener', 'api'),
+    });
+    const response = ask(url, { question: 'How much?' });
+    const paused = await debug.nextPause();
+    // The response has been given, but not yet sent as the stream's last event.
+    const [handler] = telemetry.named('Handler');
+    const [answer] = telemetry.named('Responder(answer)');
+    expect(answer?.parentSpanId).toBe(handler?.spanId);
+    expect(answer?.endTime).toBeUndefined();
+    expect(handler?.endTime).toBeUndefined();
+    debug.resume(paused);
+    const text = await (await response).text();
+    expect(eventsOf(text).at(-1)).toMatchObject({ event: 'result' });
+    expect(answer?.endTime).toEqual(expect.any(Number));
+    expect(handler?.endTime).toBeGreaterThanOrEqual(answer?.endTime ?? Infinity);
+  });
+
+  it("emits the listener's own events in the request's span, a form's failure among them", async () => {
+    const telemetry = new RecordingTelemetry();
+    const failing = new ProgressEventForm('failing', 'tool.started', undefined, {
+      resolve: () => Promise.reject(new Error('no such field')),
+    });
+    const { url, events } = await serve(shippingAssistant, {
+      stream: new ProgressOptions(['tool.*'], false, false, [failing]),
+      telemetry: telemetry.handle('HttpListener', 'api'),
+    });
+    // The span each event is emitted in, which its record carries.
+    const emittedIn: [string, string | undefined][] = [];
+    const emit = events.emit.bind(events);
+    events.emit = (name, data) => {
+      emittedIn.push([name, telemetry.current()?.spanId]);
+      emit(name, data);
+    };
+    await (await ask(url, { question: 'How much?' })).text();
+    const request = telemetry.named('HttpListener(api)')[0]?.spanId;
+    expect(emittedIn).toEqual([
+      ['request.received', request],
+      ['stream.event.failed', request],
+      ['request.completed', request],
+    ]);
+  });
+
+  it('ends the span of a responder whose response is not a stream once it is given', async () => {
+    const telemetry = new RecordingTelemetry();
+    const debug = new RecordingDebugger();
+    debug.pauseAt(({ name }) => name === 'reply');
+    const { url } = await serve(shippingAssistant, {
+      telemetry: telemetry.handle('HttpListener', 'api'),
+      debug: debug.handle('HttpListener', 'api'),
+    });
+    const response = ask(url, { question: 'How much?' }, 'application/json');
+    const paused = await debug.nextPause();
+    expect(telemetry.named('Responder(answer)')[0]?.endTime).toEqual(expect.any(Number));
+    expect(telemetry.named('Handler')[0]?.endTime).toEqual(expect.any(Number));
+    debug.resume(paused);
+    expect((await response).status).toBe(200);
+  });
+
+  it('ends the spans a stream holds when its client goes away while the reply is paused', async () => {
+    const telemetry = new RecordingTelemetry();
+    const debug = new RecordingDebugger();
+    debug.pauseAt(({ name }) => name === 'reply');
+    const { url, events, listener } = await serve(shippingAssistant, {
+      telemetry: telemetry.handle('HttpListener', 'api'),
+      debug: debug.handle('HttpListener', 'api'),
+    });
+    const leaving = new AbortController();
+    await ask(url, { question: 'How much?' }, 'text/event-stream', leaving.signal);
+    const paused = await debug.nextPause();
+    leaving.abort();
+    // The listener forgets the connection once it has seen it close.
+    const { connections } = listener as unknown as { connections: Map<unknown, number> };
+    while (connections.size > 0) {
+      await delay(5, undefined);
+    }
+    debug.resume(paused);
+    while (!events.emitted.some(({ name }) => name === 'request.cancelled')) {
+      await delay(5, undefined);
+    }
+    expect(telemetry.named('Responder(answer)')[0]?.endTime).toEqual(expect.any(Number));
+    expect(telemetry.spans.filter(({ endTime }) => endTime === undefined)).toEqual([]);
   });
 });
 

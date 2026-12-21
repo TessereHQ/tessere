@@ -1,5 +1,13 @@
-import type { IEventEmitter, IHistogram, ITelemetry, TelemetryAttributes } from '@tessere/core';
-import { errorType, NOOP_SPAN, NOOP_TELEMETRY } from '@tessere/core';
+import type {
+  BlockSpan,
+  IEventEmitter,
+  IHistogram,
+  ISpan,
+  ITelemetry,
+  SourceLocation,
+  TelemetryAttributes,
+} from '@tessere/core';
+import { blockSpan, errorType, NOOP_SPAN, NOOP_TELEMETRY } from '@tessere/core';
 import { AgentError } from './Errors';
 import type { IModel, ModelReply, ModelRequest } from './Model';
 
@@ -31,21 +39,28 @@ const TOKEN_BUCKETS = [
 export abstract class AbstractModel implements IModel {
   private readonly durations: IHistogram;
   private readonly tokens: IHistogram;
+  // The name and attributes of its calls' span, built the first time it is
+  // called while telemetry is on (OBS-006, OBS-011).
+  private named: BlockSpan | undefined;
 
   /**
    * @param events The type's emitter. Its manifest declares `call.completed`
    *   and `call.failed`.
    * @param telemetry The type's `$telemetry`: a client span for each call,
-   *   and the duration of calls and the tokens they used, as OpenTelemetry's
-   *   conventions for generative AI name them, which are still in
-   *   development (OBS-003, OBS-004). Neither holds what was said. Undefined
-   *   to record nothing.
+   *   named after the model as scripts reach it, such as
+   *   `AnthropicModel(@claude)`, and the duration of calls and the tokens
+   *   they used, as OpenTelemetry's conventions for generative AI name them,
+   *   which are still in development (OBS-003, OBS-004, OBS-011). Neither
+   *   holds what was said. Undefined to record nothing.
+   * @param source Where the model is written, which its span names
+   *   (`$source`). Undefined for a model written in code.
    */
   constructor(
     protected readonly id: string,
     protected readonly description: string | undefined,
     private readonly events: IEventEmitter<ModelEvent>,
     private readonly telemetry: ITelemetry = NOOP_TELEMETRY,
+    private readonly source?: SourceLocation,
   ) {
     this.durations = telemetry.histogram('gen_ai.client.operation.duration', {
       description: 'GenAI operation duration',
@@ -67,6 +82,15 @@ export abstract class AbstractModel implements IModel {
     return this.description;
   }
 
+  /**
+   * Its type as scripts write it, such as `AnthropicModel` (CORE-001), which
+   * names its spans and the debug frame of a prompt step's calls of it.
+   * `Model` unless the model type gives its own.
+   */
+  getType(): string {
+    return 'Model';
+  }
+
   /** The provider's id of the model, such as `claude-opus-5-5`. */
   abstract getModel(): string;
 
@@ -79,8 +103,10 @@ export abstract class AbstractModel implements IModel {
     return undefined;
   }
 
-  // Each call is in a client span, `chat claude-opus-5-5`, with what it was
-  // asked of and what it used, but nothing of what was said: neither the
+  // Each call is in a client span, named after the model as scripts reach
+  // it, through a reference, such as `AnthropicModel(@claude)`, the child of
+  // the agent's run or the prompt step that calls it (OBS-011), with what it
+  // was asked of and what it used, but nothing of what was said: neither the
   // prompt nor the answer (OBS-007).
   async generate(request: ModelRequest): Promise<ModelReply> {
     const start = performance.now();
@@ -94,7 +120,14 @@ export abstract class AbstractModel implements IModel {
           'gen_ai.request.model': model,
         }
       : {};
-    const span = on ? this.telemetry.startSpan(`chat ${model}`, { kind: 'client', attributes }) : NOOP_SPAN;
+    let span: ISpan = NOOP_SPAN;
+    if (on) {
+      this.named ??= blockSpan(this.getType(), this.id, { reference: true, source: this.source });
+      span = this.telemetry.startSpan(this.named.name, {
+        kind: 'client',
+        attributes: { ...this.named.attributes, ...attributes },
+      });
+    }
     let reply: ModelReply;
     try {
       reply = await span.run(() => this.call(request));

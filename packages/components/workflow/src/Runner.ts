@@ -1,4 +1,5 @@
 import type {
+  BlockSpan,
   ExecutionScope,
   IDebugger,
   IEventEmitter,
@@ -9,12 +10,28 @@ import type {
   Problem,
   Schema,
   SchemaFormats,
-  SourceLocation,
   TelemetryAttributes,
 } from '@tessere/core';
-import { APP_LOG_LEVEL, DomainError, NOOP_DEBUGGER, NOOP_SPAN, NOOP_TELEMETRY, ScopeKey } from '@tessere/core';
+import {
+  APP_LOG_LEVEL,
+  blockSpan,
+  DomainError,
+  NOOP_DEBUGGER,
+  NOOP_SPAN,
+  NOOP_TELEMETRY,
+  ScopeKey,
+} from '@tessere/core';
 import { checkValue, redact, toData } from '@tessere/schema';
-import type { IStep, IStepRunner, StepContext, StepItem, StepOutcome, StepsOutcome, StepStart } from './Context';
+import type {
+  IStep,
+  IStepRunner,
+  StepBlock,
+  StepContext,
+  StepItem,
+  StepOutcome,
+  StepsOutcome,
+  StepStart,
+} from './Context';
 import { DebugValues } from './Debug';
 import { State, StateDuplicateError } from './State';
 
@@ -37,19 +54,6 @@ export type WorkflowEvent =
 /** Milliseconds since `start`, to a tenth. */
 export function since(start: number): number {
   return Math.round((performance.now() - start) * 10) / 10;
-}
-
-/**
- * The attributes of a span that say where its definition is written in the
- * script: `code.file.path`, the file as the script names it, and
- * `code.line.number`, the line counted from 1, as an editor shows it, where
- * `SourceLocation.line` counts from 0. None for a definition written in code.
- */
-export function sourceAttributes(source: SourceLocation | undefined): TelemetryAttributes {
-  if (source === undefined) {
-    return {};
-  }
-  return { 'code.file.path': source.file ?? undefined, 'code.line.number': source.line + 1 };
 }
 
 /** An error as event data: its code, for one that has one (CORE-004), and its message. */
@@ -162,6 +166,11 @@ export class StepFailure extends Error {
  * and between its events, so that step types need not.
  */
 export class StepRunner implements IStepRunner {
+  // The name and attributes of the span of each step, and of each block a
+  // step runs, built the first time it runs while telemetry is on, and kept:
+  // they are the same for every run (OBS-011).
+  private readonly named = new WeakMap<object, BlockSpan>();
+
   /**
    * @param formats The formats of the distribution, `$formats` (SCH-021), that
    *   steps' `Result` schemas may name.
@@ -169,7 +178,8 @@ export class StepRunner implements IStepRunner {
    *   the workflow's, so what this schema marks `sensitive` is left out of
    *   the `step.completed` of a step that halts (WF-024). Undefined for none.
    * @param telemetry The workflow's `$telemetry`, in which each step that
-   *   runs gets a span (OBS-003). Undefined for none.
+   *   is tried gets a span, as does each block a step runs, such as a
+   *   switch's case (OBS-003, OBS-011). Undefined for none.
    * @param debug The workflow's `$debug`, through which each step reports
    *   its point, and a failure (DBG-011). Undefined for none.
    * @param values What the points expose, with what the workflow's schemas
@@ -189,67 +199,56 @@ export class StepRunner implements IStepRunner {
     const id = step.getId();
     return inScope(this.context, { stepId: id }, step.getLogLevel?.(), async (): Promise<StepOutcome> => {
       const start = performance.now();
-      // The step's events are emitted in its span, so that their records
-      // name it, as the code the step runs does.
-      let span: ISpan = NOOP_SPAN;
-      let outcome: StepOutcome;
-      try {
-        // The step's point comes once its condition is known: a step that
-        // is skipped has one too, so that stepping shows why it didn't run
-        // (DBG-011).
-        const runs = await holds(step, context, id);
-        // What the step chooses comes before its point, which shows it, and
-        // its step.started, which tells it.
-        const begun: StepStart = runs ? ((await step.start?.(context)) ?? {}) : {};
-        if (this.debug.enabled) {
-          await this.debug.point({
-            name: 'step',
-            source: step.getSource?.(),
-            values: { ...this.shown(context), ...begun.values },
-            ...(runs ? {} : { note: 'skipped: its condition is false' }),
-          });
-        }
-        // A skipped step did not start: it has only its step.skipped, and no
-        // span.
-        if (!runs) {
-          this.events.emit('step.skipped', { type: step.getType() });
-          return { kind: 'skipped' };
-        }
-        // While telemetry is off, nothing is built for it (OBS-006).
-        if (this.telemetry.enabled) {
-          span = this.telemetry.startSpan(`step ${id}`, { attributes: this.attributesOf(step, begun) });
-        }
-        const current = span;
-        current.run(() => {
+      // The step's span starts before its condition is evaluated, so that a
+      // step whose condition is false has one too, and what the step
+      // chooses is in it, as are its events, so that their records name it,
+      // and everything it calls (OBS-011). While telemetry is off, nothing
+      // is built for it (OBS-006).
+      const span = this.telemetry.enabled
+        ? this.startSpan(step, { 'tessere.step.id': id, 'tessere.step.type': step.getType() })
+        : NOOP_SPAN;
+      return span.run(async (): Promise<StepOutcome> => {
+        let outcome: StepOutcome;
+        try {
+          // The step's point comes once its condition is known: a step that
+          // is skipped has one too, so that stepping shows why it didn't run
+          // (DBG-011).
+          const runs = await this.holds(step, context, id, span);
+          // What the step chooses comes before its point, which shows it, and
+          // its step.started, which tells it.
+          const begun = await this.begin(step, context, runs, span);
+          // A skipped step did not start: it has only its step.skipped, and
+          // its span ends at once, without failing.
+          if (!runs) {
+            this.events.emit('step.skipped', { type: step.getType() });
+            span.end();
+            return { kind: 'skipped' };
+          }
           this.events.emit('step.started', { type: step.getType(), ...begun.fields });
-        });
-        outcome = this.checked(step, storable(await current.run(() => step.run(context, this, begun))), id);
-      } catch (thrown) {
-        // A step inside this one failed: this one fails too, but the failure
-        // names the inner step, which is where the error is, and only that
-        // one reports it to the debugger.
-        const error = thrown instanceof StepFailure ? thrown.error : thrown;
-        if (!(thrown instanceof StepFailure) && this.debug.enabled) {
-          await this.debug.point({ name: 'failure', source: step.getSource?.(), values: this.shown(context), error });
+          outcome = this.checked(step, storable(await step.run(context, this, begun)), id);
+        } catch (thrown) {
+          // A step inside this one failed: this one fails too, but the failure
+          // names the inner step, which is where the error is, and only that
+          // one reports it to the debugger.
+          const error = thrown instanceof StepFailure ? thrown.error : thrown;
+          if (!(thrown instanceof StepFailure) && this.debug.enabled) {
+            await this.debug.point({ name: 'failure', source: step.getSource?.(), values: this.shown(context), error });
+          }
+          const duration = since(start);
+          // A for-each step's failure says which item's run failed.
+          const item = thrown instanceof StepFailure && thrown.item?.step === id ? { index: thrown.item.index } : {};
+          span.fail(error);
+          this.events.emit('step.failed', () => ({ error: errorData(error), duration, ...item }));
+          span.end();
+          throw thrown instanceof StepFailure ? thrown : new StepFailure(id, thrown);
         }
         const duration = since(start);
-        // A for-each step's failure says which item's run failed.
-        const item = thrown instanceof StepFailure && thrown.item?.step === id ? { index: thrown.item.index } : {};
-        span.fail(error);
-        span.run(() => {
-          this.events.emit('step.failed', () => ({ error: errorData(error), duration, ...item }));
-        });
-        span.end();
-        throw thrown instanceof StepFailure ? thrown : new StepFailure(id, thrown);
-      }
-      const duration = since(start);
-      if (outcome.kind === 'halt' && span.isRecording()) {
-        span.setAttributes({ 'tessere.step.halted': true });
-      }
-      // Without what a schema marks sensitive (WF-024): for a halt, whose
-      // result is the workflow's, the workflow's Result; for a value, the
-      // step's own Result, and the Result of what the step calls, if any.
-      span.run(() => {
+        if (outcome.kind === 'halt' && span.isRecording()) {
+          span.setAttributes({ 'tessere.step.halted': true });
+        }
+        // Without what a schema marks sensitive (WF-024): for a halt, whose
+        // result is the workflow's, the workflow's Result; for a value, the
+        // step's own Result, and the Result of what the step calls, if any.
         this.events.emit('step.completed', () => {
           if (outcome.kind === 'halt') {
             return { output: redact(this.result, outcome.result), duration, halted: true };
@@ -260,73 +259,142 @@ export class StepRunner implements IStepRunner {
           }
           return { duration };
         });
+        span.end();
+        return outcome;
       });
-      span.end();
-      return outcome;
     });
   }
 
   runPart(step: IStep, context: StepContext, owner: string): Promise<StepOutcome> {
-    return inScope(this.context, { stepId: owner }, step.getLogLevel?.(), async (): Promise<StepOutcome> => {
-      try {
-        const runs = await holds(step, context, owner);
-        const begun: StepStart = runs ? ((await step.start?.(context)) ?? {}) : {};
-        if (this.debug.enabled) {
-          await this.debug.point({
-            name: 'step',
-            source: step.getSource?.(),
-            values: { ...this.shown(context), ...begun.values },
-            ...(runs ? {} : { note: 'skipped: its condition is false' }),
-          });
-        }
-        if (!runs) {
-          return { kind: 'skipped' };
-        }
-        return this.checked(step, storable(await step.run(context, this, begun)), owner);
-      } catch (thrown) {
-        // The step's failure is reported where the step is, once, and goes on
-        // as the failure of the step that holds it, which has the id.
-        if (!(thrown instanceof StepFailure) && this.debug.enabled) {
-          await this.debug.point({
-            name: 'failure',
-            source: step.getSource?.(),
-            values: this.shown(context),
-            error: thrown,
-          });
-        }
-        throw thrown instanceof StepFailure ? thrown : new StepFailure(owner, thrown);
-      }
-    });
+    return this.part(step, context, owner);
   }
 
   runItem(step: IStep, context: StepContext, owner: string, item: StepItem): Promise<StepOutcome> {
     return inScope(this.context, { stepId: owner, index: item.index }, undefined, () =>
       this.showing(item, async (): Promise<StepOutcome> => {
-        // While telemetry is off, nothing is built for it (OBS-006).
-        const span = this.telemetry.enabled
-          ? this.telemetry.startSpan(`step ${owner} item`, {
-              attributes: {
-                'tessere.step.id': owner,
-                'tessere.step.index': item.index,
-                'tessere.workflow.id': this.context.scope().workflowId,
-                ...sourceAttributes(step.getSource?.()),
-              },
-            })
-          : NOOP_SPAN;
+        try {
+          return await this.part(step, context, owner, item.index);
+        } catch (thrown) {
+          // A part gives every failure as the owner's.
+          const failure = thrown instanceof StepFailure ? thrown : new StepFailure(owner, thrown);
+          throw new StepFailure(failure.step, failure.error, failure.values, { step: owner, index: item.index });
+        }
+      }),
+    );
+  }
+
+  async runBlock<T>(block: StepBlock, fn: () => Promise<T>): Promise<T> {
+    // While telemetry is off, nothing is built for it (OBS-006).
+    if (!this.telemetry.enabled) {
+      return fn();
+    }
+    const named = this.nameOf(block, () => blockSpan(block.type, block.id, { source: block.source }));
+    const span = this.telemetry.startSpan(named.name, { attributes: named.attributes });
+    try {
+      return await span.run(fn);
+    } catch (thrown) {
+      // A step's failure goes on as the failure of the step that holds it,
+      // but the span fails with the step's own error, as the step's does.
+      span.fail(thrown instanceof StepFailure ? thrown.error : thrown);
+      throw thrown;
+    } finally {
+      span.end();
+    }
+  }
+
+  // Runs a step as a part of the one that holds it, `owner`, in a span of its
+  // own, which says the index of the item it runs for, if any.
+  private part(step: IStep, context: StepContext, owner: string, index?: number): Promise<StepOutcome> {
+    return inScope(this.context, { stepId: owner }, step.getLogLevel?.(), async (): Promise<StepOutcome> => {
+      // While telemetry is off, nothing is built for it (OBS-006).
+      const span = this.telemetry.enabled
+        ? this.startSpan(step, { 'tessere.step.id': owner, 'tessere.step.index': index })
+        : NOOP_SPAN;
+      return span.run(async (): Promise<StepOutcome> => {
         let outcome: StepOutcome;
         try {
-          outcome = await span.run(() => this.runPart(step, context, owner));
+          const runs = await this.holds(step, context, owner, span);
+          const begun = await this.begin(step, context, runs, span);
+          if (!runs) {
+            span.end();
+            return { kind: 'skipped' };
+          }
+          outcome = this.checked(step, storable(await step.run(context, this, begun)), owner);
         } catch (thrown) {
-          // runPart gives every failure as the owner's.
-          const failure = thrown instanceof StepFailure ? thrown : new StepFailure(owner, thrown);
-          span.fail(failure.error);
+          // The step's failure is reported where the step is, once, and goes
+          // on as the failure of the step that holds it, which has the id.
+          if (!(thrown instanceof StepFailure) && this.debug.enabled) {
+            await this.debug.point({
+              name: 'failure',
+              source: step.getSource?.(),
+              values: this.shown(context),
+              error: thrown,
+            });
+          }
+          span.fail(thrown instanceof StepFailure ? thrown.error : thrown);
           span.end();
-          throw new StepFailure(failure.step, failure.error, failure.values, { step: owner, index: item.index });
+          throw thrown instanceof StepFailure ? thrown : new StepFailure(owner, thrown);
+        }
+        if (outcome.kind === 'halt' && span.isRecording()) {
+          span.setAttributes({ 'tessere.step.halted': true });
         }
         span.end();
         return outcome;
-      }),
-    );
+      });
+    });
+  }
+
+  // Whether a step is to run: it has no condition, or its condition gives
+  // `true`, which its span says (OBS-011). `id` names the step in the error.
+  private async holds(step: IStep, context: StepContext, id: string, span: ISpan): Promise<boolean> {
+    const held = await condition(step, context, id);
+    if (held === undefined) {
+      return true;
+    }
+    if (span.isRecording()) {
+      span.setAttributes({ 'tessere.condition': held });
+    }
+    return held;
+  }
+
+  // What a step chooses before it starts, once its condition holds, which its
+  // span says, and its point, which comes once its condition is known
+  // (DBG-011).
+  private async begin(step: IStep, context: StepContext, runs: boolean, span: ISpan): Promise<StepStart> {
+    const begun: StepStart = runs ? ((await step.start?.(context)) ?? {}) : {};
+    if (begun.fields !== undefined && span.isRecording()) {
+      span.setAttributes(chosen(begun.fields));
+    }
+    if (this.debug.enabled) {
+      await this.debug.point({
+        name: 'step',
+        source: step.getSource?.(),
+        values: { ...this.shown(context), ...begun.values },
+        ...(runs ? {} : { note: 'skipped: its condition is false' }),
+      });
+    }
+    return begun;
+  }
+
+  // The span of a step, beneath the current one, named as the script writes
+  // the step, with where it is written, the workflow it runs in, and
+  // `attributes` (OBS-011).
+  private startSpan(step: IStep, attributes: TelemetryAttributes): ISpan {
+    const named = this.nameOf(step, () => blockSpan(step.getType(), step.getId(), { source: step.getSource?.() }));
+    return this.telemetry.startSpan(named.name, {
+      attributes: { ...named.attributes, ...attributes, 'tessere.workflow.id': this.context.scope().workflowId },
+    });
+  }
+
+  // The name and attributes of the span of a step, or of a block a step
+  // runs: those kept for it, else those `build` gives, which are kept.
+  private nameOf(block: object, build: () => BlockSpan): BlockSpan {
+    let named = this.named.get(block);
+    if (named === undefined) {
+      named = build();
+      this.named.set(block, named);
+    }
+    return named;
   }
 
   /**
@@ -353,22 +421,6 @@ export class StepRunner implements IStepRunner {
     // Only as `showing` masked it: a workflow that a run runs reads no item.
     const item = Object.hasOwn(context, 'item') ? this.context.get(SHOWN_ITEM) : undefined;
     return item === undefined ? shown : { ...shown, item: item.item, index: item.index };
-  }
-
-  // What a step's span says about it: its id and type, what it chose before
-  // it started, the workflow it runs in, and where it is written.
-  private attributesOf(step: IStep, begun: StepStart): TelemetryAttributes {
-    const chosen = Object.entries(begun.fields ?? {}).map(([name, value]): [string, string] => [
-      `tessere.step.${name}`,
-      value,
-    ]);
-    return {
-      'tessere.step.id': step.getId(),
-      'tessere.step.type': step.getType(),
-      ...Object.fromEntries(chosen),
-      'tessere.workflow.id': this.context.scope().workflowId,
-      ...sourceAttributes(step.getSource?.()),
-    };
   }
 
   // A step's value as data (WF-025), checked against its Result, if it has
@@ -440,19 +492,25 @@ export class StepRunner implements IStepRunner {
 }
 
 /**
- * Whether a step is to run: it has no condition, or its condition gives `true`.
- * `id` names the step in the error.
+ * What a step's condition gives: `true` for the step to run, `false` to skip
+ * it, and undefined for a step without one. `id` names the step in the error.
  *
  * @throws StepConditionError if the condition gives anything but a boolean.
  */
-async function holds(step: IStep, context: StepContext, id: string): Promise<boolean> {
-  const condition = step.getCondition?.();
-  if (condition === undefined) {
-    return true;
+async function condition(step: IStep, context: StepContext, id: string): Promise<boolean | undefined> {
+  const resolver = step.getCondition?.();
+  if (resolver === undefined) {
+    return undefined;
   }
-  const value = await condition.resolve(context);
+  const value = await resolver.resolve(context);
   if (typeof value !== 'boolean') {
     throw new StepConditionError(id, value);
   }
   return value;
+}
+
+// What a step chose before it started, as its span says it: each of its
+// fields as `tessere.step.<name>`, such as the `case` a switch takes.
+function chosen(fields: Readonly<Record<string, string>>): TelemetryAttributes {
+  return Object.fromEntries(Object.entries(fields).map(([name, value]) => [`tessere.step.${name}`, value]));
 }

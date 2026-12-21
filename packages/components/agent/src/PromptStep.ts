@@ -32,9 +32,11 @@ export const TYPE = 'PromptStep';
  * (AGT-006).
  *
  * In debug mode, the model's calls run in a frame of their own, named after
- * the model, at the step, with a point before each call, exposing the
- * `request`, and one after it, exposing the `reply`, or the `error` of a call
- * that failed, as a connector step's call has (AGT-030, DBG-011).
+ * the model, such as `AnthropicModel(@claude)`, at the step, with a point
+ * before each call, exposing the `request`, and one after it, exposing the
+ * `reply`, or the `error` of a call that failed, as a connector step's call
+ * has (AGT-030, DBG-011). The model's span, which the model starts, is the
+ * child of the step's (OBS-011).
  */
 export class PromptStep extends AbstractStep {
   private readonly output: Schema | undefined;
@@ -78,7 +80,12 @@ export class PromptStep extends AbstractStep {
   async run(context: StepContext, runner?: IStepRunner): Promise<StepOutcome> {
     const prompt = String(await this.prompt.resolve(context));
     const debug = runner?.debug ?? NOOP_DEBUGGER;
-    this.frame ??= { name: debugName(this.model.getType?.() ?? 'Model', this.model.getId()), source: this.getSource() };
+    // Named after the model as the step reaches it, through a reference, such
+    // as `AnthropicModel(@claude)`, as its span is.
+    this.frame ??= {
+      name: debugName(this.model.getType?.() ?? 'Model', this.model.getId(), { reference: true }),
+      source: this.getSource(),
+    };
     return debug.frame(this.frame, () => this.ask(prompt, debug));
   }
 

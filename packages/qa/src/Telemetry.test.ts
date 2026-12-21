@@ -308,30 +308,51 @@ describe('telemetry', () => {
       return span;
     };
 
+    // The trace mirrors the script (OBS-011): a span for each block that
+    // acted, named as the script writes it and nested as the blocks nest,
+    // from the listener's server span down to the connector's client span,
+    // every other span internal. The handler's call of the workflow and the
+    // run are one span, as is the step's call of the connector, both named
+    // with their @.
+    const byId = new Map(spans.map((span) => [span.spanId, span]));
+    const pathOf = (span: OtlpSpan): string => {
+      const parent = byId.get(span.parentSpanId ?? '');
+      return parent === undefined ? span.name : `${pathOf(parent)} > ${span.name}`;
+    };
+    const tree = spans.map((span): [string, number] => [pathOf(span), span.kind]);
+    expect(tree.sort(([a], [b]) => (a < b ? -1 : 1))).toEqual([
+      ['HttpListener(api)', 2],
+      ['HttpListener(api) > Route(get-order)', 1],
+      ['HttpListener(api) > Route(get-order) > Handler', 1],
+      ['HttpListener(api) > Route(get-order) > Handler > Responder', 1],
+      ['HttpListener(api) > Route(get-order) > Handler > Workflow(@lookup)', 1],
+      ['HttpListener(api) > Route(get-order) > Handler > Workflow(@lookup) > ConnectorStep(order)', 1],
+      [
+        'HttpListener(api) > Route(get-order) > Handler > Workflow(@lookup) > ConnectorStep(order) > HttpConnector(@shop)',
+        3,
+      ],
+    ]);
+    expect(new Set(spans.map(({ traceId }) => traceId))).toEqual(new Set([INCOMING.traceId]));
+
     // The request's span continues the caller's trace, and is named for its
-    // route, without the query string.
-    const server = named('GET /orders/{id}');
-    expect(server).toMatchObject({ traceId: INCOMING.traceId, parentSpanId: INCOMING.spanId, kind: 2 });
+    // listener. Its route, without the query string, is in http.route.
+    const server = named('HttpListener(api)');
+    expect(server).toMatchObject({ traceId: INCOMING.traceId, parentSpanId: INCOMING.spanId });
     expect(attributesOf(server.attributes)).toMatchObject({
       'http.request.method': 'GET',
       'http.route': '/orders/{id}',
       'url.path': '/orders/42',
       'http.response.status_code': 200,
+      'tessere.route.id': 'get-order',
       'tessere.component.id': 'api',
     });
 
-    // The workflow runs in it, its step in the workflow, and the step's call
-    // in the step, all in the one trace.
-    const workflow = named('workflow lookup');
-    const step = named('step order');
-    const call = spans.find(({ kind, parentSpanId }) => kind === 3 && parentSpanId === step.spanId);
-    expect(workflow.parentSpanId).toBe(server.spanId);
-    expect(step.parentSpanId).toBe(workflow.spanId);
-    expect(call).toBeDefined();
-    expect(new Set(spans.map(({ traceId }) => traceId))).toEqual(new Set([INCOMING.traceId]));
-
-    // The call carried the trace on to the shop.
-    expect(shop.requests[0]?.headers.traceparent).toBe(`00-${INCOMING.traceId}-${call?.spanId}-01`);
+    // The step's call carries its method, and carried the trace on to the
+    // shop.
+    const step = named('ConnectorStep(order)');
+    const call = named('HttpConnector(@shop)');
+    expect(attributesOf(call.attributes)).toMatchObject({ 'http.request.method': 'GET' });
+    expect(shop.requests[0]?.headers.traceparent).toBe(`00-${INCOMING.traceId}-${call.spanId}-01`);
 
     // The service exports under the script's title and version.
     expect(attributesOf(exported[0]?.resourceSpans[0]?.resource.attributes ?? [])).toMatchObject({
@@ -368,7 +389,7 @@ describe('telemetry', () => {
     });
   });
 
-  it('gives the line a workflow and its step are written on, counted from 1, as code.line.number', async () => {
+  it('gives the line each block of a request is written on, its workflow and its step among them, counted from 1, as code.line.number', async () => {
     const collector = await serve(() => ({ status: 200, type: 'application/json', body: '{}' }));
     closing.push(
       () =>
@@ -429,11 +450,23 @@ describe('telemetry', () => {
         ),
       );
     // The line of a block in the script, as an editor shows it: from 1.
-    const lineOf = (text: string): number => ORDERS.split('\n').findIndex((line) => line.includes(text)) + 1;
-    const attributesNamed = (name: string) => attributesOf(spans.find((span) => span.name === name)?.attributes ?? []);
-    expect(lineOf('Workflow(lookup)')).toBeGreaterThan(1);
-    expect(attributesNamed('workflow lookup')['code.line.number']).toBe(lineOf('Workflow(lookup)'));
-    expect(attributesNamed('step order')['code.line.number']).toBe(lineOf('ConnectorStep(order)'));
+    const lineOf = (text: string): number => ORDERS.split('\n').findIndex((line) => line.trim() === text) + 1;
+    // Each block's span gives the line it is written on. The workflow and the
+    // connector, which the script reaches through references, give their
+    // definitions' (OBS-011).
+    const written = {
+      'HttpListener(api)': lineOf('HttpListener(api)'),
+      'Route(get-order)': lineOf('Route(get-order)'),
+      Handler: lineOf('Handler'),
+      Responder: lineOf('Responder'),
+      'Workflow(@lookup)': lineOf('Workflow(lookup)'),
+      'ConnectorStep(order)': lineOf('ConnectorStep(order)'),
+      'HttpConnector(@shop)': lineOf('HttpConnector(shop)'),
+    };
+    expect(Object.values(written).every((line) => line > 1)).toBe(true);
+    expect(
+      Object.fromEntries(spans.map(({ name, attributes }) => [name, attributesOf(attributes)['code.line.number']])),
+    ).toEqual(written);
   });
 
   it("puts the Session values a script chooses on a request's span, through traced, and on its log records, through the layout", async () => {
@@ -485,9 +518,13 @@ describe('telemetry', () => {
           scopeSpans.flatMap(({ spans: own }) => own),
         ),
       );
-    const server = spans.find(({ name }) => name === 'GET /ping');
+    const server = spans.find(({ name }) => name === 'HttpListener(api)');
     const onSpan = attributesOf(server?.attributes ?? []);
-    expect(onSpan).toMatchObject({ 'tessere.session.correlationId': 'c-1' });
+    expect(onSpan).toMatchObject({
+      'http.request.method': 'GET',
+      'http.route': '/ping',
+      'tessere.session.correlationId': 'c-1',
+    });
     expect(onSpan['tessere.session.id']).toEqual(expect.any(String));
     expect(Object.keys(onSpan).filter((name) => name.startsWith('tessere.session.'))).toEqual(
       expect.not.arrayContaining(['tessere.session.customer']),

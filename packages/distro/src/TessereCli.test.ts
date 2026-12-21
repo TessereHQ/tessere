@@ -1458,7 +1458,7 @@ describe('tessere test --debug (TEST-014)', () => {
       expect(atStep).toMatchObject({ reason: 'breakpoint', threadId: atTest.threadId, hitBreakpointIds: [2] });
       const trace = await client.request('stackTrace', { threadId: atStep.threadId });
       expect((trace.body as { stackFrames: { name: string }[] }).stackFrames.map(({ name }) => name)).toEqual([
-        'Workflow(greet)',
+        'Workflow(@greet)',
         'Test(ada)',
       ]);
       await client.request('continue', { threadId: atStep.threadId });

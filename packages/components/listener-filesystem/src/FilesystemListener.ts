@@ -1,5 +1,6 @@
 import { posix } from 'node:path';
 import type {
+  BlockSpan,
   Config,
   Execution,
   IDebugger,
@@ -12,10 +13,12 @@ import type {
   ISpan,
   ITelemetry,
   ListenerContext,
+  SourceLocation,
   WorkflowRequest,
   WorkflowResult,
 } from '@tessere/core';
 import {
+  blockSpan,
   debugName,
   NOOP_DEBUGGER,
   NOOP_SPAN,
@@ -70,8 +73,10 @@ export type FilesystemListenerOptions = {
    */
   traced?: readonly string[] | undefined;
   /**
-   * The listener's `$telemetry`: a span for each change it handles, and the
-   * durations of runs (OBS-003, OBS-004). Undefined to record nothing.
+   * The listener's `$telemetry`: for each change it handles, a span of the
+   * listener's that starts a trace, with its watcher's inside it, and the
+   * durations of runs (OBS-003, OBS-004, OBS-011). Undefined to record
+   * nothing.
    */
   telemetry?: ITelemetry | undefined;
   /**
@@ -83,6 +88,12 @@ export type FilesystemListenerOptions = {
   debug?: IDebugger | undefined;
   /** Starts watching files, such as a test's stand-in. `watchFiles`, Chokidar's, if not given. */
   fileWatcherFactory?: FileWatcherFactory | undefined;
+  /**
+   * Where the listener is written (`$source`), which its spans give as
+   * `code.file.path` and `code.line.number` (OBS-011). Undefined for a
+   * listener built in code.
+   */
+  source?: SourceLocation | undefined;
 };
 
 /** A change to a file as expressions read it, as `file`, in the execution that handles it. */
@@ -195,6 +206,12 @@ export class FilesystemListener implements IListener, IInjectable {
   private readonly telemetry: ITelemetry;
   private readonly debug: IDebugger;
   private readonly fileWatcherFactory: FileWatcherFactory;
+  private readonly source: SourceLocation | undefined;
+  // The names and attributes of its spans and its watchers', each built the
+  // first time telemetry records it, and kept: they are the same for every
+  // change (OBS-011).
+  private named: BlockSpan | undefined;
+  private readonly watcherSpans = new WeakMap<Watcher, BlockSpan>();
 
   /**
    * @param logger The system log, for starting and stopping, and for faults
@@ -214,6 +231,7 @@ export class FilesystemListener implements IListener, IInjectable {
     this.telemetry = options.telemetry ?? NOOP_TELEMETRY;
     this.debug = options.debug ?? NOOP_DEBUGGER;
     this.fileWatcherFactory = options.fileWatcherFactory ?? watchFiles;
+    this.source = options.source;
     this.durations = this.telemetry.histogram('tessere.listener.run.duration', {
       description: 'How long the runs a listener starts take',
       duration: true,
@@ -458,24 +476,38 @@ export class FilesystemListener implements IListener, IInjectable {
   // listener reports it first. Each change ends in exactly one of
   // run.completed and run.failed.
   //
-  // Each run is in a span that starts a trace of its own, since nothing
-  // calls it (OBS-003), named for its watcher. The file's path isn't on it:
-  // a name can be personal data.
+  // Each run is in the listener's span, which starts a trace of its own,
+  // since nothing calls it (OBS-003), and in which the listener emits its
+  // events; and in its watcher's inside it, which holds the mapping of its
+  // call's parameters and the span of the run of what it calls (OBS-011).
+  // The file's path isn't on them: a name can be personal data.
   private async handle(context: ListenerContext, { watcher, file }: Task): Promise<FilesystemOutcome> {
     try {
       return await context.execute({ values: { file }, session: this.session }, async (execution) => {
         // While telemetry is off, nothing is built for it (OBS-006).
         const on = this.telemetry.enabled;
-        const span = on
-          ? this.telemetry.startSpan(`watch ${file.watcher}`, {
-              root: true,
-              attributes: {
-                'tessere.watcher.id': file.watcher,
-                'tessere.file.event': file.event,
-                ...sessionAttributes(execution.session, this.traced),
-              },
-            })
-          : NOOP_SPAN;
+        let span: ISpan = NOOP_SPAN;
+        let watching: ISpan = NOOP_SPAN;
+        if (on) {
+          const listener = (this.named ??= blockSpan(this.getType(), this.id, { source: this.source }));
+          span = this.telemetry.startSpan(listener.name, {
+            root: true,
+            attributes: {
+              ...listener.attributes,
+              'tessere.watcher.id': file.watcher,
+              'tessere.file.event': file.event,
+              ...sessionAttributes(execution.session, this.traced),
+            },
+          });
+          const named = this.watcherSpan(watcher);
+          watching = span.run(() => this.telemetry.startSpan(named.name, { attributes: named.attributes }));
+        }
+        // A run that fails fails both: the watcher is a route to its
+        // listener, and a route's span mirrors its event's (OBS-011).
+        const fail = (error: unknown): void => {
+          watching.fail(error);
+          span.fail(error);
+        };
         const start = performance.now();
         // A change is a debug frame of its own, at the watcher, the first of
         // its execution, on a thread named after the change, from a point
@@ -502,9 +534,9 @@ export class FilesystemListener implements IListener, IInjectable {
               [call.kind]: call.getWorkflowId(),
             };
             try {
-              return await this.run(context, call, execution, fields, span);
+              return await this.run(context, call, execution, fields, watching, fail);
             } catch (error) {
-              span.fail(error);
+              fail(error);
               this.failedUnexpectedly(file, error);
               this.events.emit('run.failed', { ...fields, reason: 'internal' });
               return { outcome: 'failed' };
@@ -519,6 +551,7 @@ export class FilesystemListener implements IListener, IInjectable {
             'tessere.outcome': outcome.outcome,
           });
         }
+        watching.end();
         span.end();
         return outcome;
       });
@@ -529,26 +562,39 @@ export class FilesystemListener implements IListener, IInjectable {
     }
   }
 
+  // The name and attributes of a watcher's span, built once.
+  private watcherSpan(watcher: Watcher): BlockSpan {
+    let named = this.watcherSpans.get(watcher);
+    if (named === undefined) {
+      named = blockSpan('Watcher', watcher.getId(), { source: watcher.getSource() });
+      this.watcherSpans.set(watcher, named);
+    }
+    return named;
+  }
+
   // Runs the watcher's call: maps its parameters, starts its workflow or agent,
   // and keeps the result as `workflow` or `agent`. Parameters come from the
   // script and the change, never from a client, so parameters that can't be
   // mapped, or that the workflow rejects, are the script's mistake, and fail
-  // the run (LSN-009).
+  // the run (LSN-009). The mapping and the run are the watcher's, in its
+  // span; the events are the listener's, in the span current here, its own
+  // (OBS-011).
   private async run(
     context: ListenerContext,
     call: WorkflowCall,
     execution: Execution,
     fields: Readonly<Record<string, string>>,
-    span: ISpan,
+    watching: ISpan,
+    fail: (error: unknown) => void,
   ): Promise<FilesystemOutcome> {
     this.events.emit('run.started', fields);
     const start = performance.now();
     let params: WorkflowRequest | undefined;
     try {
-      params = await call.getParams(execution.values());
+      params = await watching.run(() => call.getParams(execution.values()));
     } catch (error) {
       await this.failed(call, execution, error);
-      span.fail(error);
+      fail(error);
       this.events.emit('run.failed', { ...fields, reason: 'mapping', error: messageOf(error) });
       return { outcome: 'failed' };
     }
@@ -564,14 +610,14 @@ export class FilesystemListener implements IListener, IInjectable {
 
     let result: WorkflowResult;
     try {
-      result = await context.workflowResolver(call.getWorkflowId(), params as WorkflowRequest);
+      result = await watching.run(() => context.workflowResolver(call.getWorkflowId(), params as WorkflowRequest));
     } catch (error) {
       // A run's parameters come from the script and the change, so
       // parameters that are refused fail the run's span too. A workflow that
       // rejects its parameters hasn't started, and reports nothing, so the
       // run's outcome says what is wrong with them, as the call's failure
       // does to a debugger.
-      span.fail(error);
+      fail(error);
       if (error instanceof WorkflowParamsError) {
         await this.failed(call, execution, error, { params });
         this.events.emit('run.failed', { ...fields, reason: 'parameters', problems: error.problems });

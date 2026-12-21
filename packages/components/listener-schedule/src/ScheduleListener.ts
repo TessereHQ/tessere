@@ -1,4 +1,5 @@
 import type {
+  BlockSpan,
   Config,
   Execution,
   ICounter,
@@ -12,10 +13,12 @@ import type {
   ISpan,
   ITelemetry,
   ListenerContext,
+  SourceLocation,
   WorkflowRequest,
   WorkflowResult,
 } from '@tessere/core';
 import {
+  blockSpan,
   debugName,
   NOOP_DEBUGGER,
   NOOP_SPAN,
@@ -55,8 +58,9 @@ export type ScheduleListenerOptions = {
    */
   traced?: readonly string[] | undefined;
   /**
-   * The listener's `$telemetry`: a span for each run, and the durations of
-   * runs (OBS-003, OBS-004). Undefined to record nothing.
+   * The listener's `$telemetry`: for each run, a span of the listener's
+   * that starts a trace, with its schedule's inside it, and the durations of
+   * runs (OBS-003, OBS-004, OBS-011). Undefined to record nothing.
    */
   telemetry?: ITelemetry | undefined;
   /**
@@ -66,6 +70,12 @@ export type ScheduleListenerOptions = {
    * report nothing.
    */
   debug?: IDebugger | undefined;
+  /**
+   * Where the listener is written (`$source`), which its spans give as
+   * `code.file.path` and `code.line.number` (OBS-011). Undefined for a
+   * listener built in code.
+   */
+  source?: SourceLocation | undefined;
 };
 
 /**
@@ -120,6 +130,9 @@ type Entry = {
   timer: ReturnType<typeof setTimeout> | undefined;
   // How many of its runs are going.
   running: number;
+  // The name and attributes of its spans, built the first time telemetry
+  // records one, and kept: they are the same for every run (OBS-011).
+  named: BlockSpan | undefined;
 };
 
 /**
@@ -155,6 +168,10 @@ export class ScheduleListener implements IListener, IInjectable {
   private readonly traced: readonly string[];
   private readonly telemetry: ITelemetry;
   private readonly debug: IDebugger;
+  private readonly source: SourceLocation | undefined;
+  // The name and attributes of its spans, built the first time telemetry
+  // records one, and kept: they are the same for every run (OBS-011).
+  private named: BlockSpan | undefined;
 
   /**
    * @param logger The system log, for starting and stopping, and for faults
@@ -174,6 +191,7 @@ export class ScheduleListener implements IListener, IInjectable {
     this.traced = options.traced ?? [];
     this.telemetry = options.telemetry ?? NOOP_TELEMETRY;
     this.debug = options.debug ?? NOOP_DEBUGGER;
+    this.source = options.source;
     this.timezone = this.config?.timezone ?? DEFAULT_TIMEZONE;
     checkTimezone(this.timezone);
     const { telemetry } = this;
@@ -211,6 +229,7 @@ export class ScheduleListener implements IListener, IInjectable {
       due: undefined,
       timer: undefined,
       running: 0,
+      named: undefined,
     }));
   }
 
@@ -380,18 +399,33 @@ export class ScheduleListener implements IListener, IInjectable {
         }
         return { outcome: 'skipped' };
       }
-      // Each run starts a trace of its own: nothing calls it (OBS-003).
-      // While telemetry is off, nothing is built for it (OBS-006).
+      // Each run is in the listener's span, which starts a trace of its own,
+      // since nothing calls it (OBS-003), and in which the listener emits
+      // its events; and in its schedule's inside it, which holds the mapping
+      // of its call's parameters and the span of the run of what it calls
+      // (OBS-011). While telemetry is off, nothing is built for it (OBS-006).
       const on = this.telemetry.enabled;
-      const span = on
-        ? this.telemetry.startSpan(`schedule ${value.id}`, {
-            root: true,
-            attributes: {
-              'tessere.schedule.id': value.id,
-              ...sessionAttributes(execution.session, this.traced),
-            },
-          })
-        : NOOP_SPAN;
+      let span: ISpan = NOOP_SPAN;
+      let scheduled: ISpan = NOOP_SPAN;
+      if (on) {
+        const listener = (this.named ??= blockSpan(this.getType(), this.id, { source: this.source }));
+        span = this.telemetry.startSpan(listener.name, {
+          root: true,
+          attributes: {
+            ...listener.attributes,
+            'tessere.schedule.id': value.id,
+            ...sessionAttributes(execution.session, this.traced),
+          },
+        });
+        const named = (entry.named ??= blockSpan('Schedule', value.id, { source: schedule.getSource() }));
+        scheduled = span.run(() => this.telemetry.startSpan(named.name, { attributes: named.attributes }));
+      }
+      // A run that fails fails both: the schedule is a route to its
+      // listener, and a route's span mirrors its event's (OBS-011).
+      const fail = (error: unknown): void => {
+        scheduled.fail(error);
+        span.fail(error);
+      };
       const start = performance.now();
       // A time the schedule runs is a debug frame of its own, at the
       // schedule, the first of its execution, on a thread named after the
@@ -409,9 +443,9 @@ export class ScheduleListener implements IListener, IInjectable {
           const call = schedule.getCall();
           const fields = { schedule: value.id, [call.kind]: call.getWorkflowId(), time: value.time };
           try {
-            return await this.run(context, call, execution, fields, delay, span);
+            return await this.run(context, call, execution, fields, delay, scheduled, fail);
           } catch (error) {
-            span.fail(error);
+            fail(error);
             this.failedUnexpectedly(value.id, error);
             this.events.emit('run.failed', { ...fields, reason: 'internal' });
             return { outcome: 'failed' };
@@ -426,6 +460,7 @@ export class ScheduleListener implements IListener, IInjectable {
           'tessere.outcome': reply.outcome,
         });
       }
+      scheduled.end();
       span.end();
       return reply;
     });
@@ -471,23 +506,26 @@ export class ScheduleListener implements IListener, IInjectable {
   // workflow to the runtime, so the workflow resolver starts both.
   // Parameters come from the script and its config, never from a client, so
   // parameters that can't be mapped, or that the workflow rejects, are the
-  // script's mistake, and fail the run (LSN-009).
+  // script's mistake, and fail the run (LSN-009). The mapping and the run
+  // are the schedule's, in its span; the events are the listener's, in the
+  // span current here, its own (OBS-011).
   private async run(
     context: ListenerContext,
     call: WorkflowCall,
     execution: Execution,
     fields: Readonly<Record<string, string>>,
     delay: number,
-    span: ISpan,
+    scheduled: ISpan,
+    fail: (error: unknown) => void,
   ): Promise<ScheduleReply> {
     this.events.emit('run.started', { ...fields, delay });
     const start = performance.now();
     let params: WorkflowRequest | undefined;
     try {
-      params = await call.getParams(execution.values());
+      params = await scheduled.run(() => call.getParams(execution.values()));
     } catch (error) {
       await this.failed(call, execution, error);
-      span.fail(error);
+      fail(error);
       this.events.emit('run.failed', { ...fields, reason: 'mapping', error: messageOf(error) });
       return { outcome: 'failed' };
     }
@@ -503,14 +541,14 @@ export class ScheduleListener implements IListener, IInjectable {
 
     let result: WorkflowResult;
     try {
-      result = await context.workflowResolver(call.getWorkflowId(), params as WorkflowRequest);
+      result = await scheduled.run(() => context.workflowResolver(call.getWorkflowId(), params as WorkflowRequest));
     } catch (error) {
       // A run's parameters come from the script, so parameters that are
       // refused are the script's mistake, and fail the run's span too. A
       // workflow that rejects its parameters hasn't started, and reports
       // nothing, so the run's outcome says what is wrong with them, as the
       // call's failure does to a debugger.
-      span.fail(error);
+      fail(error);
       if (error instanceof WorkflowParamsError) {
         await this.failed(call, execution, error, { params });
         this.events.emit('run.failed', { ...fields, reason: 'parameters', problems: error.problems });
