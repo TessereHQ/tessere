@@ -11,6 +11,7 @@ import type {
   ListenerContext,
   LogInput,
   Session,
+  SourceLocation,
   WorkflowRequest,
   WorkflowResolver,
 } from '@tessere/core';
@@ -321,9 +322,11 @@ afterEach(async () => {
 
 type ListenerOptions = {
   responders?: SoapResponder[];
+  handlers?: SoapHandler[];
   session?: IResolver;
   traced?: readonly string[];
   debug?: RecordingDebugger;
+  source?: SourceLocation;
 };
 
 function listenerOf(
@@ -342,8 +345,10 @@ function listenerOf(
       traced: options.traced,
       telemetry: telemetry.handle('SoapListener', 'orders'),
       debug: options.debug?.handle('SoapListener', 'orders'),
+      source: options.source,
     },
   );
+  listener.setHandlers(options.handlers);
   listener.setResponders(options.responders);
   listener.setRoutes(routes);
   started.push(listener);
@@ -414,6 +419,20 @@ function post(
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Where a block of a test's script is written: the line counted from 0, as
+// `$source` gives it.
+const at = (line: number): SourceLocation => ({ file: '/app/index.tess', importChain: [], line, column: 6 });
+
+// Each span, in the order they started, with the name of its parent, and how
+// it failed, if it did.
+function tree(): [string, string | undefined, unknown][] {
+  return telemetry.spans.map((span) => [
+    span.name,
+    telemetry.spans.find(({ spanId }) => spanId === span.parentSpanId)?.name,
+    span.failure,
+  ]);
+}
 
 describe('SoapListener', () => {
   it('has its id, type, description, config and routes', () => {
@@ -1065,8 +1084,8 @@ describe('SoapListener', () => {
     );
   });
 
-  it("records a server span for each call, which continues the caller's trace, and its duration", async () => {
-    const port = await startOf(listenerOf(), answering({ orderId: '1' }));
+  it("records a server span for each call, named for the listener, which continues the caller's trace, and its duration", async () => {
+    const port = await startOf(listenerOf({}, undefined, { source: at(2) }), answering({ orderId: '1' }));
     const traceId = '0af7651916cd43dd8448eb211c80319c';
     const client = clientOf(port);
     await client.call({
@@ -1079,14 +1098,20 @@ describe('SoapListener', () => {
     await post(port, envelope('1.1', '<PlaceOrder xmlns="urn:orders"/>'));
     await post(port, '<x');
 
-    expect(telemetry.spans).toEqual([
+    expect(telemetry.named('SoapListener(orders)')).toEqual([
       expect.objectContaining({
-        name: 'OrderService/PlaceOrder',
+        name: 'SoapListener(orders)',
         kind: 'server',
         traceId,
         parentSpanId: 'b7ad6b7169203331',
         remoteParent: true,
         attributes: expect.objectContaining({
+          'tessere.component.type': 'SoapListener',
+          'tessere.component.id': 'orders',
+          'tessere.block.type': 'SoapListener',
+          'tessere.block.id': 'orders',
+          'code.file.path': '/app/index.tess',
+          'code.line.number': 3,
           'rpc.system': 'soap',
           'rpc.service': 'OrderService',
           'rpc.method': 'PlaceOrder',
@@ -1099,17 +1124,23 @@ describe('SoapListener', () => {
         failure: undefined,
       }),
       expect.objectContaining({
-        name: 'OrderService/Notify',
-        attributes: expect.objectContaining({ 'tessere.soap.fault': 'Receiver', 'http.response.status_code': 500 }),
+        attributes: expect.objectContaining({
+          'rpc.method': 'Notify',
+          'tessere.soap.fault': 'Receiver',
+          'http.response.status_code': 500,
+        }),
         failure: { type: 'Receiver' },
       }),
       // A Sender fault is the client's to handle: the server didn't fail.
       expect.objectContaining({
-        name: 'OrderService/PlaceOrder',
-        attributes: expect.objectContaining({ 'tessere.soap.fault': 'Sender' }),
+        attributes: expect.objectContaining({ 'rpc.method': 'PlaceOrder', 'tessere.soap.fault': 'Sender' }),
         failure: undefined,
       }),
-      expect.objectContaining({ name: 'OrderService', failure: undefined }),
+      // A call whose operation isn't known has no rpc.method.
+      expect.objectContaining({
+        attributes: expect.not.objectContaining({ 'rpc.method': expect.anything() }),
+        failure: undefined,
+      }),
     ]);
     expect(telemetry.spans.every((span) => span.endTime !== undefined)).toBe(true);
     expect(telemetry.measurements.map((measurement) => [measurement.instrument, measurement.attributes])).toEqual([
@@ -1130,7 +1161,12 @@ describe('SoapListener', () => {
   it('records no telemetry while it is off', async () => {
     // Its handles still record what they are asked for, so any span or measurement shows.
     telemetry = new RecordingTelemetry(false);
-    const listener = listenerOf();
+    const handler = new SoapHandler({ id: 'place', workflow: placeOrder(), responders: [outOfStock(), placed()] });
+    const listener = listenerOf({}, [new SoapRoute('place', 'PlaceOrder', [handler])], {
+      handlers: [handler],
+      responders: [new SoapResponder({ id: 'not-implemented', condition: expr(() => true) })],
+      source: at(2),
+    });
     expect(await listener.inject(answering({ orderId: '1' }), PLACING)).toMatchObject({ status: 200 });
     await listener.inject(answering({}), { operation: 'Notify', body: { message: 'hi' } });
     expect(telemetry.spans).toEqual([]);
@@ -1326,6 +1362,379 @@ describe('SoapListener', () => {
       );
       expect(context.runs).toEqual([]);
     });
+  });
+});
+
+describe('spans that mirror the script (OBS-011)', () => {
+  const component = { 'tessere.component.type': 'SoapListener', 'tessere.component.id': 'orders' };
+  const NOTIFY = { operation: 'Notify', body: { message: 'hi' } };
+
+  it('has a span for the route, each handler and each responder tried, with the result of its condition, and none for those not tried', async () => {
+    const inside: (string | undefined)[] = [];
+    const { resolve } = resolverOf(() => {
+      inside.push(telemetry.current()?.spanId);
+      return Promise.resolve({ orderId: '1' });
+    });
+    const route = new SoapRoute(
+      'place',
+      'PlaceOrder',
+      [
+        new SoapHandler({
+          id: 'check',
+          responders: [new SoapResponder({ id: 'denied', condition: expr(() => false), fault: expr(() => ({})) })],
+          source: at(6),
+        }),
+        new SoapHandler({
+          workflow: placeOrder(),
+          responders: [outOfStock(), placed({ source: at(12) }), new SoapResponder({ id: 'fallback' })],
+        }),
+        new SoapHandler({ id: 'never', responders: [placed()] }),
+      ],
+      { source: at(4) },
+    );
+    const reply = await listenerOf({}, [route], { source: at(2) }).inject(contextOf(resolve), PLACING);
+    expect(reply.status).toBe(200);
+
+    expect(tree()).toEqual([
+      ['SoapListener(orders)', undefined, undefined],
+      ['Route(place)', 'SoapListener(orders)', undefined],
+      ['Handler(check)', 'Route(place)', undefined],
+      ['Responder(denied)', 'Handler(check)', undefined],
+      ['Handler', 'Route(place)', undefined],
+      ['Responder(out-of-stock)', 'Handler', undefined],
+      ['Responder(placed)', 'Handler', undefined],
+    ]);
+    expect(telemetry.spans.map(({ attributes }) => attributes['tessere.condition'])).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      false,
+      undefined,
+      false,
+      undefined,
+    ]);
+    const [call, taken, check] = telemetry.spans;
+    const main = telemetry.named('Handler')[0];
+    expect(call?.attributes).toMatchObject({
+      'tessere.block.type': 'SoapListener',
+      'tessere.block.id': 'orders',
+      'code.line.number': 3,
+      'rpc.service': 'OrderService',
+      'rpc.method': 'PlaceOrder',
+      'tessere.route.id': 'place',
+    });
+    expect(taken).toEqual(
+      expect.objectContaining({
+        kind: 'internal',
+        parentSpanId: call?.spanId,
+        attributes: {
+          ...component,
+          'tessere.block.type': 'Route',
+          'tessere.block.id': 'place',
+          'code.file.path': '/app/index.tess',
+          'code.line.number': 5,
+        },
+      }),
+    );
+    expect(check).toEqual(
+      expect.objectContaining({
+        kind: 'internal',
+        attributes: {
+          ...component,
+          'tessere.block.type': 'Handler',
+          'tessere.block.id': 'check',
+          'code.file.path': '/app/index.tess',
+          'code.line.number': 7,
+        },
+      }),
+    );
+    // A block without an id or a source gives only its type.
+    expect(main?.attributes).toEqual({ ...component, 'tessere.block.type': 'Handler' });
+    // Without a condition, it has no tessere.condition.
+    expect(telemetry.named('Responder(placed)')[0]).toEqual(
+      expect.objectContaining({
+        kind: 'internal',
+        parentSpanId: main?.spanId,
+        attributes: {
+          ...component,
+          'tessere.block.type': 'Responder',
+          'tessere.block.id': 'placed',
+          'code.file.path': '/app/index.tess',
+          'code.line.number': 13,
+        },
+      }),
+    );
+    // The workflow runs in its handler's span, so that its own is a child of it.
+    expect(inside).toEqual([main?.spanId]);
+    // Every span has ended: one whose condition is false at once.
+    expect(telemetry.spans.filter(({ endTime }) => endTime === undefined)).toEqual([]);
+    expect(call?.endTime).toBeGreaterThanOrEqual(taken?.endTime ?? Infinity);
+  });
+
+  it("mirrors a Receiver fault of a responder's on the route's span, and fails no block", async () => {
+    const reply = await listenerOf().inject(answering({ missing: 'A' }), PLACING);
+    expect(reply).toMatchObject({ status: 500, fault: { code: 'Receiver' } });
+    expect(tree()).toEqual([
+      ['SoapListener(orders)', undefined, { type: 'Receiver' }],
+      ['Route(place)', 'SoapListener(orders)', { type: 'Receiver' }],
+      ['Handler', 'Route(place)', undefined],
+      ['Responder(out-of-stock)', 'Handler', undefined],
+    ]);
+  });
+
+  it("names the listener's own handlers and responders that a route reaches through an alias with their @, where they are defined", async () => {
+    const denied = new SoapResponder({
+      id: 'denied',
+      condition: expr((values) => (values as Values).httpHeaders?.['x-caller'] === 'blocked'),
+      fault: expr(() => ({ code: 'Sender', reason: 'Not for you' })),
+      source: at(30),
+    });
+    const accepted = new SoapResponder({ id: 'accepted', source: at(24) });
+    const check = new SoapHandler({ id: 'check', responders: [denied, accepted], source: at(20) });
+    const routes = [new SoapRoute('notify', 'Notify', [check]), new SoapRoute('place', 'PlaceOrder', [check])];
+    const listener = listenerOf({}, routes, { handlers: [check], responders: [denied] });
+    expect(await listener.inject(answering({}), NOTIFY)).toMatchObject({ status: 202 });
+    expect(await listener.inject(answering({}), { ...PLACING, httpHeaders: { 'x-caller': 'blocked' } })).toMatchObject({
+      status: 500,
+      fault: { code: 'Sender' },
+    });
+
+    // One name and one line for each alias, in each route that reaches it. A
+    // responder of the listener's handler that isn't the listener's own is
+    // named as its handler writes it.
+    expect(tree()).toEqual([
+      ['SoapListener(orders)', undefined, undefined],
+      ['Route(notify)', 'SoapListener(orders)', undefined],
+      ['Handler(@check)', 'Route(notify)', undefined],
+      ['Responder(@denied)', 'Handler(@check)', undefined],
+      ['Responder(accepted)', 'Handler(@check)', undefined],
+      ['SoapListener(orders)', undefined, undefined],
+      ['Route(place)', 'SoapListener(orders)', undefined],
+      ['Handler(@check)', 'Route(place)', undefined],
+      ['Responder(@denied)', 'Handler(@check)', undefined],
+    ]);
+    expect(telemetry.named('Handler(@check)')[0]?.attributes).toMatchObject({
+      'tessere.block.type': 'Handler',
+      'tessere.block.id': 'check',
+      'code.line.number': 21,
+    });
+    expect(telemetry.named('Responder(@denied)').map(({ attributes }) => attributes)).toEqual([
+      {
+        ...component,
+        'tessere.block.type': 'Responder',
+        'tessere.block.id': 'denied',
+        'code.file.path': '/app/index.tess',
+        'code.line.number': 31,
+        'tessere.condition': false,
+      },
+      expect.objectContaining({ 'tessere.condition': true }),
+    ]);
+  });
+
+  it("has a span for a responder that replaces a fault of the listener's own where the listener gives it, named without @", async () => {
+    const notImplemented = new SoapResponder({
+      id: 'not-implemented',
+      fault: expr(() => ({ reason: 'Not here' })),
+      source: at(50),
+    });
+    const sender = new SoapResponder({ id: 'sender', fault: expr(() => ({ reason: 'Check your request' })) });
+    const receiver = new SoapResponder({
+      id: 'receiver',
+      condition: expr((values) => (values as Values).httpHeaders?.['x-replace'] === 'yes'),
+      fault: expr(() => ({ reason: 'Try again' })),
+      source: at(60),
+    });
+    const routes = [
+      placeRoute(),
+      // A handler reaches the replacement through an alias too.
+      new SoapRoute('notify', 'Notify', [new SoapHandler({ responders: [receiver] })]),
+    ];
+    const context = contextOf(resolverOf(() => Promise.reject(new Error('the workflow failed'))).resolve);
+    const port = await startOf(listenerOf({}, routes, { responders: [notImplemented, sender, receiver] }), context);
+    const client = clientOf(port);
+    const replacing = { httpHeaders: { 'x-replace': 'yes' } };
+
+    expect(await client.call({ ...PLACING, ...replacing })).toMatchObject({ fault: { reason: 'Try again' } });
+    expect(await client.call(PLACING)).toMatchObject({ fault: { reason: 'The request could not be answered' } });
+    expect(await client.call({ ...NOTIFY, ...replacing })).toMatchObject({ fault: { reason: 'Try again' } });
+    // A message that doesn't fit its operation, which the route takes.
+    expect((await post(port, envelope('1.1', '<PlaceOrder xmlns="urn:orders"/>'))).text).toContain(
+      'Check your request',
+    );
+    // One whose operation isn't known.
+    expect((await post(port, '<x')).text).toContain('Check your request');
+    expect(
+      await listenerOf({}, [placeRoute()], { responders: [notImplemented] }).inject(answering({}), NOTIFY),
+    ).toMatchObject({ fault: { reason: 'Not here' } });
+
+    const failed = { type: 'Error', message: 'the workflow failed' };
+    expect(tree()).toEqual([
+      // One for a call that failed is the child of the handler that called it.
+      ['SoapListener(orders)', undefined, { type: 'Receiver' }],
+      ['Route(place)', 'SoapListener(orders)', { type: 'Receiver' }],
+      ['Handler', 'Route(place)', failed],
+      ['Responder(receiver)', 'Handler', undefined],
+      // Its condition doesn't hold: the listener's own fault answers.
+      ['SoapListener(orders)', undefined, { type: 'Receiver' }],
+      ['Route(place)', 'SoapListener(orders)', { type: 'Receiver' }],
+      ['Handler', 'Route(place)', failed],
+      ['Responder(receiver)', 'Handler', undefined],
+      // Reached through an alias, it is the handler's responder.
+      ['SoapListener(orders)', undefined, { type: 'Receiver' }],
+      ['Route(notify)', 'SoapListener(orders)', { type: 'Receiver' }],
+      ['Handler', 'Route(notify)', undefined],
+      ['Responder(@receiver)', 'Handler', undefined],
+      // A refused call that a route takes: the child of the route's.
+      ['SoapListener(orders)', undefined, undefined],
+      ['Route(place)', 'SoapListener(orders)', undefined],
+      ['Responder(sender)', 'Route(place)', undefined],
+      // One that no route takes, and a call of an operation no route serves:
+      // the child of the call's.
+      ['SoapListener(orders)', undefined, undefined],
+      ['Responder(sender)', 'SoapListener(orders)', undefined],
+      ['SoapListener(orders)', undefined, { type: 'Receiver' }],
+      ['Responder(not-implemented)', 'SoapListener(orders)', undefined],
+    ]);
+    const [notHere] = telemetry.named('Responder(not-implemented)');
+    expect(notHere?.attributes).toMatchObject({
+      'tessere.block.type': 'Responder',
+      'tessere.block.id': 'not-implemented',
+      'code.line.number': 51,
+    });
+    expect(notHere?.attributes).not.toHaveProperty(['tessere.condition']);
+    expect(telemetry.named('Responder(receiver)').map(({ attributes }) => attributes)).toEqual([
+      expect.objectContaining({ 'tessere.condition': true, 'code.line.number': 61 }),
+      expect.objectContaining({ 'tessere.condition': false }),
+    ]);
+  });
+
+  it('records an error on the span of the block where it occurred, and fails the spans it passes through', async () => {
+    const rejected = new WorkflowParamsError('place-order', [{ path: '/quantity', message: 'must be positive' }]);
+    const unfit = { type: 'ReplyError', message: expect.stringContaining('x-a') };
+    const cases: [string, SoapRoute, ListenerContext, [string, string | undefined, unknown][]][] = [
+      [
+        'a responder',
+        placeRoute([placed({ body: failing('body') })]),
+        answering({}),
+        [
+          ['Handler', 'Route(place)', { type: 'Error', message: 'body' }],
+          ['Responder(placed)', 'Handler', { type: 'Error', message: 'body' }],
+        ],
+      ],
+      [
+        'an answer that does not fit',
+        placeRoute([new SoapResponder({ id: 'h', httpHeaders: expr(() => ({ 'x-a': {} })) })]),
+        answering({}),
+        [
+          ['Handler', 'Route(place)', unfit],
+          ['Responder(h)', 'Handler', unfit],
+        ],
+      ],
+      [
+        "a handler's store",
+        placeRoute([placed()], { store: failing('store') }),
+        answering({}),
+        [['Handler', 'Route(place)', { type: 'Error', message: 'store' }]],
+      ],
+      [
+        "a call's parameters",
+        placeRoute(undefined, { workflow: new WorkflowCall('place-order', failing('params')) }),
+        answering({}),
+        [['Handler', 'Route(place)', { type: 'Error', message: 'params' }]],
+      ],
+      [
+        'parameters the workflow refuses',
+        placeRoute(),
+        contextOf(resolverOf(() => Promise.reject(rejected)).resolve),
+        [['Handler', 'Route(place)', { type: 'WORKFLOW_INVALID_PARAMS', message: rejected.message }]],
+      ],
+      [
+        'the run',
+        placeRoute(),
+        contextOf(resolverOf(() => Promise.reject(new Error('the workflow failed'))).resolve),
+        [['Handler', 'Route(place)', { type: 'Error', message: 'the workflow failed' }]],
+      ],
+    ];
+    for (const [what, route, context, inside] of cases) {
+      telemetry = new RecordingTelemetry();
+      const reply = await listenerOf({}, [route]).inject(context, PLACING);
+      expect([what, reply.fault?.code]).toEqual([what, 'Receiver']);
+      // The listener answers it with the Receiver fault, which fails its span and its route's.
+      expect([what, tree()]).toEqual([
+        what,
+        [
+          ['SoapListener(orders)', undefined, { type: 'Receiver' }],
+          ['Route(place)', 'SoapListener(orders)', { type: 'Receiver' }],
+          ...inside,
+        ],
+      ]);
+    }
+  });
+
+  it('fails the span of a replacement that fails, and of a fault the script did not cause, on the route and the call', async () => {
+    const notImplemented = new SoapResponder({ id: 'not-implemented', fault: failing('No fault') });
+    const listener = listenerOf({}, [placeRoute()], { responders: [notImplemented] });
+    expect(await listener.inject(answering({}), NOTIFY)).toMatchObject({ fault: { code: 'Receiver' } });
+    // An execution that can't keep the workflow's result: a fault the script did not cause.
+    const broken = contextOf(resolverOf(() => Promise.resolve({ orderId: '1' })).resolve, true);
+    expect(await listener.inject(broken, PLACING)).toMatchObject({ fault: { code: 'Receiver' } });
+    expect(tree()).toEqual([
+      ['SoapListener(orders)', undefined, { type: 'Receiver' }],
+      ['Responder(not-implemented)', 'SoapListener(orders)', { type: 'Error', message: 'No fault' }],
+      ['SoapListener(orders)', undefined, { type: 'Receiver' }],
+      ['Route(place)', 'SoapListener(orders)', { type: 'Receiver' }],
+      ['Handler', 'Route(place)', { type: 'Error', message: 'The store is gone' }],
+    ]);
+  });
+
+  it("emits the listener's own events in the call's span, and what the route's blocks do in theirs", async () => {
+    const listener = listenerOf({}, [placeRoute()], { session: failing('No session') });
+    // The span each event is emitted in, which its record carries.
+    const emittedIn: [string, string | undefined][] = [];
+    const emit = events.emit.bind(events);
+    events.emit = (name, data) => {
+      emittedIn.push([name, telemetry.current()?.spanId]);
+      emit(name, data);
+    };
+    const running: (string | undefined)[] = [];
+    const context = contextOf(
+      resolverOf(() => {
+        running.push(telemetry.current()?.spanId);
+        return Promise.resolve({ orderId: '1' });
+      }).resolve,
+    );
+    expect(await listener.inject(context, PLACING)).toMatchObject({ status: 200 });
+    await listener.inject(answering({}), NOTIFY);
+
+    const [taken, unmatched] = telemetry.named('SoapListener(orders)');
+    expect(emittedIn).toEqual([
+      ['session.unmapped', taken?.spanId],
+      ['request.received', taken?.spanId],
+      ['request.completed', taken?.spanId],
+      ['session.unmapped', unmatched?.spanId],
+      ['request.unmatched', unmatched?.spanId],
+    ]);
+    expect(running).toEqual([telemetry.named('Handler')[0]?.spanId]);
+  });
+
+  it('logs a fault the script did not cause in the span of the call', async () => {
+    const logged: (string | undefined)[] = [];
+    const listener = new SoapListener(
+      'orders',
+      { port: 0, wsdl: ORDERS },
+      {
+        ...logger(),
+        error: () => {
+          logged.push(telemetry.current()?.spanId);
+        },
+      },
+      events,
+      { telemetry: telemetry.handle('SoapListener', 'orders') },
+    );
+    listener.setRoutes([placeRoute()]);
+    const broken = contextOf(resolverOf(() => Promise.resolve({ orderId: '1' })).resolve, true);
+    expect(await listener.inject(broken, PLACING)).toMatchObject({ fault: { code: 'Receiver' } });
+    expect(logged).toEqual([telemetry.named('SoapListener(orders)')[0]?.spanId]);
   });
 });
 

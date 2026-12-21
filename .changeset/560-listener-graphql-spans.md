@@ -1,0 +1,5 @@
+---
+'@tessere/listener-graphql': minor
+---
+
+**Breaking:** A request's spans mirror the script. Its server span is named for the listener, `GraphqlListener(api)`, where it was named `POST /graphql`, then renamed for the client's operation, `query Orders`, which its `graphql.operation.type` and `graphql.operation.name` still give. Inside it, each field that a resolver resolves has a span, `Query(orders)`, `Mutation(placeOrder)` or `Field(Order.customer)`, nested as the response nests, which the items of a list share, with how many it resolved as `tessere.field.count`, and how many failed as `tessere.field.failed`. Each handler and error tried for a field has a span too, with `tessere.condition` for an error's condition, and so has an error of the listener's that replaces `internal` or `not-implemented`, where it answers. One of the listener's own `Handlers` or `Errors` that a resolver reaches through an alias keeps its `@`, as `Handler(@check-token)`. Each span gives its block as `tessere.block.type` and `tessere.block.id`, and where it is written as `code.file.path` and `code.line.number`.

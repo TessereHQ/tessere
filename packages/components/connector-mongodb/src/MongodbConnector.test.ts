@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
-import type { IEventEmitter, LogInput } from '@tessere/core';
+import type { IEventEmitter, LogInput, SourceLocation } from '@tessere/core';
 import { RecordingTelemetry } from '@tessere/core';
 import { Decimal128, ObjectId } from 'mongodb';
 
@@ -1201,6 +1201,12 @@ describe('MongodbQuery', () => {
     expect(new MongodbQuery('q', { collection: 'c', operation: 'count' }).getDescription()).toBeUndefined();
   });
 
+  it('keeps its place in the script', () => {
+    const source = { file: 'shop.tess', importChain: [], line: 8, column: 4 };
+    expect(new MongodbQuery('q', { collection: 'c', operation: 'count' }, { source }).getSource()).toBe(source);
+    expect(byId().getSource()).toBeUndefined();
+  });
+
   it('names its place in the query when it cannot be read', () => {
     let error: unknown;
     try {
@@ -1228,34 +1234,80 @@ describe('redacted', () => {
   });
 });
 
-describe('telemetry (OBS-003, OBS-004)', () => {
-  function traced(telemetry: RecordingTelemetry, queries: Query[] = []): Connector {
+describe('telemetry (OBS-003, OBS-004, OBS-011)', () => {
+  // Where the script defines the connector and its query: lines 4 and 9, as
+  // an editor counts.
+  const source: SourceLocation = { file: 'shop.tess', importChain: [], line: 3, column: 2 };
+  const querySource: SourceLocation = { file: 'shop.tess', importChain: [], line: 8, column: 4 };
+
+  function traced(
+    telemetry: RecordingTelemetry,
+    queries: Query[] = [],
+    config: Partial<ConnectorConfig> = {},
+    options: { source?: SourceLocation } = { source },
+  ): Connector {
     return new MongodbConnector(
       'shop',
       'The shop',
-      where,
+      { ...where, ...config },
       queries,
       new Events(),
       telemetry.handle('MongodbConnector', 'shop'),
+      options,
     );
   }
 
-  it('runs an operation in a client span named for its operation and its collection, without its documents', async () => {
+  const sourcedById = () =>
+    new MongodbQuery(
+      'order-by-id',
+      { collection: 'orders', operation: 'find', filter: { _id: { $oid: ':id' } } },
+      { source: querySource },
+    );
+
+  const found = (): Reply => ({ documents: [{ _id: ObjectId.createFromHexString(orderId), status: 'open' }] });
+
+  it("runs a query in a span of the connector's, which holds a client span of the query, without its documents", async () => {
     const telemetry = new RecordingTelemetry();
-    const query = byId();
-    server.reply = () => ({ documents: [{ _id: ObjectId.createFromHexString(orderId), status: 'open' }] });
+    const query = sourcedById();
+    server.reply = found;
     const connector = traced(telemetry, [query]);
     await telemetry
       .handle('ConnectorStep', 'find')
-      .span('step find', {}, () => connector.do({ query, params: { id: orderId } }));
+      .span('ConnectorStep(find)', {}, () => connector.do({ query, params: { id: orderId } }));
 
-    const [step, operation] = telemetry.spans;
-    expect(operation).toEqual(
-      expect.objectContaining({ name: 'find orders', kind: 'client', parentSpanId: step?.spanId, failure: undefined }),
+    const [step, call, attempt] = telemetry.spans;
+    expect(telemetry.spans).toHaveLength(3);
+    expect(call).toEqual(
+      expect.objectContaining({
+        name: 'MongodbConnector(@shop)',
+        kind: 'internal',
+        parentSpanId: step?.spanId,
+        attributes: {
+          'tessere.component.type': 'MongodbConnector',
+          'tessere.component.id': 'shop',
+          'tessere.block.type': 'MongodbConnector',
+          'tessere.block.id': 'shop',
+          'code.file.path': 'shop.tess',
+          'code.line.number': 4,
+        },
+        failure: undefined,
+      }),
     );
-    expect(operation?.attributes).toEqual({
+    expect(attempt).toEqual(
+      expect.objectContaining({
+        name: 'Query(@order-by-id)',
+        kind: 'client',
+        parentSpanId: call?.spanId,
+        failure: undefined,
+      }),
+    );
+    expect(attempt?.attributes).toEqual({
       'tessere.component.type': 'MongodbConnector',
       'tessere.component.id': 'shop',
+      'tessere.block.type': 'Query',
+      'tessere.block.id': 'order-by-id',
+      'code.file.path': 'shop.tess',
+      'code.line.number': 9,
       'db.system.name': 'mongodb',
       'db.namespace': 'shop',
       'db.collection.name': 'orders',
@@ -1264,21 +1316,135 @@ describe('telemetry (OBS-003, OBS-004)', () => {
       'server.port': 27017,
       'tessere.query.id': 'order-by-id',
     });
-    expect(JSON.stringify(operation?.attributes)).not.toContain(orderId);
+    expect(JSON.stringify(attempt?.attributes)).not.toContain(orderId);
     expect(telemetry.values('db.client.operation.duration').map(({ attributes }) => attributes)).toEqual([
-      expect.objectContaining({ 'db.operation.name': 'find', 'tessere.component.id': 'shop' }),
+      {
+        'db.system.name': 'mongodb',
+        'db.namespace': 'shop',
+        'db.collection.name': 'orders',
+        'db.operation.name': 'find',
+        'server.address': 'db',
+        'server.port': 27017,
+        'tessere.query.id': 'order-by-id',
+        'tessere.component.id': 'shop',
+      },
     ]);
+  });
+
+  it("runs an operation of the step's own in a client span of the connector's for each attempt", async () => {
+    const telemetry = new RecordingTelemetry();
+    server.reply = () => ({ value: 3 });
+    const connector = traced(telemetry);
+    await telemetry
+      .handle('ConnectorStep', 'count')
+      .span('ConnectorStep(count)', {}, () => connector.do({ collection: 'orders', operation: 'count' }));
+
+    const [step, attempt] = telemetry.spans;
+    expect(telemetry.spans).toHaveLength(2);
+    expect(attempt).toEqual(
+      expect.objectContaining({ name: 'MongodbConnector(@shop)', kind: 'client', parentSpanId: step?.spanId }),
+    );
+    expect(attempt?.attributes).toMatchObject({
+      'tessere.block.type': 'MongodbConnector',
+      'tessere.block.id': 'shop',
+      'code.file.path': 'shop.tess',
+      'code.line.number': 4,
+      'db.collection.name': 'orders',
+      'db.operation.name': 'count',
+    });
+    expect(attempt?.attributes).not.toHaveProperty('tessere.query.id');
+  });
+
+  it("gives each attempt of a query a span of its own, inside the call's", async () => {
+    const telemetry = new RecordingTelemetry();
+    let calls = 0;
+    server.reply = () => {
+      calls += 1;
+      return calls === 1 ? { error: driverError('MongoNetworkError', 'connection 3 closed') } : found();
+    };
+    const query = sourcedById();
+    const connector = traced(telemetry, [query], { retryCount: 1 });
+
+    await expect(connector.do({ query, params: { id: orderId } })).resolves.toMatchObject({ count: 1 });
+
+    const [call, ...attempts] = telemetry.spans;
+    expect([call?.name, call?.kind, call?.failure]).toEqual(['MongodbConnector(@shop)', 'internal', undefined]);
+    expect(
+      attempts.map(({ name, kind, parentSpanId, failure }) => [
+        name,
+        kind,
+        parentSpanId === call?.spanId,
+        failure?.type,
+      ]),
+    ).toEqual([
+      ['Query(@order-by-id)', 'client', true, 'MONGODB_CONNECTION'],
+      ['Query(@order-by-id)', 'client', true, undefined],
+    ]);
+  });
+
+  it("holds the wait for a server in each attempt's span, which fails when none can be reached, and the call's", async () => {
+    const telemetry = new RecordingTelemetry();
+    server.known = false;
+    server.reply = () => ({ never: true });
+    const query = sourcedById();
+    const connector = traced(telemetry, [query], { timeout: 20, retryCount: 1 });
+
+    await expect(connector.do({ query, params: { id: orderId } })).rejects.toMatchObject({
+      code: 'MONGODB_CONNECTION',
+    });
+
+    expect(telemetry.spans.map(({ name, kind, failure }) => [name, kind, failure?.type])).toEqual([
+      ['MongodbConnector(@shop)', 'internal', 'MONGODB_CONNECTION'],
+      ['Query(@order-by-id)', 'client', 'MONGODB_CONNECTION'],
+      ['Query(@order-by-id)', 'client', 'MONGODB_CONNECTION'],
+    ]);
+    for (const { startTime, endTime } of telemetry.spans.slice(1)) {
+      expect((endTime ?? 0) - startTime).toBeGreaterThanOrEqual(15);
+    }
+  });
+
+  it("fails the span of a call of a query that it refuses, which runs nothing and has no query's span", async () => {
+    const telemetry = new RecordingTelemetry();
+    const query = sourcedById();
+    const connector = traced(telemetry, [query]);
+
+    await expect(connector.do({ query, params: {} })).rejects.toMatchObject({ code: 'MONGODB_INVALID_REQUEST' });
+
+    expect(operations()).toEqual([]);
+    expect(telemetry.spans.map(({ name, failure }) => [name, failure?.type])).toEqual([
+      ['MongodbConnector(@shop)', 'MONGODB_INVALID_REQUEST'],
+    ]);
+  });
+
+  it("names each span the same way for every call, and a connector's made in code without a place", async () => {
+    const telemetry = new RecordingTelemetry();
+    const query = byId();
+    server.reply = found;
+    const connector = traced(telemetry, [query], {}, {});
+
+    await connector.do({ query, params: { id: orderId } });
+    await connector.do({ query, params: { id: orderId } });
+
+    expect(telemetry.spans.map(({ name }) => name)).toEqual([
+      'MongodbConnector(@shop)',
+      'Query(@order-by-id)',
+      'MongodbConnector(@shop)',
+      'Query(@order-by-id)',
+    ]);
+    expect(telemetry.spans.flatMap(({ attributes }) => Object.keys(attributes))).not.toContain('code.line.number');
   });
 
   it('records no telemetry while it is off', async () => {
     // Handles that are off still record what they are asked for.
     const telemetry = new RecordingTelemetry(false);
-    const query = byId();
-    server.reply = () => ({ documents: [{ _id: ObjectId.createFromHexString(orderId), status: 'open' }] });
-    await expect(traced(telemetry, [query]).do({ query, params: { id: orderId } })).resolves.toMatchObject({
+    const query = sourcedById();
+    server.reply = found;
+    const connector = traced(telemetry, [query]);
+    await expect(connector.do({ query, params: { id: orderId } })).resolves.toMatchObject({
       count: 1,
       document: { _id: orderId, status: 'open' },
     });
+    await expect(connector.do({ collection: 'orders', operation: 'find' })).resolves.toMatchObject({ count: 1 });
     expect(telemetry.spans).toEqual([]);
     expect(telemetry.measurements).toEqual([]);
   });
@@ -1296,9 +1462,13 @@ describe('telemetry (OBS-003, OBS-004)', () => {
       }),
     ).rejects.toBeInstanceOf(MongodbConnectorError);
     const [span] = telemetry.spans;
-    expect(span?.name).toBe('insertOne customers');
+    expect(span?.name).toBe('MongodbConnector(@shop)');
     expect(span?.failure?.type).toBe('MONGODB_CONSTRAINT');
     expect(span?.attributes['db.response.status_code']).toBe('11000');
+    expect(telemetry.values('db.client.operation.duration')[0]?.attributes).toMatchObject({
+      'error.type': 'MONGODB_CONSTRAINT',
+      'db.response.status_code': '11000',
+    });
   });
 
   it('names no server for a uri of several hosts, or of a cluster', async () => {

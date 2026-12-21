@@ -1,4 +1,5 @@
 import type {
+  BlockSpan,
   Config,
   ICounter,
   IConnector,
@@ -6,9 +7,10 @@ import type {
   IHistogram,
   ILogger,
   ITelemetry,
+  SourceLocation,
   TelemetryAttributes,
 } from '@tessere/core';
-import { errorType, NOOP_TELEMETRY } from '@tessere/core';
+import { blockSpan, errorType, NOOP_TELEMETRY } from '@tessere/core';
 import type {
   KafkaCompression,
   KafkaConnectionSettings,
@@ -79,6 +81,8 @@ export type KafkaConnectorOptions = {
   readonly description?: string | undefined;
   /** A producer span for each send, and its duration and messages (OBS-003, OBS-004). Undefined to record nothing. */
   readonly telemetry?: ITelemetry | undefined;
+  /** Where the script defines the connector, its `$source`, for its spans. Undefined for one made in code. */
+  readonly source?: SourceLocation | undefined;
 };
 
 const TYPE = 'KafkaConnector';
@@ -108,6 +112,10 @@ export class KafkaConnector implements IConnector<KafkaConnectorRequest, KafkaCo
   private readonly telemetry: ITelemetry;
   private readonly durations: IHistogram;
   private readonly sent: ICounter;
+  private readonly source: SourceLocation | undefined;
+  // The name and attributes of each send's span, built the first time
+  // telemetry is on, and kept, since they are the same for every send.
+  private named: BlockSpan | undefined;
 
   /**
    * @param logger The system log, for what the client reports beside a send.
@@ -127,6 +135,7 @@ export class KafkaConnector implements IConnector<KafkaConnectorRequest, KafkaCo
     }
     this.description = options.description;
     this.telemetry = options.telemetry ?? NOOP_TELEMETRY;
+    this.source = options.source;
     this.producer = createProducer({
       connection,
       clientId: config.clientId ?? id,
@@ -202,29 +211,7 @@ export class KafkaConnector implements IConnector<KafkaConnectorRequest, KafkaCo
         }
       : {};
     try {
-      const positions = on
-        ? await this.telemetry.span(
-            `send ${topic}`,
-            {
-              kind: 'producer',
-              attributes: {
-                ...attributes,
-                'messaging.operation.type': 'send',
-                'messaging.batch.message_count': records.length > 1 ? records.length : undefined,
-              },
-            },
-            async (span) => {
-              // The trace of the send goes on with each message, to whoever reads it.
-              const carrier: Record<string, string> = {};
-              this.telemetry.inject(carrier);
-              const traced =
-                Object.keys(carrier).length === 0 ? records : records.map((record) => withTrace(record, carrier));
-              const written = await this.producer.send(topic, traced);
-              span.setAttributes({ 'messaging.destination.partition.id': String(written[0]?.partition) });
-              return written;
-            },
-          )
-        : await this.producer.send(topic, records);
+      const positions = on ? await this.traced(topic, records, attributes) : await this.producer.send(topic, records);
       if (on) {
         this.durations.record(since(start), attributes);
         this.sent.add(positions.length, attributes);
@@ -253,6 +240,49 @@ export class KafkaConnector implements IConnector<KafkaConnectorRequest, KafkaCo
   /** Waits for the messages being sent, and disconnects (CONN-005). */
   async close(): Promise<void> {
     await this.producer.close();
+  }
+
+  // A send in a producer span of its own, the innermost of the call, a child of
+  // the span of the code that makes it, such as the `ConnectorStep`'s. It is
+  // named for the connector as the script reaches it, through a reference,
+  // `KafkaConnector(@bus)` (OBS-011), with the attributes that the
+  // conventions' name is made of, the operation and the topic. The span's own
+  // trace goes on with each message, to whoever reads it.
+  private traced(
+    topic: string,
+    records: readonly ProducedRecord[],
+    attributes: TelemetryAttributes,
+  ): Promise<RecordPosition[]> {
+    const named = this.block();
+    return this.telemetry.span(
+      named.name,
+      {
+        kind: 'producer',
+        attributes: {
+          ...named.attributes,
+          ...attributes,
+          'messaging.operation.type': 'send',
+          'messaging.batch.message_count': records.length > 1 ? records.length : undefined,
+        },
+      },
+      async (span) => {
+        const carrier: Record<string, string> = {};
+        this.telemetry.inject(carrier);
+        const traced =
+          Object.keys(carrier).length === 0 ? records : records.map((record) => withTrace(record, carrier));
+        const written = await this.producer.send(topic, traced);
+        span.setAttributes({ 'messaging.destination.partition.id': String(written[0]?.partition) });
+        return written;
+      },
+    );
+  }
+
+  // The name and attributes of each send's span: the connector as the script
+  // reaches it, through a reference, `KafkaConnector(@bus)` (OBS-011). The
+  // same for every send, so built once, while telemetry is on (OBS-006).
+  private block(): BlockSpan {
+    this.named ??= blockSpan(TYPE, this.id, { reference: true, source: this.source });
+    return this.named;
   }
 
   // The records of a request, checked and written as their formats say.

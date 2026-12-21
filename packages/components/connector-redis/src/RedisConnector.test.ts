@@ -1,7 +1,7 @@
 import { createServer } from 'node:net';
 import type { AddressInfo, Server, Socket } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
-import type { IEventEmitter, ILogger, LogInput } from '@tessere/core';
+import type { IEventEmitter, ILogger, LogInput, SourceLocation } from '@tessere/core';
 import { RecordingTelemetry } from '@tessere/core';
 import { RedisConnectorConfigError, RedisConnectorError } from './Errors';
 import type { RedisConnectorEvent } from './RedisConnector';
@@ -672,7 +672,51 @@ describe('RedisConnector', () => {
     });
   });
 
-  describe('telemetry', () => {
+  describe('telemetry (OBS-003, OBS-004, OBS-011)', () => {
+    // Where the script defines the connector: line 4, as an editor counts.
+    const source: SourceLocation = { file: 'shop.tess', importChain: [], line: 3, column: 2 };
+
+    function traced(config: Partial<RedisConnectorConfig> = {}): RedisConnector {
+      const made = new RedisConnector('cache', { url, timeout: 1000, ...config }, logger(logged), emitter(emitted), {
+        telemetry: telemetry.handle('RedisConnector', 'cache'),
+        source,
+      });
+      connectors.push(made);
+      return made;
+    }
+
+    it("runs each command in a client span named for the connector, a child of the step's", async () => {
+      const cache = traced();
+      await cache.connect();
+      await telemetry
+        .handle('ConnectorStep', 'cart')
+        .span('ConnectorStep(cart)', {}, () => cache.do({ command: 'HGETALL', key: 'cart' }));
+
+      const [step, attempt] = telemetry.spans;
+      expect(telemetry.spans).toHaveLength(2);
+      expect(attempt).toEqual(
+        expect.objectContaining({
+          name: 'RedisConnector(@cache)',
+          kind: 'client',
+          parentSpanId: step?.spanId,
+          failure: undefined,
+        }),
+      );
+      expect(attempt?.attributes).toEqual({
+        'tessere.component.type': 'RedisConnector',
+        'tessere.component.id': 'cache',
+        'tessere.block.type': 'RedisConnector',
+        'tessere.block.id': 'cache',
+        'code.file.path': 'shop.tess',
+        'code.line.number': 4,
+        'db.system.name': 'redis',
+        'db.operation.name': 'HGETALL',
+        'db.namespace': '0',
+        'server.address': '127.0.0.1',
+        'server.port': Number(new URL(url).port),
+      });
+    });
+
     it('records a client span and a duration for each attempt, without a key or a value', async () => {
       const cache = await started({ database: 3, retryCount: 1 });
       let loading = true;
@@ -684,12 +728,14 @@ describe('RedisConnector', () => {
         return undefined;
       };
       await cache.do({ command: 'SET', key: 'secret-key', value: 'secret-value' });
-      const spans = telemetry.named('SET');
+      const spans = telemetry.named('RedisConnector(@cache)');
       expect(spans).toHaveLength(2);
       const port = Number(new URL(url).port);
       expect(spans[1]).toMatchObject({
         kind: 'client',
         attributes: {
+          'tessere.block.type': 'RedisConnector',
+          'tessere.block.id': 'cache',
           'db.system.name': 'redis',
           'db.operation.name': 'SET',
           'db.namespace': '3',
@@ -699,6 +745,8 @@ describe('RedisConnector', () => {
         },
         failure: undefined,
       });
+      // A connector made in code has no place in a script.
+      expect(spans[1]?.attributes).not.toHaveProperty('code.line.number');
       expect(spans[0]?.failure).toEqual({
         type: 'REDIS_ERROR',
         message: "RedisConnector 'cache' ran SET, which Redis refused: LOADING Redis is loading the dataset in memory",
@@ -711,13 +759,56 @@ describe('RedisConnector', () => {
         ['REDIS_ERROR', 'LOADING'],
         [undefined, undefined],
       ]);
+      expect(durations[0]?.attributes).not.toHaveProperty('tessere.block.type');
       expect(durations[0]?.options).toEqual({ description: 'Duration of database client operations', duration: true });
       expect(JSON.stringify([telemetry.spans, durations])).not.toMatch(/secret/);
     });
 
+    it("holds the wait for a connection in each attempt's span, which fails when none is made", async () => {
+      url = await closedPort();
+      const cache = traced({ verify: false, timeout: 200, retryCount: 1 });
+      await cache.connect();
+
+      await expect(failure(cache.do({ command: 'GET', key: 'k' }))).resolves.toMatchObject({
+        code: 'REDIS_CONNECTION',
+      });
+
+      const spans = telemetry.spans;
+      expect(spans.map(({ name, kind, failure: failed }) => [name, kind, failed?.type])).toEqual([
+        ['RedisConnector(@cache)', 'client', 'REDIS_CONNECTION'],
+        ['RedisConnector(@cache)', 'client', 'REDIS_CONNECTION'],
+      ]);
+      for (const { startTime, endTime } of spans) {
+        expect((endTime ?? 0) - startTime).toBeGreaterThanOrEqual(150);
+      }
+    });
+
+    it('records no span for a request it refuses, which sends nothing', async () => {
+      const cache = traced({ readOnly: true });
+      await cache.connect();
+
+      await expect(failure(cache.do({ command: 'SET', key: 'k', value: 'v' }))).resolves.toMatchObject({
+        code: 'REDIS_READ_ONLY',
+      });
+
+      expect(telemetry.spans).toEqual([]);
+    });
+
+    it('names its span the same way for every command', async () => {
+      const cache = traced();
+      await cache.connect();
+      await cache.do({ command: 'GET', key: 'k' });
+      await cache.do({ command: 'HGETALL', key: 'cart' });
+      expect(telemetry.spans.map(({ name, attributes }) => [name, attributes['db.operation.name']])).toEqual([
+        ['RedisConnector(@cache)', 'GET'],
+        ['RedisConnector(@cache)', 'HGETALL'],
+      ]);
+    });
+
     it('records nothing while telemetry is off', async () => {
       telemetry = new RecordingTelemetry(false);
-      const cache = await started();
+      const cache = traced();
+      await cache.connect();
       await cache.do({ command: 'GET', key: 'k' });
       expect(telemetry.spans).toEqual([]);
       expect(telemetry.measurements).toEqual([]);

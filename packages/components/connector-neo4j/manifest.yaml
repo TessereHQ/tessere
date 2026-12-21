@@ -217,7 +217,7 @@ types:
             error: { type: string }
             duration: { type: number, description: Milliseconds }
     construct:
-      args: [$id, description, Config, Queries, $events, $telemetry]
+      args: [$id, description, Config, Queries, $events, $telemetry, { source: $source }]
       calls:
         - method: checkQueries
     types:
@@ -241,4 +241,4 @@ types:
           required: [cypher]
           additionalProperties: false
         construct:
-          args: [$id, description, cypher]
+          args: [$id, description, cypher, { source: $source }]

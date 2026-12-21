@@ -1,6 +1,13 @@
+import type { SourceLocation } from '@tessere/core';
 import { MysqlQueryError } from './Errors';
 import { lineAndColumn, parseSql, SqlError } from './Sql';
 import type { Sql } from './Sql';
+
+/** What a `MysqlQuery` may be made without. */
+export type MysqlQueryOptions = {
+  /** Where the script defines the query, its `$source`, for its spans. Undefined for one made in code. */
+  readonly source?: SourceLocation | undefined;
+};
 
 /**
  * A statement, or several, that a MySQL connector runs when a step names it:
@@ -21,6 +28,7 @@ export class MysqlQuery {
     private readonly id: string,
     private readonly description: string | undefined,
     sql: string,
+    private readonly options: MysqlQueryOptions = {},
   ) {
     try {
       this.sql = parseSql(sql);
@@ -44,5 +52,9 @@ export class MysqlQuery {
 
   getDescription(): string | undefined {
     return this.description;
+  }
+
+  getSource(): SourceLocation | undefined {
+    return this.options.source;
   }
 }

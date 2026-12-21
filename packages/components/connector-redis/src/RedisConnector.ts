@@ -10,8 +10,17 @@ import {
   TimeoutError,
   TimeoutReadError,
 } from '@redis/client';
-import type { IConnector, IEventEmitter, IHistogram, ILogger, ITelemetry, TelemetryAttributes } from '@tessere/core';
-import { NOOP_TELEMETRY } from '@tessere/core';
+import type {
+  BlockSpan,
+  IConnector,
+  IEventEmitter,
+  IHistogram,
+  ILogger,
+  ITelemetry,
+  SourceLocation,
+  TelemetryAttributes,
+} from '@tessere/core';
+import { blockSpan, NOOP_TELEMETRY } from '@tessere/core';
 import type { RedisClient } from './Client';
 import { createRedisClient } from './Client';
 import type { Call, RedisCommand, RedisConnectorRequest } from './Commands';
@@ -34,6 +43,8 @@ export type RedisConnectorOptions = {
   readonly description?: string | undefined;
   /** A client span for each attempt of a command, and its duration. Undefined to record nothing. */
   readonly telemetry?: ITelemetry | undefined;
+  /** Where the script defines the connector, its `$source`, for its spans. Undefined for one made in code. */
+  readonly source?: SourceLocation | undefined;
 };
 
 /** The script type the connector provides. */
@@ -113,6 +124,10 @@ export class RedisConnector implements IConnector<RedisConnectorRequest, RedisCo
   private readonly description: string | undefined;
   private readonly telemetry: ITelemetry;
   private readonly durations: IHistogram;
+  private readonly source: SourceLocation | undefined;
+  // The name and attributes of each attempt's span, built the first time
+  // telemetry is on, and kept, since they are the same for every call.
+  private named: BlockSpan | undefined;
   // While the connection made when the service starts is being made, a
   // failure gives up rather than try again.
   private starting = false;
@@ -138,6 +153,7 @@ export class RedisConnector implements IConnector<RedisConnectorRequest, RedisCo
     this.settings = readSettings(id, config);
     this.description = options.description;
     this.telemetry = options.telemetry ?? NOOP_TELEMETRY;
+    this.source = options.source;
     this.durations = this.telemetry.histogram('db.client.operation.duration', {
       description: 'Duration of database client operations',
       duration: true,
@@ -321,7 +337,11 @@ export class RedisConnector implements IConnector<RedisConnectorRequest, RedisCo
     this.logger.info(`${this.what} is connected to Redis again`, { connector: this.id });
   }
 
-  // One attempt of a call, in a span of its own while telemetry is on.
+  // One attempt of a call, in a client span of its own while telemetry is
+  // on, named for the connector as the script reaches it, through a
+  // reference, `RedisConnector(@cache)` (OBS-011), with the attribute that
+  // the conventions' name is made of, the command. It starts before the
+  // command is sent, so that the wait for a connection is inside it.
   private async attempt(call: Call): Promise<Outcome> {
     // While telemetry is off, nothing is built for it (OBS-006).
     if (!this.telemetry.enabled) {
@@ -335,15 +355,21 @@ export class RedisConnector implements IConnector<RedisConnectorRequest, RedisCo
       'server.port': this.settings.port,
       'tessere.component.id': this.id,
     };
+    this.named ??= blockSpan(TYPE, this.id, { reference: true, source: this.source });
+    const named = this.named;
     const start = performance.now();
-    const outcome = await this.telemetry.span(call.command, { kind: 'client', attributes }, async (span) => {
-      const sent = await this.send(call);
-      if ('failure' in sent) {
-        span.setAttributes({ 'db.response.status_code': sent.failure.error.redisError });
-        span.fail(sent.failure.error);
-      }
-      return sent;
-    });
+    const outcome = await this.telemetry.span(
+      named.name,
+      { kind: 'client', attributes: { ...named.attributes, ...attributes } },
+      async (span) => {
+        const sent = await this.send(call);
+        if ('failure' in sent) {
+          span.setAttributes({ 'db.response.status_code': sent.failure.error.redisError });
+          span.fail(sent.failure.error);
+        }
+        return sent;
+      },
+    );
     const failure = 'failure' in outcome ? outcome.failure.error : undefined;
     this.durations.record(since(start), {
       ...attributes,

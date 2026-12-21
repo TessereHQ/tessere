@@ -1,4 +1,5 @@
 import type {
+  BlockSpan,
   Config,
   Execution,
   IDebugger,
@@ -16,6 +17,7 @@ import type {
   WorkflowResult,
 } from '@tessere/core';
 import {
+  blockSpan,
   debugName,
   NOOP_DEBUGGER,
   NOOP_SPAN,
@@ -95,6 +97,12 @@ export type SoapListenerOptions = {
    * to report nothing.
    */
   readonly debug?: IDebugger | undefined;
+  /**
+   * Where the listener is written, `$source`, which the span of each call
+   * gives as `code.file.path` and `code.line.number` (OBS-011). Undefined
+   * for one written in code.
+   */
+  readonly source?: SourceLocation | undefined;
 };
 
 /** The events a SOAP listener emits. */
@@ -162,15 +170,23 @@ type Outcome = {
   readonly own?: FaultReply | undefined;
   /** The responder that answered, at which the reply's debug point is. Undefined for the listener's own answer. */
   readonly source?: SourceLocation | undefined;
+  /**
+   * What a block of the script failed with, for an answer the listener gives
+   * because of it, which fails the spans of the blocks it passes through
+   * (OBS-011). Undefined for none.
+   */
+  readonly error?: unknown;
 };
 
-// What one call, or one refused call, is handled with.
+// What one call, or one refused call, is handled with: its span, the
+// listener's, in which the listener's own events are emitted, is among them.
 type Run = {
   readonly context: ListenerContext;
   readonly server: SoapServer;
   readonly target: SoapCall | SoapRejection;
   readonly execution: Execution;
   readonly fields: Readonly<Record<string, unknown>>;
+  readonly span: ISpan;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -242,9 +258,21 @@ export class SoapListener implements IListener, IInjectable {
   // The route of each operation it serves, by `<endpoint>/<operation>`.
   private readonly byOperation = new Map<string, SoapRoute>();
   private overrides = new Map<BuiltInFault, SoapResponder>();
+  // The listener-level handlers and responders: a block of a route that is
+  // one of them is reached through an alias, such as `Handler(@check-user)`,
+  // which its span is named for (OBS-011).
+  private handlers: ReadonlySet<SoapHandler> = new Set();
+  private responders: ReadonlySet<SoapResponder> = new Set();
   // The calls, and refused calls, whose end the listener reported itself.
   private readonly reported = new WeakSet<SoapCall | SoapRejection>();
   private server: SoapServer | undefined;
+  // The names and attributes of the spans of the listener and of its blocks,
+  // those of a block reached through an alias apart, built the first time
+  // telemetry records one, and kept: they are the same for every call
+  // (OBS-011).
+  private named: BlockSpan | undefined;
+  private readonly blocks = new WeakMap<object, BlockSpan>();
+  private readonly aliases = new WeakMap<object, BlockSpan>();
 
   /**
    * @param logger The system log, for starting and stopping, the WSDL's
@@ -395,11 +423,19 @@ export class SoapListener implements IListener, IInjectable {
   }
 
   /**
+   * Sets the listener-level handlers, which run only where a route refers to
+   * one, `Handler(@id)`, which the runtime gives it as the same handler, so
+   * that the listener can tell the alias, which names its span (OBS-011).
+   */
+  setHandlers(handlers: readonly SoapHandler[] | undefined): void {
+    this.handlers = new Set(handlers);
+  }
+
+  /**
    * Sets the listener-level responders. One whose id names a fault the
    * listener gives itself, one of `BUILT_IN_RESPONSES`, replaces it; handlers
-   * reuse the others, where the script writes `Responder(@id)`, which the
-   * runtime gives them as the same responder. The listener-level handlers are
-   * not set: routes refer to them in the same way.
+   * reuse any of them, where the script writes `Responder(@id)`, which the
+   * runtime gives them as the same responder.
    *
    * @throws Error for a responder without an id, or two with the same id.
    */
@@ -422,6 +458,7 @@ export class SoapListener implements IListener, IInjectable {
       }
     }
     this.overrides = overrides;
+    this.responders = new Set(responders);
   }
 
   /**
@@ -594,11 +631,11 @@ export class SoapListener implements IListener, IInjectable {
           version: call.version,
         };
         this.sessionUnmapped(execution, fields);
-        const run: Run = { context, server, target: call, execution, fields };
+        const run: Run = { context, server, target: call, execution, fields, span };
         const outcome =
           route === undefined
             ? await this.outcome(run, () => this.builtIn(run, 'not-implemented', 'request.unmatched', fields))
-            : await this.inFrame(run, route, call.signal, () => this.run(run, route));
+            : await this.inRoute(run, route, call.signal, () => this.run(run, route));
         this.finish(span, run, outcome, call.arrivedAt, call.signal.aborted);
         this.reported.add(call);
         return outcome.reply ?? { fault: OWN_FAULTS.receiver };
@@ -649,10 +686,10 @@ export class SoapListener implements IListener, IInjectable {
             ...(operation === undefined ? {} : { operation: operation.name }),
           };
           this.sessionUnmapped(execution, fields);
-          const run: Run = { context, server, target: rejection, execution, fields };
+          const run: Run = { context, server, target: rejection, execution, fields, span };
           const decide = (): Promise<Outcome> => this.outcome(run, () => this.refused(run, rejection));
           const outcome =
-            route === undefined ? await decide() : await this.inFrame(run, route, new AbortController().signal, decide);
+            route === undefined ? await decide() : await this.inRoute(run, route, new AbortController().signal, decide);
           this.finish(span, run, outcome, rejection.arrivedAt, false);
           this.reported.add(rejection);
           return outcome.reply;
@@ -661,8 +698,12 @@ export class SoapListener implements IListener, IInjectable {
     );
   }
 
-  // The server span of a call, or of a refused one, named after its
-  // operation, if it is known: `fn` runs in it, and it ends with it.
+  // The server span of a call, or of a refused one (OBS-003): `fn` runs in
+  // it, and it ends with it. It is named for the listener, as the script
+  // writes it, `SoapListener(shop)` (OBS-011), and its attributes give the
+  // service and the operation, if it is known, which OpenTelemetry's name for
+  // it, `OrderService/PlaceOrder`, is made of. Everything the execution does
+  // runs in it, the listener's own events included.
   private traced<T>(
     execution: Execution,
     route: SoapRoute | undefined,
@@ -673,23 +714,25 @@ export class SoapListener implements IListener, IInjectable {
     fn: (span: ISpan) => Promise<T>,
   ): Promise<T> {
     // While telemetry is off, nothing is built for it (OBS-006).
-    const service = this.contract.service.name.local;
-    const span = this.telemetry.enabled
-      ? this.telemetry.startSpan(operation === undefined ? service : `${service}/${operation}`, {
-          kind: 'server',
-          parent: this.telemetry.extract(httpHeaders),
-          startTime: arrivedAt,
-          attributes: {
-            'rpc.system': 'soap',
-            'rpc.service': service,
-            'rpc.method': operation,
-            'server.port': this.server?.port,
-            'tessere.soap.version': version,
-            ...sessionAttributes(execution.session, this.options.traced),
-            'tessere.route.id': route?.getId(),
-          },
-        })
-      : NOOP_SPAN;
+    let span: ISpan = NOOP_SPAN;
+    if (this.telemetry.enabled) {
+      const named = (this.named ??= blockSpan(TYPE, this.id, { source: this.options.source }));
+      span = this.telemetry.startSpan(named.name, {
+        kind: 'server',
+        parent: this.telemetry.extract(httpHeaders),
+        startTime: arrivedAt,
+        attributes: {
+          ...named.attributes,
+          'rpc.system': 'soap',
+          'rpc.service': this.contract.service.name.local,
+          'rpc.method': operation,
+          'server.port': this.server?.port,
+          'tessere.soap.version': version,
+          ...sessionAttributes(execution.session, this.options.traced),
+          'tessere.route.id': route?.getId(),
+        },
+      });
+    }
     return span.run(async () => {
       try {
         return await fn(span);
@@ -697,6 +740,60 @@ export class SoapListener implements IListener, IInjectable {
         span.end();
       }
     });
+  }
+
+  // Runs a call that a route takes, or a refused one, in the route's span,
+  // `Route(id)`, the child of the call's (OBS-011), until it is answered. It
+  // mirrors the call's outcome: a `Receiver` fault fails it, as it fails the
+  // call's span.
+  private async inRoute(run: Run, route: SoapRoute, signal: AbortSignal, fn: () => Promise<Outcome>): Promise<Outcome> {
+    const span = this.startBlock(route, 'Route', route.getId(), route.getSource(), false);
+    try {
+      const outcome = await span.run(() => this.inFrame(run, route, signal, fn));
+      if (outcome.written.fault === 'Receiver') {
+        span.fail('Receiver');
+      }
+      return outcome;
+    } catch (error) {
+      span.fail(error);
+      throw error;
+    } finally {
+      span.end();
+    }
+  }
+
+  // Starts the span of a block of the script that the listener tries, the
+  // child of the span current now (OBS-011): named as the script writes the
+  // block, `Handler` or `Responder(placed)`, or, for one of the listener's
+  // own that a route reaches through an alias, `Handler(@check-user)`, whose
+  // `code.*` are where it is defined. Its name and attributes are built the
+  // first time, and kept. While telemetry is off, it builds nothing, and
+  // gives NOOP_SPAN (OBS-006).
+  private startBlock(
+    block: object,
+    type: string,
+    id: string | undefined,
+    source: SourceLocation | undefined,
+    reference: boolean,
+  ): ISpan {
+    if (!this.telemetry.enabled) {
+      return NOOP_SPAN;
+    }
+    const names = reference ? this.aliases : this.blocks;
+    let named = names.get(block);
+    if (named === undefined) {
+      named = blockSpan(type, id, { reference, source });
+      names.set(block, named);
+    }
+    return this.telemetry.startSpan(named.name, { attributes: named.attributes });
+  }
+
+  // Gives the result of a responder's condition on its span, as
+  // `tessere.condition`, if it has one (OBS-011).
+  private conditionOf(span: ISpan, responder: SoapResponder, holds: boolean): void {
+    if (span.isRecording() && responder.hasCondition()) {
+      span.setAttributes({ 'tessere.condition': holds });
+    }
   }
 
   // A call that a route takes is a debug frame of its own, at the route, on a
@@ -779,7 +876,12 @@ export class SoapListener implements IListener, IInjectable {
   // order, until one answers. A call that no handler answers ends with the
   // Receiver fault.
   private async run(run: Run, route: SoapRoute): Promise<Outcome> {
-    this.events.emit('request.received', run.fields);
+    // The listener's own event is emitted in the call's span, whose record
+    // carries it, not in the route's, which is for what the script's blocks
+    // do (OBS-011).
+    run.span.run(() => {
+      this.events.emit('request.received', run.fields);
+    });
     // The route's point, once its message is read, before its handlers (DBG-011).
     if (this.debug.enabled) {
       await this.debug.point({
@@ -789,12 +891,32 @@ export class SoapListener implements IListener, IInjectable {
       });
     }
     for (const handler of route.getHandlers()) {
-      const outcome = await this.runHandler(run, handler);
+      const outcome = await this.tryHandler(run, handler);
       if (outcome !== undefined) {
         return outcome;
       }
     }
     return this.builtIn(run, 'receiver', 'request.failed', { ...run.fields, reason: 'responder' });
+  }
+
+  // Runs one handler in its span, the child of the route's (OBS-011):
+  // `Handler`, `Handler(id)`, or `Handler(@check-user)` for one of the
+  // listener's own, reached through an alias. An error of a block inside it,
+  // which the listener answers, fails it as it passes through.
+  private async tryHandler(run: Run, handler: SoapHandler): Promise<Outcome | undefined> {
+    const span = this.startBlock(handler, 'Handler', handler.getId(), handler.getSource(), this.handlers.has(handler));
+    try {
+      const outcome = await span.run(() => this.runHandler(run, handler));
+      if (outcome?.error !== undefined) {
+        span.fail(outcome.error);
+      }
+      return outcome;
+    } catch (error) {
+      span.fail(error);
+      throw error;
+    } finally {
+      span.end();
+    }
   }
 
   // Runs one handler: its call, if it has one, then its store, whose values
@@ -824,7 +946,12 @@ export class SoapListener implements IListener, IInjectable {
       stored = await handler.getStore(execution.values());
     } catch (error) {
       await this.failed(handler.getSource(), execution, error);
-      return this.builtIn(run, 'receiver', 'request.failed', { ...ids, reason: 'store', error: messageOf(error) });
+      const failed = await this.builtIn(run, 'receiver', 'request.failed', {
+        ...ids,
+        reason: 'store',
+        error: messageOf(error),
+      });
+      return { ...failed, error };
     }
     if (stored !== undefined) {
       // A value that is undefined is left out; null is kept.
@@ -833,31 +960,49 @@ export class SoapListener implements IListener, IInjectable {
       execution.set('vars', { ...vars, ...Object.fromEntries(given) });
     }
 
+    // Each responder tried has a span (OBS-011), with the result of its
+    // condition; the one that answers is the last. A responder whose
+    // expressions fail, or whose answer doesn't fit, is the script's error,
+    // which fails its span.
     for (const responder of handler.getResponders()) {
       const responderId = responder.getId();
       const named = { ...ids, ...(responderId === undefined ? {} : { responder: responderId }) };
+      const span = this.startBlock(
+        responder,
+        'Responder',
+        responderId,
+        responder.getSource(),
+        this.responders.has(responder),
+      );
       let answered: Pick<Outcome, 'reply' | 'written'>;
       try {
-        if (!(await responder.matches(execution.values()))) {
+        const holds = await span.run(() => responder.matches(execution.values()));
+        this.conditionOf(span, responder, holds);
+        if (!holds) {
+          span.end();
           continue;
         }
-        answered = await this.answer(run, responder);
+        answered = await span.run(() => this.answer(run, responder));
+        span.end();
       } catch (error) {
+        span.fail(error);
+        span.end();
         await this.failed(responder.getSource(), execution, error);
-        if (error instanceof ReplyError) {
-          return this.builtIn(
-            run,
-            'receiver',
-            'request.failed',
-            { ...named, reason: 'response', problems: error.problems },
-            error.problems,
-          );
-        }
-        return this.builtIn(run, 'receiver', 'request.failed', {
-          ...named,
-          reason: 'responder',
-          error: messageOf(error),
-        });
+        const failed =
+          error instanceof ReplyError
+            ? await this.builtIn(
+                run,
+                'receiver',
+                'request.failed',
+                { ...named, reason: 'response', problems: error.problems },
+                error.problems,
+              )
+            : await this.builtIn(run, 'receiver', 'request.failed', {
+                ...named,
+                reason: 'responder',
+                error: messageOf(error),
+              });
+        return { ...failed, error };
       }
       return { event: 'request.completed', data: named, ...answered, source: responder.getSource() };
     }
@@ -886,7 +1031,12 @@ export class SoapListener implements IListener, IInjectable {
       params = await call.getParams(execution.values());
     } catch (error) {
       await this.failed(call.getSource(), execution, error);
-      return this.builtIn(run, 'receiver', 'request.failed', { ...ids, reason: 'mapping', error: messageOf(error) });
+      const failed = await this.builtIn(run, 'receiver', 'request.failed', {
+        ...ids,
+        reason: 'mapping',
+        error: messageOf(error),
+      });
+      return { ...failed, error };
     }
     // The call's point, once its parameters are mapped (DBG-011). The run of
     // what it calls has a frame of its own.
@@ -897,6 +1047,9 @@ export class SoapListener implements IListener, IInjectable {
         values: { ...executionValues(execution), params },
       });
     }
+    // The call has no span of its own: the run's, which the workflow or the
+    // agent starts as the child of the handler's, `Workflow(@order)`, is the
+    // call's (OBS-011), and what it fails with fails the handler's too.
     let result: WorkflowResult;
     try {
       result = await run.context.workflowResolver(call.getWorkflowId(), params as WorkflowRequest);
@@ -905,14 +1058,16 @@ export class SoapListener implements IListener, IInjectable {
       // reports nothing, so the call's outcome says what is wrong with them.
       if (error instanceof WorkflowParamsError) {
         await this.failed(call.getSource(), execution, error, { params });
-        return this.builtIn(run, 'receiver', 'request.failed', {
+        const rejected = await this.builtIn(run, 'receiver', 'request.failed', {
           ...ids,
           reason: 'parameters',
           problems: error.problems,
         });
+        return { ...rejected, error };
       }
       // The workflow or agent reports its own failure, with the error (WF-041).
-      return this.builtIn(run, 'receiver', 'request.failed', { ...ids, reason: call.kind });
+      const failed = await this.builtIn(run, 'receiver', 'request.failed', { ...ids, reason: call.kind });
+      return { ...failed, error };
     }
     execution.set(call.kind, result);
     return undefined;
@@ -933,12 +1088,14 @@ export class SoapListener implements IListener, IInjectable {
   }
 
   // How a call ends: `fn`'s outcome, or, for a fault the script did not
-  // cause, the Receiver fault.
+  // cause, the Receiver fault, which is logged in the call's span.
   private async outcome(run: Run, fn: () => Promise<Outcome>): Promise<Outcome> {
     try {
       return await fn();
     } catch (error) {
-      this.failedUnexpectedly(run.fields, error);
+      run.span.run(() => {
+        this.failedUnexpectedly(run.fields, error);
+      });
       return this.builtIn(run, 'receiver', 'request.failed', { ...run.fields, reason: 'internal' });
     }
   }
@@ -989,6 +1146,13 @@ export class SoapListener implements IListener, IInjectable {
   // none, or its condition doesn't hold. A replacement that fails, or whose
   // answer doesn't fit, is the script's error: the call is answered with
   // the plain Receiver fault.
+  //
+  // The replacement acts here, so its span is the child of the span current
+  // here (OBS-011): the handler's, for a failure in it, the route's, for a
+  // call that none of its handlers answers, or a refused call of its
+  // operation, or the call's, for a call that no route takes. It is named as
+  // the responder, without `@`, with the result of its condition. A fault
+  // the listener gives itself, with no block, has none.
   private async replaced(
     run: Run,
     name: BuiltInFault,
@@ -1002,17 +1166,20 @@ export class SoapListener implements IListener, IInjectable {
     }
     const responder = override.getId();
     run.execution.set('problems', problems);
+    const span = this.startBlock(override, 'Responder', responder, override.getSource(), false);
     try {
-      if (!(await override.matches(run.execution.values()))) {
+      const holds = await span.run(() => override.matches(run.execution.values()));
+      this.conditionOf(span, override, holds);
+      if (!holds) {
+        span.end();
         return own;
       }
-      return {
-        event: own.event,
-        data: { ...own.data, responder },
-        ...(await this.answer(run, override, fault)),
-        source: override.getSource(),
-      };
+      const answered = await span.run(() => this.answer(run, override, fault));
+      span.end();
+      return { event: own.event, data: { ...own.data, responder }, ...answered, source: override.getSource() };
     } catch (error) {
+      span.fail(error);
+      span.end();
       await this.failed(override.getSource(), run.execution, error);
       const reply: SoapReply = { fault: OWN_FAULTS.receiver };
       return {

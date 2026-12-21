@@ -1,6 +1,13 @@
+import type { SourceLocation } from '@tessere/core';
 import { CypherError, lineAndColumn, parseCypher } from './Cypher';
 import type { Cypher } from './Cypher';
 import { Neo4jQueryError } from './Errors';
+
+/** What a `Neo4jQuery` may be made without. */
+export type Neo4jQueryOptions = {
+  /** Where the script defines the query, its `$source`, for its spans. Undefined for one made in code. */
+  readonly source?: SourceLocation | undefined;
+};
 
 /**
  * A query that a Neo4j connector runs when a step names it: the script type
@@ -22,6 +29,7 @@ export class Neo4jQuery {
     private readonly id: string,
     private readonly description: string | undefined,
     cypher: string,
+    private readonly options: Neo4jQueryOptions = {},
   ) {
     try {
       this.cypher = parseCypher(cypher);
@@ -45,5 +53,9 @@ export class Neo4jQuery {
 
   getDescription(): string | undefined {
     return this.description;
+  }
+
+  getSource(): SourceLocation | undefined {
+    return this.options.source;
   }
 }

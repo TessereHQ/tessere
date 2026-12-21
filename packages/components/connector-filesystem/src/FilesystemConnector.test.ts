@@ -16,7 +16,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
-import type { IEventEmitter, LogInput } from '@tessere/core';
+import type { IEventEmitter, LogInput, SourceLocation } from '@tessere/core';
 import { RecordingTelemetry } from '@tessere/core';
 import { FilesystemConnectorConfigError, FilesystemConnectorError } from './Errors';
 import { FilesystemConnector } from './FilesystemConnector';
@@ -730,8 +730,11 @@ describe('formats and timeouts', () => {
   });
 });
 
-describe('telemetry (OBS-003)', () => {
-  it('performs each operation in a span that names the operation, but neither its path nor what it holds', async () => {
+describe('telemetry (OBS-003, OBS-011)', () => {
+  // Where the script defines the connector: line 4, as an editor counts.
+  const source: SourceLocation = { file: 'shop.tess', importChain: [], line: 3, column: 2 };
+
+  it('performs each operation in an internal span named for the connector as the script reaches it, beneath the span of the code that calls, which gives the operation, but neither its path nor what it holds', async () => {
     const telemetry = new RecordingTelemetry();
     const connector = new FilesystemConnector(
       'files',
@@ -739,31 +742,45 @@ describe('telemetry (OBS-003)', () => {
       { root },
       new Events(),
       telemetry.handle('FilesystemConnector', 'files'),
+      { source },
     );
-    await connector.do({
-      operation: 'write',
-      path: 'inbox/ada.json',
-      content: 'secret order',
-      format: 'text',
-    });
+    await telemetry.handle('ConnectorStep', 'save').span('ConnectorStep(save)', {}, () =>
+      connector.do({
+        operation: 'write',
+        path: 'inbox/ada.json',
+        content: 'secret order',
+        format: 'text',
+      }),
+    );
     await expect(connector.do({ operation: 'read', path: '../outside' })).rejects.toBeInstanceOf(
       FilesystemConnectorError,
     );
 
-    const [written, refused] = telemetry.spans;
+    const [step, written, refused] = telemetry.spans;
     expect(written).toEqual(
       expect.objectContaining({
-        name: 'fs write',
+        name: 'FilesystemConnector(@files)',
         kind: 'internal',
+        parentSpanId: step?.spanId,
         attributes: {
           'tessere.component.type': 'FilesystemConnector',
           'tessere.component.id': 'files',
+          'tessere.block.type': 'FilesystemConnector',
+          'tessere.block.id': 'files',
+          'code.file.path': 'shop.tess',
+          'code.line.number': 4,
           'tessere.file.operation': 'write',
         },
         failure: undefined,
       }),
     );
-    expect(refused?.name).toBe('fs read');
+    expect(refused).toEqual(
+      expect.objectContaining({
+        name: 'FilesystemConnector(@files)',
+        kind: 'internal',
+        attributes: expect.objectContaining({ 'tessere.file.operation': 'read' }) as unknown,
+      }),
+    );
     expect(refused?.failure?.type).toBe('FS_OUTSIDE_ROOT');
     // Neither the path written nor its content is on a span. The spans' trace
     // and span IDs are random hex, so each text looked for has a letter that
@@ -790,16 +807,23 @@ describe('telemetry (OBS-003)', () => {
     expect(telemetry.measurements).toEqual([]);
   });
 
-  it('names an operation it is not given only as fs', async () => {
+  it('names a span for the connector alone, whatever the operation, and gives none for a request that names none', async () => {
     const telemetry = new RecordingTelemetry();
     const connector = new FilesystemConnector(
       'files',
       'Files',
       { root },
       new Events(),
-      telemetry.handle('FilesystemConnector'),
+      telemetry.handle('FilesystemConnector', 'files'),
     );
+    await connector.do({ operation: 'stat', path: 'notes.txt' });
     await expect(connector.do({} as FilesystemConnectorRequest)).rejects.toBeInstanceOf(FilesystemConnectorError);
-    expect(telemetry.spans[0]?.name).toBe('fs');
+    expect(telemetry.spans.map(({ name, attributes }) => [name, attributes['tessere.file.operation']])).toEqual([
+      ['FilesystemConnector(@files)', 'stat'],
+      ['FilesystemConnector(@files)', undefined],
+    ]);
+    // A connector made in code has no place in a script.
+    expect(Object.keys(telemetry.spans[0]?.attributes ?? {}).filter((name) => name.startsWith('code.'))).toEqual([]);
+    expect(telemetry.spans[1]?.failure?.type).toBe('FS_INVALID_REQUEST');
   });
 });

@@ -1,5 +1,5 @@
-import type { Config, IConnector, IEventEmitter, ITelemetry } from '@tessere/core';
-import { NOOP_TELEMETRY } from '@tessere/core';
+import type { BlockSpan, Config, IConnector, IEventEmitter, ITelemetry, SourceLocation } from '@tessere/core';
+import { blockSpan, NOOP_TELEMETRY } from '@tessere/core';
 import { FilesystemConnectorConfigError, FilesystemConnectorError, Problem } from './Errors';
 import type { FilesystemErrorCode } from './Errors';
 import { copy, encode, list, MAX_LIST_LIMIT, mkdir, move, read, remove, stat, withTimeout, write } from './operations';
@@ -50,6 +50,12 @@ export type FilesystemConnectorConfig = Config & {
   maxReadSize?: number;
   /** Milliseconds an operation may take before it fails. 30000 if not given. */
   timeout?: number;
+};
+
+/** What a `FilesystemConnector` may be made without. */
+export type FilesystemConnectorOptions = {
+  /** Where the script defines the connector, its `$source`, for its spans. Undefined for one made in code. */
+  readonly source?: SourceLocation | undefined;
 };
 
 /**
@@ -175,11 +181,16 @@ export class FilesystemConnector implements IConnector<FilesystemConnectorReques
   private readonly readOnly: boolean;
   private readonly maxReadSize: number;
   private readonly timeout: number;
+  // The name and attributes of each operation's span, built the first time
+  // telemetry is on, and kept, since they are the same for every operation.
+  private named: BlockSpan | undefined;
 
   /**
    * @param telemetry The connector's `$telemetry`: a span for each operation
-   *   (OBS-003), which names the operation, but neither a path nor what a
-   *   file holds. Undefined to record nothing.
+   *   (OBS-003), named for the connector as the script reaches it,
+   *   `FilesystemConnector(@files)` (OBS-011), which gives the operation, but
+   *   neither a path nor what a file holds. Undefined to record nothing.
+   * @param options Where the script defines the connector, for its spans.
    * @throws FilesystemConnectorConfigError if the root doesn't exist and
    *   isn't to be created, isn't a directory, or a number of bytes or
    *   milliseconds is not a whole number in range.
@@ -190,6 +201,7 @@ export class FilesystemConnector implements IConnector<FilesystemConnectorReques
     private readonly config: FilesystemConnectorConfig,
     private readonly events: IEventEmitter<FilesystemConnectorEvent>,
     private readonly telemetry: ITelemetry = NOOP_TELEMETRY,
+    private readonly options: FilesystemConnectorOptions = {},
   ) {
     this.readOnly = config.readOnly === true;
     this.maxReadSize = this.setting('maxReadSize', DEFAULT_MAX_READ_SIZE, 1);
@@ -234,10 +246,14 @@ export class FilesystemConnector implements IConnector<FilesystemConnectorReques
     if (!this.telemetry.enabled) {
       return this.perform(raw, operation);
     }
-    // A failure, or a refusal, fails the span with the connector's code.
+    // The span is named for the connector as the script reaches it, through a
+    // reference, `FilesystemConnector(@files)` (OBS-011), the same for every
+    // operation, so built once; the operation is its attribute. A failure, or
+    // a refusal, fails the span with the connector's code.
+    this.named ??= blockSpan(TYPE, this.id, { reference: true, source: this.options.source });
     return this.telemetry.span(
-      operation === undefined ? 'fs' : `fs ${operation}`,
-      { attributes: { 'tessere.file.operation': operation } },
+      this.named.name,
+      { attributes: { ...this.named.attributes, 'tessere.file.operation': operation } },
       () => this.perform(raw, operation),
     );
   }

@@ -314,7 +314,7 @@ types:
           Config,
           '@Logger',
           $events,
-          { description, enabled, session: Session, traced, telemetry: $telemetry, debug: $debug },
+          { description, enabled, session: Session, traced, telemetry: $telemetry, debug: $debug, source: $source },
         ]
       calls:
         - method: setRoutes

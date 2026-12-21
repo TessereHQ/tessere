@@ -118,6 +118,11 @@ export class AmqpRoute {
     return this.call;
   }
 
+  /** Whether it has a condition: one without takes every message of its address. */
+  hasCondition(): boolean {
+    return this.options.condition !== undefined;
+  }
+
   /**
    * Whether it takes a message, from the execution's values.
    *

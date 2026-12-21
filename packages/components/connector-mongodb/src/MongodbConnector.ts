@@ -1,5 +1,14 @@
-import type { Config, IConnector, IEventEmitter, IHistogram, ITelemetry, TelemetryAttributes } from '@tessere/core';
-import { NOOP_TELEMETRY } from '@tessere/core';
+import type {
+  BlockSpan,
+  Config,
+  IConnector,
+  IEventEmitter,
+  IHistogram,
+  ITelemetry,
+  SourceLocation,
+  TelemetryAttributes,
+} from '@tessere/core';
+import { blockSpan, NOOP_TELEMETRY } from '@tessere/core';
 import type {
   AbstractCursor,
   Collection,
@@ -21,6 +30,9 @@ import type { MongodbConnectorResponse, MongodbDocument } from './Responses';
 import { fromBson, UnsafeNumberError, ValueError } from './Values';
 
 export const TYPE = 'MongodbConnector';
+
+// The type of a connector's query, as the script writes it inside its connector.
+const QUERY_TYPE = 'Query';
 
 // The manifest's defaults.
 const DEFAULT_POOL_SIZE = 10;
@@ -57,6 +69,12 @@ export type MongodbConnectorConfig = Config & {
   verify?: boolean;
   /** The name the connections give, as their `appName`. `tessere` if not given. */
   applicationName?: string;
+};
+
+/** What a `MongodbConnector` may be made without. */
+export type MongodbConnectorOptions = {
+  /** Where the script defines the connector, its `$source`, for its spans. Undefined for one made in code. */
+  readonly source?: SourceLocation | undefined;
 };
 
 /**
@@ -355,11 +373,18 @@ export class MongodbConnector implements IConnector<MongodbConnectorRequest, Mon
   // When the driver last stopped knowing any server of the deployment, or
   // undefined while it knows one. Before it has known one, it is -Infinity.
   private unknownSince: number | undefined = Number.NEGATIVE_INFINITY;
+  // The name and attributes of the connector's spans, and of each query's,
+  // built the first time telemetry is on, and kept, since they are the same
+  // for every call.
+  private named: BlockSpan | undefined;
+  private readonly queryNames = new Map<MongodbQuery, BlockSpan>();
+  private readonly source: SourceLocation | undefined;
 
   /**
    * @param telemetry The connector's `$telemetry`: a client span for each
-   *   attempt of an operation, and the durations of operations (OBS-003,
-   *   OBS-004). Undefined to record nothing.
+   *   attempt of an operation, inside a span of the call for one of its
+   *   queries, and the durations of operations (OBS-003, OBS-004, OBS-011).
+   *   Undefined to record nothing.
    * @throws MongodbConnectorConfigError if the settings don't say where the
    *   deployment is, say a thing twice, or a setting is not valid; or if the
    *   connector is readOnly and one of its queries writes.
@@ -371,7 +396,9 @@ export class MongodbConnector implements IConnector<MongodbConnectorRequest, Mon
     queries: readonly MongodbQuery[] | undefined,
     private readonly events: IEventEmitter<MongodbConnectorEvent>,
     private readonly telemetry: ITelemetry = NOOP_TELEMETRY,
+    { source }: MongodbConnectorOptions = {},
   ) {
+    this.source = source;
     this.durations = telemetry.histogram('db.client.operation.duration', {
       description: 'Duration of database client operations',
       duration: true,
@@ -495,8 +522,25 @@ export class MongodbConnector implements IConnector<MongodbConnectorRequest, Mon
    *   operation fails.
    */
   async do(request: MongodbConnectorRequest): Promise<MongodbConnectorResponse> {
-    const start = performance.now();
     const raw = isRecord(request) ? request : undefined;
+    // While telemetry is off, nothing is built for it (OBS-006).
+    const query = this.telemetry.enabled ? this.declared(raw) : undefined;
+    if (query === undefined) {
+      return this.call(raw, undefined);
+    }
+    // A call of one of its queries has a span of its own, which covers its
+    // retries and holds the query's span for each attempt (OBS-011).
+    const { name, attributes } = this.connectorSpan();
+    return this.telemetry.span(name, { attributes }, () => this.call(raw, this.querySpan(query)));
+  }
+
+  // A call, with the span of each attempt named for the query it runs, if
+  // given, and else for the connector.
+  private async call(
+    raw: Record<string, unknown> | undefined,
+    named: BlockSpan | undefined,
+  ): Promise<MongodbConnectorResponse> {
+    const start = performance.now();
     const label = this.label(raw);
     let writes = false;
     try {
@@ -508,7 +552,7 @@ export class MongodbConnector implements IConnector<MongodbConnectorRequest, Mon
       } catch (error) {
         throw error instanceof ValueError ? new Problem('MONGODB_INVALID_VALUE', error.message) : error;
       }
-      const response = await this.attempts(operation, filled, label);
+      const response = await this.attempts(operation, filled, label, named);
       this.events.emit('call.completed', { ...label, count: response.count, duration: since(start) });
       return response;
     } catch (error) {
@@ -689,10 +733,15 @@ export class MongodbConnector implements IConnector<MongodbConnectorRequest, Mon
 
   // Runs an operation, and tries it again as `retryCount` says when it failed
   // in a way that can't have changed anything.
-  private async attempts(operation: Operation, filled: Filled, label: Label): Promise<MongodbConnectorResponse> {
+  private async attempts(
+    operation: Operation,
+    filled: Filled,
+    label: Label,
+    named: BlockSpan | undefined,
+  ): Promise<MongodbConnectorResponse> {
     for (let attempt = 1; ; attempt += 1) {
       try {
-        return await this.traced(operation, label, () =>
+        return await this.traced(operation, label, named, () =>
           this.deadline((signal) => this.run(operation, filled, signal)),
         );
       } catch (error) {
@@ -714,13 +763,16 @@ export class MongodbConnector implements IConnector<MongodbConnectorRequest, Mon
     }
   }
 
-  // One attempt in a client span of its own, named for its operation and its
-  // collection, `find orders` (OBS-003). Neither a filter nor a document is
-  // on it. A failure fails the span with the connector's code for it, and
-  // MongoDB's own, if MongoDB gave one.
+  // One attempt in a client span of its own from its start, named for the
+  // query it runs, `Query(@by-id)`, or else for the connector as the script
+  // reaches it, `MongodbConnector(@db)` (OBS-011), so that the wait for a
+  // server and a connection is inside it, and one that can't be had fails
+  // it. Neither a filter nor a document is on it. A failure fails the span
+  // with the connector's code for it, and MongoDB's own, if MongoDB gave one.
   private async traced(
     operation: Operation,
     label: Label,
+    named: BlockSpan | undefined,
     fn: () => Promise<MongodbConnectorResponse>,
   ): Promise<MongodbConnectorResponse> {
     // While telemetry is off, nothing is built for it (OBS-006).
@@ -737,9 +789,10 @@ export class MongodbConnector implements IConnector<MongodbConnectorRequest, Mon
       'server.port': server.port,
       'tessere.query.id': label.query,
     };
-    const span = this.telemetry.startSpan(`${operation.operation} ${operation.collection}`, {
+    const block = named ?? this.connectorSpan();
+    const span = this.telemetry.startSpan(block.name, {
       kind: 'client',
-      attributes,
+      attributes: { ...block.attributes, ...attributes },
     });
     const start = performance.now();
     let failure: TelemetryAttributes = {};
@@ -756,6 +809,30 @@ export class MongodbConnector implements IConnector<MongodbConnectorRequest, Mon
       span.end();
       this.durations.record(since(start), { ...attributes, ...failure, 'tessere.component.id': this.id });
     }
+  }
+
+  // The name and attributes of the connector's spans, as the script reaches
+  // it, through a reference: `MongodbConnector(@db)`.
+  private connectorSpan(): BlockSpan {
+    this.named ??= blockSpan(TYPE, this.id, { reference: true, source: this.source });
+    return this.named;
+  }
+
+  // The name and attributes of a query's span, as the script reaches it,
+  // `Query(@by-id)`, built once for each query.
+  private querySpan(query: MongodbQuery): BlockSpan {
+    let named = this.queryNames.get(query);
+    if (named === undefined) {
+      named = blockSpan(QUERY_TYPE, query.getId(), { reference: true, source: query.getSource() });
+      this.queryNames.set(query, named);
+    }
+    return named;
+  }
+
+  // The query of the connector's that a request runs, if it runs one.
+  private declared(request: Record<string, unknown> | undefined): MongodbQuery | undefined {
+    const query = request?.query;
+    return query instanceof MongodbQuery && this.queries.includes(query) ? query : undefined;
   }
 
   // Whether an attempt failed in a way that can't have changed anything: no

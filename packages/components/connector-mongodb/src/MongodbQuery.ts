@@ -1,7 +1,14 @@
+import type { SourceLocation } from '@tessere/core';
 import { DocumentError } from './Documents';
 import { MongodbQueryError } from './Errors';
 import { readOperation } from './Operation';
 import type { Operation } from './Operation';
+
+/** What a `MongodbQuery` may be made without. */
+export type MongodbQueryOptions = {
+  /** Where the script defines the query, its `$source`, for its spans. Undefined for one made in code. */
+  readonly source?: SourceLocation | undefined;
+};
 
 /**
  * An operation that a MongoDB connector runs when a step names it: the script
@@ -24,6 +31,7 @@ export class MongodbQuery {
   constructor(
     private readonly id: string,
     attributes: Readonly<Record<string, unknown>>,
+    private readonly options: MongodbQueryOptions = {},
   ) {
     const { description, ...spec } = attributes;
     this.description = typeof description === 'string' ? description : undefined;
@@ -43,5 +51,9 @@ export class MongodbQuery {
 
   getDescription(): string | undefined {
     return this.description;
+  }
+
+  getSource(): SourceLocation | undefined {
+    return this.options.source;
   }
 }

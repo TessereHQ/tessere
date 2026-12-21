@@ -602,9 +602,12 @@ describe('a SOAP listener and connector', () => {
         name === 'SoapConnector(@orders11)' && attributesOf(attributes)['rpc.method'] === 'PlaceOrder',
     );
     const trace = spans.filter(({ traceId }) => traceId === sent?.traceId);
-    // The API's spans mirror its script (OBS-011), from its listener down to
-    // the connector's call, whose direct child is the server span of the
-    // SOAP listener, with its workflow inside.
+    // Both services' spans mirror their scripts (OBS-011): the API's, from
+    // its listener down to the connector's call, whose direct child is the
+    // shop's listener, with the route, handlers and responders it tried. A
+    // span for each block that acted, the responders whose condition was
+    // false among them; the route's handler of the listener's own is an
+    // alias, named with its @, and the responder written in it isn't.
     const byId = new Map(trace.map((span) => [span.spanId, span]));
     const pathOf = (span: OtlpSpan): string => {
       const parent = byId.get(span.parentSpanId ?? '');
@@ -612,6 +615,7 @@ describe('a SOAP listener and connector', () => {
     };
     const handler = 'HttpListener(api) > Route(call-orders11) > Handler';
     const call = `${handler} > Workflow(@via-orders11) > ConnectorStep(call) > SoapConnector(@orders11)`;
+    const route = `${call} > SoapListener(shop) > Route(place-order)`;
     const tree = trace.map((span): [string, number] => [pathOf(span), span.kind]);
     expect(tree.sort(([a], [b]) => (a < b ? -1 : 1))).toEqual([
       ['HttpListener(api)', SERVER],
@@ -621,16 +625,22 @@ describe('a SOAP listener and connector', () => {
       [`${handler} > Workflow(@via-orders11)`, INTERNAL],
       [`${handler} > Workflow(@via-orders11) > ConnectorStep(call)`, INTERNAL],
       [call, CLIENT],
-      [`${call} > ShopService/PlaceOrder`, SERVER],
-      [`${call} > ShopService/PlaceOrder > Workflow(@place-order)`, INTERNAL],
-      [`${call} > ShopService/PlaceOrder > Workflow(@place-order) > DataStep(placed)`, INTERNAL],
+      [`${call} > SoapListener(shop)`, SERVER],
+      [route, INTERNAL],
+      [`${route} > Handler`, INTERNAL],
+      [`${route} > Handler > Responder(out-of-stock)`, INTERNAL],
+      [`${route} > Handler > Responder(placed)`, INTERNAL],
+      [`${route} > Handler > Workflow(@place-order)`, INTERNAL],
+      [`${route} > Handler > Workflow(@place-order) > DataStep(placed)`, INTERNAL],
+      [`${route} > Handler(@check-user)`, INTERNAL],
+      [`${route} > Handler(@check-user) > Responder(unauthenticated)`, INTERNAL],
     ]);
     const request = trace.find(({ name }) => name === 'HttpListener(api)');
     expect(attributesOf(request?.attributes ?? [])).toMatchObject({
       'http.request.method': 'POST',
       'http.route': '/orders11',
     });
-    const served = trace.find(({ name }) => name === 'ShopService/PlaceOrder');
+    const served = trace.find(({ name }) => name === 'SoapListener(shop)');
     expect(served?.parentSpanId).toBe(sent?.spanId);
     expect(attributesOf(sent?.attributes ?? [])).toMatchObject({
       'rpc.system': 'soap',
@@ -642,6 +652,8 @@ describe('a SOAP listener and connector', () => {
     });
     expect(attributesOf(served?.attributes ?? [])).toMatchObject({
       'rpc.system': 'soap',
+      'rpc.service': 'ShopService',
+      'rpc.method': 'PlaceOrder',
       'http.response.status_code': 200,
       'tessere.route.id': 'place-order',
       'tessere.component.id': 'shop',

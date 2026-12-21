@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
-import type { IEventEmitter, ILogger } from '@tessere/core';
+import type { IEventEmitter, ILogger, SourceLocation } from '@tessere/core';
 import { RecordingTelemetry } from '@tessere/core';
 import type { AmqpProducerOptions, OutgoingMessage } from '@tessere/amqp';
 import { AmqpError } from '@tessere/amqp';
@@ -74,10 +74,14 @@ function logger(records: [string, string, unknown][] = []): ILogger {
 let emitted: Emitted;
 let telemetry: RecordingTelemetry;
 
+// Where the script defines the connector: line 7, as an editor counts.
+const source: SourceLocation = { file: 'shop.tess', importChain: [], line: 6, column: 2 };
+
 function connector(config: Partial<Config> = {}, records?: [string, string, unknown][]) {
   return new AmqpConnector('events', { brokers: 'rabbit:5672', ...config }, logger(records), emitter(emitted), {
     description: "The shop's events",
     telemetry: telemetry.handle('AmqpConnector', 'events'),
+    source,
   });
 }
 
@@ -230,21 +234,57 @@ describe('AmqpConnector', () => {
     expect(telemetry.spans[0]?.attributes).toMatchObject({ 'messaging.batch.message_count': 2 });
   });
 
-  it('sends the trace of the send in each message, in place of any the step gives', async () => {
-    await connector().do({ address: 'q', value: 1, properties: { traceparent: 'mine', kept: 'yes' } });
-    const [span] = telemetry.named('send q');
+  it('sends the trace of its own span in each message, in place of any the step gives, beneath the span of the code that calls', async () => {
+    const made = connector();
+    await telemetry
+      .handle('ConnectorStep', 'publish')
+      .span('ConnectorStep(publish)', {}, () =>
+        made.do({ address: 'q', value: 1, properties: { traceparent: 'mine', kept: 'yes' } }),
+      );
+    const [step, span] = telemetry.spans;
+    expect(span).toEqual(
+      expect.objectContaining({ name: 'AmqpConnector(@events)', kind: 'producer', parentSpanId: step?.spanId }),
+    );
+    // The producer's span is the innermost of the call: its own trace goes on
+    // with each message, so that a consumer's span is its child, or links it.
     expect(fake.sent[0]?.messages[0]?.properties).toEqual([
       ['kept', 'yes'],
       ['traceparent', `00-${span?.traceId ?? ''}-${span?.spanId ?? ''}-01`],
     ]);
   });
 
-  it('records a producer span, and how long each send took, and the messages it sent', async () => {
+  it('gives each send a span of its own, with one name for every address, which holds no value of the step', async () => {
+    const made = connector();
+    await made.do({ address: '/queues/orders', value: 1 });
+    await made.do({ address: '/queues/refunds', value: 2 });
+    expect(telemetry.spans.map(({ name, attributes }) => [name, attributes['messaging.destination.name']])).toEqual([
+      ['AmqpConnector(@events)', '/queues/orders'],
+      ['AmqpConnector(@events)', '/queues/refunds'],
+    ]);
+    expect(telemetry.spans[0]?.parentSpanId).toBe(telemetry.spans[1]?.parentSpanId);
+  });
+
+  it('gives a connector made in code no place in a script', async () => {
+    await new AmqpConnector('events', { brokers: 'rabbit:5672' }, logger(), emitter(emitted), {
+      telemetry: telemetry.handle('AmqpConnector', 'events'),
+    }).do({ address: 'q', value: 1 });
+    expect(telemetry.spans[0]?.name).toBe('AmqpConnector(@events)');
+    expect(Object.keys(telemetry.spans[0]?.attributes ?? {}).filter((name) => name.startsWith('code.'))).toEqual([]);
+  });
+
+  it('records a producer span named for the connector as the script reaches it, and how long each send took, and the messages it sent', async () => {
     await connector().do({ address: '/queues/orders', value: 1, messageId: 'm-9', correlationId: 'c-9' });
-    expect(telemetry.named('send /queues/orders')).toEqual([
+    expect(telemetry.spans).toEqual([
       expect.objectContaining({
+        name: 'AmqpConnector(@events)',
         kind: 'producer',
         attributes: expect.objectContaining({
+          'tessere.component.type': 'AmqpConnector',
+          'tessere.component.id': 'events',
+          'tessere.block.type': 'AmqpConnector',
+          'tessere.block.id': 'events',
+          'code.file.path': 'shop.tess',
+          'code.line.number': 7,
           'messaging.system': 'amqp',
           'messaging.operation.name': 'send',
           'messaging.operation.type': 'send',
@@ -362,7 +402,7 @@ describe('AmqpConnector', () => {
         },
       ],
     ]);
-    expect(telemetry.spans[0]?.failure).toMatchObject({ type: 'AMQP_NOT_FOUND' });
+    expect(telemetry.spans[0]).toMatchObject({ name: 'AmqpConnector(@events)', failure: { type: 'AMQP_NOT_FOUND' } });
     expect(telemetry.measurements[0]?.attributes).toMatchObject({ 'error.type': 'AMQP_NOT_FOUND' });
   });
 

@@ -7,6 +7,7 @@ import type {
   IResolver,
   ListenerContext,
   LogInput,
+  RecordedSpan,
   Session,
   WorkflowRequest,
   WorkflowResolver,
@@ -184,8 +185,11 @@ class Logs implements ILogger {
 
 class Events implements IEventEmitter {
   readonly emitted: { name: string; data: Record<string, unknown> }[] = [];
+  // The span current when each was emitted, which its record carries.
+  readonly spanIds: (string | undefined)[] = [];
   emit(name: string, data?: LogInput): void {
     this.emitted.push({ name, data: data as Record<string, unknown> });
+    this.spanIds.push(telemetry.current()?.spanId);
   }
   names(): string[] {
     return this.emitted.map(({ name }) => name);
@@ -300,6 +304,17 @@ function route(id: string, options: Partial<RouteOptions> = {}, topic = 'shop.or
   return new KafkaRoute(id, topic, { workflow: new WorkflowCall(`${id}-workflow`, order), retryDelay: 1, ...options });
 }
 
+// The spans that are children of a span, which the test expects to be there.
+function childrenOf(span: RecordedSpan | undefined): RecordedSpan[] {
+  if (span === undefined) {
+    throw new Error('There is no such span');
+  }
+  return telemetry.childrenOf(span);
+}
+
+// Where a block is written, as the DSL gives it, with the line counted from 0.
+const at = (line: number) => ({ file: 'index.tess', importChain: [], line, column: 3 });
+
 function listener(
   config: Partial<Config> = {},
   routes = [route('placed', { condition: ofType('OrderPlaced') })],
@@ -311,6 +326,7 @@ function listener(
     session,
     traced,
     telemetry: telemetry.handle('KafkaListener', 'shop'),
+    source: at(9),
   });
   made.setRoutes(routes);
   return made;
@@ -548,13 +564,18 @@ describe('KafkaListener', () => {
       ),
     );
     await until(() => events.names().includes('message.completed'));
-    const [span] = telemetry.named('process shop.orders');
+    // Named for the listener, as the script writes it (OBS-011).
+    const [span] = telemetry.named('KafkaListener(shop)');
     expect(span).toMatchObject({
       kind: 'consumer',
       traceId: '0af7651916cd43dd8448eb211c80319c',
       parentSpanId: 'b7ad6b7169203331',
       remoteParent: true,
       attributes: {
+        'tessere.block.type': 'KafkaListener',
+        'tessere.block.id': 'shop',
+        'code.file.path': 'index.tess',
+        'code.line.number': 10,
         'messaging.system': 'kafka',
         'messaging.operation.name': 'process',
         'messaging.destination.name': 'shop.orders',
@@ -568,6 +589,16 @@ describe('KafkaListener', () => {
       failure: undefined,
     });
     expect(span?.endTime).toEqual(expect.any(Number));
+    // The route that took it has a span inside it, with its condition.
+    expect(childrenOf(span)).toMatchObject([
+      {
+        name: 'Route(placed)',
+        kind: 'internal',
+        attributes: { 'tessere.block.type': 'Route', 'tessere.block.id': 'placed', 'tessere.condition': true },
+        endTime: expect.any(Number) as unknown,
+        failure: undefined,
+      },
+    ]);
     expect(telemetry.values('messaging.process.duration')[0]?.attributes).toMatchObject({
       'tessere.outcome': 'completed',
       'tessere.route.id': 'placed',
@@ -588,7 +619,7 @@ describe('KafkaListener', () => {
     handlers().message(message(0, 7, { orderId: 'o-7' }, { type: 'OrderPlaced', 'correlation-id': 'c-1' }));
     await until(() => events.names().includes('message.completed'));
 
-    const [span] = telemetry.named('process shop.orders');
+    const [span] = telemetry.named('KafkaListener(shop)');
     expect(span?.attributes).toMatchObject({ 'tessere.session.id': 's1', 'tessere.session.correlationId': 'c-1' });
     expect(span?.attributes).not.toHaveProperty(['tessere.session.customer']);
     expect(telemetry.measurements.flatMap(({ attributes }) => Object.keys(attributes))).not.toContain(
@@ -611,17 +642,25 @@ describe('KafkaListener', () => {
         { type: 'OrderPlaced', traceparent: '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01' },
       ),
     );
-    await until(() => events.names().includes('message.completed'));
+    // Nor does one no route takes, or one it can't read, which stops its partition.
+    handlers().message(message(0, 8, { orderId: 'o-8' }, { type: 'OrderShipped' }));
+    handlers().message(message(0, 9, 'not an order', { type: 'OrderPlaced' }));
+    await until(() => events.names().includes('message.completed') && events.names().includes('message.rejected'));
+    expect(events.names()).toContain('message.skipped');
     expect(calls).toEqual([['placed-workflow', { orderId: 'o-7' }]]);
     expect(telemetry.spans).toEqual([]);
     expect(telemetry.measurements).toEqual([]);
     await shop.stop();
-    expect(commits()).toEqual([{ topic: 'shop.orders', partition: 0, offset: 8 }]);
+    expect(commits()).toEqual([{ topic: 'shop.orders', partition: 0, offset: 9 }]);
   });
 
-  it('skips a message no route takes, with neither a span nor a run, and commits it', async () => {
+  it('skips a message no route takes, in its span, with a false route for each route of its topic, and commits it', async () => {
     const { calls, resolve } = resolverOf();
-    const shop = listener();
+    const shop = listener({}, [
+      route('placed', { condition: ofType('OrderPlaced') }),
+      route('cancelled', { condition: ofType('OrderCancelled') }),
+      route('returned', {}, 'shop.returns'),
+    ]);
     await shop.start(contextOf(resolve));
     handlers().message(message(0, 3, { orderId: 'o-3' }, { type: 'OrderShipped' }));
     await until(() => events.names().includes('message.skipped'));
@@ -629,9 +668,129 @@ describe('KafkaListener', () => {
       { name: 'message.skipped', data: { topic: 'shop.orders', partition: 0, offset: 3 } },
     ]);
     expect(calls).toEqual([]);
-    expect(telemetry.spans).toEqual([]);
+
+    const [span] = telemetry.named('KafkaListener(shop)');
+    expect(span).toMatchObject({ kind: 'consumer', failure: undefined, endTime: expect.any(Number) as unknown });
+    expect(span?.attributes).toMatchObject({
+      'tessere.outcome': 'skipped',
+      'messaging.destination.name': 'shop.orders',
+    });
+    expect(span?.attributes).not.toHaveProperty(['tessere.route.id']);
+    // The routes of its topic, and only those, each with its false condition,
+    // ended at once.
+    const routes = childrenOf(span);
+    expect(routes.map(({ name, attributes }) => [name, attributes['tessere.condition']])).toEqual([
+      ['Route(placed)', false],
+      ['Route(cancelled)', false],
+    ]);
+    for (const tried of routes) {
+      expect(tried).toMatchObject({ failure: undefined, endTime: expect.any(Number) as unknown });
+    }
+    expect(telemetry.spans).toHaveLength(3);
+    // Its duration isn't recorded, as no route handled it.
+    expect(telemetry.values('messaging.process.duration')).toEqual([]);
+    // Its event is in the listener's span.
+    expect(events.spanIds).toEqual([span?.spanId]);
     await shop.stop();
     expect(commits()).toEqual([{ topic: 'shop.orders', partition: 0, offset: 4 }]);
+  });
+
+  it("tries the routes of a message's topic in its span, in order, until one takes it", async () => {
+    const { calls, resolve } = resolverOf();
+    const shop = listener({}, [
+      route('audit', { condition: ofType('Audit'), source: at(12) }),
+      route('placed', { condition: ofType('OrderPlaced'), source: at(16) }),
+      route('rest', {}),
+    ]);
+    await shop.start(contextOf(resolve));
+    handlers().message(message(0, 1, { orderId: 'o-1' }, { type: 'OrderPlaced' }));
+    await until(() => events.names().includes('message.completed'));
+    expect(calls).toEqual([['placed-workflow', { orderId: 'o-1' }]]);
+
+    const [span] = telemetry.named('KafkaListener(shop)');
+    expect(span?.attributes['tessere.route.id']).toBe('placed');
+    // A route whose condition is false ends at once; the one that takes the
+    // message is the last tried: the route after it has no span.
+    expect(childrenOf(span)).toMatchObject([
+      {
+        name: 'Route(audit)',
+        attributes: {
+          'tessere.block.type': 'Route',
+          'tessere.block.id': 'audit',
+          'code.file.path': 'index.tess',
+          'code.line.number': 13,
+          'tessere.condition': false,
+        },
+        failure: undefined,
+      },
+      {
+        name: 'Route(placed)',
+        attributes: { 'code.line.number': 17, 'tessere.condition': true },
+        failure: undefined,
+      },
+    ]);
+    expect(telemetry.named('Route(rest)')).toEqual([]);
+
+    // A route without a condition takes every message, and its span has no
+    // tessere.condition.
+    handlers().message(message(0, 2, { orderId: 'o-2' }, { type: 'Other' }));
+    await until(() => events.data('message.completed').length === 2);
+    const [rest] = telemetry.named('Route(rest)');
+    expect(rest?.parentSpanId).toBe(telemetry.named('KafkaListener(shop)')[1]?.spanId);
+    expect(rest?.attributes).not.toHaveProperty(['tessere.condition']);
+    expect(telemetry.named('Route(audit)').map(({ attributes }) => attributes['tessere.condition'])).toEqual([
+      false,
+      false,
+    ]);
+    await shop.stop();
+  });
+
+  it('runs the workflow of a route again in spans that are siblings, in the span of the route', async () => {
+    let failures = 2;
+    const runs = () => telemetry.named('Workflow(@placed-workflow)');
+    // As the workflow names the span of each run.
+    const { resolve } = resolverOf(() =>
+      telemetry
+        .handle('Workflow', 'placed-workflow')
+        .span('Workflow(@placed-workflow)', {}, () =>
+          failures-- > 0 ? Promise.reject(new Error('down')) : Promise.resolve('done'),
+        ),
+    );
+    const shop = listener({}, [route('placed', { retryDelay: 1, maxRetryDelay: 2 })]);
+    await shop.start(contextOf(resolve));
+    handlers().message(message(0, 5, { orderId: 'o-5' }));
+    await until(() => events.names().includes('message.completed'));
+
+    const [span] = telemetry.named('KafkaListener(shop)');
+    const [placed] = telemetry.named('Route(placed)');
+    expect(placed?.parentSpanId).toBe(span?.spanId);
+    expect(runs().map(({ parentSpanId, failure }) => [parentSpanId, failure?.message])).toEqual([
+      [placed?.spanId, 'down'],
+      [placed?.spanId, 'down'],
+      [placed?.spanId, undefined],
+    ]);
+    // The runs that failed don't fail the route, whose last run completed.
+    expect(placed?.failure).toBeUndefined();
+    expect(span).toMatchObject({ failure: undefined, attributes: { 'tessere.outcome': 'completed' } });
+    expect(telemetry.named('KafkaListener(shop)')).toHaveLength(1);
+    await shop.stop();
+  });
+
+  it('emits its own events in the span of the message, not that of its route', async () => {
+    let failures = 1;
+    const session: IResolver = { resolve: () => Promise.reject(new Error('no key')) };
+    const { resolve } = resolverOf(() =>
+      failures-- > 0 ? Promise.reject(new Error('down')) : Promise.resolve('done'),
+    );
+    const shop = listener({}, [route('placed', { retryDelay: 1 })], session);
+    await shop.start(contextOf(resolve));
+    handlers().message(message(0, 5, { orderId: 'o-5' }));
+    await until(() => events.names().includes('message.completed'));
+    expect(events.names()).toEqual(['session.unmapped', 'message.received', 'message.retried', 'message.completed']);
+    const [span] = telemetry.named('KafkaListener(shop)');
+    expect(span?.spanId).toEqual(expect.any(String));
+    expect(events.spanIds).toEqual(events.names().map(() => span?.spanId));
+    await shop.stop();
   });
 
   it('takes a message by the first route of its topic whose condition holds, and calls an agent', async () => {
@@ -711,7 +870,9 @@ describe('KafkaListener', () => {
         duration: expect.any(Number) as unknown,
       },
     ]);
-    expect(telemetry.named('process shop.orders')[0]?.failure).toMatchObject({ type: 'PG_CONNECTION' });
+    // The route's span fails with its message's.
+    expect(telemetry.named('KafkaListener(shop)')[0]?.failure).toMatchObject({ type: 'PG_CONNECTION' });
+    expect(telemetry.named('Route(placed)')[0]?.failure).toMatchObject({ type: 'PG_CONNECTION' });
     await shop.stop();
     expect(commits()).toEqual([{ topic: 'shop.orders', partition: 1, offset: 10 }]);
   });
@@ -801,6 +962,14 @@ describe('KafkaListener', () => {
         ['tessere.attempts', '0'],
       ]),
     );
+    // The first route's span, whose condition isn't evaluated, fails with the
+    // message's; the routes after it have none.
+    const [span] = telemetry.named('KafkaListener(shop)');
+    expect(span).toMatchObject({ failure: { type: 'format' }, attributes: { 'tessere.route.id': 'placed' } });
+    const [placed] = childrenOf(span);
+    expect(placed).toMatchObject({ name: 'Route(placed)', failure: { type: 'format' } });
+    expect(placed?.attributes).not.toHaveProperty(['tessere.condition']);
+    expect(telemetry.named('Route(cancelled)')).toEqual([]);
     await shop.stop();
     expect(commits()).toEqual([{ topic: 'shop.orders', partition: 0, offset: 4 }]);
   });
@@ -808,14 +977,16 @@ describe('KafkaListener', () => {
   it.each<[string, Partial<RouteOptions>, () => Promise<unknown>, string, unknown[]]>([
     [
       'a condition that fails',
-      { condition: { resolve: () => Promise.reject(new Error("Cannot read properties of null (reading 'type')")) } },
+      {
+        condition: { resolve: () => Promise.reject(new TypeError("Cannot read properties of null (reading 'type')")) },
+      },
       () => Promise.resolve('done'),
       'condition',
       ["Cannot read properties of null (reading 'type')"],
     ],
     [
       'parameters that can not be mapped',
-      { workflow: new WorkflowCall('w', { resolve: () => Promise.reject(new Error('no orderId')) }) },
+      { workflow: new WorkflowCall('w', { resolve: () => Promise.reject(new RangeError('no orderId')) }) },
       () => Promise.resolve('done'),
       'mapping',
       ['no orderId'],
@@ -833,7 +1004,20 @@ describe('KafkaListener', () => {
     handlers().message(message(1, 2, { orderId: 'o-2' }));
     await until(() => events.names().includes('message.rejected'));
     expect(events.data('message.rejected')[0]).toMatchObject({ route: 'placed', reason, problems, action: 'skip' });
-    expect(telemetry.named('process shop.orders')[0]?.failure).toMatchObject({ type: reason });
+    expect(telemetry.named('KafkaListener(shop)')[0]?.failure).toMatchObject({ type: reason });
+    // The route's span fails with the message's, but for a condition or a
+    // mapping that throws, whose error occurred in the route, and is on its
+    // span. A condition that throws gives no result, and a route without one
+    // none either.
+    const [placed] = telemetry.named('Route(placed)');
+    expect(placed?.failure).toEqual(
+      reason === 'condition'
+        ? { type: 'TypeError', message: "Cannot read properties of null (reading 'type')" }
+        : reason === 'mapping'
+          ? { type: 'RangeError', message: 'no orderId' }
+          : { type: reason },
+    );
+    expect(placed?.attributes).not.toHaveProperty(['tessere.condition']);
     await shop.stop();
     expect(commits()).toEqual([{ topic: 'shop.orders', partition: 1, offset: 3 }]);
   });
@@ -940,7 +1124,8 @@ describe('KafkaListener', () => {
     await handlers().revoked([{ topic: 'shop.orders', partition: 0 }], true);
     expect(calls).toHaveLength(1);
     expect(commits()).toEqual([]);
-    expect(telemetry.named('process shop.orders')[0]?.failure).toBeDefined();
+    expect(telemetry.named('KafkaListener(shop)')[0]?.failure).toBeDefined();
+    expect(telemetry.named('Route(placed)')[0]?.failure).toBeDefined();
     await shop.stop();
   });
 
@@ -1286,11 +1471,22 @@ describe('KafkaListener', () => {
       message: 'A Kafka message failed unexpectedly',
       details: { listener: 'shop', topic: 'shop.orders', partition: 0, offset: 1, error: 'The store is gone' },
     });
-    expect(telemetry.spans.map(({ attributes }) => attributes['tessere.outcome'])).toEqual([
+    // Each time it is handled again is in a new span, whose route's span
+    // fails with it.
+    const spans = telemetry.named('KafkaListener(shop)');
+    expect(spans.map(({ attributes }) => attributes['tessere.outcome'])).toEqual([
       'failed',
       'failed',
       'completed',
       'completed',
+    ]);
+    expect(
+      spans.map((span) => telemetry.childrenOf(span).map(({ name, failure }) => [name, failure?.message])),
+    ).toEqual([
+      [['Route(placed)', 'The store is gone']],
+      [['Route(placed)', 'The store is gone']],
+      [['Route(placed)', undefined]],
+      [['Route(placed)', undefined]],
     ]);
     await shop.stop();
     expect(commits()).toEqual([{ topic: 'shop.orders', partition: 0, offset: 3 }]);
@@ -1425,8 +1621,6 @@ describe('KafkaListener', () => {
 });
 
 describe('debug points (DBG-011)', () => {
-  const at = (line: number) => ({ file: 'index.tess', importChain: [], line, column: 3 });
-
   function debugged(recording: RecordingDebugger, options: Partial<RouteOptions> = {}, params: IResolver = order) {
     const made = new KafkaListener('shop', { brokers: 'kafka:9092', groupId: 'fulfilment' }, logs, events, {
       debug: recording.handle('KafkaListener', 'shop'),

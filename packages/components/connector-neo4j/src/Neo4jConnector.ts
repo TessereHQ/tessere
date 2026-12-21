@@ -1,5 +1,14 @@
-import type { Config, IConnector, IEventEmitter, IHistogram, ITelemetry, TelemetryAttributes } from '@tessere/core';
-import { NOOP_TELEMETRY } from '@tessere/core';
+import type {
+  BlockSpan,
+  Config,
+  IConnector,
+  IEventEmitter,
+  IHistogram,
+  ITelemetry,
+  SourceLocation,
+  TelemetryAttributes,
+} from '@tessere/core';
+import { blockSpan, NOOP_TELEMETRY } from '@tessere/core';
 import neo4j from 'neo4j-driver-lite';
 import type {
   AuthToken,
@@ -19,6 +28,9 @@ import type { Neo4jConnectorResponse, Neo4jCounters, Neo4jRow } from './Response
 import { fromNeo4j, InvalidValueError, toNeo4j, UnsafeNumberError } from './Values';
 
 export const TYPE = 'Neo4jConnector';
+
+// The type of a connector's query, as the script writes it inside its connector.
+const QUERY_TYPE = 'Query';
 
 // The manifest's defaults.
 const DEFAULT_POOL_SIZE = 10;
@@ -72,6 +84,12 @@ export type Neo4jConnectorConfig = Config & {
   verify?: boolean;
   /** The name its connections and transactions give. `tessere` if not given. */
   applicationName?: string;
+};
+
+/** What a `Neo4jConnector` may be made without. */
+export type Neo4jConnectorOptions = {
+  /** Where the script defines the connector, its `$source`, for its spans. Undefined for one made in code. */
+  readonly source?: SourceLocation | undefined;
 };
 
 /**
@@ -260,11 +278,18 @@ export class Neo4jConnector implements IConnector<Neo4jConnectorRequest, Neo4jCo
   // The Cypher that steps gave, read once.
   private readonly stepCypher = new Map<string, Cypher>();
   private closed = false;
+  // The name and attributes of the connector's spans, and of each query's,
+  // built the first time telemetry is on, and kept, since they are the same
+  // for every call.
+  private named: BlockSpan | undefined;
+  private readonly queryNames = new Map<Neo4jQuery, BlockSpan>();
+  private readonly source: SourceLocation | undefined;
 
   /**
    * @param telemetry The connector's `$telemetry`: a client span for each
-   *   attempt of an operation, and the durations of operations (OBS-003,
-   *   OBS-004). Undefined to record nothing.
+   *   attempt of an operation, inside a span of the call for one of its
+   *   queries, and the durations of operations (OBS-003, OBS-004, OBS-011).
+   *   Undefined to record nothing.
    * @throws Neo4jConnectorConfigError if the settings don't say where Neo4j
    *   is, or a setting is not valid.
    */
@@ -275,7 +300,9 @@ export class Neo4jConnector implements IConnector<Neo4jConnectorRequest, Neo4jCo
     queries: readonly Neo4jQuery[] | undefined,
     private readonly events: IEventEmitter<Neo4jConnectorEvent>,
     private readonly telemetry: ITelemetry = NOOP_TELEMETRY,
+    { source }: Neo4jConnectorOptions = {},
   ) {
+    this.source = source;
     this.queries = queries ?? [];
     this.readOnly = this.flag('readOnly', false);
     this.verify = this.flag('verify', true);
@@ -386,12 +413,29 @@ export class Neo4jConnector implements IConnector<Neo4jConnectorRequest, Neo4jCo
    *   fails.
    */
   async do(request: Neo4jConnectorRequest): Promise<Neo4jConnectorResponse> {
-    const start = performance.now();
     const raw = isRecord(request) ? request : undefined;
+    // While telemetry is off, nothing is built for it (OBS-006).
+    const query = this.telemetry.enabled ? this.declared(raw) : undefined;
+    if (query === undefined) {
+      return this.call(raw, undefined);
+    }
+    // A call of one of its queries has a span of its own, which covers its
+    // retries and holds the query's span for each attempt (OBS-011).
+    const { name, attributes } = this.connectorSpan();
+    return this.telemetry.span(name, { attributes }, () => this.call(raw, this.querySpan(query)));
+  }
+
+  // A call, with the span of each attempt named for the query it runs, if
+  // given, and else for the connector.
+  private async call(
+    raw: Record<string, unknown> | undefined,
+    named: BlockSpan | undefined,
+  ): Promise<Neo4jConnectorResponse> {
+    const start = performance.now();
     const label = this.label(raw);
     try {
       const { cypher, params } = this.parse(raw);
-      const response = await this.run(cypher, params, label);
+      const response = await this.run(cypher, params, label, named);
       this.events.emit('call.completed', { ...label, rowCount: response.rowCount, duration: since(start) });
       return response;
     } catch (error) {
@@ -553,11 +597,12 @@ export class Neo4jConnector implements IConnector<Neo4jConnectorRequest, Neo4jCo
     cypher: Cypher,
     params: Readonly<Record<string, unknown>>,
     label: Label,
+    named: BlockSpan | undefined,
   ): Promise<Neo4jConnectorResponse> {
     const values = this.values(cypher, params);
     for (let attempt = 1; ; attempt += 1) {
       try {
-        return await this.attempt(cypher, values, label);
+        return await this.attempt(cypher, values, label, named);
       } catch (error) {
         if (attempt > this.retryCount || !this.repeatable(error)) {
           throw error;
@@ -608,14 +653,58 @@ export class Neo4jConnector implements IConnector<Neo4jConnectorRequest, Neo4jCo
     return error.phase !== 'commit' || error.kind === 'r';
   }
 
-  // One attempt, within the budget of `timeout`: the query planned, if it
-  // isn't yet, then run in a transaction of its own, which Neo4j is given
-  // the time that is left as its time limit, and its records read and
-  // converted before the commit.
+  // One attempt, in a client span of its own from its start, named for the
+  // query it runs, `Query(@customer)`, or else for the connector as the
+  // script reaches it, `Neo4jConnector(@graph)` (OBS-011), so that the wait
+  // for a connection, and the query's plan, are inside it, and a connection
+  // that can't be had fails it. Its Cypher is on it, since values are always
+  // sent apart from it; they never are. A failure fails the span with the
+  // connector's code for it, and Neo4j's GQL status, if Neo4j gave one.
   private async attempt(
     cypher: Cypher,
     values: Record<string, unknown>,
     label: Label,
+    named: BlockSpan | undefined,
+  ): Promise<Neo4jConnectorResponse> {
+    // While telemetry is off, nothing is built for it (OBS-006).
+    if (!this.telemetry.enabled) {
+      return this.tried(cypher, values, label, undefined);
+    }
+    const attributes: TelemetryAttributes = {
+      'db.system.name': 'neo4j',
+      'db.namespace': this.database,
+      'db.operation.name': cypher.operation,
+      'server.address': this.where.address,
+      'server.port': this.where.port,
+      'tessere.query.id': 'query' in label ? label.query : undefined,
+    };
+    const block = named ?? this.connectorSpan();
+    const span = this.telemetry.startSpan(block.name, {
+      kind: 'client',
+      attributes: { ...block.attributes, ...attributes, 'db.query.text': cypher.text },
+    });
+    try {
+      return await span.run(() => this.tried(cypher, values, label, attributes));
+    } catch (error) {
+      const known = this.failure(error, false);
+      span.setAttributes(this.failureAttributes(known));
+      span.fail(known);
+      throw error;
+    } finally {
+      span.end();
+    }
+  }
+
+  // What an attempt does, within the budget of `timeout`: the query planned,
+  // if it isn't yet, then run in a transaction of its own, which Neo4j is
+  // given the time that is left as its time limit, and its records read and
+  // converted before the commit. The attributes of the attempt's span, for
+  // the duration of its transaction, are undefined while telemetry is off.
+  private async tried(
+    cypher: Cypher,
+    values: Record<string, unknown>,
+    label: Label,
+    attributes: TelemetryAttributes | undefined,
   ): Promise<Neo4jConnectorResponse> {
     const deadline = performance.now() + this.timeout;
     // Set by the timer, which the compiler doesn't follow.
@@ -644,7 +733,7 @@ export class Neo4jConnector implements IConnector<Neo4jConnectorRequest, Neo4jCo
       if (this.readOnly && kind !== 'r') {
         throw new Problem('NEO4J_READ_ONLY', 'it writes, and the connector is readOnly');
       }
-      return this.traced(cypher, label, () => this.runIn(kind, cypher, values, label, deadline, state));
+      return this.measured(attributes, () => this.runIn(kind, cypher, values, label, deadline, state));
     })();
     try {
       return await Promise.race([work, expired]);
@@ -713,48 +802,56 @@ export class Neo4jConnector implements IConnector<Neo4jConnectorRequest, Neo4jCo
     }
   }
 
-  // An attempt in a client span of its own, named for its operation and its
-  // query, or its database: `MATCH also-bought`. Its Cypher is on it, since
-  // values are always sent apart from it; they never are. A failure fails
-  // the span with the connector's code for it, and Neo4j's GQL status, if
-  // Neo4j gave one.
-  private async traced(
-    cypher: Cypher,
-    label: Label,
+  // Runs an attempt's transaction, and records its duration, as the
+  // operation's, with the attempt's attributes, unless they are undefined
+  // while telemetry is off (OBS-004).
+  private async measured(
+    attributes: TelemetryAttributes | undefined,
     fn: () => Promise<Neo4jConnectorResponse>,
   ): Promise<Neo4jConnectorResponse> {
-    // While telemetry is off, nothing is built for it (OBS-006).
-    if (!this.telemetry.enabled) {
+    if (attributes === undefined) {
       return fn();
     }
-    const query = 'query' in label ? label.query : undefined;
-    const attributes: TelemetryAttributes = {
-      'db.system.name': 'neo4j',
-      'db.namespace': this.database,
-      'db.operation.name': cypher.operation,
-      'server.address': this.where.address,
-      'server.port': this.where.port,
-      'tessere.query.id': query,
-    };
-    const target = query ?? this.database;
-    const span = this.telemetry.startSpan(target === undefined ? cypher.operation : `${cypher.operation} ${target}`, {
-      kind: 'client',
-      attributes: { ...attributes, 'db.query.text': cypher.text },
-    });
     const start = performance.now();
     let failure: TelemetryAttributes = {};
     try {
-      return await span.run(fn);
+      return await fn();
     } catch (error) {
-      const known = this.failure(error, false);
-      failure = { 'error.type': known.code, 'db.response.status_code': known.fields.gqlStatus };
-      span.setAttributes(failure);
-      span.fail(known);
+      failure = this.failureAttributes(this.failure(error, false));
       throw error;
     } finally {
-      span.end();
       this.durations.record(since(start), { ...attributes, ...failure, 'tessere.component.id': this.id });
     }
+  }
+
+  // The attributes of an attempt that failed: the connector's code for it,
+  // and Neo4j's GQL status, if Neo4j gave one.
+  private failureAttributes(known: { code: Neo4jErrorCode; fields: Neo4jErrorFields }): TelemetryAttributes {
+    return { 'error.type': known.code, 'db.response.status_code': known.fields.gqlStatus };
+  }
+
+  // The name and attributes of the connector's spans, as the script reaches
+  // it, through a reference: `Neo4jConnector(@graph)`.
+  private connectorSpan(): BlockSpan {
+    this.named ??= blockSpan(TYPE, this.id, { reference: true, source: this.source });
+    return this.named;
+  }
+
+  // The name and attributes of a query's span, as the script reaches it,
+  // `Query(@customer)`, built once for each query.
+  private querySpan(query: Neo4jQuery): BlockSpan {
+    let named = this.queryNames.get(query);
+    if (named === undefined) {
+      named = blockSpan(QUERY_TYPE, query.getId(), { reference: true, source: query.getSource() });
+      this.queryNames.set(query, named);
+    }
+    return named;
+  }
+
+  // The query of the connector's that a request runs, if it runs one.
+  private declared(request: Record<string, unknown> | undefined): Neo4jQuery | undefined {
+    const query = request?.query;
+    return query instanceof Neo4jQuery && this.queries.includes(query) ? query : undefined;
   }
 
   // Runs a query that reads nothing on the database, since
