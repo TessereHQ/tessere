@@ -211,6 +211,12 @@ export interface IStep {
    */
   getCondition?(): IResolver | undefined;
   /**
+   * The values, by name, that the step's span records once the step is done
+   * (OBS-013), from its `traced` attribute; the runner evaluates them, only
+   * while the span is recording. Undefined, or not implemented, for none.
+   */
+  getTraced?(): Readonly<Record<string, IResolver>> | undefined;
+  /**
    * Whether the step stores a value under its id when it runs, and so `null`
    * when it is skipped. Not implemented for `true`; a log step gives `false`.
    */

@@ -149,16 +149,33 @@ export function withoutProperties(schema: Schema, names: readonly string[]): Sch
 
 const LEFT_OUT = Symbol('left out');
 
-function redacted(schema: Schema, value: unknown, mask: string | undefined): unknown {
+// Whether a value is of the kind a schema's structure expects: a list for
+// a list, an object for an object or a map. Any other schema takes any
+// value, as does a value that isn't there.
+function fitsShape(schema: Schema, value: unknown): boolean {
+  if (value === undefined || value === null) {
+    return true;
+  }
+  if (schema.type === 'array') {
+    return Array.isArray(value);
+  }
+  return schema.type === 'object' || schema.type === 'map' ? isObject(value) : true;
+}
+
+function redacted(schema: Schema, value: unknown, options: RedactOptions): unknown {
+  const { mask } = options;
   if (schema.sensitive === true) {
     return mask === undefined || value === undefined ? LEFT_OUT : mask;
+  }
+  if (options.strict === true && !fitsShape(schema, value) && hasSensitive(schema)) {
+    return mask ?? LEFT_OUT;
   }
   if (Array.isArray(value) && schema.items !== undefined) {
     const items = schema.items;
     if (items.sensitive === true && mask === undefined) {
       return LEFT_OUT;
     }
-    return value.map((item) => redacted(items, item, mask));
+    return value.map((item) => redacted(items, item, options));
   }
   if (!isObject(value)) {
     return value;
@@ -166,7 +183,7 @@ function redacted(schema: Schema, value: unknown, mask: string | undefined): unk
   const entries: [string, unknown][] = [];
   for (const [key, entry] of Object.entries(value)) {
     const inner = schema.type === 'map' ? schema.values : schema.properties?.find(({ name }) => name === key)?.schema;
-    const shown = inner === undefined ? entry : redacted(inner, entry, mask);
+    const shown = inner === undefined ? entry : redacted(inner, entry, options);
     if (shown !== LEFT_OUT) {
       entries.push([key, shown]);
     }
@@ -182,6 +199,16 @@ export type RedactOptions = {
    * there, but not what it is. Without it, the value is left out.
    */
   mask?: string | undefined;
+  /**
+   * Whether a value that isn't of the kind its schema expects, such as a
+   * text where the schema has an object, is masked, or left out, as a whole
+   * where the schema holds a sensitive value, rather than given as it is:
+   * for a value that wasn't checked, or that its schema refused, such as
+   * the parameters a span captures (OBS-015), so that a sensitive part sent
+   * in the wrong shape isn't shown. False by default, for values that were
+   * checked.
+   */
+  strict?: boolean | undefined;
 };
 
 /**
@@ -190,14 +217,75 @@ export type RedactOptions = {
  * is sensitive is left out of its object, and a list whose items are
  * sensitive is left out as a whole. A value that is sensitive as a whole
  * gives undefined. With a `mask`, each sensitive value is replaced with it
- * instead, a list's items each, and nothing is left out.
+ * instead, a list's items each, and nothing is left out. With `strict`, a
+ * value of another kind than its schema expects, where the schema holds a
+ * sensitive value, is masked or left out whole.
  */
 export function redact(schema: Schema | undefined, value: unknown, options: RedactOptions = {}): unknown {
   if (schema === undefined) {
     return value;
   }
-  const shown = redacted(schema, value, options.mask);
+  const shown = redacted(schema, value, options);
   return shown === LEFT_OUT ? undefined : shown;
+}
+
+/**
+ * Whether what an expression reads at a path of a value, such as
+ * `['card', 'number']` of a workflow's `params`, may be or hold one that its
+ * schema marks `sensitive`: the value at the path is sensitive, is inside a
+ * sensitive value, or holds one, at any depth. A part that the schema
+ * doesn't describe, such as a string's `length`, or a key of an object that
+ * takes any, is read of the value reached before it, so what that value
+ * holds counts. False for no schema, which marks nothing.
+ *
+ * With `any`, for a value that may hold a copy of a sensitive one, such as a
+ * step's value or a for-each's item, a part whose schema is `any`, which
+ * says nothing of what it holds, counts as sensitive too: one the path
+ * reaches, is inside, or that the value reached holds.
+ */
+export function readsSensitive(
+  schema: Schema | undefined,
+  path: readonly string[],
+  options: { readonly any?: boolean } = {},
+): boolean {
+  const holds = (reached: Schema) => hasSensitive(reached) || (options.any === true && hasAny(reached));
+  let reached = schema;
+  for (const part of path) {
+    if (reached === undefined) {
+      return false;
+    }
+    if (reached.sensitive === true || (options.any === true && reached.type === 'any')) {
+      return true;
+    }
+    const inner = innerSchema(reached, part);
+    if (inner === undefined) {
+      return holds(reached);
+    }
+    reached = inner;
+  }
+  return reached !== undefined && holds(reached);
+}
+
+// Whether a schema is `any`, or holds a part that is, at any depth.
+function hasAny(schema: Schema): boolean {
+  return (
+    schema.type === 'any' ||
+    (schema.items !== undefined && hasAny(schema.items)) ||
+    (schema.values !== undefined && hasAny(schema.values)) ||
+    (schema.properties ?? []).some(({ schema: inner }) => hasAny(inner))
+  );
+}
+
+// The schema of a part of a value: an object's property, a map's value, or
+// a list's item, by its index.
+function innerSchema(schema: Schema, part: string): Schema | undefined {
+  if (schema.type === 'object') {
+    return schema.properties?.find(({ name }) => name === part)?.schema;
+  }
+  if (schema.type === 'map') {
+    return schema.values;
+  }
+  return schema.type === 'array' && /^\d+$/.test(part) ? schema.items : undefined;
 }
 
 /** Whether a schema marks any value inside it, or itself, as sensitive. */

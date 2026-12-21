@@ -17,7 +17,7 @@ import type {
   LogInput,
   ServiceModelNode,
 } from '@tessere/core';
-import { isApp, isService } from '@tessere/core';
+import { isApp, isService, RecordingTelemetry, SERVICE_MODEL_VALUE_KEY } from '@tessere/core';
 import { answersWithoutCommand } from '@tessere/cli';
 import { Dsl, EXPORT_FORMAT } from '@tessere/dsl';
 import type { DistributionExport, DslResult, SourceReader } from '@tessere/dsl';
@@ -251,6 +251,23 @@ function textOf(model: ServiceModelNode, name: string): string | undefined {
 }
 
 // The listeners of a script: the blocks of kind listener in its root.
+// Whether a block of the model, at any depth, gives a traced map (OBS-013),
+// rather than a listener's list of session values (LSN-011).
+function hasTracedMap(node: ServiceModelNode): boolean {
+  const traced = node.attributes.traced;
+  if (
+    typeof traced === 'object' &&
+    traced !== null &&
+    !Array.isArray(traced) &&
+    !Object.hasOwn(traced, SERVICE_MODEL_VALUE_KEY)
+  ) {
+    return true;
+  }
+  return Object.values(node.children)
+    .flat()
+    .some((child) => hasTracedMap(child));
+}
+
 function listenerNodes(model: ServiceModelNode): ServiceModelNode[] {
   return Object.values(model.children)
     .flat()
@@ -934,10 +951,17 @@ export class Runtime {
       let instance: unknown;
       const mocks: unknown[] = [];
       try {
+        // Telemetry is on, through a handle that exports nothing, so that
+        // the values the script names for its spans are evaluated, and one
+        // that fails, fails the test (TEST-016).
         session = await new Builder(this.serviceLocator, test.env, this.read, root).session(plan.service, {
           substitutes: test.substitutes,
           given: { fixtures: test.fixtures },
           process: test.process,
+          telemetry: new RecordingTelemetry(),
+          // The recorder receives every event, so that a block's log level
+          // doesn't hide a traced value that failed (TEST-016).
+          subscribers: [recorder],
         });
         this.testBuild = session;
         instance = await session.instance(test.node);
@@ -990,7 +1014,7 @@ export class Runtime {
         fixtures: built.value('fixtures'),
       });
       await logger.flush();
-      return { ...about, failures, log: recorder.getRecords() };
+      return { ...about, failures: [...failures, ...recorder.tracedFailures()], log: recorder.getRecords() };
     } finally {
       // What is still on its way goes to the recorder, before the app log is
       // the distribution's again.
@@ -1075,7 +1099,31 @@ export class Runtime {
       },
       ...('worker' in process ? { worker: process.worker } : { primary: true }),
     };
-    await telemetry.start(service, 'worker' in process ? withWorker(this.log, process.worker) : this.log);
+    const log = 'worker' in process ? withWorker(this.log, process.worker) : this.log;
+    await telemetry.start(service, log);
+    this.warnOfValues(telemetry, model, log);
+  }
+
+  // A provider that can't capture, such as a distribution's own that
+  // predates it, records none of the values the operator captures or the
+  // script names for its spans, rather than record them unmasked (OBS-013,
+  // OBS-014): said once, at start, while telemetry is on and they are asked
+  // for.
+  private warnOfValues(telemetry: ITelemetryProvider, model: ServiceModelNode, log: ILogger): void {
+    const handle = telemetry.forComponent({ type: model.type });
+    if (!handle.enabled || handle.captures !== undefined) {
+      return;
+    }
+    const asked = [
+      ...((this.env.TESSERE_TELEMETRY_CAPTURE ?? '').trim() === '' ? [] : ['TESSERE_TELEMETRY_CAPTURE']),
+      ...(hasTracedMap(model) ? ['traced'] : []),
+    ];
+    if (asked.length > 0) {
+      log.warn(
+        "The telemetry provider can't record the values of events, so spans hold none of those the operator captures or the script names in traced",
+        { asked },
+      );
+    }
   }
 
   // Whether a listener runs in every worker, as its type declares, or in one.

@@ -473,6 +473,13 @@ describe('check', () => {
     });
   });
 
+  it('reports the path an optional chain or a string key reads, as traced values read them (OBS-013)', () => {
+    expect(engine.check('state.order?.status ?? request.headers["x-request-id"]').reads).toEqual([
+      'state.order.status',
+      'request.headers.x-request-id',
+    ]);
+  });
+
   it('does not report locals, parameters or builtins', () => {
     expect(helped.check('const a = config.x\nreturn [1].map(n => n + a + Math.PI + util.count([]))').reads).toEqual([
       'config.x',

@@ -24,10 +24,17 @@ import {
   type UpDownCounter,
 } from '@opentelemetry/api';
 import {
+  CAPTURE_BUDGET,
+  capturedAttributes,
   errorType,
   NOOP_SPAN,
   NOOP_TELEMETRY,
   Secrets,
+  TELEMETRY_VALUE_LENGTH,
+  tracedAttributes,
+  type CapturedValues,
+  type CaptureKind,
+  type CaptureWhen,
   type ICounter,
   type IHistogram,
   type ILogger,
@@ -59,6 +66,20 @@ export type OpenTelemetryOptions = {
    * True by default, as in a distribution.
    */
   readonly register?: boolean | undefined;
+  /**
+   * The kinds of values that spans capture (OBS-014): their names, separated
+   * by commas, as `%env(TESSERE_TELEMETRY_CAPTURE)%` gives them, or a list,
+   * in any case, with `all` for every kind the engine implements: `params`,
+   * `results` and `outputs`. None by default. A kind the engine doesn't
+   * implement fails the start.
+   */
+  readonly capture?: string | readonly string[] | undefined;
+  /**
+   * When spans capture them: `failed`, by default, on spans that failed, or
+   * `always`, on every span, as `%env(TESSERE_TELEMETRY_CAPTURE_WHEN)%` gives
+   * it, in any case. Anything else fails the start.
+   */
+  readonly captureWhen?: string | undefined;
 };
 
 /**
@@ -177,6 +198,58 @@ function switchOf(value: unknown): boolean | Error {
 // The masks of a service without secrets, which leave every value as it is.
 const NO_SECRETS = new Secrets([]);
 
+// The kinds of values the engine captures, which `all` means: those whose
+// components capture them. A kind is added once components capture it, so
+// that one that captures nothing yet is refused, not silently empty.
+const CAPTURED_KINDS: readonly CaptureKind[] = ['params', 'results', 'outputs'];
+
+// The most attributes a span keeps, unless OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT
+// or OTEL_ATTRIBUTE_COUNT_LIMIT says otherwise: the SDK's default.
+const ATTRIBUTE_COUNT_LIMIT = 128;
+
+/** What spans capture, and when (OBS-014). */
+type Capture = { readonly kinds: ReadonlySet<CaptureKind>; readonly when: CaptureWhen };
+
+// What spans capture, as the operator names it: kinds separated by commas,
+// or a list of them, in any case, `all` for every kind the engine captures.
+// Unset or empty, none. Any other kind is an error, as is a `when` that is
+// neither `failed` nor `always`.
+function captureOf(kinds: unknown, when: unknown): Capture | Error {
+  if (kinds !== undefined && kinds !== null && typeof kinds !== 'string' && !Array.isArray(kinds)) {
+    return new Error(
+      `'${JSON.stringify(kinds)}' is not a list of kinds to capture: name them, separated by commas, as in TESSERE_TELEMETRY_CAPTURE=params,results`,
+    );
+  }
+  const names = (Array.isArray(kinds) ? (kinds as unknown[]) : typeof kinds === 'string' ? kinds.split(',') : [])
+    .map((name) => String(name).trim().toLowerCase())
+    .filter((name) => name !== '');
+  const captured = new Set<CaptureKind>();
+  for (const name of names) {
+    if (name === 'all') {
+      CAPTURED_KINDS.forEach((kind) => captured.add(kind));
+    } else if ((CAPTURED_KINDS as readonly string[]).includes(name)) {
+      captured.add(name as CaptureKind);
+    } else {
+      return new Error(
+        `'${name}' is not a kind of value to capture: use ${CAPTURED_KINDS.join(', ')} or all, as in TESSERE_TELEMETRY_CAPTURE=params,results`,
+      );
+    }
+  }
+  const moment = typeof when === 'string' ? when.trim().toLowerCase() : when;
+  if (moment !== undefined && moment !== null && moment !== '' && moment !== 'failed' && moment !== 'always') {
+    return new Error(
+      `'${typeof when === 'string' ? when : JSON.stringify(when)}' is not when to capture: use failed or always, as in TESSERE_TELEMETRY_CAPTURE_WHEN=failed`,
+    );
+  }
+  return { kinds: captured, when: moment === 'always' ? 'always' : 'failed' };
+}
+
+// Whether the operator set a capture setting, which does nothing while
+// telemetry is off.
+function isSet(value: unknown): boolean {
+  return Array.isArray(value) ? value.length > 0 : typeof value === 'string' ? value.trim() !== '' : value != null;
+}
+
 type Scope = { readonly name: string; readonly version: string | undefined; readonly key: string };
 
 type Observer = {
@@ -245,6 +318,13 @@ class Engine {
   // masks made of them when they were last read.
   private secretsOf: () => readonly string[] = () => [];
   private masks: { readonly from: readonly string[]; readonly count: number; readonly secrets: Secrets } | undefined;
+  /** What spans capture, and when: nothing until the engine starts with telemetry on. */
+  capture: Capture = { kinds: new Set(), when: 'failed' };
+  /**
+   * How long a value a span holds by `traced` or by capture may be, and how
+   * many attributes a span keeps, as the engine read them when it started.
+   */
+  limits = { length: TELEMETRY_VALUE_LENGTH, count: ATTRIBUTE_COUNT_LIMIT };
 
   /** Reads the script's secrets from the service, when a span records. */
   maskSecretsOf(service: TelemetryService): void {
@@ -359,9 +439,18 @@ class Engine {
 // One span, on an OpenTelemetry span, which does nothing once it has ended,
 // as the contract says, rather than have the SDK warn about it. What it
 // records after it started, it records only while it is recording, with the
-// script's secrets masked in each string (NFR-002).
+// script's secrets masked in each string (NFR-002). What it is given to
+// capture, it keeps until it ends, and builds then only if it qualifies
+// (OBS-014).
 class Span implements ISpan {
   private ended = false;
+  private failed = false;
+  // How many attributes it has, at most: those it started with, and each set
+  // after, counted again if set again, so that captures leave room within the
+  // SDK's limit.
+  private attributeCount: number;
+  // What it was given to capture, until it ends.
+  private captures: { readonly values: () => CapturedValues }[] | undefined;
 
   constructor(
     private readonly engine: Engine,
@@ -372,11 +461,16 @@ class Span implements ISpan {
     private readonly startedAt: number,
     // Its trace's offset from the performance clock to the wall clock.
     private readonly offset: number,
-  ) {}
+    attributeCount: number,
+  ) {
+    this.attributeCount = attributeCount;
+  }
 
   setAttributes(attributes: TelemetryAttributes): void {
     if (this.isRecording()) {
-      this.span.setAttributes(attributesOf(attributes, this.engine.secrets()));
+      const kept = attributesOf(attributes, this.engine.secrets());
+      this.attributeCount += Object.keys(kept).length;
+      this.span.setAttributes(kept);
     }
   }
 
@@ -390,10 +484,12 @@ class Span implements ISpan {
     if (!this.isRecording()) {
       return;
     }
+    this.failed = true;
     // Only the error's type and message, never its cause, nor anything else
     // it holds.
     const secrets = this.engine.secrets();
     this.span.setAttribute('error.type', secrets.mask(errorType(error)));
+    this.attributeCount += 1;
     const text = messageOf(error);
     const message = text === undefined ? undefined : secrets.mask(text);
     this.span.setStatus(
@@ -403,6 +499,10 @@ class Span implements ISpan {
 
   end(time?: number): void {
     if (!this.ended) {
+      if (this.captures !== undefined) {
+        this.recordCaptures(this.captures);
+        this.captures = undefined;
+      }
       this.ended = true;
       // On the clock of its start, the performance clock, anchored as its
       // trace is, and never before its start, of which the SDK would warn.
@@ -416,6 +516,51 @@ class Span implements ISpan {
 
   isRecording(): boolean {
     return !this.ended && this.span.isRecording();
+  }
+
+  capture(kind: CaptureKind, values: () => CapturedValues): void {
+    if (this.engine.capture.kinds.has(kind) && this.isRecording()) {
+      (this.captures ??= []).push({ values });
+    }
+  }
+
+  traced(values: Readonly<Record<string, unknown>>): void {
+    if (this.isRecording()) {
+      const attributes = tracedAttributes(values, {
+        secrets: this.engine.secrets(),
+        length: this.engine.limits.length,
+      });
+      this.attributeCount += Object.keys(attributes).length;
+      this.span.setAttributes(attributes);
+    }
+  }
+
+  // Builds, masks, cuts and records what the span was given to capture, if
+  // it qualifies: under `failed`, only if it failed. Each function is called
+  // now, and none otherwise. Within the budget, and room within the SDK's
+  // limit on attributes for what the span has, and for
+  // `tessere.capture.dropped`. A function that throws adds nothing, since
+  // telemetry never fails the work it describes.
+  private recordCaptures(captures: readonly { readonly values: () => CapturedValues }[]): void {
+    const { capture, limits } = this.engine;
+    if (!this.span.isRecording() || (capture.when === 'failed' && !this.failed)) {
+      return;
+    }
+    const entries: [string, unknown][] = [];
+    for (const { values } of captures) {
+      try {
+        entries.push(...Object.entries(values()));
+      } catch {
+        // Nothing of what it would have given.
+      }
+    }
+    this.span.setAttributes(
+      capturedAttributes(entries, {
+        secrets: this.engine.secrets(),
+        length: limits.length,
+        attributes: Math.max(0, Math.min(CAPTURE_BUDGET.attributes, limits.count - this.attributeCount - 1)),
+      }),
+    );
   }
 }
 
@@ -431,6 +576,10 @@ class Handle implements ITelemetry {
 
   get enabled(): boolean {
     return this.engine.backend !== undefined;
+  }
+
+  captures(kind: CaptureKind): boolean {
+    return this.engine.backend !== undefined && this.engine.capture.kinds.has(kind);
   }
 
   async span<T>(name: string, options: SpanOptions, fn: (span: ISpan) => T | Promise<T>): Promise<T> {
@@ -478,19 +627,27 @@ class Handle implements ITelemetry {
     const inherited = options.root === true ? undefined : base.getValue(OFFSET);
     const offset = typeof inherited === 'number' ? inherited : Date.now() - now;
     const startedAt = options.startTime ?? now;
+    // Masked before the span starts, since a sampler reads them.
+    const attributes = attributesOf({ ...this.component, ...options.attributes }, this.engine.secrets());
     const span = this.engine.tracer(backend, this.scope).startSpan(
       name,
       {
         kind: KINDS[options.kind ?? 'internal'],
-        // Masked before the span starts, since a sampler reads them.
-        attributes: attributesOf({ ...this.component, ...options.attributes }, this.engine.secrets()),
+        attributes,
         ...(links.length === 0 ? {} : { links }),
         ...(options.root === true ? { root: true } : {}),
         startTime: startedAt + offset,
       },
       base,
     );
-    return new Span(this.engine, span, trace.setSpan(base, span).setValue(OFFSET, offset), startedAt, offset);
+    return new Span(
+      this.engine,
+      span,
+      trace.setSpan(base, span).setValue(OFFSET, offset),
+      startedAt,
+      offset,
+      Object.keys(attributes).length,
+    );
   }
 
   extract(carrier: TraceCarrier): TraceParent | undefined {
@@ -567,6 +724,10 @@ export class OpenTelemetry implements ITelemetryProvider {
   private readonly diagnostics = new Diagnostics();
   private readonly on: boolean | Error;
   private readonly register: boolean;
+  private readonly capture: Capture | Error;
+  // Whether the operator set a capture setting, of which the engine warns
+  // while telemetry is off.
+  private readonly captureSet: boolean;
   private state: 'created' | 'starting' | 'started' | 'off' | 'stopped' = 'created';
   // How sink-otel batches log records, as the engine read it when it started.
   private batch: BatchSettings | undefined;
@@ -577,11 +738,16 @@ export class OpenTelemetry implements ITelemetryProvider {
    *   empty for off. Any other value fails the start, not the construction,
    *   so that commands that start no service, such as `tessere validate`,
    *   run whatever it is.
-   * @param options Library mode, for a service in TypeScript.
+   * @param options Library mode, for a service in TypeScript, and what
+   *   spans capture, and when, as `%env(TESSERE_TELEMETRY_CAPTURE)%` and
+   *   `%env(TESSERE_TELEMETRY_CAPTURE_WHEN)%` give them. A setting that isn't
+   *   valid fails the start, not the construction, as the switch does.
    */
   constructor(enabled?: boolean | string, options: OpenTelemetryOptions = {}) {
     this.on = switchOf(enabled);
     this.register = options.register ?? true;
+    this.capture = captureOf(options.capture, options.captureWhen);
+    this.captureSet = isSet(options.capture) || isSet(options.captureWhen);
   }
 
   forComponent(component: TelemetryComponent): ITelemetry {
@@ -610,7 +776,8 @@ export class OpenTelemetry implements ITelemetryProvider {
    * log as warnings, and then one record: which signals it exports, and
    * where.
    *
-   * @throws Error if the switch is neither true nor false.
+   * @throws Error if the switch is neither true nor false, or a capture
+   *   setting isn't valid, whether telemetry is on or not.
    */
   async start(service: TelemetryService, log: ILogger): Promise<void> {
     if (this.state !== 'created') {
@@ -620,16 +787,27 @@ export class OpenTelemetry implements ITelemetryProvider {
       this.state = 'off';
       throw this.on;
     }
+    const capture = this.capture;
+    if (capture instanceof Error) {
+      this.state = 'off';
+      throw capture;
+    }
     if (!this.on) {
       this.state = 'off';
       log.debug('Telemetry is off');
+      this.warnOfCapture(log);
       return;
     }
     this.engine.maskSecretsOf(service);
+    const captured = {
+      capture: capture.kinds.size === 0 ? 'none' : [...capture.kinds].join(', '),
+      captureWhen: capture.when,
+    };
     if (!this.register) {
+      this.engine.capture = capture;
       this.engine.start(applicationBackend());
       this.state = 'started';
-      log.info("Telemetry is on, through the application's OpenTelemetry SDK");
+      log.info("Telemetry is on, through the application's OpenTelemetry SDK", captured);
       return;
     }
 
@@ -637,8 +815,14 @@ export class OpenTelemetry implements ITelemetryProvider {
     if (configuration.disabled) {
       this.state = 'off';
       log.info('Telemetry is off, since OTEL_SDK_DISABLED is true');
+      this.warnOfCapture(log);
       return;
     }
+    this.engine.capture = capture;
+    this.engine.limits = {
+      length: Math.min(TELEMETRY_VALUE_LENGTH, configuration.spanLimits.attributeValueLengthLimit ?? Infinity),
+      count: configuration.spanLimits.attributeCountLimit ?? ATTRIBUTE_COUNT_LIMIT,
+    };
     for (const warning of configuration.warnings) {
       log.warn(`Telemetry: ${warning}`);
     }
@@ -665,7 +849,17 @@ export class OpenTelemetry implements ITelemetryProvider {
         ? `${configuration.sampler.name} ${configuration.sampler.ratio}`
         : configuration.sampler.name,
       propagators: configuration.propagators.length === 0 ? 'none' : configuration.propagators.join(', '),
+      ...captured,
     });
+  }
+
+  // Warns that the capture settings do nothing while telemetry is off.
+  private warnOfCapture(log: ILogger): void {
+    if (this.captureSet) {
+      log.warn(
+        'Telemetry is off, so TESSERE_TELEMETRY_CAPTURE and TESSERE_TELEMETRY_CAPTURE_WHEN capture nothing: set TESSERE_TELEMETRY=true to capture values',
+      );
+    }
   }
 
   // Whether the service stopped while the engine was starting, which `flush`

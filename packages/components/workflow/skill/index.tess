@@ -61,6 +61,10 @@ Service
       skus?: [string]
       discount?: number
       total?: number
+    // Values for the span of each run, as tessere.traced.<name>. Evaluated once the steps have run.
+    traced
+      country = {{ params.country }}
+      lines = {{ params.lines.length }}
     Steps
       // Asks for both at once.
       BundleStep(order)
@@ -102,6 +106,9 @@ Service
       DataStep(discount)
         condition = {{ state.order.member }}
         resolver = {{ state.goods * 0.1 }}
+        // On the step's span, if it ran. A step reads its own value under its id.
+        traced
+          discount = {{ state.discount }}
 
       SwitchStep(freight)
         value = {{ params.express ? "express" : params.country }}

@@ -430,6 +430,64 @@ async function mcpStandIn(): Promise<{
   return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, calls };
 }
 
+// A service whose workflow names what identifies a request in traced, and
+// whose step fails for an order it can't find: with capture on, the spans
+// that failed hold what the run was given, masked by its Params (OBS-013,
+// OBS-014). Its step's Result says what its value holds, nothing sensitive,
+// which a value without one, or with Result: any, may, as a copy of the card.
+const DETAILED = `Service
+  name = "Orders"
+
+  Config
+    port = %env(PORT, "8080")%
+
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+
+    Routes
+      Route(order)
+        method = "GET"
+        path = "/orders/{id}"
+
+        Handlers
+          Handler
+            Workflow(@order)
+              params
+                id = {{ Number(request.params.id) }}
+                card = "4111-1111"
+
+            Responders
+              Responder
+                body = {{ workflow }}
+
+  Workflow(order)
+    Params
+      id: integer
+      card: string
+        sensitive = true
+    Result: any
+    traced
+      order = {{ params.id }}
+      card = {{ params.card }}
+      found = {{ state.find?.name }}
+      stage = "checkout"
+      label = "order {{ params.id }}"
+      paid = "order {{ params.id }}, card {{ params.card }}"
+    Steps
+      DataStep(find)
+        Result
+          id: integer
+          name: string
+          nullable = true
+        resolver = {{ [{ id: 1, name: "Kettle" }].find((order) => order.id === params.id) ?? null }}
+        traced
+          name = {{ state.find.name }}
+      AssertStep(known)
+        condition = {{ state.find !== null }}
+        message = "Every order asked for exists"
+`;
+
 const INCOMING = { traceId: '4bf92f3577b34da6a3ce929d0e0e4736', spanId: '00f067aa0ba902b7' };
 
 const closing: (() => Promise<void>)[] = [];
@@ -767,6 +825,89 @@ describe('telemetry', () => {
     });
     expect(Object.values(onRecord)).not.toContain('Ada');
     expect(completed).toMatchObject({ traceId: server?.traceId, spanId: server?.spanId });
+  });
+
+  it('puts the values a workflow names in traced on its spans, and captures those of the spans that failed', async () => {
+    const collector = await serve(() => ({ status: 200, type: 'application/json', body: '{}' }));
+    closing.push(
+      () =>
+        new Promise((resolve) =>
+          collector.server.close(() => {
+            resolve();
+          }),
+        ),
+    );
+    const dir = await mkdtemp(join(tmpdir(), 'tessere-telemetry-'));
+    closing.push(() => rm(dir, { recursive: true, force: true }));
+    const script = join(dir, 'index.tess');
+    await writeFile(script, DETAILED);
+
+    for (const name of Object.keys(saved)) {
+      Reflect.deleteProperty(process.env, name);
+    }
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = collector.url;
+    process.env.OTEL_EXPORTER_OTLP_PROTOCOL = 'http/json';
+    const [port, runtime] = await onFreePort(async (port) => {
+      const runtime = await Runtime.create(distribution, {
+        env: { LOG_LEVEL: 'fatal', TESSERE_TELEMETRY: 'true', TESSERE_TELEMETRY_CAPTURE: 'all', PORT: String(port) },
+      });
+      try {
+        expect((await runtime.start(script)).diagnostics.map(String)).toEqual([
+          expect.stringContaining('This expression reads params.card'),
+          expect.stringContaining('This expression reads params.card'),
+        ]);
+        return runtime;
+      } catch (error) {
+        await runtime.close();
+        throw error;
+      }
+    });
+
+    try {
+      expect((await fetch(`http://127.0.0.1:${port}/orders/1`)).status).toBe(200);
+      expect((await fetch(`http://127.0.0.1:${port}/orders/2`)).status).toBe(500);
+    } finally {
+      await runtime.close();
+    }
+
+    type Traces = { resourceSpans: { scopeSpans: { spans: OtlpSpan[] }[] }[] };
+    const spans = collector.requests
+      .filter(({ path }) => path === '/v1/traces')
+      .flatMap(({ body }) =>
+        (JSON.parse(body) as Traces).resourceSpans.flatMap(({ scopeSpans }) =>
+          scopeSpans.flatMap(({ spans: own }) => own),
+        ),
+      );
+    const runs = spans
+      .filter(({ name }) => name === 'Workflow(@order)')
+      .map(({ attributes }) => attributesOf(attributes));
+    const finds = spans
+      .filter(({ name }) => name === 'DataStep(find)')
+      .map(({ attributes }) => attributesOf(attributes));
+    const [found, missing] = runs;
+    expect(found).toMatchObject({
+      'tessere.traced.order': 1,
+      'tessere.traced.card': '‹sensitive›',
+      'tessere.traced.found': 'Kettle',
+      // A literal, and a template that reads nothing sensitive, as they are.
+      'tessere.traced.stage': 'checkout',
+      'tessere.traced.label': 'order 1',
+      'tessere.traced.paid': '‹sensitive›',
+    });
+    // Under failed, the run that completed captures nothing.
+    expect(found).not.toHaveProperty('tessere.params');
+    expect(missing).toMatchObject({
+      'tessere.traced.order': 2,
+      'tessere.traced.card': '‹sensitive›',
+      'tessere.params': '{"id":2,"card":"‹sensitive›"}',
+    });
+    expect(missing).not.toHaveProperty('tessere.traced.found');
+    expect(finds[0]).toMatchObject({ 'tessere.traced.name': 'Kettle' });
+    // The step that succeeded captures no output, and its value that failed
+    // records nothing.
+    expect(finds[1]).not.toHaveProperty('tessere.output');
+    expect(finds[1]).not.toHaveProperty('tessere.traced.name');
+    expect(JSON.stringify(spans)).not.toContain('4111-1111');
   });
 
   it("makes an agent's tools the spans of the run and the calls they start, with the tool call's attributes on them", async () => {

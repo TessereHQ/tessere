@@ -21,6 +21,8 @@ import type {
 } from '@tessere/core';
 import {
   blockSpan,
+  capture,
+  captures,
   debugName,
   DomainError,
   errorType,
@@ -29,6 +31,7 @@ import {
   NOOP_TELEMETRY,
   parseLogLevel,
   PROGRESS,
+  SENSITIVE_MASK,
   TOOL_CALL,
   WorkflowParamsError,
 } from '@tessere/core';
@@ -40,6 +43,7 @@ import type { WorkflowParams } from './Params';
 import { errorData, inScope, since, StepFailure, StepRunner, storedValue } from './Runner';
 import type { WorkflowEvent } from './Runner';
 import { ForEachStep } from './Step/ForEachStep';
+import { TracedValues } from './Traced';
 
 export type {
   IStep,
@@ -112,6 +116,12 @@ export type WorkflowOptions = {
   result?: WorkflowResultSpec | undefined;
   /** Undefined for none. */
   steps?: readonly IStep[] | undefined;
+  /**
+   * The workflow's `traced` map: values, by name, that the span of each run
+   * records once it is done (OBS-013), resolved with `config`, `params` and
+   * `state`, as its `Result` is. Undefined for none.
+   */
+  traced?: Readonly<Record<string, IResolver>> | undefined;
   /** The workflow's `logLevel` attribute (LOG-014). Undefined to keep the level of the app log. */
   logLevel?: LogLevelName | undefined;
   /**
@@ -161,6 +171,8 @@ export class Workflow implements IWorkflow {
   private readonly telemetry: ITelemetry;
   private readonly debug: IDebugger;
   private readonly values: DebugValues;
+  private readonly traced: Readonly<Record<string, IResolver>> | undefined;
+  private readonly tracedValues: TracedValues;
   private readonly source: SourceLocation | undefined;
   private readonly durations: IHistogram;
   // The name and attributes of its runs' spans, built the first time it runs
@@ -185,6 +197,7 @@ export class Workflow implements IWorkflow {
       params,
       result,
       steps,
+      traced,
       logLevel,
       formats,
       telemetry = NOOP_TELEMETRY,
@@ -223,7 +236,18 @@ export class Workflow implements IWorkflow {
     });
     this.debug = debug;
     this.values = new DebugValues(params?.schema, result?.schema, allSteps(this.steps));
-    this.runner = new StepRunner(context, events, formats, result?.schema, telemetry, debug, this.values);
+    this.traced = traced;
+    this.tracedValues = new TracedValues(telemetry, events, params?.schema, this.steps, result?.schema);
+    this.runner = new StepRunner(
+      context,
+      events,
+      formats,
+      result?.schema,
+      telemetry,
+      debug,
+      this.values,
+      this.tracedValues,
+    );
   }
 
   getId(): string {
@@ -294,9 +318,21 @@ export class Workflow implements IWorkflow {
     // whose script gave them (LSN-009), or a tool's result that tells a model
     // what is wrong with its arguments. The workflow has not started, so it
     // emits nothing, and opens no frame, but its span fails.
+    // The parameters, as the run was given them, until they are accepted,
+    // then as checked, which its span captures when it ends, if the operator
+    // captures them and it qualifies (OBS-014): also those that were refused,
+    // whose parts of another shape than Params expects are masked whole where
+    // it marks a part of them sensitive (OBS-015).
+    const given: { params: unknown } = { params: request };
+    if (on && captures(this.telemetry, 'params') && span.isRecording()) {
+      capture(span, 'params', () => ({
+        'tessere.params': redact(this.params.getSchema(), given.params, { mask: SENSITIVE_MASK, strict: true }),
+      }));
+    }
     let params: WorkflowRequest;
     try {
       params = await this.params.check(request, config);
+      given.params = params;
     } catch (error) {
       if (on) {
         span.fail(error);
@@ -334,7 +370,7 @@ export class Workflow implements IWorkflow {
     }
     const state: { values: Readonly<Record<string, unknown>> } = { values: Object.freeze({}) };
     try {
-      const result = await this.runSteps(params, config, state);
+      const result = await this.runSteps(params, config, state, span);
       const duration = since(start);
       this.events.emit('workflow.completed', () => ({ result: redact(this.result, result), duration }));
       if (this.debug.enabled) {
@@ -380,8 +416,19 @@ export class Workflow implements IWorkflow {
           'error.type': errorType(error),
         });
       }
-      return { kind: 'failed', error, state: failure?.values ?? state.values };
+      state.values = failure?.values ?? state.values;
+      return { kind: 'failed', error, state: state.values };
     } finally {
+      // The run's traced values, once it is done, also when it failed, with
+      // the state its steps left (OBS-013).
+      if (on && this.traced !== undefined) {
+        const named = this.named ?? blockSpan('Workflow', this.id, { reference: true, source: this.source });
+        await this.tracedValues.record(
+          span,
+          { key: this, type: 'Workflow', id: this.id, name: named.name, traced: this.traced },
+          { config, params, state: state.values },
+        );
+      }
       span.end();
     }
   }
@@ -484,6 +531,7 @@ export class Workflow implements IWorkflow {
     params: WorkflowRequest,
     config: Config,
     state: { values: Readonly<Record<string, unknown>> },
+    span: ISpan = NOOP_SPAN,
   ): Promise<WorkflowResult> {
     const outcome = await this.runner.runSteps(this.steps, { config, params, state: {} });
     let result: unknown;
@@ -497,7 +545,18 @@ export class Workflow implements IWorkflow {
           ? outcome.last
           : await this.resolver.resolve({ config, params, state: outcome.values });
     }
-    return this.checkedResult(result);
+    // The result, as the run gave it, until it is checked against Result,
+    // then as checked, which the span captures when it ends, if the operator
+    // captures results and it qualifies (OBS-014): also one Result refused,
+    // whose parts of another shape than it expects are masked whole (OBS-015).
+    const given = { result };
+    if (captures(this.telemetry, 'results') && span.isRecording()) {
+      capture(span, 'results', () => ({
+        'tessere.result': redact(this.result, given.result, { mask: SENSITIVE_MASK, strict: true }),
+      }));
+    }
+    given.result = this.checkedResult(result);
+    return given.result;
   }
 
   // A result as data (WF-025), checked against `Result`'s schema, with its

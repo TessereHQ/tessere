@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
-import type { DebugService } from '@tessere/core';
+import type { DebugService, ITelemetry } from '@tessere/core';
 import { RecordingDebugger, RecordingTelemetry } from '@tessere/core';
 import { decodeDataUrl } from '@tessere/dsl';
 import type { Distribution } from './Distribution';
@@ -1467,6 +1467,60 @@ describe('the telemetry of a service (FW-017)', () => {
     }
     expect(recorded(runtime).services[0]?.name).toBeUndefined();
     await runtime.close();
+  });
+
+  describe("a provider that can't capture (OBS-013, OBS-014)", () => {
+    const TRACED = HELLO.replace(
+      '  Workflow(greet)\n    Params\n      name: string\n',
+      '  Workflow(greet)\n    Params\n      name: string\n    traced\n      name = {{ params.name }}\n',
+    );
+
+    // The system log of a start of the telemetry of a script, with a
+    // provider whose handles can capture or not, and telemetry on or not.
+    async function warnings(
+      script: string,
+      options: { env?: Record<string, string>; captures?: boolean; enabled?: boolean } = {},
+    ): Promise<SystemRecord[]> {
+      const runtime = await Runtime.create(traced, { env: { LOG_LEVEL: 'warn', LOG_FORMAT: 'json', ...options.env } });
+      const telemetry = recorded(runtime);
+      const forComponent = telemetry.forComponent.bind(telemetry);
+      telemetry.forComponent = (component) => {
+        const handle: ITelemetry = { ...forComponent(component), enabled: options.enabled ?? true };
+        if (options.captures !== true) {
+          delete handle.captures;
+        }
+        return handle;
+      };
+      const { model } = await runtime.validate(await writeScript(script));
+      if (model === null) {
+        throw new Error('The script has errors');
+      }
+      // Closing the runtime delivers the system log.
+      const lines = await linesOn(process.stdout, async () => {
+        try {
+          await runtime.startTelemetry(model, { primary: true });
+        } finally {
+          await runtime.close();
+        }
+      });
+      return lines.map((line) => JSON.parse(line) as SystemRecord);
+    }
+
+    const WARNING =
+      "The telemetry provider can't record the values of events, so spans hold none of those the operator captures or the script names in traced";
+
+    it('warns once at start when the script has a traced map, or the operator captures values', async () => {
+      expect(await warnings(TRACED)).toMatchObject([{ message: WARNING, event: { asked: ['traced'] } }]);
+      expect(await warnings(HELLO, { env: { TESSERE_TELEMETRY_CAPTURE: 'params' } })).toMatchObject([
+        { message: WARNING, event: { asked: ['TESSERE_TELEMETRY_CAPTURE'] } },
+      ]);
+    });
+
+    it('warns of nothing when the provider captures, telemetry is off, or nothing is asked for', async () => {
+      expect(await warnings(TRACED, { captures: true })).toEqual([]);
+      expect(await warnings(TRACED, { enabled: false })).toEqual([]);
+      expect(await warnings(HELLO, { env: { TESSERE_TELEMETRY_CAPTURE: ' ' } })).toEqual([]);
+    });
   });
 
   it('has none in a distribution that names none', async () => {

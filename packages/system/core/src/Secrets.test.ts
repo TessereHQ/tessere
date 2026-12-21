@@ -23,6 +23,14 @@ describe('the secrets of a script', () => {
     });
   });
 
+  it('masks the names of entries too, and a number whose text is a secret, for a value written whole', () => {
+    const secrets = new Secrets(['hunter2', '4111']);
+    expect(secrets.deep({ hunter2: [4111, 41110, 'a hunter2'], pin: 4111 }, { whole: true })).toEqual({
+      [SECRET_MASK]: [SECRET_MASK, 41110, `a ${SECRET_MASK}`],
+      pin: SECRET_MASK,
+    });
+  });
+
   it('leaves everything as it is without secrets', () => {
     const value = { text: 'anything' };
     expect(new Secrets([]).deep(value)).toBe(value);

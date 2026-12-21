@@ -30,20 +30,32 @@ export class Secrets {
   /**
    * A value, with each string in it masked, at any depth, but not the names
    * of its entries, which are the protocol's: a value as text is masked where
-   * it is written, before it is quoted.
+   * it is written, before it is quoted. With `whole`, for a value that is
+   * written whole, as a span's values are (OBS-013, OBS-014), the names of
+   * its entries are masked too, and a number whose text is a secret is
+   * replaced with `‹secret›`.
    */
-  deep(value: unknown): unknown {
+  deep(value: unknown, options: { readonly whole?: boolean } = {}): unknown {
     if (this.values.length === 0) {
       return value;
     }
+    return this.deepened(value, options.whole === true);
+  }
+
+  private deepened(value: unknown, whole: boolean): unknown {
     if (typeof value === 'string') {
       return this.mask(value);
     }
+    if (whole && typeof value === 'number' && this.values.includes(String(value))) {
+      return SECRET_MASK;
+    }
     if (Array.isArray(value)) {
-      return value.map((item) => this.deep(item));
+      return value.map((item) => this.deepened(item, whole));
     }
     if (typeof value === 'object' && value !== null) {
-      return Object.fromEntries(Object.entries(value).map(([name, entry]) => [name, this.deep(entry)]));
+      return Object.fromEntries(
+        Object.entries(value).map(([name, entry]) => [whole ? this.mask(name) : name, this.deepened(entry, whole)]),
+      );
     }
     return value;
   }

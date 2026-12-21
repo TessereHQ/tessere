@@ -141,6 +141,31 @@ Jaeger's **Monitor** tab groups the server spans of a service by span name, and 
 
 To get OpenTelemetry's names back for the server and client spans, such as `GET /orders/{id}`, the Collector can rename them. `otel-collector.yaml` has the `transform` processor that does it, commented out, with what to change. The original name is kept in the `original_span_name` attribute.
 
+### Values on the spans
+
+Two things put values on the spans, which hold none of a request by default.
+
+**The script names them.** `Workflow(order)` has a `traced` map, and so have `ConnectorStep(stock)` and `ConnectorStep(ask)`:
+
+- `Workflow(order)` gives `tessere.traced.order`, the order's id, and `tessere.traced.stage`, its status. Order 99, which doesn't exist, has no stage.
+- `ConnectorStep(stock)` gives `tessere.traced.item`, the item the warehouse is asked for. The step runs for order 3 only.
+- `ConnectorStep(ask)` gives `tessere.traced.status`, the status of the answer. It reads `state.ask?.status`: a call that failed has no value, so there is no status for it.
+
+Search for them as attributes, such as `tessere.traced.order=3` in Jaeger's **Tags**. They are there whenever telemetry is on. A name that fails writes a `traced.failed` warning once, and counts `tessere.traced.failures`; none fails here.
+
+**The operator captures them.** With capture on, the spans of the workflows hold what they were given and gave back, and what each step produced:
+
+```bash
+TESSERE_TELEMETRY=true TESSERE_TELEMETRY_CAPTURE=all TESSERE_TELEMETRY_CAPTURE_WHEN=failed OTEL_METRIC_EXPORT_INTERVAL=5000 tessere run --script examples/hello-telemetry/index.tess
+```
+
+- `TESSERE_TELEMETRY_CAPTURE` names the kinds: `params`, `results` and `outputs` for now, and `all` for every kind the engine implements. A kind it doesn't know stops the service from starting.
+- `TESSERE_TELEMETRY_CAPTURE_WHEN` is `failed`, which is the default, or `always`. With `failed`, only the spans that failed capture.
+
+In the trace of the 500, `Workflow(@order)` failed, so its span has `tessere.params`, which holds `{"id":3}`. `ConnectorStep(stock)` failed too, and its span has no `tessere.output`: a step that fails stores nothing. `DataStep(order)` succeeded, so under `failed` its span has no `tessere.output`: what it found of the order is there as `tessere.traced.stage`. With `always`, every span of a workflow and its steps has its value: `tessere.params` and `tessere.result` on each run of `Workflow(@order)`, and `tessere.output` on each step that stores one.
+
+Only the values of workflows and steps are captured so far. What the calls and the requests carry isn't on the spans yet. `Workflow(customer)` has `Result: any`, which no schema can mask: only the script's secrets are masked in what it captures. Mark what is `sensitive` in a `Result` to keep it off a trace. The [User Guide](../../docs/user-guide.md#capturing-values-for-an-incident) says what else to check before turning capture on.
+
 ## Logs
 
 In Grafana, open **Explore** with the **Loki** data source, and run:

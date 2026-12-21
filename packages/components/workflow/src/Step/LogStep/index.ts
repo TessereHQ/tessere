@@ -25,7 +25,7 @@ export class LogStepError extends DomainError {
  * level is the block's (CORE-039). It has no `Result`, since it produces no
  * value.
  */
-export type LogStepOptions = Pick<StepOptions, 'description' | 'condition' | 'logLevel' | 'source'> & {
+export type LogStepOptions = Pick<StepOptions, 'description' | 'condition' | 'traced' | 'logLevel' | 'source'> & {
   /** Produces the data of the record. Undefined for none. */
   data?: IResolver | undefined;
 };
@@ -60,6 +60,7 @@ export class LogStep extends AbstractStep {
     super(id, TYPE, {
       description: options.description,
       condition: options.condition,
+      traced: options.traced,
       logLevel: options.logLevel,
       source: options.source,
     });

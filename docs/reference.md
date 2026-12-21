@@ -218,15 +218,17 @@ The report goes to stdout: each file, by its suite's `description`, if it gives 
 
 ### Environment
 
-| Name                  | What it is                                                                                                                                                                                                         |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `LOG_LEVEL`           | The system log's level, and the app log's until a script sets its own: `trace`, `debug`, `info`, `warn`, `error` or `fatal`, in any case. By default `info`                                                        |
-| `LOG_FORMAT`          | How the system log is written to stdout, and the app log until a script gives it sinks of its own: `json`, `pretty` or `auto`, as a [ConsoleSink](#consolesink)'s `format`, in any case. By default `auto`         |
-| `TESSERE_WORKERS`     | How many workers `tessere run` runs the service on: a whole number, `0` for one for each CPU, or a share of the CPUs, such as `50%`. By default one: see [Running on several workers](#running-on-several-workers) |
-| `TESSERE_TELEMETRY`   | `true` to record traces and metrics and export them with OpenTelemetry, configured by its `OTEL_*` variables: see [Telemetry](#telemetry). `true` or `false`, in any case. By default off                          |
-| `TESSERE_DEBUG_TOKEN` | The token a debugger must give the debug session of `tessere debug` and `tessere test --debug`: see [Debugging](#debugging). By default none                                                                       |
-| `OTEL_*`              | OpenTelemetry's variables, which configure telemetry while it is on: see [Telemetry](#telemetry)                                                                                                                   |
-| Any other name        | Read only by a script's `Config`, through `%env(NAME)%` or `%secret(NAME)%`                                                                                                                                        |
+| Name                             | What it is                                                                                                                                                                                                         |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `LOG_LEVEL`                      | The system log's level, and the app log's until a script sets its own: `trace`, `debug`, `info`, `warn`, `error` or `fatal`, in any case. By default `info`                                                        |
+| `LOG_FORMAT`                     | How the system log is written to stdout, and the app log until a script gives it sinks of its own: `json`, `pretty` or `auto`, as a [ConsoleSink](#consolesink)'s `format`, in any case. By default `auto`         |
+| `TESSERE_WORKERS`                | How many workers `tessere run` runs the service on: a whole number, `0` for one for each CPU, or a share of the CPUs, such as `50%`. By default one: see [Running on several workers](#running-on-several-workers) |
+| `TESSERE_TELEMETRY`              | `true` to record traces and metrics and export them with OpenTelemetry, configured by its `OTEL_*` variables: see [Telemetry](#telemetry). `true` or `false`, in any case. By default off                          |
+| `TESSERE_TELEMETRY_CAPTURE`      | The kinds of values that spans capture while telemetry is on: `params`, `results`, `outputs`, or `all`, comma-separated: see [Capturing values](#capturing-values). By default none                                |
+| `TESSERE_TELEMETRY_CAPTURE_WHEN` | `failed` captures only on spans that failed, `always` on every span, in any case: see [Capturing values](#capturing-values). By default `failed`                                                                   |
+| `TESSERE_DEBUG_TOKEN`            | The token a debugger must give the debug session of `tessere debug` and `tessere test --debug`: see [Debugging](#debugging). By default none                                                                       |
+| `OTEL_*`                         | OpenTelemetry's variables, which configure telemetry while it is on: see [Telemetry](#telemetry)                                                                                                                   |
+| Any other name                   | Read only by a script's `Config`, through `%env(NAME)%` or `%secret(NAME)%`                                                                                                                                        |
 
 A file named `.env` in the working directory sets environment variables before the script is read, without replacing those already set. It holds one `NAME=value` per line. `tessere export` and `tessere distro` read no `.env` file.
 
@@ -480,40 +482,42 @@ Every expression is checked when you validate, and compiled when the service sta
 
 `config` is in scope everywhere. A block adds names for everything written inside it, so the names of a row also hold for the blocks inside that place.
 
-| Where                                                                                    | Names                                                                         |
-| ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| The service's `Config`                                                                   | `config`, with the keys above, `process`                                      |
-| Other values evaluated at start, such as a block's `Config` or an agent's `instructions` | `config`                                                                      |
-| An `HttpListener`'s or an `OpenApiListener`'s `Session`                                  | `config`, `request`                                                           |
-| An `HttpListener`'s `Handlers`, `Validators`, `Responders` and `Routes`                  | `config`, `request`, `session`, `workflow`, `agent`, `vars`                   |
-| The `Responder` of a [Validator](#validator)                                             | The same, and `errors`                                                        |
-| An `OpenApiListener`'s `Handlers` and `Routes`                                           | `config`, `request`, `session`, `workflow`, `agent`, `vars`                   |
-| An `OpenApiListener`'s own `Responders`                                                  | The same, and `errors`                                                        |
-| The `Events` of a [Stream](#stream)                                                      | The names of its handler, and `event`                                         |
-| An `McpListener`'s `Session`                                                             | `config`, `request`                                                           |
-| An `McpListener`'s `Tools`                                                               | `config`, `request`, `session`                                                |
-| The `Events` of a tool's `Progress`                                                      | The names of its tool, and `event`                                            |
-| A `ScheduleListener`'s `Session`                                                         | `config`, `schedule`                                                          |
-| A `Command`'s `Session`                                                                  | `config`, `command`                                                           |
-| A `Command`'s `Workflow` or `Agent`                                                      | `config`, `command`, `session`                                                |
-| An `App`'s and a `Command`'s `Outputs`                                                   | `config`, `command`, `session`, `workflow`, `agent`, `error`                  |
-| A `ScheduleListener`'s `Schedules`                                                       | `config`, `schedule`, `session`                                               |
-| A `FilesystemListener`'s `Session`                                                       | `config`, `file`                                                              |
-| A `FilesystemListener`'s `Watchers`                                                      | `config`, `file`, `session`                                                   |
-| A `GrpcListener`'s `Session`                                                             | `config`, `request`, `metadata`                                               |
-| A `GrpcListener`'s `Handlers`, `Responders` and `Routes`                                 | `config`, `request`, `metadata`, `session`, `workflow`, `agent`, `vars`       |
-| A `GraphqlListener`'s `Session`                                                          | `config`, `request`                                                           |
-| A `GraphqlListener`'s `Handlers`, `Errors`, `Queries`, `Mutations` and `Resolvers`       | `config`, `request`, `session`, `args`, `parent`, `workflow`, `agent`, `vars` |
-| A workflow's `Steps` and `Result`                                                        | `config`, `params`, `state`                                                   |
-| The step of a `ForEachStep`, at any depth                                                | `config`, `params`, `state`, `item`, `index`                                  |
-| The `Rules` of a workflow's or an agent's `Params`                                       | `config`, `params`                                                            |
-| An agent's `prompt` and `messages`, and the `params` of its `Tools`                      | `config`, `params`                                                            |
-| The `Logger`'s `layout`                                                                  | `config`, `log`, `session`, `workflow`, `vars`                                |
-| A test file's values evaluated at start, in its tests and `Mocks`                        | `config`, `fixtures`                                                          |
-| A test's `Expect`: `that`, and a `Check`'s `value`                                       | `config`, `outcome`, `result`, `value`, `state`, `reply`, `error`, `fixtures` |
-| A mock of a connector: a `Call`'s `condition` and `response`                             | `config`, `request`, `fixtures`                                               |
-| A mock of a workflow or an agent: a `Call`'s `condition` and `result`                    | `config`, `params`, `fixtures`                                                |
-| A mock of a model: a `Reply`'s `condition`                                               | `config`, `request`, `fixtures`                                               |
+| Where                                                                                    | Names                                                                                                               |
+| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| The service's `Config`                                                                   | `config`, with the keys above, `process`                                                                            |
+| Other values evaluated at start, such as a block's `Config` or an agent's `instructions` | `config`                                                                                                            |
+| An `HttpListener`'s or an `OpenApiListener`'s `Session`                                  | `config`, `request`                                                                                                 |
+| An `HttpListener`'s `Handlers`, `Validators`, `Responders` and `Routes`                  | `config`, `request`, `session`, `workflow`, `agent`, `vars`                                                         |
+| The `Responder` of a [Validator](#validator)                                             | The same, and `errors`                                                                                              |
+| An `OpenApiListener`'s `Handlers` and `Routes`                                           | `config`, `request`, `session`, `workflow`, `agent`, `vars`                                                         |
+| An `OpenApiListener`'s own `Responders`                                                  | The same, and `errors`                                                                                              |
+| The `Events` of a [Stream](#stream)                                                      | The names of its handler, and `event`                                                                               |
+| An `McpListener`'s `Session`                                                             | `config`, `request`                                                                                                 |
+| An `McpListener`'s `Tools`                                                               | `config`, `request`, `session`                                                                                      |
+| The `Events` of a tool's `Progress`                                                      | The names of its tool, and `event`                                                                                  |
+| A `ScheduleListener`'s `Session`                                                         | `config`, `schedule`                                                                                                |
+| A `Command`'s `Session`                                                                  | `config`, `command`                                                                                                 |
+| A `Command`'s `Workflow` or `Agent`                                                      | `config`, `command`, `session`                                                                                      |
+| An `App`'s and a `Command`'s `Outputs`                                                   | `config`, `command`, `session`, `workflow`, `agent`, `error`                                                        |
+| A `ScheduleListener`'s `Schedules`                                                       | `config`, `schedule`, `session`                                                                                     |
+| A `FilesystemListener`'s `Session`                                                       | `config`, `file`                                                                                                    |
+| A `FilesystemListener`'s `Watchers`                                                      | `config`, `file`, `session`                                                                                         |
+| A `GrpcListener`'s `Session`                                                             | `config`, `request`, `metadata`                                                                                     |
+| A `GrpcListener`'s `Handlers`, `Responders` and `Routes`                                 | `config`, `request`, `metadata`, `session`, `workflow`, `agent`, `vars`                                             |
+| A `GraphqlListener`'s `Session`                                                          | `config`, `request`                                                                                                 |
+| A `GraphqlListener`'s `Handlers`, `Errors`, `Queries`, `Mutations` and `Resolvers`       | `config`, `request`, `session`, `args`, `parent`, `workflow`, `agent`, `vars`                                       |
+| A workflow's `Steps` and `Result`                                                        | `config`, `params`, `state`                                                                                         |
+| A workflow's `traced`                                                                    | `config`, `params`, `state`: the values its steps left                                                              |
+| A step's `traced`                                                                        | `config`, `params`, `state`, with the step's own value under its id; in a `ForEachStep`'s step also `item`, `index` |
+| The step of a `ForEachStep`, at any depth                                                | `config`, `params`, `state`, `item`, `index`                                                                        |
+| The `Rules` of a workflow's or an agent's `Params`                                       | `config`, `params`                                                                                                  |
+| An agent's `prompt` and `messages`, and the `params` of its `Tools`                      | `config`, `params`                                                                                                  |
+| The `Logger`'s `layout`                                                                  | `config`, `log`, `session`, `workflow`, `vars`                                                                      |
+| A test file's values evaluated at start, in its tests and `Mocks`                        | `config`, `fixtures`                                                                                                |
+| A test's `Expect`: `that`, and a `Check`'s `value`                                       | `config`, `outcome`, `result`, `value`, `state`, `reply`, `error`, `fixtures`                                       |
+| A mock of a connector: a `Call`'s `condition` and `response`                             | `config`, `request`, `fixtures`                                                                                     |
+| A mock of a workflow or an agent: a `Call`'s `condition` and `result`                    | `config`, `params`, `fixtures`                                                                                      |
+| A mock of a model: a `Reply`'s `condition`                                               | `config`, `request`, `fixtures`                                                                                     |
 
 | Name                                           | What it is                                                                                                                                                                                                                                                                  |
 | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -4167,6 +4171,7 @@ A named, ordered list of steps that takes parameters and returns a result. It ta
 | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | --------------------------- |
 | `Params` | A [schema](#schemas) the parameters must match, with defaults; `Rules` they must meet besides                                                                                                                                                                                                                                       |          | `config`, `params`          |
 | `Result` | A [schema](#schemas) the result must match; `resolver`: what gives the result, per run                                                                                                                                                                                                                                              | Yes      | `config`, `params`, `state` |
+| `traced` | A map of values for the workflow's span, each an expression or a literal, as `tessere.traced.<name>`: see [traced](#traced)                                                                                                                                                                                                         |          | `config`, `params`, `state` |
 | `Steps`  | Steps: [DataStep](#datastep), [HaltStep](#haltstep), [AssertStep](#assertstep), [DelayStep](#delaystep), [ConnectorStep](#connectorstep), [LogStep](#logstep), [WorkflowStep](#workflowstep), [BundleStep](#bundlestep), [SwitchStep](#switchstep), [ForEachStep](#foreachstep), [AgentStep](#agentstep), [PromptStep](#promptstep) |          | `config`, `params`, `state` |
 
 How a workflow runs:
@@ -4255,20 +4260,20 @@ A step that runs stores one value in the state, under its id, and the steps afte
 
 Every step takes an id, which is required, names the step in the log, and is the key of its value in `state`. Step ids differ across the whole workflow, inside bundles too. The exceptions are the step of a [SwitchStep](#switchstep)'s case, which takes no id: its value is the switch's; and the step of a [ForEachStep](#foreachstep), whose values are the for-each's.
 
-| Step            | `description` | `logLevel` | `condition`   | `Result`                              |
-| --------------- | ------------- | ---------- | ------------- | ------------------------------------- |
-| `DataStep`      | —             | Yes        | Yes           | Yes                                   |
-| `HaltStep`      | —             | Yes        | Yes           | —                                     |
-| `AssertStep`    | Yes           | Yes        | Its assertion | —                                     |
-| `DelayStep`     | Yes           | Yes        | Yes           | Yes                                   |
-| `BundleStep`    | Yes           | Yes        | Yes           | Yes                                   |
-| `ConnectorStep` | Yes           | Yes        | Yes           | Yes                                   |
-| `LogStep`       | Yes           | Yes        | Yes           | —                                     |
-| `WorkflowStep`  | Yes           | Yes        | Yes           | Yes                                   |
-| `AgentStep`     | Yes           | Yes        | Yes           | Yes                                   |
-| `PromptStep`    | Yes           | Yes        | Yes           | Yes: also what the model is asked for |
+| Step            | `description` | `logLevel` | `condition`   | `traced` | `Result`                              |
+| --------------- | ------------- | ---------- | ------------- | -------- | ------------------------------------- |
+| `DataStep`      | —             | Yes        | Yes           | Yes      | Yes                                   |
+| `HaltStep`      | —             | Yes        | Yes           | Yes      | —                                     |
+| `AssertStep`    | Yes           | Yes        | Its assertion | Yes      | —                                     |
+| `DelayStep`     | Yes           | Yes        | Yes           | Yes      | Yes                                   |
+| `BundleStep`    | Yes           | Yes        | Yes           | Yes      | Yes                                   |
+| `ConnectorStep` | Yes           | Yes        | Yes           | Yes      | Yes                                   |
+| `LogStep`       | Yes           | Yes        | Yes           | Yes      | —                                     |
+| `WorkflowStep`  | Yes           | Yes        | Yes           | Yes      | Yes                                   |
+| `AgentStep`     | Yes           | Yes        | Yes           | —        | Yes                                   |
+| `PromptStep`    | Yes           | Yes        | Yes           | —        | Yes: also what the model is asked for |
 
-All four are optional, but an `AssertStep`'s `condition`. A step's `description` is for whoever reads the script: it isn't logged. A `DataStep` and a `HaltStep` take none; use a comment. A workflow's `description` is also what a model or an MCP client reads when the workflow is offered as a tool, unless the tool gives its own.
+All are optional, but an `AssertStep`'s `condition`. A step's `description` is for whoever reads the script: it isn't logged. A `DataStep` and a `HaltStep` take none; use a comment. A workflow's `description` is also what a model or an MCP client reads when the workflow is offered as a tool, unless the tool gives its own. `traced` is on the steps of `@tessere/workflow` only for now: [AgentStep](#agentstep) and [PromptStep](#promptstep) take none yet.
 
 #### Conditions on steps
 
@@ -4429,6 +4434,11 @@ Workflow(place-order)
     // Without it, the result is the value of the last step that produced one.
     resolver = {{ ({ accepted: true }) }}
 
+  // Optional. Values for the workflow's span, each as tessere.traced.<name>.
+  // Per run, once the steps have run; reads config, params and state.
+  traced
+    item = {{ params.item }}
+
   // Optional, at least one step if given. They run in order.
   // Each id is required and unique across the workflow, inside bundles too.
   Steps
@@ -4457,6 +4467,10 @@ Workflow(place-order)
       options
         method = "GET"
         path = {{ `/stock/${params.item}` }}
+      // Optional. Values for the step's span, once the step is done, also when it failed.
+      // The step's own value is state.stock, undefined when the step failed.
+      traced
+        available = {{ state.stock?.data.available }}
       Result
         additionalProperties = true
         data:
@@ -4539,6 +4553,33 @@ Workflow(place-order)
         line: string
 ```
 
+#### traced
+
+`Workflow` and every step type of `@tessere/workflow`, but [AgentStep](#agentstep) and [PromptStep](#promptstep), take a `traced` map: values that the script names for the block's span, each as `tessere.traced.<name>`, while [telemetry](#telemetry) is on. Each entry is an expression or a literal.
+
+```text
+Workflow(order)
+  // ...
+  traced
+    order = {{ params.id }}
+    stage = {{ state.order?.status }}
+  Steps
+    ConnectorStep(stock)
+      // ...
+      traced
+        item = {{ state.order.item }}
+```
+
+- **When.** Once the block's work is done, also when it failed, and only while the span is recording: with telemetry off, or in a trace that isn't sampled, nothing is evaluated. It isn't evaluated for a step whose `condition` is false, nor for a run whose parameters are refused.
+- **Names in scope.** A workflow's `traced` reads `config`, `params` and `state`, which holds what its steps left. A step's reads the same, with its own value under its id, such as `state.ask.status` in `ConnectorStep(ask)`, and `item` and `index` inside a [ForEachStep](#foreachstep). A step that failed has no value under its id: write `state.ask?.status`. A step without an id, such as a case's step, has no value of its own. There is no `vars`.
+- **Names.** A name has no dot, which `tessere validate` refuses, so that `tessere.traced.<name>` has one segment for it. A trace view searches `tessere.traced.order = 3` as a number: give a name one type everywhere it appears, with `Number(…)` if needed. `tessere validate` warns of a name that gets two types, where it can tell: from a literal, a template, or an expression that only reads a path whose schema gives its type.
+- **Values** are converted as a listener's session values are: text, numbers and booleans as they are, a list of them as a list, anything else as its JSON text. `undefined` and `null` add nothing. Text is cut at 4096 characters, ending with `…`, and a structured value is cut so that its JSON stays valid. The values of the script's secrets are masked as `‹secret›`.
+- **Sensitive values.** A value whose expression reads something that a schema marks `sensitive`, a property of `Params`, of a step's `Result` or of a ForEachStep's `Item`, or that contains or may hold such a value, is recorded as `‹sensitive›`, whole. A literal is recorded as it is, and a template is masked only when one of its expressions is. A step's value or an `item` may hold a copy of a sensitive one, such as a `DataStep` without a `Result` that copies `params.card`: while any schema of the workflow marks something `sensitive`, reading the value of a step that has no `Result`, nor one of the workflow it calls, `item` in a ForEachStep without an `Item`, or a part of either whose schema is `any`, `Result: any` and `Item: any` included, is masked too. `any` leaves a value unchecked, and says nothing of what it holds: give the step a `Result`, or the ForEachStep an `Item`, that describes what you record. `params` are masked by `Params` alone. An expression whose reads its engine can't tell counts as reading everything in its scope. `tessere validate` warns of an expression that reads a `params`, `item` or `state` path that a schema marks `sensitive`, of one that reads `item` without an `Item`, or a part that is `any` of an `item` or of a step's value, where a schema it knows marks a value sensitive, and of one whose reads the engine can't tell where such a schema is. It warns of fewer cases than are masked: it doesn't know the `Result` of what a step calls, such as another workflow, so it doesn't warn of reading a step without a `Result` of its own, nor of the `Item` of a ForEachStep that a block isn't in.
+- **Failures never change the work.** An expression that throws records nothing under its name, and the block goes on. The workflow writes a `warn` record, [`traced.failed`](#workflow-events), the first time that block's name fails, and not again, and every failure is counted in the metric [`tessere.traced.failures`](#metrics). `tessere validate` refuses an expression that reads `vars`.
+- **In tests.** `tessere test` runs each test with telemetry on, through a handle that records and exports nothing, so that `traced` is evaluated. A test whose run writes a `traced.failed` warning fails, and says which expression, also when the block's `logLevel` leaves warnings out of the log.
+
+A listener's `traced` is a different thing: a list of the names of its `Session` values, which go on its span as `tessere.session.<name>`.
+
 ### DataStep
 
 Computes a value, and stores it in the state under the step's id. It takes an id. [Manifest](../packages/components/workflow/manifest.yaml)
@@ -4547,6 +4588,7 @@ Computes a value, and stores it in the state under the step's id. It takes an id
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------- | -------- | ---------- |
 | `logLevel`  | `trace`, `debug`, `info`, `warn`, `error` or `fatal`                                                                                  |          | At start   |
 | `condition` | `true` or `false`: whether the step runs. Without it, the step always runs                                                            |          | Per step   |
+| `traced`    | A map of values for the step's span, each an expression or a literal, as `tessere.traced.<name>`: see [traced](#traced)               |          | Per step   |
 | `Result`    | A [schema](#schemas) of the value the step stores, which the value is checked against ([What a step produces](#what-a-step-produces)) |          | —          |
 | `resolver`  | Any value                                                                                                                             | Yes      | Per step   |
 
@@ -4554,11 +4596,12 @@ Computes a value, and stores it in the state under the step's id. It takes an id
 
 Ends the workflow early: whenever it runs, so its `condition` says when. It takes an id. [Manifest](../packages/components/workflow/manifest.yaml)
 
-| Attribute   | Value                                                  | Required | Default      | Expression |
-| ----------- | ------------------------------------------------------ | -------- | ------------ | ---------- |
-| `logLevel`  | `trace`, `debug`, `info`, `warn`, `error` or `fatal`   |          |              | At start   |
-| `condition` | `true` or `false`: whether the step runs, and so halts |          | Always halts | Per step   |
-| `resolver`  | Any value: the workflow's result                       |          | `null`       | Per step   |
+| Attribute   | Value                                                                                                                   | Required | Default      | Expression |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------- | -------- | ------------ | ---------- |
+| `logLevel`  | `trace`, `debug`, `info`, `warn`, `error` or `fatal`                                                                    |          |              | At start   |
+| `condition` | `true` or `false`: whether the step runs, and so halts                                                                  |          | Always halts | Per step   |
+| `traced`    | A map of values for the step's span, each an expression or a literal, as `tessere.traced.<name>`: see [traced](#traced) |          |              | Per step   |
+| `resolver`  | Any value: the workflow's result                                                                                        |          | `null`       | Per step   |
 
 When the step runs, the workflow ends, and its result is the value of `resolver`, in place of what the `Result`'s resolver would give; it is still checked against the `Result`'s schema. When its condition gives `false`, the step is skipped, as any step is: it stores `null`, and the workflow goes on.
 
@@ -4571,13 +4614,14 @@ When the step runs, the workflow ends, and its result is the value of `resolver`
 
 Checks something the workflow relies on, and fails the workflow as an internal error when it doesn't hold. It takes an id. [Manifest](../packages/components/workflow/manifest.yaml)
 
-| Attribute     | Value                                                                                    | Required | Expression |
-| ------------- | ---------------------------------------------------------------------------------------- | -------- | ---------- |
-| `description` | String                                                                                   |          | —          |
-| `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal`                                     |          | At start   |
-| `condition`   | Any value: truthy when all is as it should be                                            | Yes      | Per step   |
-| `message`     | A string that isn't empty: what must hold, such as "Every customer must have an address" |          | —          |
-| `data`        | Any value: what explains a failure, evaluated only when the condition doesn't hold       |          | Per step   |
+| Attribute     | Value                                                                                                                   | Required | Expression |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------- | -------- | ---------- |
+| `description` | String                                                                                                                  |          | —          |
+| `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal`                                                                    |          | At start   |
+| `condition`   | Any value: truthy when all is as it should be                                                                           | Yes      | Per step   |
+| `traced`      | A map of values for the step's span, each an expression or a literal, as `tessere.traced.<name>`: see [traced](#traced) |          | Per step   |
+| `message`     | A string that isn't empty: what must hold, such as "Every customer must have an address"                                |          | —          |
+| `data`        | Any value: what explains a failure, evaluated only when the condition doesn't hold                                      |          | Per step   |
 
 ```text
 ConnectorStep(stock)
@@ -4615,6 +4659,7 @@ Waits a number of milliseconds, and stores that number in the state under the st
 | `description` | String                                                                                                                                |          | —          |
 | `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal`                                                                                  |          | At start   |
 | `condition`   | `true` or `false`: whether the step runs. Without it, the step always runs                                                            |          | Per step   |
+| `traced`      | A map of values for the step's span, each an expression or a literal, as `tessere.traced.<name>`: see [traced](#traced)               |          | Per step   |
 | `Result`      | A [schema](#schemas) of the value the step stores, which the value is checked against ([What a step produces](#what-a-step-produces)) |          | —          |
 | `duration`    | Integer from 0 to 2147483647: milliseconds                                                                                            | Yes      | Per step   |
 
@@ -4638,6 +4683,7 @@ Groups steps. It runs them one after another, or all at once if `concurrent` is 
 | `description` | String                                                                                                                                |          |             | —          |
 | `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal`                                                                                  |          |             | At start   |
 | `condition`   | `true` or `false`: whether the step runs                                                                                              |          | Always runs | Per step   |
+| `traced`      | A map of values for the step's span, each an expression or a literal, as `tessere.traced.<name>`: see [traced](#traced)               |          |             | Per step   |
 | `Result`      | A [schema](#schemas) of the value the step stores, which the value is checked against ([What a step produces](#what-a-step-produces)) |          |             | —          |
 | `concurrent`  | `true` to run the steps all at once                                                                                                   |          | `false`     | —          |
 | `Steps`       | One or more steps, of any type, bundles too                                                                                           | Yes      |             | —          |
@@ -4686,6 +4732,7 @@ Chooses one of several steps by a value. It runs the step of the first case that
 | `description` | String                                                                                                                                |          |             | —          |
 | `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal`                                                                                  |          |             | At start   |
 | `condition`   | `true` or `false`: whether the step runs                                                                                              |          | Always runs | Per step   |
+| `traced`      | A map of values for the step's span, each an expression or a literal, as `tessere.traced.<name>`: see [traced](#traced)               |          |             | Per step   |
 | `Result`      | A [schema](#schemas) of the value the step stores, which the value is checked against ([What a step produces](#what-a-step-produces)) |          |             | —          |
 | `value`       | Any value: what the cases are matched against                                                                                         | Yes      |             | Per step   |
 | `Cases`       | One or more `Case` blocks, tried in order                                                                                             | Yes      |             | —          |
@@ -4744,6 +4791,7 @@ Runs one step for each item of a list, one at a time or several at once, and sto
 | `description` | String                                                                                                                              |          |             | —                 |
 | `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal`                                                                                |          |             | At start          |
 | `condition`   | `true` or `false`: whether the step runs                                                                                            |          | Always runs | Per step          |
+| `traced`      | A map of values for the step's span, each an expression or a literal, as `tessere.traced.<name>`: see [traced](#traced)             |          |             | Per step          |
 | `Result`      | A [schema](#schemas) of the list the step stores, which the list is checked against ([What a step produces](#what-a-step-produces)) |          |             | —                 |
 | `collection`  | A list: the items to run the step for                                                                                               | Yes      |             | Per step          |
 | `concurrency` | A whole number of at least 1: how many runs may be in flight at once                                                                |          | `1`         | At start (config) |
@@ -4787,6 +4835,7 @@ Calls a connector, and stores its response in the state under the step's id. It 
 | `description` | String                                                                                                                                |          | —                     |
 | `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal`                                                                                  |          | At start              |
 | `condition`   | `true` or `false`: whether the step runs. Without it, the step always runs                                                            |          | Per step              |
+| `traced`      | A map of values for the step's span, each an expression or a literal, as `tessere.traced.<name>`: see [traced](#traced)               |          | Per step              |
 | `Result`      | A [schema](#schemas) of the value the step stores, which the value is checked against ([What a step produces](#what-a-step-produces)) |          | —                     |
 | `connector`   | A reference to a connector                                                                                                            | Yes      | —                     |
 | `options`     | An object: the request, whose fields the connector's type declares. Always written as an object: `options = {{ … }}` is an error      |          | As the connector says |
@@ -4815,14 +4864,15 @@ Every field of an HttpConnector's, an McpConnector's, a FilesystemConnector's, a
 
 Writes one record to the app log, with a level, a message and data of the author's choosing. It takes an id. [Manifest](../packages/components/workflow/manifest.yaml)
 
-| Attribute     | Value                                                | Required | Default     | Expression |
-| ------------- | ---------------------------------------------------- | -------- | ----------- | ---------- |
-| `description` | String                                               |          |             | —          |
-| `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal` |          |             | At start   |
-| `condition`   | `true` or `false`: whether the step runs             |          | Always runs | Per step   |
-| `level`       | `trace`, `debug`, `info`, `warn`, `error` or `fatal` | Yes      |             | —          |
-| `message`     | Text that isn't empty                                | Yes      |             | Per step   |
-| `data`        | Any value: the record's data                         |          |             | Per step   |
+| Attribute     | Value                                                                                                                   | Required | Default     | Expression |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------- | -------- | ----------- | ---------- |
+| `description` | String                                                                                                                  |          |             | —          |
+| `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal`                                                                    |          |             | At start   |
+| `condition`   | `true` or `false`: whether the step runs                                                                                |          | Always runs | Per step   |
+| `traced`      | A map of values for the step's span, each an expression or a literal, as `tessere.traced.<name>`: see [traced](#traced) |          |             | Per step   |
+| `level`       | `trace`, `debug`, `info`, `warn`, `error` or `fatal`                                                                    | Yes      |             | —          |
+| `message`     | Text that isn't empty                                                                                                   | Yes      |             | Per step   |
+| `data`        | Any value: the record's data                                                                                            |          |             | Per step   |
 
 Each time the step runs, it evaluates its message and its data, and emits the event `outcome.logged` with them, at its level; with a `condition`, it runs only when the condition gives `true`. The record is written if its level is at or above the level that applies where the step runs. `level` is a plain value, the same for every record of the step, so that it is known before the service runs. The step produces no value: it leaves the state and the workflow's result as they were, and stores nothing when it is skipped either.
 
@@ -4849,6 +4899,7 @@ Runs another workflow, and stores its result in the state under the step's id. I
 | `description` | String                                                                                                                                     |          | —          |
 | `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal`                                                                                       |          | At start   |
 | `condition`   | `true` or `false`: whether the step runs. Without it, the step always runs                                                                 |          | Per step   |
+| `traced`      | A map of values for the step's span, each an expression or a literal, as `tessere.traced.<name>`: see [traced](#traced)                    |          | Per step   |
 | `Result`      | A [schema](#schemas) of the value the step stores, which the value is checked against ([What a step produces](#what-a-step-produces))      |          | —          |
 | `workflow`    | A reference to a workflow                                                                                                                  | Yes      | —          |
 | `params`      | The other workflow's parameters: an object whose values may be expressions, or one expression. Left out, the workflow gets an empty object |          | Per step   |
@@ -6728,6 +6779,7 @@ The workflow emits its own events and those of its steps. Each record has the wo
 | `step.started`       | `debug` | A step started                                                                                  | **`type`**, the step's type; for a [SwitchStep](#switchstep), **`case`**, the case it runs                                                                                                                                                                                        |
 | `step.completed`     | `debug` | A step ended                                                                                    | `output`, what it stored, left out for a step that stores nothing, without what a `Result` marks `sensitive`: the step's own, the workflow's for a step that ended it, and that of the workflow or the agent the step ran; **`duration`**; **`halted`**, if it ended the workflow |
 | `step.failed`        | `warn`  | A step failed                                                                                   | `error`, with its `message` and, if it has one, its **`code`**; **`duration`**; for a [ForEachStep](#foreachstep) whose run failed, **`index`**, the item's position                                                                                                              |
+| `traced.failed`      | `warn`  | An expression of a `traced` map threw, the first time that block's name fails; not again        | **`block`**, such as `ConnectorStep(stock)`; **`name`**, the entry's; **`location`**, the expression's, as `file:line:column`; `error`, with its `message`                                                                                                                        |
 | `step.skipped`       | `debug` | A step's condition gave `false`, so it didn't run. It has no `step.started` or `step.completed` | **`type`**, the step's type                                                                                                                                                                                                                                                       |
 
 ### Agent events
@@ -7104,6 +7156,8 @@ With `TESSERE_TELEMETRY=true`, the Standard Distribution records traces and metr
 | `OTEL_BLRP_SCHEDULE_DELAY`, `OTEL_BLRP_MAX_QUEUE_SIZE`, `OTEL_BLRP_MAX_EXPORT_BATCH_SIZE`                         | How log records are batched, an [OpenTelemetrySink](#opentelemetrysink)'s among them                                                                   | `1000`, `2048` and `512`          |
 | `OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT`, `OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT`                                            | How long an attribute's value may be, and how many a span keeps                                                                                        | No limit, and `128`               |
 | `OTEL_SDK_DISABLED`                                                                                               | `true` keeps telemetry off, whatever `TESSERE_TELEMETRY` says                                                                                          | `false`                           |
+| `TESSERE_TELEMETRY_CAPTURE`                                                                                       | The kinds of values that spans capture: `params`, `results`, `outputs`, or `all`, comma-separated: see [Capturing values](#capturing-values)           | none                              |
+| `TESSERE_TELEMETRY_CAPTURE_WHEN`                                                                                  | `failed`, to capture only on spans that failed, or `always`, in any case                                                                               | `failed`                          |
 
 A value that can't be used, such as a sampler the service doesn't have, is written to the system log as a warning, and the default is used. gRPC isn't available. Every span, metric and record carries the service's `service.name`, `service.version` (the `Service`'s `version`), `service.instance.id`, a new one each time a process starts, `telemetry.distro.name` and `telemetry.distro.version`, the distribution's, `tessere.worker` on several workers, and the host's and the process's attributes.
 
@@ -7160,13 +7214,41 @@ Every span carries `tessere.block.type`, the block's type, `tessere.block.id` fo
 
 A listener's span, and an app's command, carries the session's `tessere.session.id`, and each of its values that the listener's or the command's `traced` names, as `tessere.session.<name>`, such as `tessere.session.correlationId` for `traced = ["correlationId"]`: text, numbers and booleans as they are, a list of one of them as a list, and anything else as its JSON text. A name the session doesn't have adds nothing, and so does `id`. The spans of workflows and agents carry only the session's id, and metrics none of it.
 
+A span of a workflow or a step that has a [`traced`](#traced) map carries each of its entries as `tessere.traced.<name>`, converted in the same way, but for a value that a schema marks `sensitive`, which is `‹sensitive›`. The script chooses the names, so they are bounded. A listener's own `traced` list still gives only `tessere.session.<name>`.
+
 A span that failed has the status of an error and `error.type`, the error's code, and an error is recorded on the span of the block where it occurred, and fails the spans it passes through, up to the block that handles it. A request answered with a 5xx fails its route's span and the listener's, one answered with a 4xx doesn't. A route's span mirrors its event's outcome, with the same `error.type`: a gRPC call fails it with a status that is the server's error ([Status codes of gRPC](#status-codes-of-grpc)), a SOAP call with a `Receiver` fault, a Kafka or AMQP message with its rejection or its run's failure, and a schedule's or a watcher's run, whose route is `Schedule(clock)` or `Watcher(orders)`, with its failure. A GraphQL request's span fails with a field that failed with `INTERNAL_SERVER_ERROR`, and a SoapConnector's attempt with any fault. A condition or a mapping that throws, in a route of any listener, fails the route's span with the error itself. A run whose parameters are refused is a call that failed: its span, `Workflow(@order)`, fails with `WORKFLOW_INVALID_PARAMS`, and has no steps. A Kafka or AMQP listener's message that no route takes has a span too, with `tessere.outcome` `skipped` (`unmatched` for AMQP), and a span for each route of its topic whose `tessere.condition` is false. A response a listener builds in place of a failed one, with a responder of the listener's own, is a span of that responder, a child of the block that was tried and failed.
 
-The status message of a span that failed is its error's message, which may hold what another system answered. The values of the script's secrets, those its `%secret(NAME)%` placeholders read, are recorded as `‹secret›` wherever they appear in a string a span records: its attributes, `error.type` and its status message. Nothing else of an error is recorded, such as its cause. A secret is masked as text, so what isn't caught is a value derived from a secret, such as a header of Basic authentication, a token signed with a secret, or one fetched while the service runs; a secret that another system's error text holds escaped, such as inside JSON; and the secrets of a service written in TypeScript, which has no script to give them.
+The status message of a span that failed is its error's message, which may hold what another system answered. The values of the script's secrets, those its `%secret(NAME)%` placeholders read, are recorded as `‹secret›` wherever they appear in a string a span records: its attributes, `error.type` and its status message. Nothing else of an error is recorded, such as its cause. A secret is masked as text, so what isn't caught, here and in [captured values](#capturing-values), is a value derived from a secret, such as a header of Basic authentication, a token signed with a secret, or one fetched while the service runs; a secret that another system's error text holds escaped, such as inside JSON; and the secrets of a service written in TypeScript, which has no script to give them.
 
 A request continues the trace of its `traceparent` header, or for an MCP request of the `traceparent` in its `_meta`, a Kafka message that of its `traceparent` header, a gRPC call that of its `traceparent` metadata, and a SOAP call that of its `traceparent` header. The HttpConnector, OpenApiConnector, GraphqlConnector and McpConnector carry the trace on to the systems they call, the KafkaConnector in the headers of each message it sends, the GrpcConnector in the metadata of each call, and the SoapConnector in the HTTP headers of each call. The attributes of each span, and the conventions it follows, are in its component's SPEC. Those of agents, models and MCP follow conventions of OpenTelemetry's that are still in development, and may change with them.
 
 A view that lists a service's operations by span name shows one for each listener, not one for each route: [What is recorded](user-guide.md#what-is-recorded) says where to find a route's figures instead. There is no setting to leave block spans out; sample whole traces to record less.
+
+### Capturing values
+
+A span holds no value of a request unless the script names it, in a [`traced`](#traced) map, or the operator turns on its capture. `TESSERE_TELEMETRY_CAPTURE` is a comma-separated list of kinds, in any case, empty by default. `TESSERE_TELEMETRY_CAPTURE_WHEN` says on which spans.
+
+| Kind      | What a span captures                                                                                                                                                                                                                      | Attribute                                                    |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `params`  | A workflow's parameters, also those that were refused, masked by its `Params`                                                                                                                                                             | `tessere.params`, on the span of the run, `Workflow(@order)` |
+| `results` | A workflow's result, masked by its `Result`, also one that its `Result` refused                                                                                                                                                           | `tessere.result`, on the same span                           |
+| `outputs` | A step's value, masked as its `step.completed` event masks it: by the step's `Result`, and by that of the workflow or the agent it calls, also a value that its `Result` refused. A case's step and each run of a ForEachStep have theirs | `tessere.output`, on the step's span                         |
+| `all`     | Every kind that the engine implements                                                                                                                                                                                                     |                                                              |
+
+Any other kind, such as `calls`, is refused when the service starts, as an unknown one. So is a `TESSERE_TELEMETRY_CAPTURE_WHEN` that isn't `failed` or `always`.
+
+| `TESSERE_TELEMETRY_CAPTURE_WHEN` | Captured on                                                                                                                                                      |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `failed`, the default            | A span that failed, by its own outcome: a step that succeeded before a later one failed carries no output, and the failed workflow's span carries its parameters |
+| `always`                         | Every span that records                                                                                                                                          |
+
+What a span captures is masked and bounded before it is recorded:
+
+- A value that a schema marks `sensitive` is `‹sensitive›`, and the script's secrets are `‹secret›`. What has no schema is masked only for secrets: a step without a `Result`, and `Result: any`. This differs from [traced](#traced), which masks them where they may hold a copy, since `traced` is always on, and capture is the operator's choice for an incident.
+- A value that isn't a string, a number or a boolean is recorded as its JSON text. Text is cut at 4096 characters, or at `OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT` if that is smaller, ending with `…`, and JSON is cut so that it stays valid.
+- A span captures at most 32 attributes and 32 KiB of text. What doesn't fit is left out, and `tessere.capture.dropped` on the span says how many values were.
+
+The system log's record that says telemetry is on names what the engine captures. The engine warns when either setting is set while telemetry is off. A distribution whose own telemetry provider can't capture records no values, and the runtime warns at start when telemetry is on, the provider can't capture, and `TESSERE_TELEMETRY_CAPTURE` is set or the script has a `traced` map. A value derived from a secret isn't masked, and what else isn't is in [Capturing values for an incident](user-guide.md#capturing-values-for-an-incident).
 
 ### Metrics
 
@@ -7181,6 +7263,7 @@ A view that lists a service's operations by span name shows one for each listene
 | `db.client.connection.count`, `db.client.connection.pending_requests`   | A PostgresConnector's connections, idle or used, and the requests waiting for one                                                | `{connection}`, `{request}` |
 | `gen_ai.client.operation.duration`, `gen_ai.client.token.usage`         | Calls to a model, and the tokens they used, as input and output                                                                  | `s`, `{token}`              |
 | `tessere.workflow.duration`                                             | Runs of a workflow, with their outcome                                                                                           | `s`                         |
+| `tessere.traced.failures`                                               | Expressions of a `traced` map that threw, by `tessere.block.type`, `tessere.block.id` and `tessere.traced.name`                  | `{failure}`                 |
 | `tessere.agent.duration`                                                | Runs of an agent                                                                                                                 | `s`                         |
 | `tessere.listener.run.duration`                                         | Runs of a ScheduleListener or a FilesystemListener                                                                               | `s`                         |
 | `messaging.process.duration`                                            | Messages a KafkaListener's or an AmqpListener's routes took, with their outcome                                                  | `s`                         |

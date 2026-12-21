@@ -270,4 +270,79 @@ describe('RecordingTelemetry', () => {
     expect(recording.spans.map(({ name }) => name)).toEqual(['work']);
     expect(recording.measurements.map(({ instrument }) => instrument)).toEqual(['work.duration']);
   });
+
+  describe('capture', () => {
+    const PARAMS = { 'tessere.params': { id: 3, card: '‹sensitive›' } };
+
+    it('captures nothing by default: no kind is captured, and no function is kept or called', async () => {
+      const recording = new RecordingTelemetry();
+      const telemetry = recording.handle('Workflow', 'order');
+      expect(telemetry.captures?.('params')).toBe(false);
+      await expect(
+        telemetry.span('run', {}, (span) => {
+          span.capture?.('params', () => PARAMS);
+          throw new Error('failed');
+        }),
+      ).rejects.toThrow();
+      expect(recording.captureCalls).toBe(1);
+      expect(recording.capturesBuilt).toBe(0);
+      expect(recording.spans[0]?.captured).toEqual([]);
+    });
+
+    it('records the kinds it captures on a span that failed, written as the engine writes them', async () => {
+      const recording = new RecordingTelemetry(true, { capture: ['params'] });
+      const telemetry = recording.handle('Workflow', 'order');
+      await expect(
+        telemetry.span('run', {}, (span) => {
+          span.capture?.('params', () => PARAMS);
+          span.capture?.('results', () => ({ 'tessere.result': 'never' }));
+          throw new Error('failed');
+        }),
+      ).rejects.toThrow();
+      const [span] = recording.spans;
+      expect(span?.attributes['tessere.params']).toBe('{"id":3,"card":"‹sensitive›"}');
+      expect(span?.attributes).not.toHaveProperty(['tessere.result']);
+      expect(span?.captured).toEqual([{ kind: 'params', values: PARAMS }]);
+      expect(recording.capturesBuilt).toBe(1);
+    });
+
+    it("builds nothing for a span that succeeded, under 'failed'", async () => {
+      const recording = new RecordingTelemetry(true, { capture: 'all' });
+      await recording.handle('Workflow', 'order').span('run', {}, (span) => {
+        span.capture?.('params', () => PARAMS);
+      });
+      expect(recording.capturesBuilt).toBe(0);
+      expect(recording.spans[0]?.attributes).not.toHaveProperty(['tessere.params']);
+    });
+
+    it("records on every span, under 'always', within the budget", async () => {
+      const recording = new RecordingTelemetry(true, { capture: 'all', when: 'always' });
+      await recording.handle('Workflow', 'order').span('run', {}, (span) => {
+        span.capture?.('outputs', () =>
+          Object.fromEntries(Array.from({ length: 40 }, (_, index) => [`tessere.output.${index}`, index])),
+        );
+      });
+      expect(recording.spans[0]?.attributes).toMatchObject({
+        'tessere.output.0': 0,
+        'tessere.capture.dropped': 8,
+      });
+    });
+
+    it('captures nothing while it is off', () => {
+      const recording = new RecordingTelemetry(false, { capture: 'all' });
+      expect(recording.handle('Workflow').captures?.('params')).toBe(false);
+    });
+
+    it('records the values the script names at once, as tessere.traced.<name>', async () => {
+      const recording = new RecordingTelemetry();
+      await recording.handle('Workflow', 'order').span('run', {}, (span) => {
+        span.traced?.({ order: 3, stage: 'awaiting stock', none: null });
+      });
+      expect(recording.spans[0]?.attributes).toMatchObject({
+        'tessere.traced.order': 3,
+        'tessere.traced.stage': 'awaiting stock',
+      });
+      expect(recording.spans[0]?.attributes).not.toHaveProperty(['tessere.traced.none']);
+    });
+  });
 });

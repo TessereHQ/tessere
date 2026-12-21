@@ -1,5 +1,14 @@
 import { debugName, NOOP_DEBUGGER } from '@tessere/core';
-import type { IDebugger, ILogSink, ListenerContext, LogEntry, LogRecord, SourceLocation } from '@tessere/core';
+import type {
+  ComponentEvent,
+  IDebugger,
+  IEventSubscriber,
+  ILogSink,
+  ListenerContext,
+  LogEntry,
+  LogRecord,
+  SourceLocation,
+} from '@tessere/core';
 import type { AgentCall, CommandCall, ITestCall, ListenerCall, WorkflowCall } from './Calls';
 import { Expect } from './Expect';
 import type { IMock } from './Mocks';
@@ -151,9 +160,22 @@ export class TestSuite {
  */
 export class TestLog {}
 
-/** A sink that keeps the records it is given, for the report of a test (LOG-017). */
-export class LogRecorder implements ILogSink {
+/**
+ * A sink that keeps the records it is given, for the report of a test
+ * (LOG-017), and a subscriber to the events of what the test builds, which
+ * keeps the `traced.failed` ones, whatever their level, since a block's log
+ * level may keep them out of the log (TEST-016).
+ */
+export class LogRecorder implements ILogSink, IEventSubscriber {
   private readonly records: LogRecord[] = [];
+  // The data of each traced.failed event received.
+  private readonly failedTraces: unknown[] = [];
+
+  receive(event: ComponentEvent): void {
+    if (event.name === 'traced.failed') {
+      this.failedTraces.push(event.data);
+    }
+  }
 
   write(entries: readonly LogEntry[]): Promise<void> {
     this.records.push(...entries.map(({ record }) => record));
@@ -167,4 +189,37 @@ export class LogRecorder implements ILogSink {
   getRecords(): readonly LogRecord[] {
     return this.records;
   }
+
+  /**
+   * A failure for each value of a `traced` map that failed (TEST-016): each
+   * `traced.failed` event a component emitted, such as the workflow's, which
+   * names its block, the value and where its expression is, as it received
+   * it, whatever its level. A mistake in one would otherwise show only once
+   * the service runs with telemetry on.
+   */
+  tracedFailures(): TestFailure[] {
+    return this.failedTraces.flatMap((data) => {
+      if (typeof data !== 'object' || data === null) {
+        return [];
+      }
+      const { block, name: value, location, error } = data as Record<string, unknown>;
+      const message = (error as { message?: unknown } | undefined)?.message;
+      const what = typeof value === 'string' ? `The traced value '${value}'` : 'A traced value';
+      const of = typeof block === 'string' ? ` of ${block}` : '';
+      const why = typeof message === 'string' ? `: ${message}` : '';
+      const source = typeof location === 'string' ? sourceOf(location) : undefined;
+      return [{ message: `${what}${of} failed${why}`, ...(source === undefined ? {} : { source }) }];
+    });
+  }
+}
+
+// A place in a script written file:line:column, counted from one, as a
+// component's records give it.
+function sourceOf(place: string): SourceLocation | undefined {
+  const match = /^(.*):(\d+):(\d+)$/.exec(place);
+  if (match === null) {
+    return undefined;
+  }
+  const [, file = '', line = '1', column = '1'] = match;
+  return { file, importChain: [], line: Number(line) - 1, column: Number(column) - 1 };
 }

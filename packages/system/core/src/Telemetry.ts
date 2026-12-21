@@ -51,6 +51,38 @@ export type SpanOptions = {
   startTime?: number | undefined;
 };
 
+/**
+ * A kind of value that the operator captures on spans (OBS-014), off by
+ * default: a run's parameters, its result, a step's output, what a connector
+ * sent and got back, what a listener received and answered, what a condition
+ * read, and a model's messages. A provider captures the kinds it implements.
+ */
+export type CaptureKind = 'params' | 'results' | 'outputs' | 'calls' | 'requests' | 'conditions' | 'prompts';
+
+/** Every kind of value there is to capture, in the order of `CaptureKind`. */
+export const CAPTURE_KINDS: readonly CaptureKind[] = Object.freeze([
+  'params',
+  'results',
+  'outputs',
+  'calls',
+  'requests',
+  'conditions',
+  'prompts',
+]);
+
+/**
+ * When the operator captures values (OBS-014): on spans that failed, or that
+ * their protocol refused, by default, or on every span.
+ */
+export type CaptureWhen = 'failed' | 'always';
+
+/**
+ * The values of a kind that a span captures, by the name of their attribute,
+ * such as `tessere.params`, already masked where a schema marks them
+ * `sensitive`, as the component's debug points mask them (OBS-015).
+ */
+export type CapturedValues = Readonly<Record<string, unknown>>;
+
 /** One span: a piece of work, from its start to its end, with its outcome. */
 export interface ISpan {
   setAttributes(attributes: TelemetryAttributes): void;
@@ -71,6 +103,23 @@ export interface ISpan {
   run<T>(fn: () => T): T;
   /** Whether the span is recorded, so that attributes that are costly to build can be left out. */
   isRecording(): boolean;
+  /**
+   * Values of a kind, by the name of their attribute, which the span builds,
+   * with the script's secrets masked, writes, cuts and records when it ends,
+   * if the operator captures the kind, the span is recording, and it
+   * qualifies: it failed, under `failed`; always, under `always` (OBS-014 to
+   * OBS-016). Otherwise `values` is never called. Optional, for a provider
+   * that captures nothing: components call it through Core's `capture`.
+   */
+  capture?(kind: CaptureKind, values: () => CapturedValues): void;
+  /**
+   * Values that the script names for the span (OBS-013), by name, already
+   * masked where they read what a schema marks `sensitive`, which the span
+   * records now, as `tessere.traced.<name>`, with the script's secrets
+   * masked, and cut. Optional, for a provider that records none: components
+   * call it through Core's `traced`.
+   */
+  traced?(values: Readonly<Record<string, unknown>>): void;
 }
 
 /** How an instrument records its measurements. */
@@ -139,6 +188,45 @@ export interface ITelemetry {
     options: InstrumentOptions,
     observe: (record: MeasurementRecorder) => void,
   ): void;
+  /**
+   * Whether anything is recorded now, and the operator captures values of
+   * this kind (OBS-014). Optional, for a provider that captures nothing:
+   * components call it through Core's `captures`.
+   */
+  captures?(kind: CaptureKind): boolean;
+}
+
+/**
+ * Whether a component's telemetry captures values of a kind now (OBS-014):
+ * false while it is off, and for a provider that captures nothing. A
+ * component checks it before it keeps anything for a kind, so that nothing
+ * is held, nor any closure made, while the kind isn't captured.
+ */
+export function captures(telemetry: ITelemetry, kind: CaptureKind): boolean {
+  return telemetry.enabled && telemetry.captures?.(kind) === true;
+}
+
+/**
+ * Gives a span the values of a kind, which it records when it ends, if it
+ * qualifies (OBS-014): see `ISpan.capture`. Nothing for a span that isn't
+ * recording, or whose provider captures nothing, which records no values
+ * rather than record them unmasked.
+ */
+export function capture(span: ISpan, kind: CaptureKind, values: () => CapturedValues): void {
+  if (span.capture !== undefined && span.isRecording()) {
+    span.capture(kind, values);
+  }
+}
+
+/**
+ * Gives a span the values the script names for it (OBS-013): see
+ * `ISpan.traced`. Nothing for a span that isn't recording, or whose provider
+ * records none.
+ */
+export function traced(span: ISpan, values: Readonly<Record<string, unknown>>): void {
+  if (span.traced !== undefined && span.isRecording()) {
+    span.traced(values);
+  }
 }
 
 /** The trace of the code running now, the span that is current in it, and whether it is sampled. */

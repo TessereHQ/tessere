@@ -102,9 +102,15 @@ services:
   # Records the spans and metrics of the components, and exports them with
   # OpenTelemetry while TESSERE_TELEMETRY is true, as the Standard
   # Distribution does. Off by default (OBS-005).
+  # TESSERE_TELEMETRY_CAPTURE names the kinds of values its spans capture,
+  # none by default, and TESSERE_TELEMETRY_CAPTURE_WHEN when: on spans that
+  # failed, by default, or always (OBS-014).
   Telemetry:
     class: '@tessere/telemetry-otel#OpenTelemetry'
-    args: ['%env(TESSERE_TELEMETRY)%']
+    args:
+      - '%env(TESSERE_TELEMETRY)%'
+      - capture: '%env(TESSERE_TELEMETRY_CAPTURE)%'
+        captureWhen: '%env(TESSERE_TELEMETRY_CAPTURE_WHEN)%'
 
   # The debug session, while a test runs a service in debug mode (DBG-008),
   # as the Standard Distribution does: a debugger of the test's own attaches

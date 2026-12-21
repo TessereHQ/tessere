@@ -15,6 +15,19 @@ $defs:
       Runs the step only when it gives `true`. When it gives `false`, the step is skipped: it stores `null`, unless it
       never stores a value, and isn't the workflow's result. Any other value fails the step.
     x-tessere: { expression: runtime }
+  # Workflow and every step type take it; the workflow and its step runner
+  # evaluate it once the block's work is done, while its span records
+  # (OBS-013).
+  traced:
+    type: object
+    description: >-
+      Values that identify or explain the work, each an expression, which go on its span in a trace as
+      `tessere.traced.<name>`, such as `order = {{ params.id }}`. They are evaluated only while telemetry is on and the
+      trace is sampled, once the work is done, also when it failed, but not when its condition is false. A value that
+      reads what a schema marks `sensitive` is recorded as `‹sensitive›`. Give a name the same type everywhere, so that
+      a trace view finds it, and no dot. An expression that fails records nothing, and is reported once, as a warning.
+    additionalProperties: { x-tessere: { expression: runtime } }
+    x-tessere: { traced: true }
   # Every step type that stores a value takes it; the workflow's step runner
   # checks the value against it.
   result:
@@ -32,7 +45,10 @@ types:
     schema:
       type: object
       # Inside the workflow, params has the shape its Params give (DSL-094).
-      x-tessere: { schemas: { params: { child: Params } } }
+      # The checks of traced maps also know each step's value, by its id, as
+      # its Result gives it, which may hold a copy of a sensitive value
+      # (DSL-140).
+      x-tessere: { schemas: { params: { child: Params }, state: { child: Result, each: Steps, copies: true } } }
       properties:
         description:
           type: string
@@ -63,6 +79,17 @@ types:
           # A durable workflow replays its expressions, so they must give the
           # same value on every run (DSL-102).
           x-tessere: { schema: true, scope: [params, state], deterministic: true }
+        # Read once the run is done, as its Result is.
+        traced:
+          $ref: '#/$defs/traced'
+          description: >-
+            Values that identify or explain the run, each an expression, which go on its span in a trace as
+            `tessere.traced.<name>`, such as `order = {{ params.id }}`. They read `params` and `state`, as the `Result`
+            does, and are evaluated only while telemetry is on and the trace is sampled, once the run is done, also when
+            it failed, but not for parameters it refused. A value that reads what a schema marks `sensitive` is recorded
+            as `‹sensitive›`. Give a name the same type everywhere, so that a trace view finds it, and no dot. An
+            expression that fails records nothing, and is reported once, as a warning.
+          x-tessere: { traced: true, scope: [params, state] }
         Steps:
           type: array
           minItems: 1
@@ -161,6 +188,25 @@ types:
                 For a ForEachStep, the position in its list, from 0, of the item whose run failed. Absent when its
                 list or its items failed it.
               x-tessere: { public: true }
+      # A value of a traced map that couldn't be evaluated (OBS-013): once
+      # for each block and name, so that a mistake shows without a record for
+      # each run. The metric tessere.traced.failures counts every failure.
+      traced.failed:
+        level: warn
+        message: A traced value failed
+        description: >-
+          An expression of a workflow's or a step's `traced` failed, so its span doesn't hold the value. It is written
+          the first time that block's value fails, and not again. The block's work isn't affected.
+        data:
+          type: object
+          properties:
+            block: { type: string, description: 'The block, as its span is named, such as `ConnectorStep(stock)`' }
+            name: { type: string, description: The name of the value in its `traced` }
+            location: { type: string, description: 'Where the expression is in the script: file:line:column' }
+            error:
+              type: object
+              properties:
+                message: { type: string }
     construct:
       args:
         [
@@ -172,6 +218,7 @@ types:
             params: Params,
             result: Result,
             steps: Steps,
+            traced,
             logLevel,
             formats: $formats,
             telemetry: $telemetry,
@@ -191,6 +238,7 @@ types:
         description: { type: string, description: 'A note on what it is for, for those who read the script.' }
         logLevel: { $ref: '#/$defs/logLevel' }
         condition: { $ref: '#/$defs/condition' }
+        traced: { $ref: '#/$defs/traced' }
         Result: { $ref: '#/$defs/result' }
         connector: { description: 'The connector the step calls.', x-tessere: { reference: connector } }
         # The only place a step gives its connector's request, checked against
@@ -204,7 +252,7 @@ types:
       required: [connector]
       additionalProperties: false
     construct:
-      args: [$id, connector, { description, options, result: Result, condition, logLevel, source: $source }]
+      args: [$id, connector, { description, options, result: Result, condition, traced, logLevel, source: $source }]
 
   # The sub-workflow step of WF-005.
   WorkflowStep:
@@ -218,6 +266,7 @@ types:
         description: { type: string, description: 'A note on what it is for, for those who read the script.' }
         logLevel: { $ref: '#/$defs/logLevel' }
         condition: { $ref: '#/$defs/condition' }
+        traced: { $ref: '#/$defs/traced' }
         Result: { $ref: '#/$defs/result' }
         workflow:
           description: >-
@@ -234,7 +283,7 @@ types:
       required: [workflow]
       additionalProperties: false
     construct:
-      args: [$id, workflow, { description, params, result: Result, condition, logLevel, source: $source }]
+      args: [$id, workflow, { description, params, result: Result, condition, traced, logLevel, source: $source }]
 
   HaltStep:
     kind: step
@@ -246,6 +295,7 @@ types:
       properties:
         logLevel: { $ref: '#/$defs/logLevel' }
         condition: { $ref: '#/$defs/condition' }
+        traced: { $ref: '#/$defs/traced' }
         resolver:
           description: >-
             The workflow's result when the step ends it, in place of what the `Result`'s `resolver` would give. It is
@@ -253,7 +303,7 @@ types:
           x-tessere: { expression: runtime }
       additionalProperties: false
     construct:
-      args: [$id, { resolver, condition, logLevel, source: $source }]
+      args: [$id, { resolver, condition, traced, logLevel, source: $source }]
 
   # The assert step of WF-046.
   AssertStep:
@@ -275,6 +325,7 @@ types:
             falsy value, the step writes an error record that says where and why, and fails the workflow, which an
             HTTP listener answers with 500.
           x-tessere: { expression: runtime }
+        traced: { $ref: '#/$defs/traced' }
         message:
           type: string
           minLength: 1
@@ -307,7 +358,7 @@ types:
                 value: { type: string, description: What the condition gave }
             data: { description: "What the step's data gave, if it gives any" }
     construct:
-      args: [$id, condition, $events, { description, message, data, logLevel, source: $source }]
+      args: [$id, condition, $events, { description, message, data, traced, logLevel, source: $source }]
 
   DataStep:
     kind: step
@@ -319,6 +370,7 @@ types:
       properties:
         logLevel: { $ref: '#/$defs/logLevel' }
         condition: { $ref: '#/$defs/condition' }
+        traced: { $ref: '#/$defs/traced' }
         Result: { $ref: '#/$defs/result' }
         resolver:
           description: The value the step stores, which the steps after it read as `state.<id>`.
@@ -326,7 +378,7 @@ types:
       required: [resolver]
       additionalProperties: false
     construct:
-      args: [$id, resolver, { result: Result, condition, logLevel, source: $source }]
+      args: [$id, resolver, { result: Result, condition, traced, logLevel, source: $source }]
 
   BundleStep:
     kind: step
@@ -339,6 +391,7 @@ types:
         description: { type: string, description: 'A note on what it is for, for those who read the script.' }
         logLevel: { $ref: '#/$defs/logLevel' }
         condition: { $ref: '#/$defs/condition' }
+        traced: { $ref: '#/$defs/traced' }
         Result: { $ref: '#/$defs/result' }
         # A plain value, so that a reviewer sees how the bundle runs.
         concurrent:
@@ -366,7 +419,13 @@ types:
       required: [Steps, resolver]
       additionalProperties: false
     construct:
-      args: [$id, Steps, resolver, { description, concurrent, result: Result, condition, logLevel, source: $source }]
+      args:
+        [
+          $id,
+          Steps,
+          resolver,
+          { description, concurrent, result: Result, condition, traced, logLevel, source: $source },
+        ]
 
   # The Condition / Branch of WF-010, with the condition every step takes.
   SwitchStep:
@@ -382,6 +441,7 @@ types:
         description: { type: string, description: 'A note on what it is for, for those who read the script.' }
         logLevel: { $ref: '#/$defs/logLevel' }
         condition: { $ref: '#/$defs/condition' }
+        traced: { $ref: '#/$defs/traced' }
         Result: { $ref: '#/$defs/result' }
         value:
           description: >-
@@ -403,7 +463,13 @@ types:
       required: [value, Cases]
       additionalProperties: false
     construct:
-      args: [$id, value, Cases, { description, default: Default, result: Result, condition, logLevel, source: $source }]
+      args:
+        [
+          $id,
+          value,
+          Cases,
+          { description, default: Default, result: Result, condition, traced, logLevel, source: $source },
+        ]
     types:
       Case:
         kind: case
@@ -469,12 +535,14 @@ types:
     id: optional
     schema:
       type: object
-      # Inside the step, item has the shape its Item gives (DSL-122).
-      x-tessere: { schemas: { item: { child: Item } } }
+      # Inside the step, item has the shape its Item gives (DSL-122), and may
+      # hold a copy of a sensitive value (DSL-140).
+      x-tessere: { schemas: { item: { child: Item, copies: true } } }
       properties:
         description: { type: string, description: 'A note on what it is for, for those who read the script.' }
         logLevel: { $ref: '#/$defs/logLevel' }
         condition: { $ref: '#/$defs/condition' }
+        traced: { $ref: '#/$defs/traced' }
         Result:
           description: >-
             A schema of the list the step stores, checked once every item has run, with its defaults applied. The step's
@@ -527,6 +595,7 @@ types:
             formats: $formats,
             result: Result,
             condition,
+            traced,
             logLevel,
             source: $source,
           },
@@ -544,6 +613,7 @@ types:
         description: { type: string, description: 'A note on what it is for, for those who read the script.' }
         logLevel: { $ref: '#/$defs/logLevel' }
         condition: { $ref: '#/$defs/condition' }
+        traced: { $ref: '#/$defs/traced' }
         Result: { $ref: '#/$defs/result' }
         # The most is what Node's timers can wait.
         duration:
@@ -557,7 +627,7 @@ types:
       required: [duration]
       additionalProperties: false
     construct:
-      args: [$id, duration, { description, result: Result, condition, logLevel, source: $source }]
+      args: [$id, duration, { description, result: Result, condition, traced, logLevel, source: $source }]
 
   # The log step of LOG-015.
   LogStep:
@@ -573,6 +643,7 @@ types:
         description: { type: string, description: 'A note on what it is for, for those who read the script.' }
         logLevel: { $ref: '#/$defs/logLevel' }
         condition: { $ref: '#/$defs/condition' }
+        traced: { $ref: '#/$defs/traced' }
         # A plain value, not an expression, so that it is fixed for the block
         # and known before it runs (LOG-015, LOG-022).
         level:
@@ -604,4 +675,4 @@ types:
         message: { attribute: message }
         description: The step ran. The message is what the step's message gave, and the data what its data gave.
     construct:
-      args: [$id, message, $events, { description, data, condition, logLevel, source: $source }]
+      args: [$id, message, $events, { description, data, condition, traced, logLevel, source: $source }]

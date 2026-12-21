@@ -31,6 +31,12 @@ Metrics are exported every 5 seconds instead of every 60, so the dashboard moves
 
 Add --watch after run to restart it each time you save a file it reads.
 
+The workflows and two of their steps name values for their spans, in a traced
+block, such as tessere.traced.order. To capture what the workflows were given
+and what their steps produced, on the spans that failed, add
+TESSERE_TELEMETRY_CAPTURE=all TESSERE_TELEMETRY_CAPTURE_WHEN=failed to the
+command above. README.md says what a trace then holds.
+
 Look at what it sends:
   Grafana     http://localhost:3000   Explore, with Loki, Jaeger or Prometheus,
                                       and the "Hello, Telemetry" dashboard
@@ -157,6 +163,9 @@ Service
           path = "/orders/{{ state.id }}"
           headers
             x-request-id = "clock-{{ params.time }}"
+        // The status of the answer. A step that failed has no value, hence the ?.
+        traced
+          status = {{ state.ask?.status }}
       LogStep(answered)
         level = "info"
         message = "Order {{ state.id }}: {{ state.ask.status }}"
@@ -172,6 +181,10 @@ Service
     Result
       outcome: "found" | "unknown"
       order?: any
+    // On the span of each run: which order, and what stage it was at.
+    traced
+      order = {{ params.id }}
+      stage = {{ state.order?.status }}
     Steps
       DataStep(order)
         resolver = {{ config.orders.find((order) => order.id === params.id) ?? null }}
@@ -185,6 +198,9 @@ Service
         options
           method = "GET"
           path = "/stock/{{ state.order.id }}"
+        // Which item the warehouse was asked for.
+        traced
+          item = {{ state.order.item }}
       DataStep(result)
         resolver
           outcome = "found"
