@@ -1,6 +1,6 @@
 # Proposal: OpenTelemetry
 
-Status: draft, 2026-11-29. Phases 1 to 3 are implemented, pending acceptance: Core's contract, the runtime's and the framework's part, the engine, [`@tessere/telemetry-otel`](../../packages/components/telemetry-otel/SPEC.md), on version 3 of OpenTelemetry's SDK for JavaScript, trace ids in log records, the spans and metrics of every component, the sink, [`@tessere/sink-otel`](../../packages/components/sink-otel/SPEC.md), the Standard Distribution's wiring, and the end-to-end test in `packages/qa`. Not yet: phase 4.
+Status: draft, 2026-11-29. Phases 1 to 3 are implemented, pending acceptance: Core's contract, the runtime's and the framework's part, the engine, [`@tessere/telemetry-otel`](../../packages/components/telemetry-otel/SPEC.md), on version 3 of OpenTelemetry's SDK for JavaScript, trace ids in log records, the spans and metrics of every component, the sink, [`@tessere/sink-otel`](../../packages/components/sink-otel/SPEC.md), the Standard Distribution's wiring, and the end-to-end test in `packages/qa`. Not yet: phase 4. The span names of sections 1 and 7 are to be replaced by those of [the draft proposal for traces that mirror the script](traces-mirror-script.md), of 2026-12-21, which keeps their kinds and attributes, adds a span for each block of the script that acts, among them an internal one around a call of a connector's declared query, and moves an agent's `execute_tool` span onto the span of the tool it calls.
 
 This proposal designs how Tessere supports OpenTelemetry: the traces, metrics and logs a service exports, and how its components produce them. It answers the telemetry part of [OQ-13, shared abstractions and base classes in Core](../../SPEC.md#oq-13-shared-abstractions-and-base-classes-in-core), including where the current span is kept, and the point that [section 8 of the logger SPEC](../../packages/components/logger/SPEC.md#8-layouts) leaves to tracing: where a log record's trace and span ids come from. It designs what OBS-003 to OBS-006, LOG-018 and [Appendix B](../../SPEC.md#appendix-b-opentelemetry) ask for.
 
@@ -451,10 +451,12 @@ gRPC is left out at first: its exporter would bring `@grpc/grpc-js` into every i
 
 **Rules for every span:**
 
-- **Names** have few distinct values: the protocol convention's name where one exists, such as `GET /orders/{orderId}`, and otherwise what is done and the id the script gives, such as `step stock`. Never a value from a request.
+- **Names** have few distinct values: the protocol convention's name where one exists, such as `GET /orders/{orderId}`, and otherwise what is done and the id the script gives, such as `step stock`. Never a value from a request. [The proposal for traces that mirror the script](traces-mirror-script.md#3-the-rule) replaces this rule: a span is named for its block as the script writes it, such as `Route(order)`.
 - **Status.** A span whose work failed is failed, with `error.type`, the code of the error (CORE-004), or `_OTHER` for an error without one, and the error's message as the component's events give it. As the HTTP conventions say, a server span is failed for a 5xx response and not for a 4xx, which is the caller's fault, while a client span is failed for both.
 - **Listeners** start the span of an event inside the event's execution, so that it can name the session, with the time the event arrived as its start.
-- **Skipped work makes no span**: a step whose condition doesn't hold, or a scheduled run that is skipped because the last one is still going.
+- **Skipped work makes no span**: a step whose condition doesn't hold, or a scheduled run that is skipped because the last one is still going. Under [the proposal for traces that mirror the script](traces-mirror-script.md#3-the-rule), a step whose condition doesn't hold has a span, which ends at once; a skipped scheduled run still has none.
+
+The names in the tables of listeners, workflows and agents, and connectors below are replaced by those of [the proposal for traces that mirror the script](traces-mirror-script.md#510-names-kinds-and-attributes). Their kinds and attributes stay, but an agent's `execute_tool` span becomes the span of the tool it calls, and a database attempt's span starts with the attempt, before it has a connection.
 
 **Listeners:**
 
@@ -512,6 +514,8 @@ A step's span names where the step is written once the step types and `Workflow`
 | `tessere.file.operation`                    | A filesystem connector's span                           | Its operation, such as `read`                                                   |
 | `tessere.reason`                            | `tessere.schedule.runs.skipped`                         | `overlap` or `missed`                                                           |
 | `tessere.worker`                            | The resource                                            | The worker's number                                                             |
+
+[The proposal for traces that mirror the script](traces-mirror-script.md#55-kafka-and-amqp) adds a `tessere.outcome`, `skipped`, for a Kafka or AMQP message that no route takes, which it gives a span.
 
 `code.file.path` and `code.line.number`, OpenTelemetry's own, give the file and line of the definition in the script, from the service model (DSL-014), the file as the script names it: the path the command was given, and those of its imports.
 
@@ -696,7 +700,7 @@ The first two rows are what OBS-006 is about. It is a rule rather than a number:
 **`@tessere/workflow`**
 
 - `Workflow` names `$telemetry`, runs each run in a span, and records `tessere.workflow.duration`.
-- `StepRunner.runStep` runs each step that runs in a span, once its condition holds, with its source location. For that, the step types and `Workflow` name `$source` in their manifests, and `IStep` gains a method that gives it.
+- `StepRunner.runStep` runs each step that runs in a span, once its condition holds, with its source location ([the proposal for traces that mirror the script](traces-mirror-script.md#58-workflows-and-steps) starts the span before the condition). For that, the step types and `Workflow` name `$source` in their manifests, and `IStep` gains a method that gives it.
 
 **`@tessere/agent`, and the model packages**
 
@@ -714,7 +718,7 @@ The first two rows are what OBS-006 is about. It is a rule rather than a number:
 
 - `HttpConnector`: a client span for each attempt, the trace context in its headers, `http.client.request.duration`. `OpenApiConnector` names the operation's path and operationId through it.
 - `McpConnector`: a client span for each call and listing, the trace context in `_meta`, `mcp.client.operation.duration`.
-- `PostgresConnector` and `MysqlConnector`: a client span for each operation, from when it has a connection; the database metrics, with the pool's.
+- `PostgresConnector` and `MysqlConnector`: a client span for each operation, from when it has a connection ([the proposal for traces that mirror the script](traces-mirror-script.md#57-connectors) starts it with the attempt); the database metrics, with the pool's.
 - `MongodbConnector`: a client span for each operation, and `db.client.operation.duration`.
 - `FilesystemConnector`: a span for each operation.
 
