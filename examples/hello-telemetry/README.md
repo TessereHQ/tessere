@@ -1,6 +1,6 @@
 # Hello, Telemetry
 
-The telemetry that the Standard Distribution gives out of the box, from logs to dashboards. A schedule calls the service's own HTTP API every 5 seconds, so each tick is one trace across a client call and a server request. The service sends its logs, traces and metrics over OTLP/HTTP to one OpenTelemetry Collector, which sends the logs to [Grafana Loki](https://grafana.com/oss/loki/), the traces to [Jaeger](https://www.jaegertracing.io) and the metrics to [Prometheus](https://prometheus.io). [Grafana](https://grafana.com/oss/grafana/) shows all three, with links between a record and its trace, and a dashboard. The [User Guide](../../docs/user-guide.md#traces-and-metrics) explains logging and telemetry.
+The telemetry that the Standard Distribution gives out of the box, from logs to dashboards. A schedule calls the service's own HTTP API every 5 seconds, so each run is one trace across a client call and a server request. The service sends its logs, traces and metrics over OTLP/HTTP to one OpenTelemetry Collector, which sends the logs to [Grafana Loki](https://grafana.com/oss/loki/), the traces to [Jaeger](https://www.jaegertracing.io) and the metrics to [Prometheus](https://prometheus.io). [Grafana](https://grafana.com/oss/grafana/) shows all three, with links between a record and its trace, and a dashboard. The [User Guide](../../docs/user-guide.md#traces-and-metrics) explains logging and telemetry.
 
 | Signal  | From Tessere                      | Backend    | Where to look                     |
 | ------- | --------------------------------- | ---------- | --------------------------------- |
@@ -59,15 +59,15 @@ The service sends to OpenTelemetry's default endpoint, `http://localhost:4318`, 
 
 ## What each minute brings
 
-A minute has 12 ticks:
+A minute has 12 runs:
 
 - 10 are answered with 200: orders 1 and 2, in turn.
-- The tick at :45 asks for order 99, which doesn't exist: a 404.
-- The tick at :55 asks for order 3, which waits for stock, so its workflow asks the warehouse. Nothing listens there, so the call is refused: a 500.
+- The run at :45 asks for order 99, which doesn't exist: a 404.
+- The run at :55 asks for order 3, which waits for stock, so its workflow asks the warehouse. Nothing listens there, so the call is refused: a 500.
 
-In the traces, the 404 fails the client span of the call, but not the server span, since a 4xx is the client's fault. The 500 fails the span of the call to the warehouse, the span of its step, the span of the `order` workflow and the server span, and the tick's client span.
+In the traces, the 404 fails the client span of the call, but not the server span, since a 4xx is the client's fault. The 500 fails the span of the call to the warehouse, the span of its step, the span of the `order` workflow and the server span, and the client span of the run's call to the API.
 
-In the logs, the 500 writes `call.failed` and `step.failed` at WARN, and `workflow.failed` and `request.failed` at ERROR. The tick also writes a record at WARN for each answer of 400 and above.
+In the logs, the 500 writes `call.failed` and `step.failed` at WARN, and `workflow.failed` and `request.failed` at ERROR. The run also writes a record at WARN for each answer of 400 and above.
 
 In the metrics, the failed workflow run has `tessere_outcome="failed"`, and the failed calls have an `error_type`.
 
@@ -85,19 +85,19 @@ A walk from a graph to the logs, to a trace, and back. Run the backends and the 
    Each 500 has a `workflow.failed` and a `request.failed` record. Click a record to open its details: its fields include `trace_id` and `tessere_session_requestId`.
 
 3. **From a record to its trace.** In the record's details, **View trace** opens its trace in a panel on the right. The spans that failed are marked. Open the server span `GET /orders/{id}` to see `http.response.status_code` 500 and `error.type`. Open the warehouse's `GET` span: it failed with `error.type` `TypeError`, because nothing listens.
-4. **From a trace to its records.** In the trace panel, open a span. **Logs for this trace** shows the trace's records in Loki: the tick's and the request's.
-5. **Jaeger's own UI.** Open <http://localhost:16686>, choose the **Service** "Hello, Telemetry" and **Find Traces**. A trace of the 500 is marked as having errors. Open it for the same tree. To find one request, put `tessere.session.requestId=tick-…` in **Tags**, or `tessere.session.requestId=my-request` after the hand-made requests.
+4. **From a trace to its records.** In the trace panel, open a span. **Logs for this trace** shows the trace's records in Loki: the run's and the request's.
+5. **Jaeger's own UI.** Open <http://localhost:16686>, choose the **Service** "Hello, Telemetry" and **Find Traces**. A trace of the 500 is marked as having errors. Open it for the same tree. To find one request, put `tessere.session.requestId=clock-…` in **Tags**, or `tessere.session.requestId=my-request` after the hand-made requests.
 6. **Prometheus.** Open <http://localhost:9090> and run `sum by (http_response_status_code) (http_server_request_duration_seconds_count)` for the number of requests by status.
 
 ## Traces
 
 Open Jaeger at <http://localhost:16686> and choose the service **Hello, Telemetry**. The same traces are in Grafana's **Explore**, with the **Jaeger** data source.
 
-A tick's trace is a tree:
+A run's trace is a tree:
 
 ```
-schedule tick
-└─ workflow tick
+schedule clock
+└─ workflow customer
    ├─ step n, step id
    ├─ step ask
    │  └─ GET                        (client)
@@ -107,7 +107,7 @@ schedule tick
    └─ step answered, and step refused for an answer of 400 and above
 ```
 
-The tick's `Session` and the API's `Session` both set `requestId`, and the listeners' `traced` puts it on their spans as `tessere.session.requestId`. The tick's is `tick-` and its time, which it sends as the `x-request-id` header, so the server span has the same one.
+The schedule listener's `Session` and the API's `Session` both set `requestId`, and the listeners' `traced` puts it on their spans as `tessere.session.requestId`. The schedule listener's is `clock-` followed by the run's time, and the workflow sends it as the `x-request-id` header, so the server span has the same one.
 
 ## Logs
 
@@ -126,7 +126,7 @@ Only the errors:
 The sink sends levels in upper case. The service's `Logger` layout adds the request id to every record, so you can follow one request:
 
 ```
-{service_name="Hello, Telemetry"} | tessere_session_requestId="tick-…"
+{service_name="Hello, Telemetry"} | tessere_session_requestId="clock-…"
 ```
 
 Loki names attributes with underscores for dots. Each record's trace id is Loki's structured metadata, `trace_id`, and the **View trace** link next to it opens the trace beside the records. From a span of a trace in Grafana, **Logs for this trace** opens its records in Loki.
