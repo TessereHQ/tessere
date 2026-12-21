@@ -1,10 +1,10 @@
 import { createServer } from 'node:http';
 import type { IncomingHttpHeaders, Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { IEventEmitter } from '@tessere/core';
 import { RecordingTelemetry } from '@tessere/core';
-import { HttpConnectorRequestError } from '@tessere/connector-http';
+import { HttpConnector, HttpConnectorRequestError } from '@tessere/connector-http';
 import { OpenApiConnectorConfigError, OpenApiConnectorError } from './Errors';
 import { OpenApiConnector } from './OpenApiConnector';
 import type { OpenApiConnectorConfig } from './OpenApiConnector';
@@ -582,6 +582,20 @@ describe('OpenApiConnector', () => {
       await traced(telemetry).do({ operationId: 'getStock', params: { item: 'tea' } });
       expect(telemetry.spans).toEqual([]);
       expect(telemetry.measurements).toEqual([]);
+    });
+
+    it('builds no span attributes while telemetry is off, and gives them while it is on (OBS-006)', async () => {
+      const send = jest.spyOn(HttpConnector.prototype, 'do');
+      try {
+        await traced(new RecordingTelemetry(false)).do({ operationId: 'getStock', params: { item: 'tea' } });
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(send.mock.calls[0]?.[1]).not.toHaveProperty('spanAttributes');
+
+        await traced(new RecordingTelemetry()).do({ operationId: 'getStock', params: { item: 'tea' } });
+        expect(send.mock.calls[1]?.[1]).toHaveProperty('spanAttributes', { 'tessere.operation.id': 'getStock' });
+      } finally {
+        send.mockRestore();
+      }
     });
   });
 });

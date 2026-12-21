@@ -76,7 +76,7 @@ export class OpenApiConnector implements IConnector<OpenApiConnectorRequest, Htt
     private readonly description: string | undefined,
     private readonly config: OpenApiConnectorConfig,
     private readonly events: IEventEmitter<OpenApiConnectorEvent>,
-    telemetry?: ITelemetry,
+    private readonly telemetry?: ITelemetry,
     options: OpenApiConnectorOptions = {},
   ) {
     const { spec: _spec, ...http } = config;
@@ -150,7 +150,15 @@ export class OpenApiConnector implements IConnector<OpenApiConnectorRequest, Htt
       );
     }
     try {
-      return await this.http.do(prepared.request, prepared.options);
+      // The span's attributes are built only while telemetry is on (OBS-006).
+      const spanAttributes =
+        this.telemetry?.enabled === true && operation.id !== undefined
+          ? { 'tessere.operation.id': operation.id }
+          : undefined;
+      return await this.http.do(
+        prepared.request,
+        spanAttributes === undefined ? prepared.options : { ...prepared.options, spanAttributes },
+      );
     } catch (error) {
       if (error instanceof HttpConnectorRequestError) {
         throw new OpenApiConnectorError(

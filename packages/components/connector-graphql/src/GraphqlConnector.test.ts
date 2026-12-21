@@ -1,8 +1,10 @@
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { jest } from '@jest/globals';
 import type { IEventEmitter, SourceLocation } from '@tessere/core';
 import { RecordingTelemetry } from '@tessere/core';
+import { HttpConnector } from '@tessere/connector-http';
 import { GraphqlError } from '@tessere/graphql';
 import type { GraphqlConnectorConfig, GraphqlConnectorOptions, GraphqlConnectorRequest } from '.';
 import { GraphqlConnector, GraphqlQuery } from '.';
@@ -837,6 +839,22 @@ describe('GraphqlConnector', () => {
       await connector.do({ query: product, variables: { sku: 'x' } });
 
       expect(telemetry.spans).toEqual([]);
+    });
+
+    it('builds no span attributes while telemetry is off, and gives them while it is on (OBS-006)', async () => {
+      const send = jest.spyOn(HttpConnector.prototype, 'do');
+      try {
+        const off = traced(new RecordingTelemetry(false));
+        await off.connector.do({ query: off.product, variables: { sku: 'x' } });
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(send.mock.calls[0]?.[1]).not.toHaveProperty('spanAttributes');
+
+        const on = traced(new RecordingTelemetry());
+        await on.connector.do({ query: on.product, variables: { sku: 'x' } });
+        expect(send.mock.calls[1]?.[1]).toMatchObject({ spanAttributes: { 'graphql.operation.type': 'query' } });
+      } finally {
+        send.mockRestore();
+      }
     });
   });
 });

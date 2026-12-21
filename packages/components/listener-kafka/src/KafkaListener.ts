@@ -140,7 +140,13 @@ type Mode = {
 // How a message's handling ended, whether its offset is committed, and, after
 // a fault the script did not cause, in how many milliseconds it is handled
 // again.
-type Decision = { readonly reply: KafkaReply; readonly commit: boolean; readonly again?: number };
+// For a rejection, `rejected` is its reason, whenever it was decided.
+type Decision = {
+  readonly reply: KafkaReply;
+  readonly commit: boolean;
+  readonly again?: number;
+  readonly rejected?: string;
+};
 
 // Why a message is rejected: the reason and the problems its event gives, and
 // the error, which its debug point reports. `recorded` when the error is
@@ -692,7 +698,7 @@ export class KafkaListener implements IListener, IInjectable {
                 outcome === 'completed'
                   ? undefined
                   : decision.again === undefined
-                    ? (rejection?.reason ?? route.getCall().kind)
+                    ? (decision.rejected ?? route.getCall().kind)
                     : 'internal',
               'tessere.component.id': this.id,
             });
@@ -922,10 +928,13 @@ export class KafkaListener implements IListener, IInjectable {
         // runs: it waits for the script to change.
         await until(mode.signal);
       }
-      return { reply: { route: route.getId(), outcome: 'rejected', action: 'stop' }, commit: false };
+      return { reply: { route: route.getId(), outcome: 'rejected', action: 'stop' }, commit: false, rejected: reason };
     }
     const error = problems.map((item) => (typeof item === 'string' ? item : JSON.stringify(item))).join('; ');
-    return this.giveUp(route, message, action, 'rejected', { reason, error, attempts: 0 }, mode);
+    return {
+      ...(await this.giveUp(route, message, action, 'rejected', { reason, error, attempts: 0 }, mode)),
+      rejected: reason,
+    };
   }
 
   // Gives a message up: commits it, or first sends it to the dead-letter topic.
