@@ -35,15 +35,26 @@ A component that has a specific need for another unit records the reason in its 
 
 ## Telemetry
 
+A component's spans mirror the script (OBS-011): one for each block of the script that acts while it handles an event, that is tried, checks, calls, answers or runs, nested as the blocks nest, and none for a block that only holds others, such as `Routes` or `Steps`. For each such block:
+
+- **It names the span with Core's `blockSpan(type, id, { reference, source })`**, which gives the name as `debugName` gives it, as the block's frame in the debugger is named, and the attributes that say which block it is: `Route(order)`, `Handler` for a block without an id, and `HttpConnector(@shop)`, with `reference`, for a block that the script reaches through a reference, such as a step's `connector = @shop`; with `tessere.block.type`, `tessere.block.id`, and, from the block's `source` (its `$source`, which its type's manifest names in `construct.args`), `code.file.path` and `code.line.number`. A call block, such as a handler's `Workflow(@order)`, has no span of its own: the run or the call it starts is its span, named for the definition, with the `@`. A span's name never holds a value of an event, or the index of an item: those are attributes. `tessere.component.type` and `tessere.component.id` keep naming the instance that records the span, which the telemetry handle adds (TOTEL-010).
+- **It nests the span through the current one.** The code that tries the block starts its span, which is the child of the span current there, and runs the block's work in it, with `span.run` or `telemetry.span`, so that the spans of the blocks inside, started the same way, are its children, as is the span of a block that the script reaches through a reference from it, such as a step's connector. A block instance serves concurrent events, so a span is never kept in one: the code that tries the block holds it.
+- **It builds the name and attributes once (OBS-006).** They are the same for every event, so the component builds them the first time it records the block's span while telemetry is on, and keeps them, as `ConnectorStep` keeps its frame: never while telemetry is off.
+- **It gives the span its kind.** The span of an incoming event is the outermost span of the service's work, and the span of a call to another system the innermost of the call, which writes its own trace context into it. Both keep the kind and the attributes that their protocol's conventions give them, such as `server` or `client` and `http.route`. Every other span is `internal`.
+- **It records a tested condition.** A block whose condition is evaluated has a span, with the result as `tessere.condition`; a span whose condition is false ends at once, and doesn't fail. A block that is never tried has none.
+
 While a component's `$telemetry` is not `enabled`, as while telemetry is off, the component builds nothing for it (OBS-006): it starts no span, but uses `NOOP_SPAN`, or runs the work itself rather than through `span`; it records no measurement; and it builds no span name, attributes or carrier for them. It reads `enabled` where it would record, each time, since a handle is off until the service starts:
 
 ```ts
-const span = this.telemetry.enabled
-  ? this.telemetry.startSpan(`step ${id}`, { attributes: this.attributesOf(step) })
-  : NOOP_SPAN;
+let span: ISpan = NOOP_SPAN;
+if (this.telemetry.enabled) {
+  // Built for each step the first time telemetry is on, and kept: they are the same for every event.
+  const named = (this.named[id] ??= blockSpan(step.getType(), step.getId(), { source: step.getSource() }));
+  span = this.telemetry.startSpan(named.name, { attributes: named.attributes });
+}
 ```
 
-Attributes set on a span after it starts are built only when `span.isRecording()` is true, which is false while telemetry is off and while the trace isn't sampled. The component's tests check the rule with `new RecordingTelemetry(false)`, whose handles are off but still record what they are asked to: a component that follows it records nothing.
+Attributes set on a span after it starts are built only when `span.isRecording()` is true, which is false while telemetry is off and while the trace isn't sampled. The component's tests check its spans' names, parents, kinds and attributes with `RecordingTelemetry`, and the rule of OBS-006 with `new RecordingTelemetry(false)`, whose handles are off but still record what they are asked to: a component that follows it records nothing.
 
 ## Debugging
 

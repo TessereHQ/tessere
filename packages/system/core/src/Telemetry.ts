@@ -1,5 +1,8 @@
+import { debugName } from './Debugger';
 import type { Session } from './ExecutionContext';
+import { ScopeKey } from './ExecutionContext';
 import type { ILogger } from './Logger';
+import type { SourceLocation } from './ServiceModel';
 
 /** The value of an attribute of a span or a measurement: OpenTelemetry's primitive values, and lists of them. */
 export type TelemetryValue = string | number | boolean | readonly string[] | readonly number[] | readonly boolean[];
@@ -285,6 +288,57 @@ export function sessionAttributes(
   }
   return attributes;
 }
+
+/** The name and attributes of a block's span, as `blockSpan` gives them. */
+export type BlockSpan = {
+  readonly name: string;
+  readonly attributes: TelemetryAttributes;
+};
+
+/**
+ * The name and attributes of the span of a block of the script (OBS-011): the
+ * name as `debugName` gives it, such as `Route(order)`, `Handler`, or, with
+ * `reference`, `HttpConnector(@shop)` for a block that the script reaches
+ * through a reference; `tessere.block.type`; `tessere.block.id`, without `@`,
+ * for a block with an id; and, with `source`, for a block written in a
+ * script, where the block is defined: `code.file.path`, the file as the
+ * script names it, left out for a script without a file, and
+ * `code.line.number`, the line counted from 1, as an editor shows it, where
+ * `SourceLocation.line` counts from 0. A block's span has the same name and
+ * attributes for every event, so a component builds them the first time it
+ * records the block's span while telemetry is on, never while it is off
+ * (OBS-006), and keeps them. What it gives is frozen.
+ */
+export function blockSpan(
+  type: string,
+  id: string | undefined,
+  options?: { reference?: boolean | undefined; source?: SourceLocation | undefined },
+): BlockSpan {
+  const attributes: Record<string, TelemetryValue> = { 'tessere.block.type': type };
+  if (id !== undefined && id !== '') {
+    attributes['tessere.block.id'] = id;
+  }
+  const source = options?.source;
+  if (source !== undefined) {
+    if (source.file !== null) {
+      attributes['code.file.path'] = source.file;
+    }
+    attributes['code.line.number'] = source.line + 1;
+  }
+  return Object.freeze({ name: debugName(type, id, options), attributes: Object.freeze(attributes) });
+}
+
+/**
+ * The key under which an agent gives the span of a tool it calls the tool
+ * call's attributes (EXC-006), such as `gen_ai.tool.name` and
+ * `gen_ai.tool.call.id`. The tool's span is that of the run or the call that
+ * the tool starts, such as `Workflow(@find-order)` or
+ * `McpConnector(@github)` (OBS-011), so the component that starts it puts them
+ * on that span, beside its own attributes, which win where both name one, such
+ * as a sub-agent's `gen_ai.operation.name`, and runs what it calls without
+ * them, with `{}` under the key, so that no span inside carries them.
+ */
+export const TOOL_CALL = new ScopeKey<TelemetryAttributes>('toolCall');
 
 /** A span that records nothing. */
 export const NOOP_SPAN: ISpan = Object.freeze({

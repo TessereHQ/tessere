@@ -215,11 +215,19 @@ export const SENSITIVE_MASK = '‹sensitive›';
 export const SECRET_MASK = '‹secret›';
 
 /**
- * The name of a definition as the script writes it, and as the call stack
- * shows it: `Route(greet)` for a type with an id, `Handler` for one without.
+ * The name of a definition as the script writes it, as the call stack shows
+ * it and as its span is named (OBS-011): `Route(greet)` for a type with an
+ * id, `Handler` for one without, and, with `reference`, `HttpConnector(@shop)`
+ * for a definition that the script reaches through a reference, such as a
+ * step's `connector = @shop`. `id` is given without its `@`. A definition
+ * without an id can't be reached through a reference, so `reference` leaves
+ * its name as it is: `Handler`.
  */
-export function debugName(type: string, id?: string): string {
-  return id === undefined || id === '' ? type : `${type}(${id})`;
+export function debugName(type: string, id?: string, options?: { reference?: boolean | undefined }): string {
+  if (id === undefined || id === '') {
+    return type;
+  }
+  return options?.reference === true ? `${type}(@${id})` : `${type}(${id})`;
 }
 
 /**
