@@ -42,13 +42,14 @@ export function since(start: number): number {
 /**
  * The attributes of a span that say where its definition is written in the
  * script: `code.file.path`, the file as the script names it, and
- * `code.line.number`. None for a definition written in code.
+ * `code.line.number`, the line counted from 1, as an editor shows it, where
+ * `SourceLocation.line` counts from 0. None for a definition written in code.
  */
 export function sourceAttributes(source: SourceLocation | undefined): TelemetryAttributes {
   if (source === undefined) {
     return {};
   }
-  return { 'code.file.path': source.file ?? undefined, 'code.line.number': source.line };
+  return { 'code.file.path': source.file ?? undefined, 'code.line.number': source.line + 1 };
 }
 
 /** An error as event data: its code, for one that has one (CORE-004), and its message. */

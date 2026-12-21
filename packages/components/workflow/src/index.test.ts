@@ -2160,7 +2160,7 @@ describe('telemetry (OBS-003, OBS-004)', () => {
           'tessere.workflow.id': 'order',
           'tessere.session.id': 's1',
           'code.file.path': 'index.tess',
-          'code.line.number': 10,
+          'code.line.number': 11,
           'tessere.outcome': 'completed',
         },
         failure: undefined,
@@ -2178,7 +2178,7 @@ describe('telemetry (OBS-003, OBS-004)', () => {
       'tessere.step.type': 'DataStep',
       'tessere.workflow.id': 'order',
       'code.file.path': 'index.tess',
-      'code.line.number': 14,
+      'code.line.number': 15,
     });
     expect(telemetry.spans.every(({ endTime }) => endTime !== undefined)).toBe(true);
   });
@@ -3306,7 +3306,7 @@ describe('ForEachStep', () => {
     expect(telemetry.named('step users item')[0]?.attributes).toMatchObject({
       'tessere.step.id': 'users',
       'tessere.workflow.id': 'order',
-      'code.line.number': 14,
+      'code.line.number': 15,
     });
 
     telemetry.spans.length = 0;
