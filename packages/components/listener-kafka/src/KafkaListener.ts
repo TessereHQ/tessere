@@ -598,7 +598,8 @@ export class KafkaListener implements IListener, IInjectable {
       throw new Error(`${this.what} has no route for the topic '${message.topic}'`);
     }
     const { value, problem } = readMessage(message, first.format, first.keyFormat);
-    const received = Date.now();
+    // On the performance clock, as the telemetry times the spans under it.
+    const received = performance.timeOrigin + performance.now();
     return context.execute({ values: { message: value }, session: this.options.session }, (execution) => {
       // While telemetry is off, nothing is built for it (OBS-006).
       const on = this.telemetry.enabled;

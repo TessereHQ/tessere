@@ -161,7 +161,7 @@ describe('GrpcServer', () => {
     expect(greet.requestType.decode(received?.bytes ?? new Uint8Array())).toEqual({ name: 'Ann' });
     expect(received?.metadata).toEqual({ 'x-request-id': 'r1' });
     expect(received?.signal.aborted).toBe(false);
-    expect(received?.arrivedAt).toBeLessThanOrEqual(Date.now());
+    expect(received?.arrivedAt).toBeLessThanOrEqual(performance.timeOrigin + performance.now());
   });
 
   // Node's HTTP/2 joins a text name's values, and grpc-js splits a binary

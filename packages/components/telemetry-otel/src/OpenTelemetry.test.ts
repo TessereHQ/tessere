@@ -401,9 +401,195 @@ describe('OpenTelemetry', () => {
       }
     });
 
+    describe('times', () => {
+      // A wall clock's time, in milliseconds since the epoch.
+      const WALL = 1_800_000_000_000;
+
+      // The two clocks, which stand still where the test sets them: the
+      // performance clock's reading, `performance.now()`, and the wall
+      // clock's time, `Date.now()`. Each test restores them before it
+      // flushes.
+      function clocks(): { set: (reading: number, wall: number) => void; restore: () => void } {
+        let reading = 0;
+        let wall = 0;
+        const now = jest.spyOn(performance, 'now').mockImplementation(() => reading);
+        const date = jest.spyOn(Date, 'now').mockImplementation(() => wall);
+        return {
+          set: (at, time) => {
+            reading = at;
+            wall = time;
+          },
+          restore: () => {
+            now.mockRestore();
+            date.mockRestore();
+          },
+        };
+      }
+
+      // The time on the performance clock at a reading.
+      const at = (reading: number) => performance.timeOrigin + reading;
+
+      // Expects a span's start, or its end, to be a time to the microsecond,
+      // within which a sum of times since the epoch rounds.
+      function expectTime(nanos: string, time: number): void {
+        const difference = BigInt(nanos) - BigInt(Math.round(time * 1e6));
+        expect(difference >= -1000n && difference <= 1000n).toBe(true);
+      }
+
+      const start = (name: string) => receiver.span(name).startTimeUnixNano;
+      const end = (name: string) => receiver.span(name).endTimeUnixNano;
+
+      it('anchors a trace to the wall clock when it starts, and times its spans on the performance clock, to a fraction of a millisecond', async () => {
+        const telemetry = await started();
+        const handle = telemetry.forComponent(CONNECTOR);
+        const clock = clocks();
+
+        clock.set(1000, WALL);
+        const root = handle.startSpan('root', { kind: 'server' });
+        root.run(() => {
+          // The wall clock no longer counts for the trace's spans, wherever
+          // it goes.
+          for (const [index, name] of ['first', 'second', 'third'].entries()) {
+            clock.set(1000.25 * (index + 1), WALL + 7 - index * 5);
+            handle.startSpan(name).end();
+          }
+          clock.set(3001, WALL + 60_000);
+          const grandparent = handle.startSpan('grandparent');
+          grandparent.run(() => {
+            clock.set(3001.5, WALL - 60_000);
+            handle.startSpan('grandchild').end();
+          });
+          clock.set(3002, WALL);
+          grandparent.end();
+        });
+        clock.set(4000, WALL + 2);
+        root.end();
+        clock.restore();
+        await telemetry.flush();
+
+        expectTime(start('root'), WALL);
+        expectTime(end('root'), WALL + 3000);
+        expectTime(start('first'), WALL + 0.25);
+        expectTime(end('first'), WALL + 0.25);
+        expectTime(start('second'), WALL + 1000.5);
+        expectTime(start('third'), WALL + 2000.75);
+        expectTime(start('grandparent'), WALL + 2001);
+        expectTime(start('grandchild'), WALL + 2001.5);
+        expectTime(end('grandparent'), WALL + 2002);
+        expect(receiver.span('first').parentSpanId).toBe(receiver.span('root').spanId);
+        expect(receiver.span('grandchild').parentSpanId).toBe(receiver.span('grandparent').spanId);
+        // Siblings in the order they started, each after its parent.
+        const starts = ['root', 'first', 'second', 'third', 'grandparent', 'grandchild'].map((name) =>
+          BigInt(start(name)),
+        );
+        expect(starts).toEqual([...starts].sort((one, other) => (one < other ? -1 : one > other ? 1 : 0)));
+      });
+
+      it('takes a start and an end it is given on the performance clock, anchored as the trace is, never ending before the start', async () => {
+        const warnings = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const telemetry = await started();
+        const handle = telemetry.forComponent(CONNECTOR);
+        const clock = clocks();
+
+        // A request that arrived a tenth of a millisecond before its span
+        // starts.
+        clock.set(1000, WALL);
+        const request = handle.startSpan('request', { kind: 'server', startTime: at(999.9) });
+        request.run(() => {
+          clock.set(1500, WALL + 3);
+          const field = handle.startSpan('field', { startTime: at(1200.5) });
+          field.end(at(1300.25));
+          // An end before the start.
+          handle.startSpan('early', { startTime: at(1400) }).end(at(1399));
+        });
+        request.end(at(2000));
+        clock.restore();
+        await telemetry.flush();
+
+        expect(warnings).not.toHaveBeenCalled();
+        expectTime(start('request'), WALL - 0.1);
+        expectTime(end('request'), WALL + 1000);
+        expectTime(start('field'), WALL + 200.5);
+        expectTime(end('field'), WALL + 300.25);
+        expectTime(start('early'), WALL + 400);
+        expectTime(end('early'), WALL + 400);
+      });
+
+      it('anchors a span anew under the trace of an incoming event, or in a trace of its own', async () => {
+        const telemetry = await started();
+        const handle = telemetry.forComponent(CONNECTOR);
+        const clock = clocks();
+
+        clock.set(1000, WALL);
+        const local = handle.startSpan('local');
+        local.run(() => {
+          // The wall clock has run five seconds ahead of the performance
+          // clock since the local trace started.
+          clock.set(2000, WALL + 6000);
+          const incoming = handle.startSpan('incoming', {
+            kind: 'server',
+            parent: handle.extract({ traceparent: TRACEPARENT }),
+          });
+          incoming.run(() => {
+            clock.set(2000.5, WALL);
+            handle.startSpan('under incoming').end();
+          });
+          incoming.end();
+          clock.set(3000, WALL + 9000);
+          handle.startSpan('own', { root: true }).end();
+          clock.set(3000.5, WALL);
+          handle.startSpan('under local').end();
+        });
+        local.end();
+        clock.restore();
+        await telemetry.flush();
+
+        expectTime(start('local'), WALL);
+        expectTime(start('under local'), WALL + 2000.5);
+        expectTime(start('incoming'), WALL + 6000);
+        expectTime(start('under incoming'), WALL + 6000.5);
+        expectTime(start('own'), WALL + 9000);
+        expect(receiver.span('incoming').parentSpanId).toBe('00f067aa0ba902b7');
+        expect(receiver.span('under incoming').parentSpanId).toBe(receiver.span('incoming').spanId);
+      });
+
+      it('anchors each trace to the wall clock at its own start, however far the performance clock has drifted', async () => {
+        const telemetry = await started();
+        const handle = telemetry.forComponent(CONNECTOR);
+        const clock = clocks();
+
+        const traces = [
+          { reading: 1000, wall: WALL },
+          // An hour later on the wall clock, after the host was suspended
+          // for half of it, and the performance clock stood still.
+          { reading: 1_801_000, wall: WALL + 3_600_000 },
+        ];
+        for (const [index, { reading, wall }] of traces.entries()) {
+          clock.set(reading, wall);
+          const root = handle.startSpan(`root ${index}`);
+          root.run(() => {
+            clock.set(reading + 10.5, wall - 20);
+            handle.startSpan(`child ${index}`).end();
+          });
+          clock.set(reading + 11, wall + 20);
+          root.end();
+        }
+        clock.restore();
+        await telemetry.flush();
+
+        for (const [index, { wall }] of traces.entries()) {
+          expectTime(start(`root ${index}`), wall);
+          expectTime(start(`child ${index}`), wall + 10.5);
+          expectTime(end(`root ${index}`), wall + 11);
+        }
+      });
+    });
+
     it('renames a span, and does nothing to one that has ended', async () => {
       const telemetry = await started();
-      const span = telemetry.forComponent(CONNECTOR).startSpan('GET', { startTime: Date.now() - 1000 });
+      const span = telemetry
+        .forComponent(CONNECTOR)
+        .startSpan('GET', { startTime: performance.timeOrigin + performance.now() - 1000 });
       span.setName('GET /orders/{id}');
       expect(span.isRecording()).toBe(true);
       span.end();

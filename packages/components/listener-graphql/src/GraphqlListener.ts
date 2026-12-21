@@ -157,7 +157,7 @@ type Incoming = {
   readonly body: () => Promise<Buffer | undefined>;
   // Aborted when the client goes away.
   readonly signal: AbortSignal;
-  // In milliseconds since the epoch.
+  // In milliseconds since the epoch, on the performance clock.
   readonly arrivedAt: number;
   readonly port: number | undefined;
 };
@@ -249,9 +249,9 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-// Milliseconds since `start`, in milliseconds since the epoch, to a tenth.
+// Milliseconds since `start`, a time on the performance clock, to a tenth.
 function since(start: number): number {
-  return Math.round((Date.now() - start) * 10) / 10;
+  return Math.round((performance.timeOrigin + performance.now() - start) * 10) / 10;
 }
 
 // The first value of a header.
@@ -792,7 +792,7 @@ export class GraphqlListener implements IListener, IInjectable {
       headers: { accept: CLIENT_ACCEPT, 'content-type': 'application/json', ...given },
       body: () => Promise.resolve(bytes.length > this.maxBodySize ? undefined : bytes),
       signal: new AbortController().signal,
-      arrivedAt: Date.now(),
+      arrivedAt: performance.timeOrigin + performance.now(),
       port: undefined,
     });
     return { status: answer.status, ...(typeof answer.body === 'string' ? {} : answer.body) };
@@ -812,7 +812,8 @@ export class GraphqlListener implements IListener, IInjectable {
 
   // Answers a request of the server, unless its client goes away first.
   private async serveHttp(context: ListenerContext, request: IncomingMessage, response: ServerResponse): Promise<void> {
-    const arrivedAt = Date.now();
+    // On the performance clock, as the telemetry times the spans under it.
+    const arrivedAt = performance.timeOrigin + performance.now();
     const controller = new AbortController();
     response.on('close', () => {
       if (!response.writableFinished) {

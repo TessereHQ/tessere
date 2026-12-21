@@ -175,9 +175,9 @@ function plainAnswer(status: StatusName): Answered {
   return { answer: { status, message }, response: { code: status, ...(message === undefined ? {} : { message }) } };
 }
 
-// Milliseconds since `start`, in milliseconds since the epoch, to a tenth.
+// Milliseconds since `start`, a time on the performance clock, to a tenth.
 function since(start: number): number {
-  return Math.round((Date.now() - start) * 10) / 10;
+  return Math.round((performance.timeOrigin + performance.now() - start) * 10) / 10;
 }
 
 // The fields of an event's data that name what answered a call, those it has.
@@ -445,7 +445,7 @@ export class GrpcListener implements IListener, IInjectable {
       bytes,
       metadata: values,
       signal: new AbortController().signal,
-      arrivedAt: Date.now(),
+      arrivedAt: performance.timeOrigin + performance.now(),
     });
     return {
       code: answer.status,

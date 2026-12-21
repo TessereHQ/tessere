@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { connect } from 'node:net';
 import type { AddressInfo } from 'node:net';
-import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type {
   ExecutionStarter,
   ExecutionValues,
@@ -1802,6 +1802,26 @@ describe('GraphqlListener', () => {
           }) as unknown,
         }),
       ]);
+    });
+
+    it('starts the span of a request on the performance clock, which the spans under it start by', async () => {
+      // A wall clock a minute ahead of the performance clock, as after its
+      // host was suspended.
+      const wall = jest
+        .spyOn(Date, 'now')
+        .mockImplementation(() => performance.timeOrigin + performance.now() + 60_000);
+      try {
+        const url = await startedOf(listenerOf({}, resolvers()), contextOf(shop().resolve));
+        const before = performance.timeOrigin + performance.now();
+        await post(url, { query: ORDER_QUERY, variables: { id: 'o-17' } });
+
+        const [request] = telemetry.named('GraphqlListener(api)');
+        const [order] = telemetry.named('Query(order)');
+        expect(request?.startTime).toBeGreaterThanOrEqual(before);
+        expect(request?.startTime).toBeLessThanOrEqual(order?.startTime ?? -Infinity);
+      } finally {
+        wall.mockRestore();
+      }
     });
 
     it('puts the session values traced names on the span, and only those (LSN-011)', async () => {

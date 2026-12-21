@@ -63,7 +63,11 @@ export type HttpRequest = {
   readonly tls: { readonly certificate: ClientCertificate | null } | null;
   /** Aborted when the client goes away before it is answered. */
   readonly signal?: AbortSignal | undefined;
-  /** When it arrived, in milliseconds since 1970: now if not given. */
+  /**
+   * When it arrived, in milliseconds since the epoch on the performance
+   * clock, `performance.timeOrigin + performance.now()`, as a span's start
+   * is: now if not given.
+   */
   readonly arrivedAt?: number | undefined;
 };
 
@@ -91,7 +95,7 @@ export type SoapCall = {
   readonly client: { readonly certificate: ClientCertificate | null } | null;
   /** Aborted when the client goes away before it is answered. */
   readonly signal: AbortSignal;
-  /** When it arrived, in milliseconds since 1970. */
+  /** When it arrived, on the performance clock, as the request says. */
   readonly arrivedAt: number;
 };
 
@@ -140,7 +144,7 @@ export type SoapRejection = {
   readonly action: string;
   readonly httpHeaders: Readonly<Record<string, string | readonly string[]>>;
   readonly client: { readonly certificate: ClientCertificate | null } | null;
-  /** When it arrived, in milliseconds since 1970. */
+  /** When it arrived, on the performance clock, as the request says. */
   readonly arrivedAt: number;
 };
 
@@ -381,7 +385,7 @@ export class SoapServer {
   /** Answers one request, as though it came over HTTP. */
   async handle(request: HttpRequest): Promise<HttpAnswer> {
     const started = performance.now();
-    const arrivedAt = request.arrivedAt ?? Date.now();
+    const arrivedAt = request.arrivedAt ?? performance.timeOrigin + performance.now();
     const duration = (): number => Math.round(performance.now() - started);
     const [rawPath = '/', query = ''] = request.url.split('?', 2);
     const path = decodePath(rawPath);
