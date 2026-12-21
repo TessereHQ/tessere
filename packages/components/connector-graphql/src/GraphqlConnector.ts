@@ -307,7 +307,10 @@ export class GraphqlConnector implements IConnector<GraphqlConnectorRequest, Gra
           idempotent: type === 'query',
           eventPath: this.pathname,
           eventFields: fields,
-          spanAttributes: { 'graphql.operation.type': type, 'graphql.operation.name': operationName },
+          // Built only while telemetry is on (OBS-006).
+          ...(this.options.telemetry?.enabled === true
+            ? { spanAttributes: { 'graphql.operation.type': type, 'graphql.operation.name': operationName } }
+            : {}),
           span,
         },
       );
