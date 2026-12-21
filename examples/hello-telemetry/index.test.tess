@@ -10,12 +10,12 @@ TestSuite
             method = "GET"
             path = "/orders/1"
             headers
-              x-request-id = "tick-2026-12-15T07:00:00.000Z"
+              x-request-id = "clock-2026-12-15T07:00:00.000Z"
           response
             status = 200
     Listener(@jobs)
       event
-        schedule = "tick"
+        schedule = "clock"
         time = "2026-12-15T07:00:00Z"
     Expect
       reply
@@ -30,12 +30,12 @@ TestSuite
             method = "GET"
             path = "/orders/99"
             headers
-              x-request-id = "tick-2026-12-15T07:00:45.000Z"
+              x-request-id = "clock-2026-12-15T07:00:45.000Z"
           response
             status = 404
     Listener(@jobs)
       event
-        schedule = "tick"
+        schedule = "clock"
         time = "2026-12-15T07:00:45Z"
     Expect
       reply

@@ -5,7 +5,7 @@ Collector, which routes them to Loki (logs), Jaeger (traces) and Prometheus
 (metrics), with Grafana on top.
 
 The service is a small orders API, and a ScheduleListener that calls it every
-5 seconds, so there is always something to see. Each minute brings 12 ticks:
+5 seconds, so there is always something to see. Each minute brings 12 runs:
 
   10 are answered with 200: orders 1 and 2, in turn
   :45 asks for order 99, which doesn't exist: a 404. The client span of the
@@ -86,7 +86,7 @@ Service
       baseUrl = {{ config.warehouse_url }}
 
   // Listeners start in the order they are written: the API comes first, so it
-  // listens before the first tick calls it.
+  // listens before the first run calls it.
   HttpListener(api)
     Config
       port = {{ config.port }}
@@ -118,23 +118,23 @@ Service
               Responder(found)
                 body = {{ workflow.order }}
 
-  // Every 5 seconds, a tick that calls the API.
+  // Every 5 seconds, a run that calls the API.
   ScheduleListener(jobs)
-    // The tick's own records and its "schedule tick" span carry the request id
+    // The run's own records and its "schedule clock" span carry the request id
     // of the request it sends.
     Session
-      requestId = "tick-{{ schedule.time }}"
+      requestId = "clock-{{ schedule.time }}"
     traced = ["requestId"]
     Schedules
-      Schedule(tick)
+      Schedule(clock)
         cron = "*/5 * * * * *"
         timezone = "UTC"
-        Workflow(@tick)
+        Workflow(@customer)
           params
             time = {{ schedule.time }}
 
   // Asks for order 1 or 2 in turn; at :45 for order 99, at :55 for order 3.
-  Workflow(tick)
+  Workflow(customer)
     Params
       time: date-time
     Result: any
@@ -149,7 +149,7 @@ Service
           method = "GET"
           path = "/orders/{{ state.id }}"
           headers
-            x-request-id = "tick-{{ params.time }}"
+            x-request-id = "clock-{{ params.time }}"
       LogStep(answered)
         level = "info"
         message = "Order {{ state.id }}: {{ state.ask.status }}"
