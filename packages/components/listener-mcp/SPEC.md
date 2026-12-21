@@ -4,13 +4,13 @@ This document specifies the MCP listener, which lets agents elsewhere use a serv
 
 ## 1. Manifest
 
-| Script type            | Export              | Kind           | Constructed as                                                                                                                                      |
-| ---------------------- | ------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `McpListener`          | `McpListener`       | `listener`     | `(id, Config, @Logger, $events, $context, { description, session: Session, traced, telemetry: $telemetry, debug: $debug })`, then `setTools(Tools)` |
-| `McpListener/Workflow` | `McpTool`           | `call`         | `(id, $target, description, params, Progress, $source)`, with the id of the workflow it calls                                                       |
-| `McpListener/Agent`    | `McpTool`           | `call`         | `(id, $target, description, params, Progress, $source)`, with the id of the agent it calls                                                          |
-| `McpListener/Progress` | `ProgressOptions`   | `stream`       | `(events, nested, Events)`; it has no `nestedText`                                                                                                  |
-| `McpListener/Event`    | `ProgressEventForm` | `stream-event` | `(id, on, condition, data)`                                                                                                                         |
+| Script type            | Export              | Kind           | Constructed as                                                                                                                                                       |
+| ---------------------- | ------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `McpListener`          | `McpListener`       | `listener`     | `(id, Config, @Logger, $events, $context, { description, session: Session, traced, telemetry: $telemetry, debug: $debug, source: $source })`, then `setTools(Tools)` |
+| `McpListener/Workflow` | `McpTool`           | `call`         | `(id, $target, description, params, Progress, $source)`, with the id of the workflow it calls                                                                        |
+| `McpListener/Agent`    | `McpTool`           | `call`         | `(id, $target, description, params, Progress, $source)`, with the id of the agent it calls                                                                           |
+| `McpListener/Progress` | `ProgressOptions`   | `stream`       | `(events, nested, Events)`; it has no `nestedText`                                                                                                                   |
+| `McpListener/Event`    | `ProgressEventForm` | `stream-event` | `(id, on, condition, data)`                                                                                                                                          |
 
 Its `Config` holds `port`, `host` (`0.0.0.0`), `path` (`/mcp`), `drainTimeout` (10000 milliseconds), and `allowedHosts` and `allowedOrigins` (LMCP-010), each a list, or one text with commas between them, as an environment variable holds it. Its `Session` reads `request`; its tools' `params` read `request` and `session`. The class takes what a script may leave out in one last object, `McpListenerOptions` ([Constructors](../SPEC.md#constructors)). A `Progress` block's `Events` declare `x-tessere.firstMatch` with `per: on` (CORE-018), so that `tessere validate` warns about an `Event` block whose events the blocks above it, without a condition, always take first (DSL-127).
 
@@ -31,7 +31,7 @@ Its type declares `workers: all` ([the draft proposal for workers](../../../docs
 
 ## 3. Debugging
 
-The listener reports its debug points (CORE-011, DBG-011) through its handle, `$debug`, as [section 5 of the core SPEC](../../system/core/SPEC.md#5-debugging) describes. It has no routes: its tools take the events themselves, so each `tools/call` of a tool is a frame of its own, at the tool, named after it as the script writes it, `Workflow(id)` or `Agent(id)`, the first of its execution, whose thread is named as its span is, `tools/call find-orders`; and the tool's call point is its event's too. The workflow or agent it calls runs in the same execution, so its frames are held by the tool's, the first of them named as the tool's is, at its own definition. A `tools/list` request, and a call of a tool the listener doesn't have, run nothing of the script's but its tools' `params`, and have no frame.
+The listener reports its debug points (CORE-011, DBG-011) through its handle, `$debug`, as [section 5 of the core SPEC](../../system/core/SPEC.md#5-debugging) describes. It has no routes: its tools take the events themselves, so each `tools/call` of a tool is a frame of its own, at the tool, named after it as the script writes it, a reference, `Workflow(@id)` or `Agent(@id)`, as the span of its run is (OBS-011), the first of its execution, whose thread is named after the request, `tools/call find-orders`; and the tool's call point is its event's too. The workflow or agent it calls runs in the same execution, so its frames are held by the tool's, the first of them named as the tool's is, at its own definition. A `tools/list` request, and a call of a tool the listener doesn't have, run nothing of the script's but its tools' `params`, and have no frame.
 
 | Point     | At                                                                                                                                | Exposes                                                                                                               |
 | --------- | --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
@@ -48,12 +48,22 @@ The listener reports its debug points (CORE-011, DBG-011) through its handle, `$
 
 The type takes its telemetry handle as `$telemetry` (FW-016), which records nothing in a distribution without a telemetry provider, as [the draft proposal for OpenTelemetry](../../../docs/proposals/opentelemetry.md) describes. Every span carries `tessere.component.type` and `tessere.component.id`. Durations are given in milliseconds, which the engine exports in seconds (NFR-014).
 
-- **An MCP request**, `tools/call` or `tools/list`, is handled in a server span, named as MCP's conventions name it, `tools/call find-orders` or `tools/list`, with `mcp.method.name`, `gen_ai.tool.name`, `tessere.session.id`, and `tessere.session.<name>` for each `Session` value that `traced` names (LSN-011). It continues the trace its client sent in the request's `_meta`, as `traceparent` and `tracestate` (SEP-414), or else in the headers of the HTTP request. A tool whose workflow or agent fails fails the span, with `tessere.outcome`, `failed`; arguments the listener or the workflow refuses don't, with `tessere.outcome`, `rejected`, since the fault is the client's. A tool it is given to handle (`inject`) is called in such a span too. Neither the arguments nor the result are on it.
+Its spans mirror the script (OBS-011, [Telemetry](../SPEC.md#telemetry)):
+
+```text
+McpListener(assistant)                server   mcp.method.name = tools/call, gen_ai.tool.name = find-orders
+└─ Workflow(@find-orders) > …
+```
+
+- **An MCP request**, `tools/call` or `tools/list`, is handled in a server span, named for the listener as the script writes it, `McpListener(assistant)`, with `tessere.block.type`, `tessere.block.id`, and, for a listener written in a script, `code.file.path` and `code.line.number`, where it is written (its `$source`). It keeps the attributes of MCP's conventions, which their name for it, `tools/call find-orders` or `tools/list`, is made of: `mcp.method.name` and `gen_ai.tool.name`; and `tessere.session.id`, and `tessere.session.<name>` for each `Session` value that `traced` names (LSN-011). It continues the trace its client sent in the request's `_meta`, as `traceparent` and `tracestate` (SEP-414), or else in the headers of the HTTP request. A tool whose workflow or agent fails fails the span, with `tessere.outcome`, `failed`; arguments the listener or the workflow refuses don't, with `tessere.outcome`, `rejected`, since the fault is the client's. A tool it is given to handle (`inject`) is called in such a span too. Neither the arguments nor the result are on it.
+- **A `tools/call`** holds the span of its tool's run, `Workflow(@find-orders)` or `Agent(@assistant)`, which the workflow or agent names, since a call block and what it runs are one span: the tool has no span of its own. A `tools/list` reads every tool's description and parameters, and runs none, so it has the listener's span alone. The listener builds the span's name and attributes once, the first time telemetry records one.
 - **`mcp.server.operation.duration`**, a histogram of the duration of each request, with `mcp.method.name`, `gen_ai.tool.name`, and `error.type` for one that failed.
 
 A request that the listener refuses (LMCP-009), or one to another path, is not handled as an MCP request, and has neither.
 
-MCP's conventions are still in development, so these names may change (OBS-008).
+Its events are emitted in the listener's span, which their records carry: `tool.completed`, `tool.rejected` and `tool.failed`, and `progress.event.failed`, whose form fails in the tool's run, but which is the listener's event. On the HTTP transport, `session.unmapped` and `request.rejected` are emitted before the JSON-RPC method is read, so before the span starts, and have none. A tool it is given to handle (`inject`) has its span from the start, so its `session.unmapped` is in it too.
+
+MCP's conventions are still in development, so the names of their attributes and of the histogram may change (OBS-008).
 
 ## Status
 

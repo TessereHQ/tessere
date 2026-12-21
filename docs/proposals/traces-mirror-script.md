@@ -1,6 +1,6 @@
 # Proposal: Traces that mirror the script
 
-Status: draft, 2026-12-21. Nothing is implemented.
+Status: accepted and implemented, 2026-12-21, in its one phase ([#560](https://github.com/TessereHQ/tessere/issues/560)). The specification now holds its requirements: OBS-011 in [`SPEC.md`](../../SPEC.md), CORE-054 in the [core SPEC](../../packages/system/core/SPEC.md), and the Telemetry sections of the components' SPECs and of [`packages/components/SPEC.md`](../../packages/components/SPEC.md#telemetry). Where the implementation differs from this text, the specification is authoritative. Building it changed the draft in a few places, each noted where this text makes the statement.
 
 This proposal changes how Tessere's components name and nest their spans: one span for each block of the script that acts, named as the script writes it, nested as the blocks nest. It builds on [the draft proposal for OpenTelemetry](opentelemetry.md), whose span names it replaces, and whose kinds and attributes it keeps. That proposal is still a draft, and is amended to point here, as pull request #360 amended a draft. Span names are part of a component's public interface (OBS-008, which that proposal reserves), so the change is breaking for every component that records spans.
 
@@ -297,8 +297,8 @@ KafkaListener(orders)                 consumer   messaging.destination.name = or
    └─ Workflow(@place) > …                       run again, after the route's delay
 ```
 
-- **Routes are tried inside the consumer span.** The routes of a message's topic are tried in order by their conditions (`packages/components/listener-kafka/src/KafkaListener.ts:661-677`), before the consumer span starts today (`:575`, `:586`). That moves inside it. A condition that fails fails its route's span, and rejects the message.
-- **A message that no route takes** now has a span, with `tessere.outcome = skipped` and a false `Route` for each route of its topic, where today it has none (`:577`). `messaging.process.duration` leaves it out, as today (`:641`): metrics don't change.
+- **Routes are tried inside the consumer span.** The routes of a message's topic are tried in order by their conditions (`packages/components/listener-kafka/src/KafkaListener.ts:661-677`), before the consumer span starts today (`:575`, `:586`). That moves inside it. A condition or a mapping of the route's `params` that throws records the error on the route's own span, which fails with it, while the message's span keeps the reason of its rejection, `condition` or `mapping`.
+- **A message that no route takes** now has a span, with `tessere.outcome = skipped` (AMQP keeps its own value for it, `unmatched`) and a false `Route` for each route of its topic, where today it has none (`:577`). `messaging.process.duration` leaves it out, as today (`:641`): metrics don't change.
 - **A message that can't be read** is rejected by the first route of its topic, whose condition isn't evaluated (`:570-572`): that route's span has no `tessere.condition`.
 - **Running again.** A route that runs its workflow again, after a failure, gives a `Workflow(@place)` span for each run, siblings told apart by their order and status, since the runs have no attribute for their attempt. A message handled again after a fault the script didn't cause, or by whoever reads the partition next, is in a new consumer span.
 
@@ -306,12 +306,25 @@ KafkaListener(orders)                 consumer   messaging.destination.name = or
 
 ### 5.6 Apps
 
+A command that completes tries its outputs in order, and never an `Output(failed)` (APP-010):
+
 ```text
 Command(hello)                                 starts a trace   tessere.command.id = hello
 ├─ Workflow(@greet) > …
-├─ Output(failed)                              tessere.condition = false
+├─ Output(json)                                tessere.condition = false
 └─ Output(done)
 ```
+
+A command that fails tries only the outputs that replace the default, the command's `Output(failed)`, then the app's (APP-012):
+
+```text
+Command(hello)                                 starts a trace   failed
+├─ Workflow(@greet) > …                        failed
+├─ Output(failed)                              tessere.condition = false
+└─ Output(failed)                              the app's
+```
+
+(As drafted, this section had one tree with `Output(failed)` false, then `Output(done)`, a shape no run has.)
 
 ### 5.7 Connectors
 
@@ -332,9 +345,9 @@ ConnectorStep(publish)
 ```
 
 - **A connector with declared queries** (`MysqlConnector`, `PostgresConnector`, `Neo4jConnector`, `MongodbConnector`, `GraphqlConnector`) has an `internal` span for a call of one, which covers its retries, and a `client` span for the `Query` on each attempt, with the `db.*` or `http.*` attributes. The script writes the `Query` inside its connector, so its span is the connector's child.
-- **An attempt's client span starts when the attempt does**, before it has a connection, so that the wait for one from the pool is inside it, and a connection that fails fails that attempt's span. Today the span starts once the attempt has a connection, and a failed connection has none (`packages/components/connector-postgres/src/PostgresConnector.ts:637-662`); the wait keeps its own metric, `db.client.connection.wait_time`. The same holds for SQL of a step's own, whose connector's span is the attempt's.
+- **An attempt's client span starts when the attempt does**, before it has a connection, so that the wait for one from the pool is inside it, and a connection that fails fails that attempt's span. Today the span starts once the attempt has a connection, and a failed connection has none (`packages/components/connector-postgres/src/PostgresConnector.ts:637-662`); the wait keeps its own metric, `db.client.connection.wait_time`. The duration metric, `db.client.operation.duration`, still starts once a connection is had: only the span moves, and metrics don't change. The same holds for SQL of a step's own, whose connector's span is the attempt's.
 - **The conventions differ.** They describe one span for "the logical operation with all retries" ([Database spans](https://opentelemetry.io/docs/specs/semconv/database/database-spans/#database-client-span-duration)), a SHOULD. Here the attempt is the `client` span, as it is today, and the logical call is the connector's own, `internal`.
-- **Every other connector**, and a call without a query, is itself the `client` or `producer` span, for each attempt where it retries: `HttpConnector`, `OpenApiConnector`, `McpConnector`, `RedisConnector`, `GrpcConnector`, `SoapConnector`, `KafkaConnector`, `AmqpConnector`. `FilesystemConnector` stays `internal`.
+- **Every other connector**, and a call without a query, is itself the `client` or `producer` span, for each attempt where it retries: `HttpConnector`, `OpenApiConnector`, `McpConnector`, `RedisConnector`, `GrpcConnector`, `SoapConnector`, `KafkaConnector`, `AmqpConnector`; the last two don't retry (CONN-003), so a send has one span, with the client's own retries inside it. `FilesystemConnector` stays `internal`.
 - **Nothing sits between a client span and the other system.** It writes its own trace context into the call, so the other service's span is its direct child, which service graphs pair it with ([the Collector's servicegraph connector](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/connector/servicegraphconnector/connector.go), [Tempo's service graphs](https://grafana.com/docs/tempo/latest/metrics-from-traces/service_graphs/)).
 - **The connectors built on `HttpConnector`** give it their own name: `OpenApiConnector(@stock)`, and `GraphqlConnector(@api)` or `Query(@orders)`.
 
@@ -417,20 +430,20 @@ The new spans of the blocks inside, `Route(order)`, `Handler`, `Validator`, `Res
 
 The frame tables of [core's SPEC](../../packages/system/core/SPEC.md#5-debugging) and the trees above, side by side (DBG-011, DBG-013):
 
-| What runs                               | Frame                                                                   | Spans                                                            | Why they differ                                                                                                                        |
-| --------------------------------------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| An event a route takes                  | `Route(order)`, on the thread `GET /orders/1`                           | `HttpListener(api)` > `Route(order)`                             | The thread stands for the event. The listener's span is the event's on the wire, which no frame is                                     |
-| A run                                   | `Workflow(@order)`, `Agent(@support)`                                   | The same                                                         |                                                                                                                                        |
-| A run whose parameters are refused      | None                                                                    | `Workflow(@order)`, failed                                       | The run reaches no point to pause at; the span records the call that failed                                                            |
-| A connector step's call                 | `HttpConnector(@shop)`, at the step                                     | `ConnectorStep(ask)` > `HttpConnector(@shop)`                    | A step has no frame: its points are its workflow's, so stepping goes from step to step. It does work that takes time, so it has a span |
-| A call with a declared query            | `PostgresConnector(@db)`                                                | `PostgresConnector(@db)` > `Query(@order-by-id)` per attempt     | The frame holds the call's two points; the spans tell the call from each attempt on the wire                                           |
-| A prompt step's model                   | `AnthropicModel(@claude)`                                               | `PromptStep(summary)` > `AnthropicModel(@claude)`                | As a connector step's call                                                                                                             |
-| A switch's case                         | `SwitchStep(price) › Case(premium)`, `› Case 1` or `› Default`          | `SwitchStep(price)` > `Case(premium)` > its step                 | A frame's name joins two blocks, which spans keep apart. A case without an id is `Case`, without its position                          |
-| A for-each's item                       | `ForEachStep(users) › Item 3`                                           | `ForEachStep(users)` > `ConnectorStep`, `tessere.step.index = 3` | An index in a name would give every item a name of its own                                                                             |
-| An MCP tool                             | `Workflow(@find-order)` for the event, then for the run                 | `McpListener(assistant)` > `Workflow(@find-order)`               | The tool's frame is the event's, which holds its points; a call and its run are one span                                               |
-| An agent's tool                         | `Workflow(@find-order)`; `Connector(@github)` > `McpConnector(@github)` | `Workflow(@find-order)`; `McpConnector(@github)`                 | The same                                                                                                                               |
-| GraphQL fields                          | `Query(orders)`, `Field(Order.customer)`                                | The same                                                         | A field's span covers every item of a list; its frame, each                                                                            |
-| Handlers, validators, responders, steps | None: they have no points of their own, or theirs are their frame's     | A span each                                                      | They have no points to pause at, but they do work                                                                                      |
+| What runs                               | Frame                                                                   | Spans                                                            | Why they differ                                                                                                                                      |
+| --------------------------------------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An event a route takes                  | `Route(order)`, on the thread `GET /orders/1`                           | `HttpListener(api)` > `Route(order)`                             | The thread stands for the event. The listener's span is the event's on the wire, which no frame is                                                   |
+| A run                                   | `Workflow(@order)`, `Agent(@support)`                                   | The same                                                         |                                                                                                                                                      |
+| A run whose parameters are refused      | None                                                                    | `Workflow(@order)`, failed                                       | The run reaches no point to pause at; the span records the call that failed                                                                          |
+| A connector step's call                 | `HttpConnector(@shop)`, at the step                                     | `ConnectorStep(ask)` > `HttpConnector(@shop)`                    | A step has no frame: its points are its workflow's, so stepping goes from step to step. It does work that takes time, so it has a span               |
+| A call with a declared query            | `PostgresConnector(@db)`                                                | `PostgresConnector(@db)` > `Query(@order-by-id)` per attempt     | The frame holds the call's two points; the spans tell the call from each attempt on the wire                                                         |
+| A prompt step's model                   | `AnthropicModel(@claude)`                                               | `PromptStep(summary)` > `AnthropicModel(@claude)`                | As a connector step's call                                                                                                                           |
+| A switch's case                         | `SwitchStep(price) › Case(premium)`, `› Case 1` or `› Default`          | `SwitchStep(price)` > `Case(premium)` > its step                 | A frame's name joins two blocks, which spans keep apart. A case without an id is `Case`, without its position                                        |
+| A for-each's item                       | `ForEachStep(users) › Item 3`                                           | `ForEachStep(users)` > `ConnectorStep`, `tessere.step.index = 3` | An index in a name would give every item a name of its own                                                                                           |
+| An MCP tool                             | `Workflow(@find-order)` for the event, then for the run                 | `McpListener(assistant)` > `Workflow(@find-order)`               | The tool's frame is the event's, which holds its points; a call and its run are one span. The thread keeps its event's name, `tools/call find-order` |
+| An agent's tool                         | `Workflow(@find-order)`; `Connector(@github)` > `McpConnector(@github)` | `Workflow(@find-order)`; `McpConnector(@github)`                 | The same                                                                                                                                             |
+| GraphQL fields                          | `Query(orders)`, `Field(Order.customer)`                                | The same                                                         | A field's span covers every item of a list; its frame, each                                                                                          |
+| Handlers, validators, responders, steps | None: they have no points of their own, or theirs are their frame's     | A span each                                                      | They have no points to pause at, but they do work                                                                                                    |
 
 ## 6. Awkward cases
 
@@ -448,8 +461,8 @@ The frame tables of [core's SPEC](../../packages/system/core/SPEC.md#5-debugging
 
 **GraphQL fields: lists.** graphql-js calls a field's resolver once for each item of a list, outside the context of its parent's resolver, and nothing tells it which item is the last (`GraphqlListener.ts:1020-1058`). → One span for each field of a request by its response path with every list index replaced by `*`, so that `orders.*.items.*.product` is one span, however many orders and items:
 
-- **It nests under the span of its parent's path.** The listener keeps a request's spans by that key, and starts a field's span with `parentSpan.run(() => startSpan(…))`, since `SpanOptions.parent` takes only a trace from `extract` (`packages/system/core/src/Telemetry.ts:36`).
-- **It ends when its last item resolves.** The listener counts the items still pending for each key. The upstream instrumentation's `mergeItems` merges by the same key, "users.\*.name", but ends the span when the resolver that started it is done ([instrumentation-graphql](https://github.com/open-telemetry/opentelemetry-js-contrib/blob/main/packages/instrumentation-graphql/README.md)). A field's span may start after its parent's has ended, since a parent's resolver returns before its value's fields resolve.
+- **Its key holds the parent's type** too, `Query.orders.*.Order.customer`, so that the fields of two types at one path, as a list of an interface or a union has, are two spans. **It nests under the span of its parent's path.** The listener keeps a request's spans by that key, and starts a field's span with `parentSpan.run(() => startSpan(…))`, since `SpanOptions.parent` takes only a trace from `extract` (`packages/system/core/src/Telemetry.ts:36`).
+- **It ends when the request's execution settles, with the last item's end time.** (As drafted, it ended when its last item resolved; a key's pending count can drop to 0 and rise again as items of a list resolve at different times, so the listener ends the spans once `execute` settles, giving each the end time of its last item.) The listener counts the items still pending for each key. The upstream instrumentation's `mergeItems` merges by the same key, "users.\*.name", but ends the span when the resolver that started it is done ([instrumentation-graphql](https://github.com/open-telemetry/opentelemetry-js-contrib/blob/main/packages/instrumentation-graphql/README.md)). A field's span may start after its parent's has ended, since a parent's resolver returns before its value's fields resolve.
 - **It counts.** `tessere.field.count` gives the items it resolved. It fails if any failed, with `tessere.field.failed`, how many.
 - **What it holds.** Handlers and errors tried for its items are merged the same way, by its path and their block. What it calls for each item, such as a workflow, has a span each.
 
@@ -536,7 +549,7 @@ A log record takes the span that is current when it is built (`ExecutionContextS
 
 **The manifests:**
 
-- `$source` in `construct.args` for the ten listener types, the fourteen connector types, the three model types, `App`, and the `Query` types of the MySQL, Postgres, Neo4j, MongoDB and GraphQL connectors.
+- `$source` in `construct.args` for the ten listener types, the fourteen connector types, the three model types, and the `Query` types of the MySQL, Postgres, Neo4j, MongoDB and GraphQL connectors. The draft listed `App` too; it has no span, so it has no `$source`, and its commands, outputs and replacements have theirs.
 - `calls` that give the HTTP, OpenAPI, gRPC, SOAP and GraphQL listeners all their listener-level handlers, validators, and responders or errors (section 4.2).
 
 **The docs and the example:**

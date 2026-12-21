@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
-import type { IEventEmitter, ILogger } from '@tessere/core';
+import type { IEventEmitter, ILogger, SourceLocation } from '@tessere/core';
 import { RecordingTelemetry } from '@tessere/core';
 import type { KafkaProducerOptions, ProducedRecord, RecordPosition } from '@tessere/kafka';
 import { KafkaError } from '@tessere/kafka';
@@ -72,10 +72,14 @@ function logger(records: [string, string, unknown][] = []): ILogger {
 let emitted: Emitted;
 let telemetry: RecordingTelemetry;
 
+// Where the script defines the connector: line 7, as an editor counts.
+const source: SourceLocation = { file: 'shop.tess', importChain: [], line: 6, column: 2 };
+
 function connector(config: Partial<Config> = {}, records?: [string, string, unknown][]) {
   return new KafkaConnector('events', { brokers: 'kafka:9092', ...config }, logger(records), emitter(emitted), {
     description: "The shop's topics",
     telemetry: telemetry.handle('KafkaConnector', 'events'),
+    source,
   });
 }
 
@@ -172,25 +176,61 @@ describe('KafkaConnector', () => {
     ]);
   });
 
-  it('sends the trace of the send in each message, in place of any the step gives', async () => {
-    await connector().do({ topic: 'shop.orders', value: 'x', headers: { traceparent: 'mine', type: 'X' } });
-    const [span] = telemetry.named('send shop.orders');
-    expect(span).toMatchObject({
-      kind: 'producer',
-      attributes: {
-        'messaging.system': 'kafka',
-        'messaging.operation.name': 'send',
-        'messaging.operation.type': 'send',
-        'messaging.destination.name': 'shop.orders',
-        'messaging.destination.partition.id': '2',
-      },
-      failure: undefined,
-    });
+  it('sends each message in a producer span named for the connector as the script reaches it, beneath the span of the code that calls, and sends its own trace on in place of any the step gives', async () => {
+    const made = connector();
+    await telemetry
+      .handle('ConnectorStep', 'publish')
+      .span('ConnectorStep(publish)', {}, () =>
+        made.do({ topic: 'shop.orders', value: 'x', headers: { traceparent: 'mine', type: 'X' } }),
+      );
+    const [step, span] = telemetry.spans;
+    expect(span).toEqual(
+      expect.objectContaining({
+        name: 'KafkaConnector(@events)',
+        kind: 'producer',
+        parentSpanId: step?.spanId,
+        attributes: {
+          'tessere.component.type': 'KafkaConnector',
+          'tessere.component.id': 'events',
+          'tessere.block.type': 'KafkaConnector',
+          'tessere.block.id': 'events',
+          'code.file.path': 'shop.tess',
+          'code.line.number': 7,
+          'messaging.system': 'kafka',
+          'messaging.operation.name': 'send',
+          'messaging.operation.type': 'send',
+          'messaging.destination.name': 'shop.orders',
+          'messaging.destination.partition.id': '2',
+        },
+        failure: undefined,
+      }),
+    );
+    // The producer's span is the innermost of the call: its own trace goes on
+    // with each message, so that a consumer's span is its child, or links it.
     const headers = fake.sent[0]?.records[0]?.headers ?? [];
     expect(headers).toEqual([
       ['type', 'X'],
       ['traceparent', `00-${span?.traceId ?? ''}-${span?.spanId ?? ''}-01`],
     ]);
+  });
+
+  it('gives each send a span of its own, with one name for every topic, which holds no value of the step', async () => {
+    const made = connector();
+    await made.do({ topic: 'shop.orders', value: 'x' });
+    await made.do({ topic: 'shop.refunds', value: 'y' });
+    expect(telemetry.spans.map(({ name, attributes }) => [name, attributes['messaging.destination.name']])).toEqual([
+      ['KafkaConnector(@events)', 'shop.orders'],
+      ['KafkaConnector(@events)', 'shop.refunds'],
+    ]);
+    expect(telemetry.spans[0]?.parentSpanId).toBe(telemetry.spans[1]?.parentSpanId);
+  });
+
+  it('gives a connector made in code no place in a script', async () => {
+    await new KafkaConnector('events', { brokers: 'kafka:9092' }, logger(), emitter(emitted), {
+      telemetry: telemetry.handle('KafkaConnector', 'events'),
+    }).do({ topic: 'shop.orders', value: 'x' });
+    expect(telemetry.spans[0]?.name).toBe('KafkaConnector(@events)');
+    expect(Object.keys(telemetry.spans[0]?.attributes ?? {}).filter((name) => name.startsWith('code.'))).toEqual([]);
   });
 
   it('records how long each send took, and the messages it sent', async () => {
@@ -201,7 +241,7 @@ describe('KafkaConnector', () => {
       }),
     ]);
     expect(telemetry.values('messaging.client.sent.messages').map(({ value }) => value)).toEqual([2]);
-    expect(telemetry.named('send shop.orders')[0]?.attributes['messaging.batch.message_count']).toBe(2);
+    expect(telemetry.named('KafkaConnector(@events)')[0]?.attributes['messaging.batch.message_count']).toBe(2);
   });
 
   it('records no telemetry while it is off', async () => {
@@ -336,7 +376,7 @@ describe('KafkaConnector', () => {
         },
       ],
     ]);
-    expect(telemetry.named('send ordrs')[0]?.failure).toEqual({
+    expect(telemetry.named('KafkaConnector(@events)')[0]?.failure).toEqual({
       type: 'KAFKA_UNKNOWN_TOPIC',
       message: refused.message,
     });

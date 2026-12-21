@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
 import type {
+  BlockSpan,
   Config,
   Execution,
   IDebugger,
@@ -19,6 +20,7 @@ import type {
   WorkflowResult,
 } from '@tessere/core';
 import {
+  blockSpan,
   debugName,
   NOOP_DEBUGGER,
   NOOP_SPAN,
@@ -56,6 +58,8 @@ import {
   selectOperation,
   validateDocument,
 } from '@tessere/graphql';
+import type { Fault, SharedSpan } from './FieldSpans';
+import { RequestSpans } from './FieldSpans';
 import type { GraphqlErrorForm, GraphqlFieldAnswer } from './GraphqlErrorForm';
 import { BUILT_IN_ERRORS } from './GraphqlErrorForm';
 import type { GraphqlHandler } from './GraphqlHandler';
@@ -97,7 +101,12 @@ export type GraphqlListenerOptions = {
    * for none.
    */
   readonly traced?: readonly string[] | undefined;
-  /** A server span for each request, and its duration (OBS-003, OBS-004). Undefined to record nothing. */
+  /**
+   * A server span for each request, with the spans of the fields its
+   * resolvers resolve, and of the blocks they try, inside it, and the
+   * duration of requests (OBS-003, OBS-004, OBS-011). Undefined to record
+   * nothing.
+   */
   readonly telemetry?: ITelemetry | undefined;
   /**
    * Its debugger handle, `$debug`: in debug mode, each field a resolver
@@ -106,6 +115,12 @@ export type GraphqlListenerOptions = {
    * script (DBG-011). Undefined to report nothing.
    */
   readonly debug?: IDebugger | undefined;
+  /**
+   * Where the listener is written (`$source`), which the span of each request
+   * gives as `code.file.path` and `code.line.number` (OBS-011). Undefined for
+   * one written in code.
+   */
+  readonly source?: SourceLocation | undefined;
 };
 
 /** The events a GraphQL listener emits. */
@@ -162,12 +177,16 @@ type Outcome = {
 };
 
 // What the fields of a request share: its execution, its operation, once it
-// is known, and how many of its fields failed.
+// is known, how many of its fields failed, its span, the listener's, in which
+// the listener emits its own events, and the spans of its fields, which are
+// undefined while telemetry is off (OBS-011).
 type RequestState = {
   readonly context: ListenerContext;
   readonly execution: Execution;
   readonly request: Readonly<Record<string, unknown>>;
   readonly signal: AbortSignal;
+  readonly span: ISpan;
+  readonly spans: RequestSpans | undefined;
   operation: { readonly operation?: string; readonly operationName?: string };
   failures: number;
 };
@@ -191,11 +210,17 @@ type FieldValues = {
  * field ends with is shown as `Internal error`.
  */
 class FieldAnswer extends Error {
-  /** @param source The error of the script's that gives it, at which the reply's debug point is. Undefined for the listener's own. */
+  /**
+   * @param source The error of the script's that gives it, at which the reply's debug point is. Undefined for the listener's own.
+   * @param fault What failed the field, which it answers for the listener,
+   *   and which fails the spans it passes through (OBS-011). Undefined for an
+   *   error of the script's that answers the field as the script says.
+   */
   constructor(
     message: string,
     readonly extensions: Readonly<Record<string, unknown>>,
     readonly source?: SourceLocation,
+    readonly fault?: Fault,
   ) {
     super(message);
   }
@@ -355,6 +380,19 @@ export class GraphqlListener implements IListener, IInjectable {
   private byField = new Map<string, GraphqlResolver>();
   // The errors that replace those the listener gives itself, by id.
   private overrides = new Map<string, GraphqlErrorForm>();
+  // The listener's handlers and errors: a block of a resolver or a handler
+  // that is one of them is reached through an alias, such as
+  // `Handler(@check-token)`, which its span is named for (OBS-011).
+  private handlers: ReadonlySet<GraphqlHandler> = new Set();
+  private errors: ReadonlySet<GraphqlErrorForm> = new Set();
+  // The names and attributes of the spans of the listener, of the fields it
+  // resolves, by coordinate, and of the blocks they try, those reached
+  // through an alias apart, built the first time telemetry records one, and
+  // kept: they are the same for every request (OBS-011).
+  private named: BlockSpan | undefined;
+  private readonly fieldNames = new Map<string, BlockSpan>();
+  private readonly blocks = new WeakMap<object, BlockSpan>();
+  private readonly aliases = new WeakMap<object, BlockSpan>();
   private server: Server | undefined;
   private port: number | undefined;
   private stopping = false;
@@ -451,11 +489,21 @@ export class GraphqlListener implements IListener, IInjectable {
   }
 
   /**
+   * Sets the listener's handlers, which run only where a resolver refers to
+   * one, as `Handler(@check-token)`, which the runtime gives it as the same
+   * handler, so that the listener can tell the alias, which names its span
+   * (OBS-011).
+   */
+  setHandlers(handlers: readonly GraphqlHandler[] | undefined): void {
+    this.handlers = new Set(handlers);
+  }
+
+  /**
    * Sets the listener's errors. One whose id names an error the listener
    * gives a field itself, one of `BUILT_IN_ERRORS`, replaces it; resolvers
    * and handlers reuse the others, where the script writes `Error(@id)`,
-   * which the runtime gives them as the same error. The listener's handlers
-   * are not set: resolvers refer to them in the same way.
+   * which the runtime gives them as the same error, as one that replaces an
+   * error can be reused too.
    *
    * @throws Error for an error without an id, or two with the same id.
    */
@@ -478,6 +526,7 @@ export class GraphqlListener implements IListener, IInjectable {
       }
     }
     this.overrides = overrides;
+    this.errors = new Set(errors);
   }
 
   /**
@@ -795,8 +844,11 @@ export class GraphqlListener implements IListener, IInjectable {
   // `request` as its value, and the session the runtime gives from the
   // session mapping (EXC-004). The request has a server span (OBS-003),
   // from when it arrived until it is answered, which continues the trace
-  // its client sent, if any, and is named for its operation, once it is
-  // known.
+  // its client sent, if any. It is named for the listener, as the script
+  // writes it, `GraphqlListener(api)` (OBS-011), whatever operation the
+  // client chose, which its attributes give. Everything the execution does
+  // runs in it, the spans of its fields among them, and the listener emits
+  // its own events in it.
   private handle(context: ListenerContext, incoming: Incoming): Promise<Answer> {
     const { method, path, headers, signal, arrivedAt } = incoming;
     const served = path === this.path;
@@ -804,31 +856,43 @@ export class GraphqlListener implements IListener, IInjectable {
     return context.execute({ values: { request }, session: this.options.session }, (execution) => {
       // While telemetry is off, nothing is built for it (OBS-006).
       const on = this.telemetry.enabled;
-      const span = on
-        ? this.telemetry.startSpan(served ? `${method} ${this.path}` : method, {
-            kind: 'server',
-            parent: this.telemetry.extract(headers),
-            startTime: arrivedAt,
-            attributes: {
-              'http.request.method': method,
-              'http.route': served ? this.path : undefined,
-              'url.path': path,
-              'url.scheme': 'http',
-              'server.port': incoming.port,
-              ...sessionAttributes(execution.session, this.options.traced),
-            },
-          })
-        : NOOP_SPAN;
+      let span: ISpan = NOOP_SPAN;
+      if (on) {
+        const named = (this.named ??= blockSpan(TYPE, this.id, { source: this.options.source }));
+        span = this.telemetry.startSpan(named.name, {
+          kind: 'server',
+          parent: this.telemetry.extract(headers),
+          startTime: arrivedAt,
+          attributes: {
+            ...named.attributes,
+            'http.request.method': method,
+            'http.route': served ? this.path : undefined,
+            'url.path': path,
+            'url.scheme': 'http',
+            'server.port': incoming.port,
+            ...sessionAttributes(execution.session, this.options.traced),
+          },
+        });
+      }
       return span.run(async () => {
         try {
           if (execution.sessionError !== undefined) {
             this.events.emit('session.unmapped', { error: execution.sessionError });
           }
-          const state: RequestState = { context, execution, request, signal, operation: {}, failures: 0 };
+          const state: RequestState = {
+            context,
+            execution,
+            request,
+            signal,
+            span,
+            spans: on ? new RequestSpans(this.telemetry, span) : undefined,
+            operation: {},
+            failures: 0,
+          };
           let outcome: Outcome;
           try {
             outcome = served
-              ? await this.serve(state, incoming, span)
+              ? await this.serve(state, incoming)
               : {
                   event: 'request.unmatched',
                   data: { method, path, status: 404 },
@@ -864,7 +928,7 @@ export class GraphqlListener implements IListener, IInjectable {
   // How a request to the listener's path ends: read and checked as GraphQL
   // over HTTP says, then its operation run. With GraphiQL, a browser that
   // opens the path gets its page.
-  private async serve(state: RequestState, incoming: Incoming, span: ISpan): Promise<Outcome> {
+  private async serve(state: RequestState, incoming: Incoming): Promise<Outcome> {
     if (incoming.method === 'GET' && this.graphiql !== undefined && acceptsHtml(headerOf(incoming.headers, 'accept'))) {
       return {
         event: 'graphiql.served',
@@ -926,10 +990,10 @@ export class GraphqlListener implements IListener, IInjectable {
     const type = operationTypeOf(operation);
     const name = operation.name?.value;
     state.operation = { operation: type, ...(name === undefined ? {} : { operationName: name }) };
-    // The resolvers read the operation, and the span is named for it.
+    // The resolvers read the operation, and the request's span gives it. The
+    // span keeps its name, the listener's: the client chooses the operation.
     state.execution.set('request', { ...state.request, operation: type, operationName: name });
-    span.setName(name === undefined ? type : `${type} ${name}`);
-    span.setAttributes({ 'graphql.operation.type': type, 'graphql.operation.name': name });
+    state.span.setAttributes({ 'graphql.operation.type': type, 'graphql.operation.name': name });
     this.events.emit('request.received', state.operation);
     if (type === 'subscription') {
       return refused(
@@ -963,6 +1027,10 @@ export class GraphqlListener implements IListener, IInjectable {
         return { event: 'request.failed', data: state.operation, answer: httpError(500, INTERNAL.message) };
       }
       throw error;
+    } finally {
+      // No field is resolved after the operation has run: the spans of its
+      // fields end, each at the time its last item ended.
+      state.spans?.close();
     }
     if (result.data === undefined) {
       // An error of the request that graphql-js found, which the checks
@@ -1016,7 +1084,10 @@ export class GraphqlListener implements IListener, IInjectable {
   // field with a resolver runs it; a field of the query or the mutation
   // type without one is not implemented; any other reads the property of
   // its name of the object it is a field of, as GraphQL's default resolver
-  // does, which is checked against the field's type.
+  // does, which is checked against the field's type. A field without a
+  // resolver is no block of the script, and has no span: an error of the
+  // listener's that replaces the error it is answered with acts in the
+  // request's span (OBS-011).
   private readonly resolveField = (
     source: unknown,
     args: Readonly<Record<string, unknown>>,
@@ -1039,7 +1110,7 @@ export class GraphqlListener implements IListener, IInjectable {
     }
     const path = (): string => formatPath(responsePathAsArray(info.path));
     if (root) {
-      return this.notImplemented(state, values, { field, path: path() });
+      return this.notImplemented(state, values, { field, path: path() }, state.spans?.anchor(info.path));
     }
     const value = isRecord(source) && Object.hasOwn(source, info.fieldName) ? source[info.fieldName] : undefined;
     const problems = checkOutput(this.schema, value, info.returnType);
@@ -1047,12 +1118,13 @@ export class GraphqlListener implements IListener, IInjectable {
       return value;
     }
     const at = responsePathAsArray(info.path);
-    return this.fail(state, values, {
-      field,
-      path: path(),
-      reason: 'data',
-      problems: problems.map((problem) => describe(at, problem)),
-    }).then((answer) => {
+    return this.fail(
+      state,
+      values,
+      { field, path: path(), reason: 'data', problems: problems.map((problem) => describe(at, problem)) },
+      undefined,
+      state.spans?.anchor(info.path),
+    ).then((answer) => {
       throw answer;
     });
   };
@@ -1068,6 +1140,12 @@ export class GraphqlListener implements IListener, IInjectable {
   // `Field(Order.customer)`, on a thread named after the operation and the
   // field's path, from a point at the field to the reply with its value or
   // the error that answers it (DBG-011).
+  //
+  // The field has a span of the same name (OBS-011), which its items share:
+  // one for each field of the request, by its path, every index of a list
+  // as one, `orders.*.customer`, the child of the span of the field above
+  // it that has one. It gives how many items it resolved, and fails if any
+  // failed. What its handlers and its call do for an item runs in it.
   private resolve(
     resolver: GraphqlResolver,
     state: RequestState,
@@ -1079,40 +1157,125 @@ export class GraphqlListener implements IListener, IInjectable {
     const { operation, operationName } = state.operation;
     const named = operationName ?? operation;
     const source = resolver.getSource();
-    const frame = {
-      name:
-        info.parentType === info.schema.getQueryType()
-          ? debugName('Query', resolver.getId())
-          : info.parentType === info.schema.getMutationType()
-            ? debugName('Mutation', resolver.getId())
-            : debugName('Field', field),
-      thread: named === undefined ? path : `${named} ${path}`,
-      source,
-    };
-    return this.debug.frame(frame, async () => {
-      if (this.debug.enabled) {
-        const { request } = state.execution.values();
-        await this.debug.point({
-          name: 'event',
-          source,
-          values: { request, args: values.args, parent: values.parent },
-        });
+    const type =
+      info.parentType === info.schema.getQueryType()
+        ? 'Query'
+        : info.parentType === info.schema.getMutationType()
+          ? 'Mutation'
+          : 'Field';
+    // A field of a type by its coordinate, since a field's name is unique
+    // only within its type.
+    const id = type === 'Field' ? field : resolver.getId();
+    const frame = { name: debugName(type, id), thread: named === undefined ? path : `${named} ${path}`, source };
+    const shared = state.spans?.field(info.path, () => {
+      let built = this.fieldNames.get(field);
+      if (built === undefined) {
+        built = blockSpan(type, id, { source });
+        this.fieldNames.set(field, built);
       }
-      let value: unknown;
-      try {
-        value = await this.resolved(resolver, state, values, info, { field, path });
-      } catch (error) {
-        if (this.debug.enabled && error instanceof FieldAnswer) {
-          await this.reply(error.source ?? source, state, values, {
-            error: { message: error.message, extensions: error.extensions },
+      return built;
+    });
+    return this.within(shared, () =>
+      this.debug.frame(frame, async () => {
+        if (this.debug.enabled) {
+          const { request } = state.execution.values();
+          await this.debug.point({
+            name: 'event',
+            source,
+            values: { request, args: values.args, parent: values.parent },
           });
         }
-        throw error;
+        let value: unknown;
+        try {
+          value = await this.resolved(resolver, state, values, info, { field, path }, shared);
+        } catch (error) {
+          if (this.debug.enabled && error instanceof FieldAnswer) {
+            await this.reply(error.source ?? source, state, values, {
+              error: { message: error.message, extensions: error.extensions },
+            });
+          }
+          throw error;
+        }
+        if (this.debug.enabled) {
+          await this.reply(source, state, values, { value });
+        }
+        return value;
+      }),
+    );
+  }
+
+  // Runs the work of an item of a field in the span its items share, if
+  // telemetry is on, and notes how the item ended: failed, with what failed
+  // it, when the work throws, but for an error of the script's that answers
+  // the field as the script says (OBS-011).
+  private async within<T>(shared: SharedSpan | undefined, work: () => Promise<T>): Promise<T> {
+    if (shared === undefined) {
+      return work();
+    }
+    let result: T;
+    try {
+      result = await shared.span.run(work);
+    } catch (error) {
+      shared.settle(error instanceof FieldAnswer ? error.fault : { error });
+      throw error;
+    }
+    shared.settle(undefined);
+    return result;
+  }
+
+  // The span of a block tried for an item inside the span of another, a
+  // handler's or an error's, which the items share, named as the script
+  // writes it, `Handler`, `Error(missing)`, or, for one of the listener's own
+  // reached through an alias, `Handler(@check-token)`, whose `code.*` are
+  // where it is defined (OBS-011). Its name and attributes are built the
+  // first time, and kept. Undefined while telemetry is off.
+  private tried(
+    state: RequestState,
+    holder: SharedSpan | undefined,
+    block: object,
+    type: string,
+    id: string | undefined,
+    source: SourceLocation | undefined,
+    reference: boolean,
+  ): SharedSpan | undefined {
+    if (holder === undefined || state.spans === undefined) {
+      return undefined;
+    }
+    const names = reference ? this.aliases : this.blocks;
+    let named = names.get(block);
+    if (named === undefined) {
+      named = blockSpan(type, id, { reference, source });
+      names.set(block, named);
+    }
+    return state.spans.inside(holder, named);
+  }
+
+  // Tries an error for an item, in its span: whether its condition holds,
+  // which the span gives as `tessere.condition` if it has one, and, if it
+  // does, the answer it gives. One whose expressions fail fails its span.
+  private tryError(
+    form: GraphqlErrorForm,
+    tried: SharedSpan | undefined,
+    state: RequestState,
+    values: FieldValues,
+    replaced?: { readonly message: string; readonly code: string },
+  ): Promise<GraphqlFieldAnswer | undefined> {
+    return this.within(tried, async () => {
+      const scope = this.scope(state, values);
+      const holds = await form.matches(scope);
+      if (!form.isUnconditional()) {
+        tried?.holds(holds);
       }
-      if (this.debug.enabled) {
-        await this.reply(source, state, values, { value });
-      }
-      return value;
+      return holds ? await form.answer(scope, replaced) : undefined;
+    });
+  }
+
+  // Emits one of the listener's own events in the request's span, whose
+  // record carries it, whatever span of a field or a block is current: those
+  // are for what the script's blocks do (OBS-011).
+  private emit(state: RequestState, name: GraphqlListenerEvent, data: Readonly<Record<string, unknown>>): void {
+    state.span.run(() => {
+      this.events.emit(name, data);
     });
   }
 
@@ -1159,39 +1322,45 @@ export class GraphqlListener implements IListener, IInjectable {
     }
   }
 
-  // A field's value, from its resolver: see `resolve`.
+  // A field's value, from its resolver: see `resolve`. `field` is the span
+  // its items share, which each handler's and error's that it tries is the
+  // child of.
   private async resolved(
     resolver: GraphqlResolver,
     state: RequestState,
     values: FieldValues,
     info: GraphQLResolveInfo,
     ids: { readonly field: string; readonly path: string },
+    field: SharedSpan | undefined,
   ): Promise<unknown> {
     try {
       for (const handler of resolver.getHandlers()) {
-        await this.runHandler(handler, state, values, ids);
+        const reference = this.handlers.has(handler);
+        const tried = this.tried(state, field, handler, 'Handler', handler.getId(), handler.getSource(), reference);
+        await this.within(tried, () => this.runHandler(handler, state, values, ids, tried));
       }
       const call = resolver.getCall();
       const called = call === undefined ? ids : { ...ids, [call.kind]: call.getWorkflowId() };
       let result: unknown;
       if (call !== undefined) {
-        result = await this.run(call, state, values, called);
+        result = await this.run(call, state, values, called, field);
         values[call.kind] = result;
       }
-      await this.tryErrors(resolver.getErrors(), state, values, called);
+      await this.tryErrors(resolver.getErrors(), state, values, called, field);
       let value: unknown;
       try {
         value = await resolver.getValue(this.scope(state, values), result);
       } catch (error) {
         await this.failed(resolver.getSource(), state, values, error);
-        throw await this.fail(state, values, { ...called, reason: 'value', error: messageOf(error) });
+        throw await this.fail(state, values, { ...called, reason: 'value', error: messageOf(error) }, error, field);
       }
       const problems = checkOutput(this.schema, value, info.returnType);
       if (problems.length > 0) {
         const at = responsePathAsArray(info.path);
         const described = problems.map((problem) => describe(at, problem));
-        await this.failed(resolver.getSource(), state, values, new Error(described.join('; ')), { value });
-        throw await this.fail(state, values, { ...called, reason: 'data', problems: described });
+        const error = new Error(described.join('; '));
+        await this.failed(resolver.getSource(), state, values, error, { value });
+        throw await this.fail(state, values, { ...called, reason: 'data', problems: described }, error, field);
       }
       return value;
     } catch (error) {
@@ -1200,8 +1369,10 @@ export class GraphqlListener implements IListener, IInjectable {
       }
       // A fault the script did not cause: the operator needs the error
       // itself (LOG-021).
-      this.failedUnexpectedly({ ...state.operation, ...ids }, error);
-      throw await this.fail(state, values, { ...ids, reason: 'internal' });
+      state.span.run(() => {
+        this.failedUnexpectedly({ ...state.operation, ...ids }, error);
+      });
+      throw await this.fail(state, values, { ...ids, reason: 'internal' }, error, field);
     }
   }
 
@@ -1210,12 +1381,15 @@ export class GraphqlListener implements IListener, IInjectable {
   // values are added to the field's `vars`; and its errors, the first of
   // which whose condition holds answers the field. A store that fails fails
   // the field, without trying the errors, which only ever see what
-  // succeeded. A handler that doesn't answer lets the next one run.
+  // succeeded. A handler that doesn't answer lets the next one run. It runs
+  // in `tried`, the span that the items of its field share for it, the
+  // child of its field's.
   private async runHandler(
     handler: GraphqlHandler,
     state: RequestState,
     values: FieldValues,
     fields: Readonly<Record<string, unknown>>,
+    tried: SharedSpan | undefined,
   ): Promise<void> {
     const call = handler.getCall();
     const handlerId = handler.getId();
@@ -1227,14 +1401,14 @@ export class GraphqlListener implements IListener, IInjectable {
     // Its call's result is its own: what comes after it reads what it keeps.
     const own: FieldValues = { ...values, workflow: undefined, agent: undefined };
     if (call !== undefined) {
-      own[call.kind] = await this.run(call, state, own, ids);
+      own[call.kind] = await this.run(call, state, own, ids, tried);
     }
     let stored: Readonly<Record<string, unknown>> | undefined;
     try {
       stored = await handler.getStore(this.scope(state, own));
     } catch (error) {
       await this.failed(handler.getSource(), state, own, error);
-      throw await this.fail(state, own, { ...ids, reason: 'store', error: messageOf(error) });
+      throw await this.fail(state, own, { ...ids, reason: 'store', error: messageOf(error) }, error, tried);
     }
     if (stored !== undefined) {
       // A value that is undefined is left out; null is kept.
@@ -1242,23 +1416,28 @@ export class GraphqlListener implements IListener, IInjectable {
       values.vars = { ...values.vars, ...Object.fromEntries(given) };
       own.vars = values.vars;
     }
-    await this.tryErrors(handler.getErrors(), state, own, ids);
+    await this.tryErrors(handler.getErrors(), state, own, ids, tried);
   }
 
   // Runs the call of a resolver or a handler, with the parameters it maps
-  // from the field's values, and gives its result.
+  // from the field's values, and gives its result. The call has no span of
+  // its own: the run of what it calls, which the workflow or the agent
+  // starts, `Workflow(@order)`, the child of the span current here,
+  // `holder`'s, is the call's (OBS-011), and what it fails with fails
+  // `holder` too.
   private async run(
     call: WorkflowCall,
     state: RequestState,
     values: FieldValues,
     ids: Readonly<Record<string, unknown>>,
+    holder: SharedSpan | undefined,
   ): Promise<WorkflowResult> {
     let params: WorkflowRequest | undefined;
     try {
       params = await call.getParams(this.scope(state, values));
     } catch (error) {
       await this.failed(call.getSource(), state, values, error);
-      throw await this.fail(state, values, { ...ids, reason: 'mapping', error: messageOf(error) });
+      throw await this.fail(state, values, { ...ids, reason: 'mapping', error: messageOf(error) }, error, holder);
     }
     // A client that went away starts no more runs: nothing will be sent.
     if (state.signal.aborted) {
@@ -1281,37 +1460,40 @@ export class GraphqlListener implements IListener, IInjectable {
       // hasn't started, so the field's failure says what is wrong.
       if (error instanceof WorkflowParamsError) {
         await this.failed(call.getSource(), state, values, error, { params });
-        throw await this.fail(state, values, { ...ids, reason: 'parameters', problems: error.problems });
+        throw await this.fail(state, values, { ...ids, reason: 'parameters', problems: error.problems }, error, holder);
       }
       // The workflow or agent reports its own failure, with the error (WF-041).
-      throw await this.fail(state, values, { ...ids, reason: call.kind });
+      throw await this.fail(state, values, { ...ids, reason: call.kind }, error, holder);
     }
   }
 
   // Tries errors in order: the first whose condition holds answers the
-  // field with it. One whose expressions fail fails the field.
+  // field with it. One whose expressions fail fails the field. Each error
+  // tried has a span, the child of `holder`'s, the handler's or the
+  // field's, with the result of its condition, if it has one; those after
+  // the one that answers, never tried, have none (OBS-011).
   private async tryErrors(
     errors: readonly GraphqlErrorForm[],
     state: RequestState,
     values: FieldValues,
     ids: Readonly<Record<string, unknown>>,
+    holder: SharedSpan | undefined,
   ): Promise<void> {
     for (const form of errors) {
       const errorId = form.getId();
+      const tried = this.tried(state, holder, form, 'Error', errorId, form.getSource(), this.errors.has(form));
       let answer: GraphqlFieldAnswer | undefined;
       try {
-        const scope = this.scope(state, values);
-        if (await form.matches(scope)) {
-          answer = await form.answer(scope);
-        }
+        answer = await this.tryError(form, tried, state, values);
       } catch (error) {
         await this.failed(form.getSource(), state, values, error);
-        throw await this.fail(state, values, {
-          ...ids,
-          ...(errorId === undefined ? {} : { errorId }),
-          reason: 'error',
-          error: messageOf(error),
-        });
+        throw await this.fail(
+          state,
+          values,
+          { ...ids, ...(errorId === undefined ? {} : { errorId }), reason: 'error', error: messageOf(error) },
+          error,
+          holder,
+        );
       }
       if (answer !== undefined) {
         throw new FieldAnswer(answer.message, answer.extensions, form.getSource());
@@ -1332,20 +1514,24 @@ export class GraphqlListener implements IListener, IInjectable {
     };
   }
 
-  // A field that failed: it is answered with the error the listener gives
-  // itself, `Internal error`, or the error of the script's that replaces
-  // it, and field.failed says why.
+  // A field that failed, with `error`, which fails the spans it passes
+  // through: it is answered with the error the listener gives itself,
+  // `Internal error`, or the error of the script's that replaces it, which
+  // acts in `holder`, the span current where the field failed, and
+  // field.failed says why, in the request's span.
   private async fail(
     state: RequestState,
     values: FieldValues,
     data: Readonly<Record<string, unknown>>,
+    error: unknown,
+    holder: SharedSpan | undefined,
   ): Promise<FieldAnswer> {
     state.failures += 1;
-    const { answer, data: reported, failure } = await this.builtIn('internal', state, values, data);
+    const { answer, data: reported, failure } = await this.builtIn('internal', state, values, data, holder, { error });
     if (failure !== undefined) {
       await this.failed(failure.source, state, values, failure.error);
     }
-    this.events.emit('field.failed', reported);
+    this.emit(state, 'field.failed', reported);
     return answer;
   }
 
@@ -1356,11 +1542,16 @@ export class GraphqlListener implements IListener, IInjectable {
     state: RequestState,
     values: FieldValues,
     data: Readonly<Record<string, unknown>>,
+    holder: SharedSpan | undefined,
   ): Promise<never> {
-    const { answer, data: reported, failed } = await this.builtIn('not-implemented', state, values, data);
+    const {
+      answer,
+      data: reported,
+      failed,
+    } = await this.builtIn('not-implemented', state, values, data, holder, undefined);
     if (failed) {
       state.failures += 1;
-      this.events.emit('field.failed', reported);
+      this.emit(state, 'field.failed', reported);
     }
     throw answer;
   }
@@ -1368,12 +1559,23 @@ export class GraphqlListener implements IListener, IInjectable {
   // An error the listener gives a field itself: the error of the
   // listener's that replaces it, if there is one and its condition holds,
   // else its own (RSP-002). A replacement that fails is the script's error:
-  // the field gets the plain `Internal error`.
+  // the field gets the plain `Internal error`. `fault` is what failed the
+  // field, if anything did, which the answer carries.
+  //
+  // The replacement acts here, so its span is the child of `holder`'s, the
+  // span current where the listener builds the error: the handler's or the
+  // field's where the field failed, or the request's, for a field without a
+  // resolver. It is named as the error, without `@`, with the result of its
+  // condition, if it has one, and its items share it as a field's do
+  // (OBS-011). An error the listener gives itself, with no block, has no
+  // span.
   private async builtIn(
     id: 'internal' | 'not-implemented',
     state: RequestState,
     values: FieldValues,
     data: Readonly<Record<string, unknown>>,
+    holder: SharedSpan | undefined,
+    fault: Fault | undefined,
   ): Promise<{
     answer: FieldAnswer;
     data: Readonly<Record<string, unknown>>;
@@ -1382,19 +1584,19 @@ export class GraphqlListener implements IListener, IInjectable {
     failure?: { readonly source: SourceLocation | undefined; readonly error: unknown };
   }> {
     const plain = BUILT_IN_ERRORS[id] ?? INTERNAL;
-    const own = { answer: new FieldAnswer(plain.message, { code: plain.code }), data, failed: false };
+    const own = { answer: new FieldAnswer(plain.message, { code: plain.code }, undefined, fault), data, failed: false };
     const override = this.overrides.get(id);
     if (override === undefined) {
       return own;
     }
+    const tried = this.tried(state, holder, override, 'Error', id, override.getSource(), false);
     try {
-      const scope = this.scope(state, values);
-      if (!(await override.matches(scope))) {
+      const answer = await this.tryError(override, tried, state, values, plain);
+      if (answer === undefined) {
         return own;
       }
-      const answer = await override.answer(scope, plain);
       return {
-        answer: new FieldAnswer(answer.message, answer.extensions, override.getSource()),
+        answer: new FieldAnswer(answer.message, answer.extensions, override.getSource(), fault),
         data: { ...data, errorId: id },
         failed: false,
       };
@@ -1403,7 +1605,7 @@ export class GraphqlListener implements IListener, IInjectable {
       // replaced, for parameters or data, no longer say why.
       const { problems: _problems, ...rest } = data;
       return {
-        answer: new FieldAnswer(INTERNAL.message, { code: INTERNAL.code }),
+        answer: new FieldAnswer(INTERNAL.message, { code: INTERNAL.code }, undefined, fault ?? { error }),
         data: { ...rest, errorId: id, reason: 'error', error: messageOf(error) },
         failed: true,
         failure: { source: override.getSource(), error },

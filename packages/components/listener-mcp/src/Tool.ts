@@ -52,8 +52,10 @@ export class McpTool {
   }
 
   /**
-   * The name of its debug frames (DBG-011): its type as the script writes it,
-   * `Workflow` or `Agent`, as what it calls names itself, with its id.
+   * The type in the name of its debug frames (DBG-011): its type as the
+   * script writes it, `Workflow` or `Agent`, as what it calls names itself,
+   * which the frame's name gives with its id as a reference,
+   * `Workflow(@find-orders)`.
    */
   getDebugType(): string {
     const named = (this.target as Partial<{ getType(): string }>).getType;

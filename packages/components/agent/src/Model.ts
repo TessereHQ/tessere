@@ -97,7 +97,8 @@ export interface IModel {
   /**
    * Its type as scripts write it, such as `AnthropicModel` (CORE-001), which
    * names the debug frame of a prompt step's calls of it, as
-   * `AnthropicModel(claude)`. Undefined for `Model`.
+   * `AnthropicModel(@claude)`, and an `AbstractModel`'s spans. Undefined for
+   * `Model`.
    */
   getType?(): string;
   /** @throws AgentError with the code `MODEL_CALL_FAILED` if the provider cannot be reached, or rejects the call. */

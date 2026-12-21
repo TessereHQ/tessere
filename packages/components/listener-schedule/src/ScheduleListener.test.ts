@@ -10,6 +10,7 @@ import type {
   ListenerContext,
   LogInput,
   Session,
+  SourceLocation,
   WorkflowRequest,
   WorkflowResolver,
 } from '@tessere/core';
@@ -52,8 +53,15 @@ class Logs implements ILogger {
 
 class Events implements IEventEmitter {
   readonly emitted: { name: string; data: Record<string, unknown> }[] = [];
+  // The span current as each event was emitted, which the runtime's records
+  // carry (TOTEL-014), while a test gives `current`.
+  readonly spans: [string, string | undefined][] = [];
+  current: (() => string | undefined) | undefined;
   emit(name: string, data?: LogInput): void {
     this.emitted.push({ name, data: data as Record<string, unknown> });
+    if (this.current !== undefined) {
+      this.spans.push([name, this.current()]);
+    }
   }
 
   names(): string[] {
@@ -128,11 +136,28 @@ const fromSchedule: IResolver = {
 function scheduleOf(
   id: string,
   cron: string,
-  options: { timezone?: string; overlap?: Overlap; enabled?: boolean; params?: IResolver; agent?: boolean } = {},
+  options: {
+    timezone?: string;
+    overlap?: Overlap;
+    enabled?: boolean;
+    params?: IResolver;
+    agent?: boolean;
+    source?: SourceLocation;
+  } = {},
 ): Schedule {
   const workflow = options.agent === true ? undefined : new WorkflowCall('send-report', options.params);
   const agent = options.agent === true ? new AgentCall('digest-writer', options.params) : undefined;
-  return new Schedule(id, undefined, cron, options.timezone, options.overlap, options.enabled, workflow, agent);
+  return new Schedule(
+    id,
+    undefined,
+    cron,
+    options.timezone,
+    options.overlap,
+    options.enabled,
+    workflow,
+    agent,
+    options.source,
+  );
 }
 
 const listeners: ScheduleListener[] = [];
@@ -146,6 +171,7 @@ function listenerOf(
     traced?: readonly string[];
     telemetry?: ITelemetry;
     debug?: IDebugger;
+    source?: SourceLocation;
   } = {},
 ) {
   const logs = new Logs();
@@ -630,23 +656,27 @@ describe('a time it is given to handle (inject)', () => {
   });
 });
 
-describe('telemetry (OBS-003, OBS-004)', () => {
-  it('runs each time a schedule is due in a span that starts a trace, in which its workflow runs', async () => {
+describe('telemetry (OBS-003, OBS-004, OBS-011)', () => {
+  // Where the listener and its schedule are written, counted from 0.
+  const at = (line: number): SourceLocation => ({ file: 'index.tess', importChain: [], line, column: 3 });
+
+  it("runs each time a schedule is due in the listener's span, which starts a trace, and its schedule's, in which its workflow runs", async () => {
     const telemetry = new RecordingTelemetry();
     const inside: (string | undefined)[] = [];
     const { calls, resolve } = resolverOf(() => {
       inside.push(telemetry.current()?.spanId);
       return Promise.resolve('done');
     });
-    const { listener } = listenerOf([scheduleOf('nightly', '0 1 * * *')], {
+    const { listener } = listenerOf([scheduleOf('nightly', '0 1 * * *', { source: at(12) })], {
       telemetry: telemetry.handle('ScheduleListener', 'jobs'),
+      source: at(10),
     });
     await listener.start(contextOf(resolve));
     // A run started inside another span still starts a trace of its own.
     await telemetry.handle('Test').span('outer', {}, () => jest.advanceTimersByTimeAsync(60_000));
     expect(calls).toHaveLength(1);
 
-    const [run] = telemetry.named('schedule nightly');
+    const [run] = telemetry.named('ScheduleListener(jobs)');
     expect(run).toEqual(
       expect.objectContaining({
         kind: 'internal',
@@ -654,6 +684,10 @@ describe('telemetry (OBS-003, OBS-004)', () => {
         attributes: {
           'tessere.component.type': 'ScheduleListener',
           'tessere.component.id': 'jobs',
+          'tessere.block.type': 'ScheduleListener',
+          'tessere.block.id': 'jobs',
+          'code.file.path': 'index.tess',
+          'code.line.number': 11,
           'tessere.schedule.id': 'nightly',
           'tessere.session.id': 's1',
           'tessere.outcome': 'completed',
@@ -661,7 +695,25 @@ describe('telemetry (OBS-003, OBS-004)', () => {
         failure: undefined,
       }),
     );
-    expect(inside).toEqual([run?.spanId]);
+    const [schedule] = telemetry.named('Schedule(nightly)');
+    expect(schedule).toEqual(
+      expect.objectContaining({
+        kind: 'internal',
+        traceId: run?.traceId,
+        parentSpanId: run?.spanId,
+        attributes: {
+          'tessere.component.type': 'ScheduleListener',
+          'tessere.component.id': 'jobs',
+          'tessere.block.type': 'Schedule',
+          'tessere.block.id': 'nightly',
+          'code.file.path': 'index.tess',
+          'code.line.number': 13,
+        },
+        failure: undefined,
+      }),
+    );
+    expect(schedule?.endTime).toBeDefined();
+    expect(inside).toEqual([schedule?.spanId]);
     expect(telemetry.values('tessere.listener.run.duration').map(({ attributes }) => attributes)).toEqual([
       { 'tessere.component.id': 'jobs', 'tessere.schedule.id': 'nightly', 'tessere.outcome': 'completed' },
     ]);
@@ -680,29 +732,88 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     await listener.start(contextOf(resolverOf(() => Promise.resolve('done')).resolve));
     await jest.advanceTimersByTimeAsync(60_000);
 
-    const [run] = telemetry.named('schedule nightly');
+    const [run] = telemetry.named('ScheduleListener(jobs)');
     expect(run?.attributes).toMatchObject({ 'tessere.session.id': 's1', 'tessere.session.job': 'nightly' });
     expect(run?.attributes).not.toHaveProperty(['tessere.session.customer']);
+    // The session's attributes are the event's, on the listener's span alone.
+    expect(telemetry.named('Schedule(nightly)')[0]?.attributes).not.toHaveProperty(['tessere.session.id']);
     expect(telemetry.measurements.flatMap(({ attributes }) => Object.keys(attributes))).not.toContain(
       'tessere.session.job',
     );
   });
 
-  it('fails the span of a run that fails, or whose parameters are refused', async () => {
+  it("fails the listener's and the schedule's spans of a run that fails, or whose parameters are refused or can't be mapped", async () => {
     const telemetry = new RecordingTelemetry();
     const { resolve } = resolverOf((id) =>
       Promise.reject(
         id === 'send-report' ? new WorkflowParamsError('send-report', [{ message: 'day is required' }]) : new Error(),
       ),
     );
-    const { listener } = listenerOf([scheduleOf('nightly', '0 1 * * *')], {
-      telemetry: telemetry.handle('ScheduleListener', 'jobs'),
-    });
+    const unmapped: IResolver = { resolve: () => Promise.reject(new Error('No day')) };
+    const { listener } = listenerOf(
+      [scheduleOf('nightly', '0 1 * * *'), scheduleOf('digest', '0 1 * * *', { agent: true, params: unmapped })],
+      { telemetry: telemetry.handle('ScheduleListener', 'jobs') },
+    );
     await listener.start(contextOf(resolve));
     await jest.advanceTimersByTimeAsync(60_000);
-    const [run] = telemetry.spans;
-    expect(run?.failure?.type).toBe('WORKFLOW_INVALID_PARAMS');
+    // A listener and schedules built in code have no place in a script.
+    expect(
+      telemetry.spans.map(({ name, failure, attributes }) => [name, failure?.type, attributes['code.line.number']]),
+    ).toEqual([
+      ['ScheduleListener(jobs)', 'WORKFLOW_INVALID_PARAMS', undefined],
+      ['Schedule(nightly)', 'WORKFLOW_INVALID_PARAMS', undefined],
+      ['ScheduleListener(jobs)', 'Error', undefined],
+      ['Schedule(digest)', 'Error', undefined],
+    ]);
+    const [run, schedule] = telemetry.spans;
     expect(run?.attributes['tessere.outcome']).toBe('failed');
+    expect(schedule?.attributes).not.toHaveProperty(['tessere.outcome']);
+  });
+
+  it("emits its events in the listener's span, and maps the call's parameters and runs it in the schedule's", async () => {
+    const telemetry = new RecordingTelemetry();
+    const current = () => telemetry.current()?.spanId;
+    const mapped: (string | undefined)[] = [];
+    const params: IResolver = {
+      resolve: () => {
+        mapped.push(current());
+        return Promise.resolve({ day: 'today' });
+      },
+    };
+    const inside: (string | undefined)[] = [];
+    const { resolve } = resolverOf((_id, given) => {
+      inside.push(current());
+      return (given as { day?: string } | undefined)?.day === 'today'
+        ? Promise.resolve('done')
+        : Promise.reject(new Error('Down'));
+    });
+    const { listener, events } = listenerOf(
+      [scheduleOf('nightly', '0 1 * * *', { params }), scheduleOf('broken', '0 1 * * *')],
+      {
+        session: { resolve: () => Promise.reject(new Error('No session')) },
+        telemetry: telemetry.handle('ScheduleListener', 'jobs'),
+      },
+    );
+    events.current = current;
+    await listener.start(contextOf(resolve));
+    await jest.advanceTimersByTimeAsync(60_000);
+
+    const [nightly, broken] = telemetry.named('ScheduleListener(jobs)');
+    const [ownNightly] = telemetry.named('Schedule(nightly)');
+    const [ownBroken] = telemetry.named('Schedule(broken)');
+    expect(events.spans.filter(([, span]) => span === nightly?.spanId).map(([name]) => name)).toEqual([
+      'session.unmapped',
+      'run.started',
+      'run.completed',
+    ]);
+    expect(events.spans.filter(([, span]) => span === broken?.spanId).map(([name]) => name)).toEqual([
+      'session.unmapped',
+      'run.started',
+      'run.failed',
+    ]);
+    expect(events.spans).toHaveLength(6);
+    expect(mapped).toEqual([ownNightly?.spanId]);
+    expect(inside).toEqual([ownNightly?.spanId, ownBroken?.spanId]);
   });
 
   it('makes no span for a time it skips while the last run is still going, and counts it', async () => {
@@ -717,7 +828,7 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     running.resolve('synced');
     await jest.advanceTimersByTimeAsync(0);
 
-    expect(telemetry.spans.map(({ name }) => name)).toEqual(['schedule sync']);
+    expect(telemetry.spans.map(({ name }) => name)).toEqual(['ScheduleListener(jobs)', 'Schedule(sync)']);
     expect(
       telemetry.values('tessere.schedule.runs.skipped').map(({ value, attributes }) => [value, attributes]),
     ).toEqual([[1, { 'tessere.schedule.id': 'sync', 'tessere.reason': 'overlap' }]]);

@@ -1,5 +1,14 @@
-import type { Config, IConnector, IEventEmitter, IHistogram, ILogger, ITelemetry } from '@tessere/core';
-import { NOOP_TELEMETRY } from '@tessere/core';
+import type {
+  BlockSpan,
+  Config,
+  IConnector,
+  IEventEmitter,
+  IHistogram,
+  ILogger,
+  ITelemetry,
+  SourceLocation,
+} from '@tessere/core';
+import { blockSpan, NOOP_TELEMETRY } from '@tessere/core';
 import type {
   ClientSecurity,
   ClientTlsSettings,
@@ -96,6 +105,8 @@ export type SoapConnectorOptions = {
   readonly description?: string | undefined;
   /** A client span for each attempt of a call, and its duration (OBS-003, OBS-004). Undefined to record nothing. */
   readonly telemetry?: ITelemetry | undefined;
+  /** Where the script defines the connector, its `$source`, for its spans. Undefined for one made in code. */
+  readonly source?: SourceLocation | undefined;
 };
 
 const TYPE = 'SoapConnector';
@@ -175,6 +186,10 @@ export class SoapConnector implements IConnector<SoapConnectorRequest, SoapConne
   private readonly telemetry: ITelemetry;
   private readonly durations: IHistogram;
   private readonly server: { readonly address: string; readonly port: number };
+  private readonly source: SourceLocation | undefined;
+  // The name and attributes of each attempt's span, built the first time
+  // telemetry is on, and kept, since they are the same for every call.
+  private named: BlockSpan | undefined;
 
   /**
    * @param logger The system log, for its warnings.
@@ -246,6 +261,7 @@ export class SoapConnector implements IConnector<SoapConnectorRequest, SoapConne
     this.timeout = config.timeout;
     this.description = options.description;
     this.telemetry = options.telemetry ?? NOOP_TELEMETRY;
+    this.source = options.source;
     this.client = new SoapClient({
       what,
       contract: this.contract,
@@ -391,8 +407,11 @@ export class SoapConnector implements IConnector<SoapConnectorRequest, SoapConne
     return { operation: request.operation, body: request.body, headers: request.headers, httpHeaders, timeout };
   }
 
-  // One attempt of a call, in a client span of its own, which carries its
-  // trace on in the call's HTTP headers.
+  // One attempt of a call, in a client span of its own, named for the
+  // connector as the script reaches it, through a reference,
+  // `SoapConnector(@crm)` (OBS-011), with the attributes that the
+  // conventions' name is made of, the service and the operation. It carries
+  // its trace on in the call's HTTP headers.
   private async attempt(
     attempt: SoapAttempt,
     run: (httpHeaders?: Record<string, string>) => Promise<SoapResponse>,
@@ -408,16 +427,19 @@ export class SoapConnector implements IConnector<SoapConnectorRequest, SoapConne
       'server.address': this.server.address,
       'server.port': this.server.port,
     };
+    this.named ??= blockSpan(TYPE, this.id, { reference: true, source: this.source });
+    const named = this.named;
     const start = performance.now();
     // The span fails for a fault, or an HTTP status of an error, as
     // OpenTelemetry's conventions for a client's spans say, and for a call
     // that got no answer: the error leaves the span as a value, so that the
     // span takes the type given, not the error's.
     const outcome = await this.telemetry.span(
-      `${this.contract.service.name.local}/${attempt.operation.name}`,
+      named.name,
       {
         kind: 'client',
         attributes: {
+          ...named.attributes,
           ...attributes,
           'tessere.soap.version': this.endpoint.version,
           'tessere.attempt': attempt.attempt > 1 ? attempt.attempt : undefined,

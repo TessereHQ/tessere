@@ -3,6 +3,7 @@ import type { IncomingHttpHeaders, Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
 import type { IEventEmitter } from '@tessere/core';
+import { RecordingTelemetry } from '@tessere/core';
 import { HttpConnectorRequestError } from '@tessere/connector-http';
 import { OpenApiConnectorConfigError, OpenApiConnectorError } from './Errors';
 import { OpenApiConnector } from './OpenApiConnector';
@@ -521,6 +522,66 @@ describe('OpenApiConnector', () => {
       expect(failure.cause).toBeInstanceOf(HttpConnectorRequestError);
       expect(events.emitted.map(({ name }) => name)).toEqual(['document.checked', 'call.retried', 'call.failed']);
       expect(events.emitted.at(-1)?.data).toMatchObject({ operationId: 'getStock', method: 'GET' });
+    });
+  });
+
+  describe('telemetry (OBS-003, OBS-011)', () => {
+    const traced = (telemetry: RecordingTelemetry, overrides: Partial<OpenApiConnectorConfig> = {}): OpenApiConnector =>
+      new OpenApiConnector(
+        'warehouse',
+        undefined,
+        { spec, baseUrl, ...overrides },
+        new Events(),
+        telemetry.handle('OpenApiConnector', 'warehouse'),
+        { source: { file: 'shop.tess', importChain: [], line: 41, column: 2 } },
+      );
+
+    it('makes each attempt a client span named for the connector as the script reaches it, with the operation', async () => {
+      const telemetry = new RecordingTelemetry();
+      await telemetry
+        .handle('ConnectorStep', 'stock')
+        .span('ConnectorStep(stock)', {}, () =>
+          traced(telemetry).do({ operationId: 'getStock', params: { item: 'tea' } }),
+        );
+
+      const [step, call] = telemetry.spans;
+      expect(call).toEqual(
+        expect.objectContaining({
+          name: 'OpenApiConnector(@warehouse)',
+          kind: 'client',
+          parentSpanId: step?.spanId,
+          attributes: expect.objectContaining({
+            'tessere.component.type': 'OpenApiConnector',
+            'tessere.component.id': 'warehouse',
+            'tessere.block.type': 'OpenApiConnector',
+            'tessere.block.id': 'warehouse',
+            'code.file.path': 'shop.tess',
+            'code.line.number': 42,
+            'http.request.method': 'GET',
+            'url.template': '/stock/{item}',
+            'tessere.operation.id': 'getStock',
+            'http.response.status_code': 200,
+          }) as unknown,
+        }),
+      );
+      expect(received[0]?.headers.traceparent).toBe(`00-${call?.traceId ?? ''}-${call?.spanId ?? ''}-01`);
+    });
+
+    it('makes a span for each attempt, with the same name', async () => {
+      const telemetry = new RecordingTelemetry();
+      drop = 1;
+      await traced(telemetry, { retryCount: 1 }).do({ operationId: 'getStock', params: { item: 'tea' } });
+      expect(telemetry.spans.map(({ name, attributes }) => [name, attributes['http.request.resend_count']])).toEqual([
+        ['OpenApiConnector(@warehouse)', undefined],
+        ['OpenApiConnector(@warehouse)', 1],
+      ]);
+    });
+
+    it('records nothing while telemetry is off', async () => {
+      const telemetry = new RecordingTelemetry(false);
+      await traced(telemetry).do({ operationId: 'getStock', params: { item: 'tea' } });
+      expect(telemetry.spans).toEqual([]);
+      expect(telemetry.measurements).toEqual([]);
     });
   });
 });

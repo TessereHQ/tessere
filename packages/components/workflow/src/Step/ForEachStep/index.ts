@@ -56,9 +56,11 @@ type Runs = (StepOutcome | undefined)[];
  * ended, and no item starts after it; of several, the first in the order of
  * the list.
  *
- * Each run is in the scope of the for-each with the item's index, and in a
- * span of its own; in debug mode, in a frame of its own, named after its
- * index, on a thread of its own when runs overlap (DBG-011).
+ * Each run is in the scope of the for-each with the item's index, and in the
+ * span of its step, beneath the for-each's, named for the step as the script
+ * writes it, such as `ConnectorStep`, with the item's index (OBS-011); in
+ * debug mode, in a frame of its own, named after its index, on a thread of
+ * its own when runs overlap (DBG-011).
  */
 export class ForEachStep extends AbstractStep {
   private readonly step: IStep;

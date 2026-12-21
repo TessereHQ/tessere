@@ -8,6 +8,7 @@ import type {
   ListenerContext,
   LogInput,
   Session,
+  SourceLocation,
   WorkflowRequest,
   WorkflowResolver,
 } from '@tessere/core';
@@ -301,9 +302,11 @@ function listenerOf(
   routes: GrpcRoute[] = [placeRoute(), getRoute()],
   options: {
     responders?: GrpcResponder[];
+    handlers?: GrpcHandler[];
     session?: IResolver;
     traced?: readonly string[];
     debug?: RecordingDebugger;
+    source?: SourceLocation;
   } = {},
 ): GrpcListener {
   const listener = new GrpcListener(
@@ -317,8 +320,10 @@ function listenerOf(
       traced: options.traced,
       telemetry: telemetry.handle('GrpcListener', 'orders'),
       debug: options.debug?.handle('GrpcListener', 'orders'),
+      source: options.source,
     },
   );
+  listener.setHandlers(options.handlers);
   listener.setResponders(options.responders);
   listener.setRoutes(routes);
   started.push(listener);
@@ -353,6 +358,20 @@ async function call(
 }
 
 const ORDER = { customerId: 'c-1', items: [{ sku: 'tea', quantity: 2 }] };
+
+// Where a block of a test's script is written: the line counted from 0, as
+// `$source` gives it.
+const at = (line: number): SourceLocation => ({ file: '/app/index.tess', importChain: [], line, column: 6 });
+
+// Each span, in the order they started, with the name of its parent, and how
+// it failed, if it did.
+function tree(): [string, string | undefined, unknown][] {
+  return telemetry.spans.map((span) => [
+    span.name,
+    telemetry.spans.find(({ spanId }) => spanId === span.parentSpanId)?.name,
+    span.failure,
+  ]);
+}
 
 describe('GrpcListener', () => {
   it('has its id, type, description, config and routes', () => {
@@ -863,7 +882,7 @@ describe('GrpcListener', () => {
           },
         },
       ]);
-      expect(telemetry.spans).toEqual([
+      expect(telemetry.named('GrpcListener(orders)')).toEqual([
         expect.objectContaining({
           attributes: expect.objectContaining({ 'tessere.handler.id': 'caller', 'rpc.grpc.status_code': 7 }),
         }),
@@ -1066,9 +1085,9 @@ describe('GrpcListener', () => {
     ]);
   });
 
-  it("records a server span for each call, which continues the caller's trace, and its duration", async () => {
+  it("records a server span for each call, named for the listener, which continues the caller's trace, and its duration", async () => {
     const { resolve } = resolverOf(() => Promise.resolve({ orderId: 'o-1' }));
-    const client = await startOf(listenerOf(), contextOf(resolve));
+    const client = await startOf(listenerOf({}, undefined, { source: at(2) }), contextOf(resolve));
     const traceId = '0af7651916cd43dd8448eb211c80319c';
 
     await call(client, 'shop.v1.Orders/PlaceOrder', ORDER, [['traceparent', `00-${traceId}-b7ad6b7169203331-01`]]);
@@ -1077,14 +1096,20 @@ describe('GrpcListener', () => {
       code: 'GRPC_UNIMPLEMENTED',
     });
 
-    expect(telemetry.spans).toEqual([
+    expect(telemetry.named('GrpcListener(orders)')).toEqual([
       expect.objectContaining({
-        name: 'shop.v1.Orders/PlaceOrder',
+        name: 'GrpcListener(orders)',
         kind: 'server',
         traceId,
         parentSpanId: 'b7ad6b7169203331',
         remoteParent: true,
         attributes: expect.objectContaining({
+          'tessere.component.type': 'GrpcListener',
+          'tessere.component.id': 'orders',
+          'tessere.block.type': 'GrpcListener',
+          'tessere.block.id': 'orders',
+          'code.file.path': '/app/index.tess',
+          'code.line.number': 3,
           'rpc.system': 'grpc',
           'rpc.service': 'shop.v1.Orders',
           'rpc.method': 'PlaceOrder',
@@ -1135,7 +1160,14 @@ describe('GrpcListener', () => {
     // Its handles still record what they are asked for, so any span or measurement shows.
     telemetry = new RecordingTelemetry(false);
     const { resolve } = resolverOf(() => Promise.resolve({ orderId: 'o-1' }));
-    const client = await startOf(listenerOf(), contextOf(resolve));
+    const handler = new GrpcHandler({ id: 'lookup', workflow: placeOrder(), responders: [outOfStock(), placed()] });
+    const unimplemented = new GrpcResponder({ id: 'unimplemented', condition: expr(() => true) });
+    const listener = listenerOf({}, [new GrpcRoute('place', 'shop.v1.Orders/PlaceOrder', [handler])], {
+      handlers: [handler],
+      responders: [unimplemented],
+      source: at(2),
+    });
+    const client = await startOf(listener, contextOf(resolve));
     const traceId = '0af7651916cd43dd8448eb211c80319c';
 
     const reply = await call(client, 'shop.v1.Orders/PlaceOrder', ORDER, [
@@ -1359,6 +1391,388 @@ describe('GrpcListener', () => {
         message,
       );
     });
+  });
+});
+
+describe('spans that mirror the script (OBS-011)', () => {
+  const component = { 'tessere.component.type': 'GrpcListener', 'tessere.component.id': 'orders' };
+  const PLACE = { method: 'shop.v1.Orders/PlaceOrder', body: ORDER };
+
+  it('has a span for the route, each handler and each responder tried, with the result of its condition, and none for those not tried', async () => {
+    const inside: (string | undefined)[] = [];
+    const { resolve } = resolverOf(() => {
+      inside.push(telemetry.current()?.spanId);
+      return Promise.resolve({ orderId: 'o-1' });
+    });
+    const route = new GrpcRoute(
+      'place',
+      'shop.v1.Orders/PlaceOrder',
+      [
+        new GrpcHandler({
+          id: 'check',
+          responders: [new GrpcResponder({ id: 'denied', condition: expr(() => false), code: 'PERMISSION_DENIED' })],
+          source: at(6),
+        }),
+        new GrpcHandler({
+          workflow: placeOrder(),
+          responders: [outOfStock(), placed({ source: at(12) }), new GrpcResponder({ id: 'fallback' })],
+        }),
+        new GrpcHandler({ id: 'never', responders: [placed()] }),
+      ],
+      { source: at(4) },
+    );
+    const reply = await listenerOf({}, [route], { source: at(2) }).inject(contextOf(resolve), PLACE);
+    expect(reply.code).toBe('OK');
+
+    expect(tree()).toEqual([
+      ['GrpcListener(orders)', undefined, undefined],
+      ['Route(place)', 'GrpcListener(orders)', undefined],
+      ['Handler(check)', 'Route(place)', undefined],
+      ['Responder(denied)', 'Handler(check)', undefined],
+      ['Handler', 'Route(place)', undefined],
+      ['Responder(out-of-stock)', 'Handler', undefined],
+      ['Responder(placed)', 'Handler', undefined],
+    ]);
+    expect(telemetry.spans.map(({ attributes }) => attributes['tessere.condition'])).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      false,
+      undefined,
+      false,
+      undefined,
+    ]);
+    const [call, taken, check] = telemetry.spans;
+    const main = telemetry.named('Handler')[0];
+    expect(call?.attributes).toMatchObject({
+      'tessere.block.type': 'GrpcListener',
+      'tessere.block.id': 'orders',
+      'code.line.number': 3,
+      'rpc.service': 'shop.v1.Orders',
+      'rpc.method': 'PlaceOrder',
+      'tessere.route.id': 'place',
+    });
+    expect(taken).toEqual(
+      expect.objectContaining({
+        kind: 'internal',
+        parentSpanId: call?.spanId,
+        attributes: {
+          ...component,
+          'tessere.block.type': 'Route',
+          'tessere.block.id': 'place',
+          'code.file.path': '/app/index.tess',
+          'code.line.number': 5,
+        },
+      }),
+    );
+    expect(check).toEqual(
+      expect.objectContaining({
+        kind: 'internal',
+        attributes: {
+          ...component,
+          'tessere.block.type': 'Handler',
+          'tessere.block.id': 'check',
+          'code.file.path': '/app/index.tess',
+          'code.line.number': 7,
+        },
+      }),
+    );
+    // A block without an id or a source gives only its type.
+    expect(main?.attributes).toEqual({ ...component, 'tessere.block.type': 'Handler' });
+    // Without a condition, it has no tessere.condition.
+    expect(telemetry.named('Responder(placed)')[0]).toEqual(
+      expect.objectContaining({
+        kind: 'internal',
+        parentSpanId: main?.spanId,
+        attributes: {
+          ...component,
+          'tessere.block.type': 'Responder',
+          'tessere.block.id': 'placed',
+          'code.file.path': '/app/index.tess',
+          'code.line.number': 13,
+        },
+      }),
+    );
+    // The workflow runs in its handler's span, so that its own is a child of it.
+    expect(inside).toEqual([main?.spanId]);
+    // Every span has ended: one whose condition is false at once.
+    expect(telemetry.spans.filter(({ endTime }) => endTime === undefined)).toEqual([]);
+    expect(call?.endTime).toBeGreaterThanOrEqual(taken?.endTime ?? Infinity);
+  });
+
+  it("names the listener's own handlers and responders that a route reaches through an alias with their @, where they are defined", async () => {
+    const denied = new GrpcResponder({
+      id: 'denied',
+      condition: expr((values) => (values as Values).metadata?.['x-caller'] === 'blocked'),
+      code: 'PERMISSION_DENIED',
+      source: at(30),
+    });
+    const found = new GrpcResponder({ id: 'found', body: expr(() => ({ orderId: 'o-1' })), source: at(24) });
+    const lookup = new GrpcHandler({ id: 'lookup', responders: [denied, found], source: at(20) });
+    const routes = [
+      new GrpcRoute('get', 'shop.v1.Orders/GetOrder', [lookup]),
+      new GrpcRoute('cancel', 'shop.v1.Orders/CancelOrder', [lookup]),
+    ];
+    const listener = listenerOf({}, routes, { handlers: [lookup], responders: [denied] });
+    const context = contextOf(resolverOf(() => Promise.resolve({})).resolve);
+    expect(await listener.inject(context, { method: 'shop.v1.Orders/GetOrder' })).toMatchObject({ code: 'OK' });
+    expect(
+      await listener.inject(context, { method: 'shop.v1.Orders/CancelOrder', metadata: { 'x-caller': 'blocked' } }),
+    ).toMatchObject({ code: 'PERMISSION_DENIED' });
+
+    // One name and one line for each alias, in each route that reaches it. A
+    // responder of the listener's handler that isn't the listener's own is
+    // named as its handler writes it.
+    expect(tree()).toEqual([
+      ['GrpcListener(orders)', undefined, undefined],
+      ['Route(get)', 'GrpcListener(orders)', undefined],
+      ['Handler(@lookup)', 'Route(get)', undefined],
+      ['Responder(@denied)', 'Handler(@lookup)', undefined],
+      ['Responder(found)', 'Handler(@lookup)', undefined],
+      ['GrpcListener(orders)', undefined, undefined],
+      ['Route(cancel)', 'GrpcListener(orders)', undefined],
+      ['Handler(@lookup)', 'Route(cancel)', undefined],
+      ['Responder(@denied)', 'Handler(@lookup)', undefined],
+    ]);
+    expect(telemetry.named('Handler(@lookup)')[0]?.attributes).toMatchObject({
+      'tessere.block.type': 'Handler',
+      'tessere.block.id': 'lookup',
+      'code.line.number': 21,
+    });
+    expect(telemetry.named('Responder(@denied)').map(({ attributes }) => attributes)).toEqual([
+      {
+        ...component,
+        'tessere.block.type': 'Responder',
+        'tessere.block.id': 'denied',
+        'code.file.path': '/app/index.tess',
+        'code.line.number': 31,
+        'tessere.condition': false,
+      },
+      expect.objectContaining({ 'tessere.condition': true }),
+    ]);
+  });
+
+  it("has a span for a responder that replaces an answer of the listener's own where the listener gives it, named without @", async () => {
+    const unimplemented = new GrpcResponder({ id: 'unimplemented', message: expr(() => 'Not here'), source: at(50) });
+    const invalid = new GrpcResponder({ id: 'invalid-argument', message: expr(() => 'Check the request') });
+    const internal = new GrpcResponder({
+      id: 'internal',
+      condition: expr((values) => (values as Values).metadata?.['x-replace'] === 'yes'),
+      code: 'UNAVAILABLE',
+      source: at(60),
+    });
+    const routes = [
+      placeRoute(),
+      // A handler reaches the replacement through an alias too.
+      routeOf('get', 'shop.v1.Orders/GetOrder', [internal]),
+    ];
+    const context = contextOf(resolverOf(() => Promise.reject(new Error('the workflow failed'))).resolve);
+    const client = await startOf(listenerOf({}, routes, { responders: [unimplemented, invalid, internal] }), context);
+
+    await expect(call(client, 'shop.v1.Orders/CancelOrder')).rejects.toMatchObject({ code: 'GRPC_UNIMPLEMENTED' });
+    await expect(call(client, 'shop.v1.Orders/PlaceOrder', ORDER, [['x-replace', 'yes']])).rejects.toMatchObject({
+      code: 'GRPC_UNAVAILABLE',
+    });
+    await expect(call(client, 'shop.v1.Orders/PlaceOrder', ORDER)).rejects.toMatchObject({
+      code: 'GRPC_INTERNAL',
+    });
+    await expect(call(client, 'shop.v1.Orders/GetOrder', {}, [['x-replace', 'yes']])).rejects.toMatchObject({
+      code: 'GRPC_UNAVAILABLE',
+    });
+    // A request message it can't read: a field of the wrong type.
+    const method = schema.method('shop.v1.Orders/PlaceOrder', 'The test');
+    await expect(client.call(method, new Uint8Array([0x0a, 0xff]), [], 5_000)).rejects.toMatchObject({
+      code: 'GRPC_INVALID_ARGUMENT',
+    });
+
+    const failed = { type: 'Error', message: 'the workflow failed' };
+    expect(tree()).toEqual([
+      // A call that no route takes: the replacement is the child of the call's span.
+      ['GrpcListener(orders)', undefined, { type: 'UNIMPLEMENTED' }],
+      ['Responder(unimplemented)', 'GrpcListener(orders)', undefined],
+      // One for a call that failed is the child of the handler that called it.
+      ['GrpcListener(orders)', undefined, { type: 'UNAVAILABLE' }],
+      ['Route(place)', 'GrpcListener(orders)', { type: 'UNAVAILABLE' }],
+      ['Handler', 'Route(place)', failed],
+      ['Responder(internal)', 'Handler', undefined],
+      // Its condition doesn't hold: the listener's own INTERNAL answers.
+      ['GrpcListener(orders)', undefined, { type: 'INTERNAL' }],
+      ['Route(place)', 'GrpcListener(orders)', { type: 'INTERNAL' }],
+      ['Handler', 'Route(place)', failed],
+      ['Responder(internal)', 'Handler', undefined],
+      // Reached through an alias, it is the handler's responder.
+      ['GrpcListener(orders)', undefined, { type: 'UNAVAILABLE' }],
+      ['Route(get)', 'GrpcListener(orders)', { type: 'UNAVAILABLE' }],
+      ['Handler', 'Route(get)', undefined],
+      ['Responder(@internal)', 'Handler', undefined],
+      // A request message it can't read: the child of the route's, before any handler.
+      ['GrpcListener(orders)', undefined, undefined],
+      ['Route(place)', 'GrpcListener(orders)', undefined],
+      ['Responder(invalid-argument)', 'Route(place)', undefined],
+    ]);
+    const [replacing] = telemetry.named('Responder(unimplemented)');
+    expect(replacing?.attributes).toMatchObject({
+      'tessere.block.type': 'Responder',
+      'tessere.block.id': 'unimplemented',
+      'code.line.number': 51,
+    });
+    expect(replacing?.attributes).not.toHaveProperty(['tessere.condition']);
+    expect(telemetry.named('Responder(internal)').map(({ attributes }) => attributes)).toEqual([
+      expect.objectContaining({ 'tessere.condition': true, 'code.line.number': 61 }),
+      expect.objectContaining({ 'tessere.condition': false }),
+    ]);
+  });
+
+  it('records an error on the span of the block where it occurred, and fails the spans it passes through', async () => {
+    const rejected = new WorkflowParamsError('place-order', [{ path: '/customerId', message: 'is required' }]);
+    const cases: [string, GrpcRoute, WorkflowResolver, [string, string | undefined, unknown][]][] = [
+      [
+        'a responder',
+        placeRoute([placed({ body: failing('body') })]),
+        resolverOf(() => Promise.resolve({})).resolve,
+        [
+          ['Handler', 'Route(place)', { type: 'Error', message: 'body' }],
+          ['Responder(placed)', 'Handler', { type: 'Error', message: 'body' }],
+        ],
+      ],
+      [
+        'an answer that does not fit',
+        placeRoute([placed({ body: expr(() => ({ nope: 1 })) })]),
+        resolverOf(() => Promise.resolve({})).resolve,
+        [
+          ['Handler', 'Route(place)', { type: 'Error', message: "body.nope isn't a field of shop.v1.Order" }],
+          ['Responder(placed)', 'Handler', { type: 'Error', message: "body.nope isn't a field of shop.v1.Order" }],
+        ],
+      ],
+      [
+        "a handler's store",
+        routeOf('place', 'shop.v1.Orders/PlaceOrder', [placed()], { store: failing('store') }),
+        resolverOf(() => Promise.resolve({})).resolve,
+        [['Handler', 'Route(place)', { type: 'Error', message: 'store' }]],
+      ],
+      [
+        "a call's parameters",
+        placeRoute(undefined, new WorkflowCall('place-order', failing('params'))),
+        resolverOf(() => Promise.resolve({})).resolve,
+        [['Handler', 'Route(place)', { type: 'Error', message: 'params' }]],
+      ],
+      [
+        'parameters the workflow refuses',
+        placeRoute(),
+        resolverOf(() => Promise.reject(rejected)).resolve,
+        [['Handler', 'Route(place)', { type: 'WORKFLOW_INVALID_PARAMS', message: rejected.message }]],
+      ],
+      [
+        'the run',
+        placeRoute(),
+        resolverOf(() => Promise.reject(new Error('the workflow failed'))).resolve,
+        [['Handler', 'Route(place)', { type: 'Error', message: 'the workflow failed' }]],
+      ],
+    ];
+    for (const [what, route, resolve, inside] of cases) {
+      telemetry = new RecordingTelemetry();
+      const reply = await listenerOf({}, [route]).inject(contextOf(resolve), PLACE);
+      expect([what, reply.code]).toEqual([what, 'INTERNAL']);
+      // The listener answers it with INTERNAL, which fails its span and its route's.
+      expect([what, tree()]).toEqual([
+        what,
+        [
+          ['GrpcListener(orders)', undefined, { type: 'INTERNAL' }],
+          ['Route(place)', 'GrpcListener(orders)', { type: 'INTERNAL' }],
+          ...inside,
+        ],
+      ]);
+    }
+  });
+
+  it('fails the spans of the route and the call for an error that escapes them, such as one of a debug point', async () => {
+    const debug = new RecordingDebugger();
+    const handle = debug.handle.bind(debug);
+    // The reply's point, after the listener's own answers, which hold what fails before.
+    debug.handle = (type, id) => {
+      const given = handle(type, id);
+      return {
+        ...given,
+        point: (point) =>
+          point.name === 'reply' ? Promise.reject(new Error('the debugger is gone')) : given.point(point),
+      };
+    };
+    const listener = listenerOf({}, undefined, { debug });
+    const context = contextOf(resolverOf(() => Promise.resolve({ orderId: 'o-1' })).resolve);
+    await expect(listener.inject(context, PLACE)).rejects.toThrow('the debugger is gone');
+    const failed = { type: 'Error', message: 'the debugger is gone' };
+    expect(tree().slice(0, 2)).toEqual([
+      ['GrpcListener(orders)', undefined, failed],
+      ['Route(place)', 'GrpcListener(orders)', failed],
+    ]);
+  });
+
+  it('fails the span of a replacement that fails, and of a fault the script did not cause, on the route and the call', async () => {
+    const unimplemented = new GrpcResponder({ id: 'unimplemented', message: failing('message') });
+    const listener = listenerOf({}, undefined, { responders: [unimplemented] });
+    const context = contextOf(resolverOf(() => Promise.resolve({ orderId: 'o-1' })).resolve, true);
+    expect(await listener.inject(context, { method: 'shop.v1.Orders/CancelOrder' })).toMatchObject({
+      code: 'INTERNAL',
+    });
+    // An execution that can't keep the workflow's result: a fault the script did not cause.
+    expect(await listener.inject(context, PLACE)).toMatchObject({ code: 'INTERNAL' });
+    expect(tree()).toEqual([
+      ['GrpcListener(orders)', undefined, { type: 'INTERNAL' }],
+      ['Responder(unimplemented)', 'GrpcListener(orders)', { type: 'Error', message: 'message' }],
+      ['GrpcListener(orders)', undefined, { type: 'INTERNAL' }],
+      ['Route(place)', 'GrpcListener(orders)', { type: 'INTERNAL' }],
+      ['Handler', 'Route(place)', { type: 'Error', message: 'The store is gone' }],
+    ]);
+  });
+
+  it("emits the listener's own events in the call's span, and what the route's blocks do in theirs", async () => {
+    const { resolve } = resolverOf(() => Promise.resolve({ orderId: 'o-1' }));
+    const listener = listenerOf(
+      {},
+      [placeRoute([placed({ body: expr(() => ({ orderId: telemetry.current()?.spanId })) })])],
+      {
+        session: failing('no session'),
+      },
+    );
+    // The span each event is emitted in, which its record carries.
+    const emittedIn: [string, string | undefined][] = [];
+    const emit = events.emit.bind(events);
+    events.emit = (name, data) => {
+      emittedIn.push([name, telemetry.current()?.spanId]);
+      emit(name, data);
+    };
+    const reply = await listener.inject(contextOf(resolve), PLACE);
+    expect(reply.body).toMatchObject({ orderId: telemetry.named('Responder(placed)')[0]?.spanId });
+    await listener.inject(contextOf(resolve), { method: 'shop.v1.Orders/CancelOrder' });
+
+    const [taken, unmatched] = telemetry.named('GrpcListener(orders)');
+    expect(emittedIn).toEqual([
+      ['session.unmapped', taken?.spanId],
+      ['request.received', taken?.spanId],
+      ['request.completed', taken?.spanId],
+      ['session.unmapped', unmatched?.spanId],
+      ['request.unmatched', unmatched?.spanId],
+    ]);
+  });
+
+  it('logs a fault the script did not cause in the span of the call', async () => {
+    const context = contextOf(resolverOf(() => Promise.resolve({ orderId: 'o-1' })).resolve, true);
+    const logged: (string | undefined)[] = [];
+    const listener = new GrpcListener(
+      'orders',
+      { port: 0, proto: PROTO },
+      {
+        ...logger(),
+        error: () => {
+          logged.push(telemetry.current()?.spanId);
+        },
+      },
+      events,
+      { telemetry: telemetry.handle('GrpcListener', 'orders') },
+    );
+    listener.setRoutes([placeRoute()]);
+    expect(await listener.inject(context, PLACE)).toMatchObject({ code: 'INTERNAL' });
+    expect(logged).toEqual([telemetry.named('GrpcListener(orders)')[0]?.spanId]);
   });
 });
 

@@ -1,8 +1,8 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { jest } from '@jest/globals';
-import type { IEventEmitter } from '@tessere/core';
-import { RecordingTelemetry } from '@tessere/core';
+import type { IEventEmitter, SourceLocation } from '@tessere/core';
+import { blockSpan, RecordingTelemetry } from '@tessere/core';
 import type { HttpConnectorConfig, HttpConnectorRequest } from '.';
 import {
   TYPE,
@@ -1089,6 +1089,9 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     sent.length = 0;
   });
 
+  // Where the script defines the connector: line 79, as an editor counts.
+  const source: SourceLocation = { file: 'shop.tess', importChain: [], line: 78, column: 2 };
+
   const traced = (telemetry: RecordingTelemetry, config: Partial<HttpConnectorConfig> = {}) =>
     new HttpConnector(
       'stock',
@@ -1096,24 +1099,29 @@ describe('telemetry (OBS-003, OBS-004)', () => {
       { baseUrl, ...config },
       new Events(),
       telemetry.handle('HttpConnector', 'stock'),
+      { source },
     );
 
-  it('makes each call in a client span, and sends its trace on, beneath the span of the code that calls', async () => {
+  it('makes each call in a client span named for the connector as the script reaches it, beneath the span of the code that calls, and sends its trace on', async () => {
     const telemetry = new RecordingTelemetry();
     const connector = traced(telemetry);
     await telemetry
       .handle('ConnectorStep', 'stock')
-      .span('step stock', {}, () => connector.do({ method: HttpConnectorMethod.GET, path: '/stock?secret=1' }));
+      .span('ConnectorStep(ask)', {}, () => connector.do({ method: HttpConnectorMethod.GET, path: '/stock?secret=1' }));
 
     const [step, call] = telemetry.spans;
     expect(call).toEqual(
       expect.objectContaining({
-        name: 'GET',
+        name: 'HttpConnector(@stock)',
         kind: 'client',
         parentSpanId: step?.spanId,
         attributes: {
           'tessere.component.type': 'HttpConnector',
           'tessere.component.id': 'stock',
+          'tessere.block.type': 'HttpConnector',
+          'tessere.block.id': 'stock',
+          'code.file.path': 'shop.tess',
+          'code.line.number': 79,
           'http.request.method': 'GET',
           'server.address': '127.0.0.1',
           'server.port': port,
@@ -1126,7 +1134,7 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     expect(sent).toEqual([`00-${call?.traceId ?? ''}-${call?.spanId ?? ''}-01`]);
   });
 
-  it("names a call by its path's template, when a connector built on this one gives it, with its attributes", async () => {
+  it("gives a call the path's template, when a connector built on this one gives it, with its attributes", async () => {
     const telemetry = new RecordingTelemetry();
     await traced(telemetry).do(
       { method: HttpConnectorMethod.GET, path: '/stock/7' },
@@ -1134,7 +1142,7 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     );
     expect(telemetry.spans[0]).toEqual(
       expect.objectContaining({
-        name: 'GET /stock/{item}',
+        name: 'HttpConnector(@stock)',
         attributes: expect.objectContaining({
           'url.template': '/stock/{item}',
           'url.full': `${baseUrl}/stock/{item}`,
@@ -1142,6 +1150,63 @@ describe('telemetry (OBS-003, OBS-004)', () => {
         }) as unknown,
       }),
     );
+  });
+
+  it('names each span for the connector built on this one, with its id and source, when it gives its type', async () => {
+    const telemetry = new RecordingTelemetry();
+    const connector = new HttpConnector(
+      'stock',
+      undefined,
+      { baseUrl },
+      new Events(),
+      telemetry.handle('OpenApiConnector', 'stock'),
+      { source, spanType: 'OpenApiConnector' },
+    );
+    await connector.do({ method: HttpConnectorMethod.GET, path: '/stock' });
+    await connector.do({ method: HttpConnectorMethod.GET, path: '/stock' });
+    expect(telemetry.spans.map(({ name }) => name)).toEqual(['OpenApiConnector(@stock)', 'OpenApiConnector(@stock)']);
+    expect(telemetry.spans[0]?.attributes).toEqual(
+      expect.objectContaining({
+        'tessere.block.type': 'OpenApiConnector',
+        'tessere.block.id': 'stock',
+        'code.file.path': 'shop.tess',
+        'code.line.number': 79,
+      }),
+    );
+  });
+
+  it("names a call's spans for the block a connector built on this one gives for it, such as its query", async () => {
+    const telemetry = new RecordingTelemetry();
+    const query = blockSpan('Query', 'orders', {
+      reference: true,
+      source: { file: 'shop.tess', importChain: [], line: 90, column: 4 },
+    });
+    await traced(telemetry).do({ method: HttpConnectorMethod.POST, path: '/graphql' }, { span: query });
+    expect(telemetry.spans[0]).toEqual(
+      expect.objectContaining({
+        name: 'Query(@orders)',
+        kind: 'client',
+        attributes: expect.objectContaining({
+          'tessere.block.type': 'Query',
+          'tessere.block.id': 'orders',
+          'code.line.number': 91,
+          'http.request.method': 'POST',
+        }) as unknown,
+      }),
+    );
+  });
+
+  it('gives a connector made in code no place in a script', async () => {
+    const telemetry = new RecordingTelemetry();
+    await new HttpConnector(
+      'stock',
+      undefined,
+      { baseUrl },
+      new Events(),
+      telemetry.handle('HttpConnector', 'stock'),
+    ).do({ method: HttpConnectorMethod.GET, path: '/stock' });
+    expect(telemetry.spans[0]?.name).toBe('HttpConnector(@stock)');
+    expect(Object.keys(telemetry.spans[0]?.attributes ?? {}).filter((name) => name.startsWith('code.'))).toEqual([]);
   });
 
   it('fails the span of a call that gets a status of 400 or above', async () => {
@@ -1171,6 +1236,8 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     );
 
     const [first, second] = telemetry.spans;
+    expect([first?.name, second?.name]).toEqual(['HttpConnector(@stock)', 'HttpConnector(@stock)']);
+    expect(first?.parentSpanId).toBe(second?.parentSpanId);
     expect(first?.attributes['http.request.resend_count']).toBeUndefined();
     expect(second?.attributes['http.request.resend_count']).toBe(1);
     expect(telemetry.spans.map(({ failure }) => failure?.type)).toEqual(['TypeError', 'TypeError']);

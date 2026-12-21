@@ -3,7 +3,7 @@ import type { ChildProcess } from 'node:child_process';
 import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
-import type { IEventEmitter, LogInput } from '@tessere/core';
+import type { IEventEmitter, LogInput, SourceLocation } from '@tessere/core';
 import { RecordingTelemetry } from '@tessere/core';
 import pg from 'pg';
 import { PostgresConnectorConfigError, PostgresConnectorError } from './Errors';
@@ -514,13 +514,21 @@ describe('PostgresConnector.checkQueries', () => {
 });
 
 describe('the connector', () => {
-  it('describes itself', () => {
+  it('describes itself, and its queries', () => {
     const { connector } = connectorOf();
     expect([connector.getType(), connector.getId(), connector.getDescription(), connector.getConfig()]).toEqual([
       'PostgresConnector',
       'shop',
       'The shop',
       expect.objectContaining(where),
+    ]);
+    const source = { file: 'shop.tess', importChain: [], line: 8, column: 4 };
+    const query = new PostgresQuery('one', 'One', 'SELECT 1', { source });
+    expect([query.getId(), query.getDescription(), query.getSource(), byId().getSource()]).toEqual([
+      'one',
+      'One',
+      source,
+      undefined,
     ]);
   });
 
@@ -568,59 +576,188 @@ describe('the connector', () => {
   });
 });
 
-describe('telemetry (OBS-003, OBS-004)', () => {
-  function traced(telemetry: RecordingTelemetry, queries: PostgresQuery[] = []): PostgresConnector {
+describe('telemetry (OBS-003, OBS-004, OBS-011)', () => {
+  // Where the script defines the connector and its query: lines 4 and 9, as
+  // an editor counts.
+  const source: SourceLocation = { file: 'shop.tess', importChain: [], line: 3, column: 2 };
+  const querySource: SourceLocation = { file: 'shop.tess', importChain: [], line: 8, column: 4 };
+
+  function traced(
+    telemetry: RecordingTelemetry,
+    queries: PostgresQuery[] = [],
+    config: Partial<PostgresConnectorConfig> = {},
+    options: { source?: SourceLocation } = { source },
+  ): PostgresConnector {
     const connector = new PostgresConnector(
       'shop',
       'The shop',
-      where,
+      { ...where, ...config },
       queries,
       new Events(),
       telemetry.handle('PostgresConnector', 'shop'),
+      options,
     );
     connectors.push(connector);
     return connector;
   }
 
-  it('runs a query in a client span named for its operation and its id, with its SQL and none of its values', async () => {
+  const sourcedById = () =>
+    new PostgresQuery('order-by-id', 'One order', 'SELECT id, status, total FROM orders WHERE id = :id', {
+      source: querySource,
+    });
+
+  it("runs a query in a span of the connector's, which holds a client span of the query, with its SQL and none of its values", async () => {
     const telemetry = new RecordingTelemetry();
-    const query = byId();
+    const query = sourcedById();
     const connector = traced(telemetry, [query]);
     await telemetry
       .handle('ConnectorStep', 'find')
-      .span('step find', {}, () => connector.do({ query, params: { id: 1 } }));
+      .span('ConnectorStep(find)', {}, () => connector.do({ query, params: { id: 1 } }));
 
-    const [step, operation] = telemetry.spans;
-    expect(operation).toEqual(
+    const [step, call, attempt] = telemetry.spans;
+    expect(telemetry.spans).toHaveLength(3);
+    expect(call).toEqual(
       expect.objectContaining({
-        name: 'SELECT order-by-id',
-        kind: 'client',
+        name: 'PostgresConnector(@shop)',
+        kind: 'internal',
         parentSpanId: step?.spanId,
+        attributes: {
+          'tessere.component.type': 'PostgresConnector',
+          'tessere.component.id': 'shop',
+          'tessere.block.type': 'PostgresConnector',
+          'tessere.block.id': 'shop',
+          'code.file.path': 'shop.tess',
+          'code.line.number': 4,
+        },
         failure: undefined,
       }),
     );
-    expect(operation?.attributes).toMatchObject({
+    expect(attempt).toEqual(
+      expect.objectContaining({
+        name: 'Query(@order-by-id)',
+        kind: 'client',
+        parentSpanId: call?.spanId,
+        failure: undefined,
+      }),
+    );
+    expect(attempt?.attributes).toMatchObject({
       'tessere.component.type': 'PostgresConnector',
+      'tessere.component.id': 'shop',
+      'tessere.block.type': 'Query',
+      'tessere.block.id': 'order-by-id',
+      'code.file.path': 'shop.tess',
+      'code.line.number': 9,
       'db.system.name': 'postgresql',
       'db.operation.name': 'SELECT',
       'db.query.text': 'SELECT id, status, total FROM orders WHERE id = $1',
+      'server.port': expect.any(Number) as unknown,
       'tessere.query.id': 'order-by-id',
     });
-    expect(JSON.stringify(operation?.attributes)).not.toContain('"1"');
+    expect(JSON.stringify(attempt?.attributes)).not.toContain('"1"');
   });
 
-  it('names SQL that a step gives for its operation and its database, and several statements a batch', async () => {
+  it("runs SQL that a step gives in a client span of the connector's for each attempt, and several statements a batch", async () => {
     const telemetry = new RecordingTelemetry();
     const connector = traced(telemetry);
-    await connector.do({
-      sql: 'SELECT count(*) AS n FROM orders WHERE customer_id = :customer',
-      params: { customer: 1 },
-    });
+    await telemetry.handle('ConnectorStep', 'count').span('ConnectorStep(count)', {}, () =>
+      connector.do({
+        sql: 'SELECT count(*) AS n FROM orders WHERE customer_id = :customer',
+        params: { customer: 1 },
+      }),
+    );
     await connector.do({ sql: 'SELECT 1;\n SELECT 2' });
-    const [single, batch] = telemetry.spans;
-    const database = where.database;
-    expect(single?.name).toBe(database === undefined ? 'SELECT' : `SELECT ${database}`);
+
+    const [step, single, batch] = telemetry.spans;
+    expect(telemetry.spans).toHaveLength(3);
+    expect(single).toEqual(
+      expect.objectContaining({ name: 'PostgresConnector(@shop)', kind: 'client', parentSpanId: step?.spanId }),
+    );
+    expect(single?.attributes).toMatchObject({
+      'tessere.block.type': 'PostgresConnector',
+      'tessere.block.id': 'shop',
+      'code.file.path': 'shop.tess',
+      'code.line.number': 4,
+      'db.operation.name': 'SELECT',
+    });
+    expect(single?.attributes).not.toHaveProperty('tessere.query.id');
+    expect(batch).toEqual(expect.objectContaining({ name: 'PostgresConnector(@shop)', kind: 'client' }));
     expect(batch?.attributes).toMatchObject({ 'db.operation.name': 'BATCH', 'db.operation.batch.size': 2 });
+  });
+
+  it("gives each attempt of a query a span of its own, inside the call's", async () => {
+    await admin.query("SELECT setval('flaky_calls', 1, false)");
+    const telemetry = new RecordingTelemetry();
+    const query = new PostgresQuery('flaky', undefined, 'SELECT flaky() AS ok', { source: querySource });
+    const connector = traced(telemetry, [query], { retryCount: 1 });
+
+    await expect(connector.do({ query })).resolves.toMatchObject({ row: { ok: 1 } });
+
+    const [call, ...attempts] = telemetry.spans;
+    expect([call?.name, call?.kind, call?.failure]).toEqual(['PostgresConnector(@shop)', 'internal', undefined]);
+    expect(
+      attempts.map(({ name, kind, parentSpanId, failure, attributes }) => [
+        name,
+        kind,
+        parentSpanId === call?.spanId,
+        failure?.type,
+        attributes['db.response.status_code'],
+      ]),
+    ).toEqual([
+      ['Query(@flaky)', 'client', true, 'PG_CONFLICT', '40001'],
+      ['Query(@flaky)', 'client', true, undefined, undefined],
+    ]);
+  });
+
+  it("fails each attempt's span whose connection can't be had, and the call's", async () => {
+    const telemetry = new RecordingTelemetry();
+    const query = sourcedById();
+    const unreachable = { ...whereOf(await closedPort()), retryCount: 1 };
+    const connector = traced(telemetry, [query], unreachable);
+
+    await expect(connector.do({ query, params: { id: 1 } })).rejects.toMatchObject({ code: 'PG_CONNECTION' });
+    await expect(connector.do({ sql: 'SELECT 1' })).rejects.toMatchObject({ code: 'PG_CONNECTION' });
+
+    expect(telemetry.spans.map(({ name, kind, failure }) => [name, kind, failure?.type])).toEqual([
+      ['PostgresConnector(@shop)', 'internal', 'PG_CONNECTION'],
+      ['Query(@order-by-id)', 'client', 'PG_CONNECTION'],
+      ['Query(@order-by-id)', 'client', 'PG_CONNECTION'],
+      ['PostgresConnector(@shop)', 'client', 'PG_CONNECTION'],
+      ['PostgresConnector(@shop)', 'client', 'PG_CONNECTION'],
+    ]);
+    expect(telemetry.spans.every(({ endTime }) => endTime !== undefined)).toBe(true);
+    // An attempt that had no connection has no duration of an operation.
+    expect(telemetry.values('db.client.operation.duration')).toEqual([]);
+    expect(telemetry.values('db.client.connection.wait_time')).toHaveLength(4);
+  });
+
+  it('starts the span of an attempt before it has a connection, so that the wait for one is inside it', async () => {
+    const telemetry = new RecordingTelemetry();
+    const connector = traced(telemetry, [], { poolSize: 1 });
+
+    await Promise.all([connector.do({ sql: 'SELECT pg_sleep(0.3)' }), connector.do({ sql: 'SELECT 1' })]);
+
+    const [first, second] = telemetry.spans;
+    // The second attempt waited for the one connection, which the first
+    // held, inside its span.
+    expect(second?.startTime).toBeLessThan(first?.endTime ?? 0);
+    expect((second?.endTime ?? 0) - (second?.startTime ?? 0)).toBeGreaterThanOrEqual(200);
+    const waits = telemetry.values('db.client.connection.wait_time').map(({ value }) => value);
+    expect(Math.max(...waits)).toBeGreaterThanOrEqual(200);
+    // The operation is measured from when it has its connection.
+    const durations = telemetry.values('db.client.operation.duration').map(({ value }) => value);
+    expect(Math.min(...durations)).toBeLessThan(200);
+  });
+
+  it("fails the span of a call of a query that it refuses, which runs nothing and has no query's span", async () => {
+    const telemetry = new RecordingTelemetry();
+    const query = sourcedById();
+    const connector = traced(telemetry, [query]);
+
+    await expect(connector.do({ query, params: {} })).rejects.toMatchObject({ code: 'PG_INVALID_REQUEST' });
+
+    expect(telemetry.spans.map(({ name, failure }) => [name, failure?.type])).toEqual([
+      ['PostgresConnector(@shop)', 'PG_INVALID_REQUEST'],
+    ]);
   });
 
   it("fails the span of an operation that fails, with the connector's code and Postgres's SQLSTATE", async () => {
@@ -628,6 +765,7 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     const connector = traced(telemetry);
     await expect(connector.do({ sql: 'SELECT id FROM orderz' })).rejects.toBeInstanceOf(PostgresConnectorError);
     const [span] = telemetry.spans;
+    expect(span?.name).toBe('PostgresConnector(@shop)');
     expect(span?.failure?.type).toMatch(/^PG_/);
     expect(span?.attributes['db.response.status_code']).toBe('42P01');
     expect(telemetry.values('db.client.operation.duration')[0]?.attributes).toMatchObject({
@@ -635,6 +773,23 @@ describe('telemetry (OBS-003, OBS-004)', () => {
       'db.response.status_code': '42P01',
       'tessere.component.id': 'shop',
     });
+  });
+
+  it("names each span the same way for every call, and a connector's made in code without a place", async () => {
+    const telemetry = new RecordingTelemetry();
+    const query = byId();
+    const connector = traced(telemetry, [query], {}, {});
+
+    await connector.do({ query, params: { id: 1 } });
+    await connector.do({ query, params: { id: 2 } });
+
+    expect(telemetry.spans.map(({ name }) => name)).toEqual([
+      'PostgresConnector(@shop)',
+      'Query(@order-by-id)',
+      'PostgresConnector(@shop)',
+      'Query(@order-by-id)',
+    ]);
+    expect(telemetry.spans.flatMap(({ attributes }) => Object.keys(attributes))).not.toContain('code.line.number');
   });
 
   it('records the durations of operations and of the waits for a connection, and observes the pool', async () => {
@@ -646,6 +801,7 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     expect(telemetry.values('db.client.operation.duration').map(({ attributes }) => attributes)).toEqual([
       expect.objectContaining({ 'db.operation.name': 'SELECT', 'tessere.query.id': 'order-by-id' }),
     ]);
+    expect(telemetry.values('db.client.operation.duration')[0]?.attributes).not.toHaveProperty('tessere.block.type');
     expect(telemetry.values('db.client.connection.wait_time').map(({ attributes }) => attributes)).toEqual([
       { 'db.client.connection.pool.name': 'shop' },
     ]);
@@ -661,11 +817,13 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     // Handles that are off still record what they are asked for; this covers
     // the wait for a connection and the pool's observers too.
     const telemetry = new RecordingTelemetry(false);
-    const query = byId();
-    await expect(traced(telemetry, [query]).do({ query, params: { id: 1 } })).resolves.toMatchObject({
+    const query = sourcedById();
+    const connector = traced(telemetry, [query]);
+    await expect(connector.do({ query, params: { id: 1 } })).resolves.toMatchObject({
       rowCount: 1,
       row: { id: 1, status: 'open', total: 12.5 },
     });
+    await expect(connector.do({ sql: 'SELECT 1 AS one' })).resolves.toMatchObject({ row: { one: 1 } });
     telemetry.collect();
     expect(telemetry.spans).toEqual([]);
     expect(telemetry.measurements).toEqual([]);

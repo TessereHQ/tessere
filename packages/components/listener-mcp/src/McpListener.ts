@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import type { IncomingMessage, Server as HttpServer, ServerResponse } from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
 import type {
+  BlockSpan,
   Config,
   Execution,
   ExpressionContext,
@@ -19,10 +20,12 @@ import type {
   ListenerContext,
   ProgressOptions,
   ProgressRun,
+  SourceLocation,
   TraceCarrier,
   WorkflowRequest,
 } from '@tessere/core';
 import {
+  blockSpan,
   debugName,
   errorType,
   NOOP_DEBUGGER,
@@ -100,6 +103,12 @@ export type McpListenerOptions = {
    * nothing.
    */
   debug?: IDebugger | undefined;
+  /**
+   * Where the listener is written (`$source`), which its spans give as
+   * `code.file.path` and `code.line.number` (OBS-011). Undefined for a
+   * listener built in code.
+   */
+  source?: SourceLocation | undefined;
 };
 
 /** An MCP request as expressions read it, as `request`: its method, path and headers. */
@@ -272,6 +281,10 @@ export class McpListener implements IListener, IInjectable {
   private readonly traced: readonly string[];
   private readonly telemetry: ITelemetry;
   private readonly debug: IDebugger;
+  private readonly source: SourceLocation | undefined;
+  // The name and attributes of its spans, built the first time telemetry
+  // records one, and kept: they are the same for every request (OBS-011).
+  private named: BlockSpan | undefined;
 
   /**
    * @param logger The system log, for faults the script did not cause.
@@ -293,6 +306,7 @@ export class McpListener implements IListener, IInjectable {
     this.traced = options.traced ?? [];
     this.telemetry = options.telemetry ?? NOOP_TELEMETRY;
     this.debug = options.debug ?? NOOP_DEBUGGER;
+    this.source = options.source;
     this.durations = this.telemetry.histogram('mcp.server.operation.duration', {
       description: 'Duration of the MCP requests a server handles',
       duration: true,
@@ -516,24 +530,27 @@ export class McpListener implements IListener, IInjectable {
       );
     }
     const request: McpRequest = { method: 'POST', path: this.config.path ?? '/mcp', headers };
-    return context.execute({ values: { request }, session: this.session }, (execution) => {
-      if (execution.sessionError !== undefined) {
-        this.events.emit('session.unmapped', { error: execution.sessionError });
-      }
-      return this.current.run(execution, async (): Promise<McpReply> => {
+    return context.execute({ values: { request }, session: this.session }, (execution) =>
+      this.current.run(execution, async (): Promise<McpReply> => {
         const { content, structuredContent, isError } = await this.inSpan(
           'tools/call',
           name as string,
           undefined,
-          (span) => this.call(tool, args, context, undefined, span),
+          (span) => {
+            // In the listener's span, as the call is: it is the call's event.
+            if (execution.sessionError !== undefined) {
+              this.events.emit('session.unmapped', { error: execution.sessionError });
+            }
+            return this.call(tool, args, context, undefined, span);
+          },
         );
         return {
           content,
           ...(isRecord(structuredContent) ? { structuredContent } : {}),
           ...(isError === undefined ? {} : { isError }),
         };
-      });
-    });
+      }),
+    );
   }
 
   // One MCP server for one request, as the SDK's stateless serving asks for:
@@ -578,12 +595,16 @@ export class McpListener implements IListener, IInjectable {
     return server;
   }
 
-  // Handles one MCP request in a server span, named as MCP's conventions name
-  // it, `tools/call find-orders` or `tools/list` (OBS-003). It continues the
-  // trace its client sent in the request's `_meta` (SEP-414), or else in the
-  // headers of the HTTP request. A request that fails, or a tool whose
-  // workflow fails, fails the span; a client's arguments that are refused
-  // don't, since the fault is the client's.
+  // Handles one MCP request in a server span, named for the listener as the
+  // script writes it, `McpListener(assistant)` (OBS-011), with the attributes
+  // of MCP's conventions, `mcp.method.name` and `gen_ai.tool.name`, which
+  // their name for it, `tools/call find-orders`, is made of (OBS-003). A
+  // tool's run is its child, which the workflow or agent names: the tool has
+  // no span of its own. It continues the trace its client sent in the
+  // request's `_meta` (SEP-414), or else in the headers of the HTTP request.
+  // A request that fails, or a tool whose workflow fails, fails the span; a
+  // client's arguments that are refused don't, since the fault is the
+  // client's.
   private async inSpan<T>(
     method: 'tools/call' | 'tools/list',
     tool: string | undefined,
@@ -598,19 +619,20 @@ export class McpListener implements IListener, IInjectable {
     const headers = (execution?.values().request as McpRequest | undefined)?.headers ?? {};
     const parent = this.telemetry.extract(carrierOf(meta)) ?? this.telemetry.extract(headers);
     const attributes = { 'mcp.method.name': method, 'gen_ai.tool.name': tool };
+    const named = (this.named ??= blockSpan(this.getType(), this.id, { source: this.source }));
     const start = performance.now();
     // What failed the span, if anything did, for the duration's error.type:
     // what the request threw, or what failed the tool, which it answers with.
     let failure: unknown;
     try {
       return await this.telemetry.span(
-        tool === undefined ? method : `${method} ${tool}`,
+        named.name,
         // The session's values go on the span only, never on the duration
         // (OBS-009).
         {
           kind: 'server',
           parent,
-          attributes: { ...attributes, ...sessionAttributes(execution?.session, this.traced) },
+          attributes: { ...named.attributes, ...attributes, ...sessionAttributes(execution?.session, this.traced) },
         },
         async (span) => {
           const tracked: ISpan = {
@@ -648,8 +670,10 @@ export class McpListener implements IListener, IInjectable {
 
   // Calls one tool: its workflow or agent, through the runtime, with the
   // client's arguments and the parameters the script binds. Each call is a
-  // debug frame of its own, at the tool, on a thread named after it, and
-  // its result is the reply's point, before it is sent (DBG-011).
+  // debug frame of its own, at the tool, named as the script writes the
+  // tool, a reference, `Workflow(@find-orders)`, as the span of its run is,
+  // on a thread named after the request, and its result is the reply's
+  // point, before it is sent (DBG-011).
   private async call(
     tool: McpTool,
     args: Record<string, unknown>,
@@ -658,7 +682,11 @@ export class McpListener implements IListener, IInjectable {
     span: ISpan,
   ): Promise<CallToolResult> {
     const source = tool.getSource();
-    const frame = { name: debugName(tool.getDebugType(), tool.getId()), thread: `tools/call ${tool.getId()}`, source };
+    const frame = {
+      name: debugName(tool.getDebugType(), tool.getId(), { reference: true }),
+      thread: `tools/call ${tool.getId()}`,
+      source,
+    };
     return this.debug.frame(frame, async () => {
       const { result, shown } = await this.callTool(tool, args, context, progress, span);
       if (this.debug.enabled) {
@@ -731,8 +759,12 @@ export class McpListener implements IListener, IInjectable {
             () => this.current.getStore()?.values() ?? { config: context.config },
             progress.token,
             progress.notify,
+            // A form fails in the run, whose span is current there: the
+            // event is the listener's, in its own span (OBS-011).
             (form, event, error) => {
-              this.events.emit('progress.event.failed', { tool: name, form, event, error: messageOf(error) });
+              span.run(() => {
+                this.events.emit('progress.event.failed', { tool: name, form, event, error: messageOf(error) });
+              });
             },
           );
     const run = () => context.workflowResolver(name, params as WorkflowRequest);

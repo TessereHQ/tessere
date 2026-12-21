@@ -14,7 +14,8 @@ export type ConnectorStepOptions = StepOptions & {
 
 /**
  * Calls a connector and stores its response under the step's id. In debug
- * mode, the call runs in a frame of its own, named after the connector, at the
+ * mode, the call runs in a frame of its own, named after the connector as the
+ * step reaches it, through a reference, such as `HttpConnector(@shop)`, at the
  * step, with a point before it, exposing the `request`, and one after it,
  * exposing the `response`, or the `error` of a call that failed (WF-040,
  * DBG-011), so that every connector has them without code of its own.
@@ -40,7 +41,10 @@ export class ConnectorStep extends AbstractStep {
   async run(context: StepContext, runner?: IStepRunner): Promise<StepOutcome> {
     const request = this.options === undefined ? {} : await this.options.resolve(context);
     const debug = runner?.debug ?? NOOP_DEBUGGER;
-    this.frame ??= { name: debugName(this.connector.getType(), this.connector.getId()), source: this.getSource() };
+    this.frame ??= {
+      name: debugName(this.connector.getType(), this.connector.getId(), { reference: true }),
+      source: this.getSource(),
+    };
     return { kind: 'value', value: await debug.frame(this.frame, () => this.call(request, debug)) };
   }
 

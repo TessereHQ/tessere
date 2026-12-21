@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type {
+  BlockSpan,
   Config,
   ICounter,
   IConnector,
@@ -7,9 +8,10 @@ import type {
   IHistogram,
   ILogger,
   ITelemetry,
+  SourceLocation,
   TelemetryAttributes,
 } from '@tessere/core';
-import { errorType, NOOP_TELEMETRY } from '@tessere/core';
+import { blockSpan, errorType, NOOP_TELEMETRY } from '@tessere/core';
 import type { AmqpConnectionSettings, AmqpFormat, AmqpProducer, AmqpSimpleValue, OutgoingMessage } from '@tessere/amqp';
 import { AMQP_FORMATS, AmqpError, FormatError, amqpConnection, writeBody, writeSimpleValues } from '@tessere/amqp';
 import { createProducer } from './Client';
@@ -78,6 +80,8 @@ export type AmqpConnectorOptions = {
   readonly description?: string | undefined;
   /** A producer span for each send, and its duration and messages (OBS-003, OBS-004). Undefined to record nothing. */
   readonly telemetry?: ITelemetry | undefined;
+  /** Where the script defines the connector, its `$source`, for its spans. Undefined for one made in code. */
+  readonly source?: SourceLocation | undefined;
 };
 
 const TYPE = 'AmqpConnector';
@@ -129,6 +133,10 @@ export class AmqpConnector implements IConnector<AmqpConnectorRequest, AmqpConne
   private readonly telemetry: ITelemetry;
   private readonly durations: IHistogram;
   private readonly sent: ICounter;
+  private readonly source: SourceLocation | undefined;
+  // The name and attributes of each send's span, built the first time
+  // telemetry is on, and kept, since they are the same for every send.
+  private named: BlockSpan | undefined;
 
   /**
    * @param logger The system log, for connections lost and restored.
@@ -152,6 +160,7 @@ export class AmqpConnector implements IConnector<AmqpConnectorRequest, AmqpConne
     }
     this.description = options.description;
     this.telemetry = options.telemetry ?? NOOP_TELEMETRY;
+    this.source = options.source;
     this.producer = createProducer({
       connection,
       name: id,
@@ -225,30 +234,9 @@ export class AmqpConnector implements IConnector<AmqpConnectorRequest, AmqpConne
           'tessere.component.id': this.id,
         }
       : {};
-    const [first] = messages;
     try {
       if (on) {
-        await this.telemetry.span(
-          `send ${address}`,
-          {
-            kind: 'producer',
-            attributes: {
-              ...attributes,
-              'messaging.operation.type': 'send',
-              'messaging.batch.message_count': messages.length > 1 ? messages.length : undefined,
-              'messaging.message.id': messages.length === 1 ? first?.messageId : undefined,
-              'messaging.message.conversation_id': messages.length === 1 ? first?.correlationId : undefined,
-            },
-          },
-          async () => {
-            // The trace of the send goes on with each message, to whoever reads it.
-            const carrier: Record<string, string> = {};
-            this.telemetry.inject(carrier);
-            const traced =
-              Object.keys(carrier).length === 0 ? messages : messages.map((message) => withTrace(message, carrier));
-            await this.producer.send(address, traced);
-          },
-        );
+        await this.traced(address, messages, attributes);
         this.durations.record(since(start), attributes);
         this.sent.add(messages.length, attributes);
       } else {
@@ -270,6 +258,50 @@ export class AmqpConnector implements IConnector<AmqpConnectorRequest, AmqpConne
   /** Waits for the outcomes of the messages being sent, and closes the connection (CONN-005). */
   async close(): Promise<void> {
     await this.producer.close();
+  }
+
+  // A send in a producer span of its own, the innermost of the call, a child of
+  // the span of the code that makes it, such as the `ConnectorStep`'s. It is
+  // named for the connector as the script reaches it, through a reference,
+  // `AmqpConnector(@bus)` (OBS-011), with the attributes that the
+  // conventions' name is made of, the operation and the address. The span's
+  // own trace goes on with each message, to whoever reads it.
+  private traced(
+    address: string,
+    messages: readonly OutgoingMessage[],
+    attributes: TelemetryAttributes,
+  ): Promise<void> {
+    const named = this.block();
+    const [first] = messages;
+    return this.telemetry.span(
+      named.name,
+      {
+        kind: 'producer',
+        attributes: {
+          ...named.attributes,
+          ...attributes,
+          'messaging.operation.type': 'send',
+          'messaging.batch.message_count': messages.length > 1 ? messages.length : undefined,
+          'messaging.message.id': messages.length === 1 ? first?.messageId : undefined,
+          'messaging.message.conversation_id': messages.length === 1 ? first?.correlationId : undefined,
+        },
+      },
+      async () => {
+        const carrier: Record<string, string> = {};
+        this.telemetry.inject(carrier);
+        const traced =
+          Object.keys(carrier).length === 0 ? messages : messages.map((message) => withTrace(message, carrier));
+        await this.producer.send(address, traced);
+      },
+    );
+  }
+
+  // The name and attributes of each send's span: the connector as the script
+  // reaches it, through a reference, `AmqpConnector(@bus)` (OBS-011). The
+  // same for every send, so built once, while telemetry is on (OBS-006).
+  private block(): BlockSpan {
+    this.named ??= blockSpan(TYPE, this.id, { reference: true, source: this.source });
+    return this.named;
   }
 
   // The messages of a request, checked and written as its format says.

@@ -65,7 +65,9 @@ A minute has 12 runs:
 - The run at :45 asks for order 99, which doesn't exist: a 404.
 - The run at :55 asks for order 3, which waits for stock, so its workflow asks the warehouse. Nothing listens there, so the call is refused: a 500.
 
-In the traces, the 404 fails the client span of the call, but not the server span, since a 4xx is the client's fault. The 500 fails the span of the call to the warehouse, the span of its step, the span of the `order` workflow and the server span, and the client span of the run's call to the API.
+In the traces, the 404 fails the client span of the call, `HttpConnector(@shop)`, but not the server span, `HttpListener(api)`, nor `Route(order)`, since a 4xx is the client's fault.
+
+The 500 is an error of the script's own blocks. It is recorded on the span of the block where it occurred, `HttpConnector(@warehouse)`, and fails the spans it passes through, up to the component that handles it: `ConnectorStep(stock)`, `Workflow(@order)` and `Handler`. The listener answers with 500, which fails `Route(order)` and `HttpListener(api)`. The run's call to the API gets the 500 too, so `HttpConnector(@shop)` fails. The run's steps, `Workflow(@customer)` and `ScheduleListener(jobs)` don't fail: a status is an answer, not an error.
 
 In the logs, the 500 writes `call.failed` and `step.failed` at WARN, and `workflow.failed` and `request.failed` at ERROR. The run also writes a record at WARN for each answer of 400 and above.
 
@@ -84,30 +86,60 @@ A walk from a graph to the logs, to a trace, and back. Run the backends and the 
 
    Each 500 has a `workflow.failed` and a `request.failed` record. Click a record to open its details: its fields include `trace_id` and `tessere_session_requestId`.
 
-3. **From a record to its trace.** In the record's details, **View trace** opens its trace in a panel on the right. The spans that failed are marked. Open the server span `GET /orders/{id}` to see `http.response.status_code` 500 and `error.type`. Open the warehouse's `GET` span: it failed with `error.type` `TypeError`, because nothing listens.
+3. **From a record to its trace.** In the record's details, **View trace** opens its trace in a panel on the right. The spans that failed are marked. Open the server span `HttpListener(api)` to see `http.route` `/orders/{id}`, `http.response.status_code` 500 and `error.type`. Open the warehouse's client span, `HttpConnector(@warehouse)`: it failed with `error.type` `TypeError`, because nothing listens.
 4. **From a trace to its records.** In the trace panel, open a span. **Logs for this trace** shows the trace's records in Loki: the run's and the request's.
-5. **Jaeger's own UI.** Open <http://localhost:16686>, choose the **Service** "Hello, Telemetry" and **Find Traces**. A trace of the 500 is marked as having errors. Open it for the same tree. To find one request, put `tessere.session.requestId=clock-…` in **Tags**, or `tessere.session.requestId=my-request` after the hand-made requests.
+5. **Jaeger's own UI.** Open <http://localhost:16686>, choose the **Service** "Hello, Telemetry" and **Find Traces**. A trace of the 500 is marked as having errors. Open it for the same tree. A trace is titled by its root span, so each is `ScheduleListener(jobs)`: the route isn't in the title. Search by the tag `http.route=/orders/{id}` to find the requests of one route. To find one request, put `tessere.session.requestId=clock-…` in **Tags**, or `tessere.session.requestId=my-request` after the hand-made requests.
 6. **Prometheus.** Open <http://localhost:9090> and run `sum by (http_response_status_code) (http_server_request_duration_seconds_count)` for the number of requests by status.
 
 ## Traces
 
 Open Jaeger at <http://localhost:16686> and choose the service **Hello, Telemetry**. The same traces are in Grafana's **Explore**, with the **Jaeger** data source.
 
-A run's trace is a tree:
+A span is named as the script writes its block, and nested as the script nests. The tree of a run:
 
 ```
-schedule clock
-└─ workflow customer
-   ├─ step n, step id
-   ├─ step ask
-   │  └─ GET                        (client)
-   │     └─ GET /orders/{id}        (server)
-   │        └─ workflow order
-   │           └─ its steps
-   └─ step answered, and step refused for an answer of 400 and above
+ScheduleListener(jobs)
+└─ Schedule(clock)
+   └─ Workflow(@customer)
+      ├─ DataStep(n)
+      ├─ DataStep(id)
+      ├─ ConnectorStep(ask)
+      │  └─ HttpConnector(@shop)               (client)
+      │     └─ HttpListener(api)               (server)
+      │        └─ Route(order)
+      │           └─ Handler
+      │              ├─ Validator
+      │              ├─ Workflow(@order)
+      │              │  ├─ DataStep(order)
+      │              │  ├─ HaltStep(unknown)      tessere.condition = false
+      │              │  ├─ ConnectorStep(stock)   tessere.condition = false
+      │              │  └─ DataStep(result)
+      │              ├─ Responder(unknown)        tessere.condition = false
+      │              └─ Responder(found)
+      ├─ LogStep(answered)
+      └─ LogStep(refused)                         tessere.condition = false
 ```
+
+Notes on it:
+
+- A block that only holds others, such as `Routes`, `Handlers` and `Steps`, has no span.
+- A step or a responder whose condition was false has a span, with `tessere.condition` false. A responder after the one that answered was never tried, so it has none. `LogStep(refused)` has a condition, so it is there on every run, and holds a record only for an answer of 400 and above.
+- The order that doesn't exist, 99, stops at `HaltStep(unknown)`, which ends the workflow: `ConnectorStep(stock)` and `DataStep(result)` have no spans, and `Responder(unknown)` answers 404, so `Responder(found)` has none.
+- Order 3 runs `ConnectorStep(stock)`, whose child is `HttpConnector(@warehouse)`, the client span of the refused call. The run then ends in the 500.
+- A `Validator` that the request fails has a `Responder` of its own as its child. Here the id is an integer, so the validator passes.
+- `HttpListener(api)` and `HttpConnector(@shop)` are a server span and a client span, with their own kinds. The names don't hold the method or the path: they are in the attributes `http.request.method`, `http.route` and `url.path`.
+
+"Hello, Telemetry" in front of every row is the service's name, `service.name`, which a trace view shows for each span. It isn't a span: `Service` has none.
+
+The run and the request are two sessions in one trace. A listener's span is where a session starts: `ScheduleListener(jobs)` and `HttpListener(api)` each carry their own `tessere.session.id`, which differ. The `tessere.session.requestId` is the same on both. To tell them apart in a trace view, look at the listener spans, or at `tessere.session.id`. The rows below `ScheduleListener(jobs)` down to `HttpConnector(@shop)` are the schedule's session, and those below `HttpListener(api)` are the API's.
 
 The schedule listener's `Session` and the API's `Session` both set `requestId`, and the listeners' `traced` puts it on their spans as `tessere.session.requestId`. The schedule listener's is `clock-` followed by the run's time, and the workflow sends it as the `x-request-id` header, so the server span has the same one.
+
+### Jaeger's Monitor tab
+
+Jaeger's **Monitor** tab groups the server spans of a service by span name, and names them by the listener now: there is one operation, `HttpListener(api)`, for all the routes, where it was one for each route. Choose **Internal** in the tab for `Route(order)` and the other blocks. For a rate by route, use the metrics instead: `http_server_request_duration_seconds_count` by `http_route`, as the dashboard does.
+
+To get OpenTelemetry's names back for the server and client spans, such as `GET /orders/{id}`, the Collector can rename them. `otel-collector.yaml` has the `transform` processor that does it, commented out, with what to change. The original name is kept in the `original_span_name` attribute.
 
 ## Logs
 

@@ -4,9 +4,9 @@ This document specifies `OpenAIModel`, which calls OpenAI models through the Res
 
 ## 1. Manifest
 
-| Script type   | Export        | Kind    | Constructed as                       |
-| ------------- | ------------- | ------- | ------------------------------------ |
-| `OpenAIModel` | `OpenAIModel` | `model` | `(id, description, Config, $events)` |
+| Script type   | Export        | Kind    | Constructed as                                            |
+| ------------- | ------------- | ------- | --------------------------------------------------------- |
+| `OpenAIModel` | `OpenAIModel` | `model` | `(id, description, Config, $events, $telemetry, $source)` |
 
 Its `Config` holds `apiKey`, `model`, `organization`, `effort`, `maxTokens` (16000), `timeout` (120000 milliseconds), `retryCount` (2), `baseUrl` and `structuredOutput` (true), as [manifest.yaml](manifest.yaml) declares.
 
@@ -20,13 +20,13 @@ Its `Config` holds `apiKey`, `model`, `organization`, `effort`, `maxTokens` (160
 
 ## 3. Debugging
 
-The model reports no debug points of its own (DBG-011): `model` has no Core interface (CORE-019), and its calls are reported by the code that makes them, as [the agent SPEC, section 7](../agent/SPEC.md#7-debugging) describes: an agent's, at its `turn` point before each call, exposing the `request`, and its `reply` point after it, in the agent's run, and a `PromptStep`'s, in a frame at the step named after the model as scripts write it, such as `OpenAIModel(claude)`, which its `getType()` gives, with a `call` point before each call and a `reply` point after it. A script's `OpenAIModel`, of kind `model`, takes no breakpoint. What the points expose is the request and the reply in the form every model shares, without the provider's own form of a reply; the session shows the values of the script's secrets as `‹secret›` wherever they appear (NFR-002), and a value that a prompt puts in a message's text is shown as the model sees it.
+The model reports no debug points of its own (DBG-011): `model` has no Core interface (CORE-019), and its calls are reported by the code that makes them, as [the agent SPEC, section 7](../agent/SPEC.md#7-debugging) describes: an agent's, at its `turn` point before each call, exposing the `request`, and its `reply` point after it, in the agent's run, and a `PromptStep`'s, in a frame at the step named after the model as the step reaches it, through a reference, such as `OpenAIModel(@gpt)`, from its `getType()`, with a `call` point before each call and a `reply` point after it. A script's `OpenAIModel`, of kind `model`, takes no breakpoint. What the points expose is the request and the reply in the form every model shares, without the provider's own form of a reply; the session shows the values of the script's secrets as `‹secret›` wherever they appear (NFR-002), and a value that a prompt puts in a message's text is shown as the model sees it.
 
 While an execution is paused at one of these points, the model is not called for it, since the points come before and after a call, so that its `timeout` and the provider's clock count only the call. The other executions call the provider as usual.
 
 ## Telemetry
 
-The type takes its telemetry handle as `$telemetry`, which it gives to `AbstractModel`, and names its provider `openai` in `gen_ai.provider.name`, so that each call is in a `chat <model>` span, with the GenAI metrics, as [the agent SPEC](../agent/SPEC.md#telemetry) describes.
+The type takes its telemetry handle as `$telemetry`, which it gives to `AbstractModel`, and names its provider `openai` in `gen_ai.provider.name`, so that each call is in a client span named after the model as the script reaches it, through a reference, such as `OpenAIModel(@gpt)` for a step's `model = @gpt`, with the GenAI metrics, as [the agent SPEC](../agent/SPEC.md#telemetry) describes (OBS-011). It takes where it is written as `$source`, which it gives to `AbstractModel` too, for the span's `code.file.path` and `code.line.number`.
 
 ## Status
 

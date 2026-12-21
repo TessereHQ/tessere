@@ -51,8 +51,15 @@ class Logs implements ILogger {
 
 class Events implements IEventEmitter {
   readonly emitted: { name: string; data: Record<string, unknown> }[] = [];
+  // The span current as each event was emitted, which the runtime's records
+  // carry (TOTEL-014), while a test gives `current`.
+  readonly spans: [string, string | undefined][] = [];
+  current: (() => string | undefined) | undefined;
   emit(name: string, data?: LogInput): void {
     this.emitted.push({ name, data: data as Record<string, unknown> });
+    if (this.current !== undefined) {
+      this.spans.push([name, this.current()]);
+    }
   }
 
   names(): string[] {
@@ -155,12 +162,15 @@ type Built = {
 
 function appOf(
   commands: readonly Command[],
-  { options = [], outputs = [] }: { options?: readonly Option[]; outputs?: readonly Output[] } = {},
+  {
+    options = [],
+    outputs = [],
+    telemetry = new RecordingTelemetry(),
+  }: { options?: readonly Option[]; outputs?: readonly Output[]; telemetry?: RecordingTelemetry } = {},
 ): Built {
   const logs = new Logs();
   const events = new Events();
   const debug = new RecordingDebugger();
-  const telemetry = new RecordingTelemetry();
   const app = new App(
     attributes,
     { getValues: () => ({ region: 'eu' }) },
@@ -690,27 +700,252 @@ describe('App', () => {
     });
   });
 
-  it('traces each command in a trace of its own, and records how long it took', async () => {
-    const { app, telemetry } = appOf([new Command('quote', quoteOptions())]);
-    await run(app, ['quote', '--country', 'NL']);
-    expect(telemetry.spans.map(({ name, parentSpanId, attributes: given }) => [name, parentSpanId, given])).toEqual([
-      [
-        'command quote',
-        undefined,
+  describe('telemetry (OBS-003, OBS-004, OBS-011)', () => {
+    // Where the blocks are written, counted from 0.
+    const at = (line: number) => ({ file: 'teashop.tess', line, column: 3, importChain: [] });
+    // The spans, as [name, the name of its parent, tessere.condition].
+    const tree = (telemetry: RecordingTelemetry) =>
+      telemetry.spans.map(({ name, parentSpanId, attributes: given }) => [
+        name,
+        telemetry.spans.find(({ spanId }) => spanId === parentSpanId)?.name,
+        given['tessere.condition'],
+      ]);
+
+    it('traces each command in a trace of its own, named as the script writes it, and records how long it took', async () => {
+      const telemetry = new RecordingTelemetry();
+      const inside: (string | undefined)[] = [];
+      const resolver = resolverOf(() => {
+        inside.push(telemetry.current()?.spanId);
+        return Promise.resolve({ cost: 9.85 });
+      });
+      const command = new Command('quote', { ...quoteOptions(), source: at(10) });
+      const { app } = appOf([command], { telemetry });
+      // A run inside another span still starts a trace of its own.
+      await telemetry
+        .handle('Test')
+        .span('outer', {}, () => run(app, ['quote', '--country', 'NL'], contextOf(resolver.resolve)));
+
+      const [span] = telemetry.named('Command(quote)');
+      expect(span).toEqual(
         expect.objectContaining({
-          'tessere.command.id': 'quote',
-          'tessere.session.id': 's1',
-          'tessere.outcome': 'completed',
-          'tessere.exit_code': 0,
+          kind: 'internal',
+          parentSpanId: undefined,
+          attributes: {
+            'tessere.component.type': 'App',
+            'tessere.block.type': 'Command',
+            'tessere.block.id': 'quote',
+            'code.file.path': 'teashop.tess',
+            'code.line.number': 11,
+            'tessere.command.id': 'quote',
+            'tessere.session.id': 's1',
+            'tessere.outcome': 'completed',
+            'tessere.exit_code': 0,
+          },
+          failure: undefined,
         }),
-      ],
-    ]);
-    expect(telemetry.measurements.map(({ instrument, attributes: given }) => [instrument, given])).toEqual([
-      [
-        'tessere.command.duration',
-        expect.objectContaining({ 'tessere.command.id': 'quote', 'tessere.outcome': 'completed' }),
-      ],
-    ]);
+      );
+      // The run of what the command calls, whose span the workflow names, is its child.
+      expect(inside).toEqual([span?.spanId]);
+      expect(telemetry.measurements.map(({ instrument, attributes: given }) => [instrument, given])).toEqual([
+        [
+          'tessere.command.duration',
+          expect.objectContaining({ 'tessere.command.id': 'quote', 'tessere.outcome': 'completed' }),
+        ],
+      ]);
+    });
+
+    it('gives each output tried a span, with its condition, ending the false ones at once, and none after the one written', async () => {
+      const plain = new Output({ id: 'plain', stdout: expr(() => 'Plain'), source: at(4) });
+      const outputs = [
+        new Output({
+          id: 'json',
+          condition: expr((context) => (context.command as Value).options?.json),
+          stdout: expr((context) => context.workflow),
+          source: at(20),
+        }),
+        new Output({ condition: expr(() => true), stdout: expr(() => 'Done'), source: at(24) }),
+        plain,
+      ];
+      const { app, telemetry } = appOf([new Command('quote', quoteOptions(outputs))], {
+        options: [json],
+        outputs: [plain],
+      });
+      expect((await run(app, ['quote', '--country', 'NL'])).stdout).toBe('Done\n');
+      expect(tree(telemetry)).toEqual([
+        ['Command(quote)', undefined, undefined],
+        ['Output(json)', 'Command(quote)', false],
+        ['Output', 'Command(quote)', true],
+      ]);
+      const [, ignored, written] = telemetry.spans;
+      expect(ignored?.attributes).toEqual({
+        'tessere.component.type': 'App',
+        'tessere.block.type': 'Output',
+        'tessere.block.id': 'json',
+        'code.file.path': 'teashop.tess',
+        'code.line.number': 21,
+        'tessere.condition': false,
+      });
+      expect(ignored?.endTime).toBeDefined();
+      expect(written?.attributes).not.toHaveProperty(['tessere.block.id']);
+    });
+
+    it("names an output of the app's that a command reaches through a reference with its @, and one without a condition without tessere.condition", async () => {
+      const plain = new Output({ id: 'plain', stdout: expr(() => 'Plain'), source: at(4) });
+      const { app, telemetry } = appOf([new Command('quote', quoteOptions([plain]))], { outputs: [plain] });
+      await run(app, ['quote', '--country', 'NL']);
+      await run(app, ['quote', '--country', 'DE']);
+      expect(tree(telemetry)).toEqual([
+        ['Command(quote)', undefined, undefined],
+        ['Output(@plain)', 'Command(quote)', undefined],
+        ['Command(quote)', undefined, undefined],
+        ['Output(@plain)', 'Command(quote)', undefined],
+      ]);
+      // It points at its definition, the app's.
+      expect(telemetry.spans[1]?.attributes).toMatchObject({ 'tessere.block.id': 'plain', 'code.line.number': 5 });
+    });
+
+    it("fails a command's span, and tries its Output(failed), then the app's, which replaces the default, without its @", async () => {
+      const resolver = resolverOf(() => Promise.reject(Object.assign(new Error('Too heavy'), { code: 'HEAVY' })));
+      const own = new Output({
+        id: 'failed',
+        condition: expr((context) => (context.error as { code?: unknown }).code === 'LIGHT'),
+        stderr: expr(() => 'Light'),
+      });
+      const shared = new Output({
+        id: 'failed',
+        condition: expr((context) => (context.error as { code?: unknown }).code === 'HEAVY'),
+        stderr: expr(() => 'Heavy'),
+      });
+      const ask = new Command('ask', {
+        description: 'Asks',
+        agent: new AgentCall('assistant', undefined),
+        outputs: [shared],
+      });
+      const { app, telemetry } = appOf([new Command('quote', quoteOptions([own])), ask], { outputs: [shared] });
+      const context = contextOf(resolver.resolve);
+      expect((await run(app, ['quote', '--country', 'NL'], context)).stderr).toBe('Heavy\n');
+      expect((await run(app, ['ask'], context)).stderr).toBe('Heavy\n');
+      expect(tree(telemetry)).toEqual([
+        ['Command(quote)', undefined, undefined],
+        ['Output(failed)', 'Command(quote)', false],
+        ['Output(failed)', 'Command(quote)', true],
+        ['Command(ask)', undefined, undefined],
+        // The app's, which the command reaches through a reference, written once it holds.
+        ['Output(@failed)', 'Command(ask)', true],
+      ]);
+      expect(telemetry.spans.map(({ failure }) => failure?.type)).toEqual([
+        'HEAVY',
+        undefined,
+        undefined,
+        'HEAVY',
+        undefined,
+      ]);
+    });
+
+    it("tries the app's Output(failed) once when the command reaches it through a reference, and its condition doesn't hold", async () => {
+      const resolver = resolverOf(() => Promise.reject(new Error('Down')));
+      const shared = new Output({
+        id: 'failed',
+        condition: expr((context) => (context.error as { code?: unknown }).code === 'HEAVY'),
+        stderr: expr(() => 'Heavy'),
+      });
+      const { app, telemetry } = appOf([new Command('quote', quoteOptions([shared]))], { outputs: [shared] });
+      // The default is written, as when the app's is tried alone.
+      expect((await run(app, ['quote', '--country', 'NL'], contextOf(resolver.resolve))).stderr).toBe(
+        'teashop quote: Down\n',
+      );
+      expect(tree(telemetry)).toEqual([
+        ['Command(quote)', undefined, undefined],
+        ['Output(@failed)', 'Command(quote)', false],
+      ]);
+    });
+
+    it('gives the default output, which no block writes, no span, and fails the span of an output whose expressions fail', async () => {
+      const resolver = resolverOf(() => Promise.reject(new Error('Down')));
+      const broken = new Output({
+        id: 'failed',
+        stderr: expr(() => {
+          throw new Error('error.mesage is not defined');
+        }),
+      });
+      const throwing = new Output({
+        stdout: expr(() => {
+          throw new TypeError('workflow.price is not defined');
+        }),
+      });
+      const quote = new Command('quote', quoteOptions());
+      const cost = new Command('cost', { ...quoteOptions([throwing]), description: 'Costs' });
+      const { app, telemetry } = appOf([quote, cost]);
+      expect((await run(app, ['quote', '--country', 'NL'], contextOf(resolver.resolve))).stderr).toBe(
+        'teashop quote: Down\n',
+      );
+      const { telemetry: replaced, app: other } = appOf([new Command('quote', quoteOptions())], { outputs: [broken] });
+      expect((await run(other, ['quote', '--country', 'NL'], contextOf(resolver.resolve))).stderr).toBe(
+        'teashop quote: Down\n',
+      );
+      expect((await run(app, ['cost', '--country', 'NL'])).code).toBe(1);
+
+      expect(tree(replaced)).toEqual([
+        ['Command(quote)', undefined, undefined],
+        ['Output(failed)', 'Command(quote)', undefined],
+      ]);
+      expect(replaced.spans.map(({ failure }) => failure?.type)).toEqual(['Error', 'Error']);
+      expect(tree(telemetry)).toEqual([
+        ['Command(quote)', undefined, undefined],
+        ['Command(cost)', undefined, undefined],
+        ['Output', 'Command(cost)', undefined],
+      ]);
+      expect(telemetry.spans.map(({ failure }) => failure?.type)).toEqual(['Error', 'TypeError', 'TypeError']);
+    });
+
+    it("emits its events in the command's span, never an output's", async () => {
+      const telemetry = new RecordingTelemetry();
+      const throwing = new Output({
+        stdout: expr(() => {
+          throw new Error('workflow.price is not defined');
+        }),
+      });
+      const quote = new Command('quote', {
+        ...quoteOptions([new Output({ stdout: expr(() => 'Done') })]),
+        session: expr(() => {
+          throw new Error('No session');
+        }),
+      });
+      const cost = new Command('cost', { ...quoteOptions([throwing]), description: 'Costs' });
+      const failed = new Output({ id: 'failed', stderr: expr(() => 'Sorry') });
+      const { app, events } = appOf([quote, cost], { telemetry, outputs: [failed] });
+      events.current = () => telemetry.current()?.spanId;
+      await run(app, ['quote', '--country', 'NL']);
+      await run(app, ['cost', '--country', 'NL']);
+
+      const [ran] = telemetry.named('Command(quote)');
+      const [costed] = telemetry.named('Command(cost)');
+      expect(events.spans).toEqual([
+        ['session.unmapped', ran?.spanId],
+        ['command.started', ran?.spanId],
+        ['command.completed', ran?.spanId],
+        ['command.started', costed?.spanId],
+        ['command.failed', costed?.spanId],
+      ]);
+      // The outputs tried did their own work in spans of their own.
+      expect(tree(telemetry).map(([name]) => name)).toEqual([
+        'Command(quote)',
+        'Output',
+        'Command(cost)',
+        'Output',
+        'Output(failed)',
+      ]);
+    });
+
+    it('records no telemetry while it is off', async () => {
+      // Its handles still record what they are asked for, so any span or measurement shows.
+      const telemetry = new RecordingTelemetry(false);
+      const outputs = [new Output({ condition: expr(() => false) }), new Output({ stdout: expr(() => 'Done') })];
+      const { app } = appOf([new Command('quote', quoteOptions(outputs))], { telemetry });
+      expect((await run(app, ['quote', '--country', 'NL'])).stdout).toBe('Done\n');
+      expect(telemetry.spans).toEqual([]);
+      expect(telemetry.measurements).toEqual([]);
+    });
   });
 
   it('puts the session values traced names on the span of a run, and only those (LSN-011)', async () => {

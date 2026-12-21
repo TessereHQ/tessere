@@ -9,7 +9,9 @@ import type {
   ILogger,
   IResolver,
   ListenerContext,
+  RecordedSpan,
   Session,
+  SourceLocation,
   WorkflowRequest,
   WorkflowResolver,
 } from '@tessere/core';
@@ -206,14 +208,17 @@ const placeMutation = (): GraphqlResolver =>
     value: expr((values) => ({ orderId: (values as Values).workflow?.orderId, status: 'PLACED' })),
   });
 
-// What a listener is given: its queries, mutations, types and errors, and its session mapping.
+// What a listener is given: its queries, mutations, types, handlers and
+// errors, its session mapping, and where it is written.
 type Given = {
   queries?: GraphqlResolver[];
   mutations?: GraphqlResolver[];
   types?: GraphqlType[];
+  handlers?: GraphqlHandler[];
   errors?: GraphqlErrorForm[];
   session?: IResolver;
   traced?: readonly string[];
+  source?: SourceLocation;
 };
 
 const resolvers = (): Given => ({
@@ -265,8 +270,10 @@ function listenerOf(config: Partial<GraphqlListenerConfig> = {}, given: Given = 
       session: given.session,
       traced: given.traced,
       telemetry: telemetry.handle('GraphqlListener', 'api'),
+      source: given.source,
     },
   );
+  listener.setHandlers(given.handlers);
   listener.setErrors(given.errors);
   listener.setQueries(given.queries);
   listener.setMutations(given.mutations);
@@ -286,6 +293,15 @@ function post(url: string, body: unknown, headers: Record<string, string> = {}):
     headers: { 'content-type': 'application/json', accept: CLIENT_ACCEPT, ...headers },
     body: typeof body === 'string' ? body : JSON.stringify(body),
   });
+}
+
+// Each span, by name, with its parent's name and how it failed.
+function tree(recorded: RecordingTelemetry): [string, string | undefined, unknown][] {
+  return recorded.spans.map((span) => [
+    span.name,
+    recorded.spans.find(({ spanId }) => spanId === span.parentSpanId)?.name,
+    span.failure,
+  ]);
 }
 
 function thrown(make: () => unknown): Error {
@@ -1231,7 +1247,7 @@ describe('GraphqlListener', () => {
         { name: 'graphiql.served', data: { status: 200, duration: expect.any(Number) } },
       ]);
       expect(telemetry.spans.map(({ name, attributes }) => [name, attributes['http.response.status_code']])).toEqual([
-        ['GET /graphql', 200],
+        ['GraphqlListener(api)', 200],
       ]);
     });
 
@@ -1714,6 +1730,14 @@ describe('GraphqlListener', () => {
         { operation: 'query', operationName: 'Order', duration: expect.any(Number) },
       ]);
       expect(events.names()).not.toContain('request.completed');
+      // The spans of its fields end with it: none starts after it.
+      expect(tree(telemetry).map(([name, parent]) => [name, parent])).toEqual([
+        ['GraphqlListener(api)', undefined],
+        ['Query(order)', 'GraphqlListener(api)'],
+      ]);
+      expect(telemetry.spans.filter(({ endTime }) => endTime === undefined)).toEqual([]);
+      // Its item was still running when the request ended.
+      expect(telemetry.named('Query(order)')[0]?.attributes['tessere.field.count']).toBe(0);
     });
 
     it('serves after a stop, when started again', async () => {
@@ -1727,22 +1751,28 @@ describe('GraphqlListener', () => {
     });
   });
 
-  describe('telemetry (OBS-003, OBS-004)', () => {
-    it("records a server span named for the request's operation, continuing its client's trace", async () => {
-      const url = await startedOf(listenerOf(), contextOf(shop().resolve));
+  describe('telemetry (OBS-003, OBS-004, OBS-011)', () => {
+    it("records a server span named for the listener, continuing its client's trace, with the operation in its attributes", async () => {
+      const at = { file: 'index.tess', importChain: [], line: 4, column: 3 };
+      const url = await startedOf(listenerOf({}, { ...resolvers(), source: at }), contextOf(shop().resolve));
       const traceparent = '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01';
 
       await post(url, { query: ORDER_QUERY, variables: { id: 'o-17' } }, { traceparent });
 
-      expect(telemetry.spans).toEqual([
+      const [request] = telemetry.spans;
+      expect(request).toEqual(
         expect.objectContaining({
-          name: 'query Order',
+          name: 'GraphqlListener(api)',
           kind: 'server',
           traceId: '0af7651916cd43dd8448eb211c80319c',
           parentSpanId: 'b7ad6b7169203331',
           attributes: expect.objectContaining({
             'tessere.component.type': 'GraphqlListener',
             'tessere.component.id': 'api',
+            'tessere.block.type': 'GraphqlListener',
+            'tessere.block.id': 'api',
+            'code.file.path': 'index.tess',
+            'code.line.number': 5,
             'http.request.method': 'POST',
             'http.route': '/graphql',
             'url.path': '/graphql',
@@ -1753,6 +1783,13 @@ describe('GraphqlListener', () => {
           }) as unknown,
           failure: undefined,
         }),
+      );
+      // The fields that resolvers resolve have spans inside it.
+      expect(tree(telemetry)).toEqual([
+        ['GraphqlListener(api)', undefined, undefined],
+        ['Query(order)', 'GraphqlListener(api)', undefined],
+        ['Error(missing)', 'Query(order)', undefined],
+        ['Field(Order.customer)', 'Query(order)', undefined],
       ]);
       expect(telemetry.measurements).toEqual([
         expect.objectContaining({
@@ -1785,14 +1822,24 @@ describe('GraphqlListener', () => {
       );
     });
 
-    it('names a span by its method alone for another path, and by its operation type for one without a name', async () => {
+    it("names the span for the listener whatever the request, and doesn't rename it for the operation", async () => {
       const url = await startedOf(listenerOf(), contextOf(shop().resolve));
 
       await fetch(`${url}/other`);
       await post(url, { query: '{ health }' });
       await post(url, { query: '{' });
 
-      expect(telemetry.spans.map(({ name }) => name)).toEqual(['GET', 'query', 'POST /graphql']);
+      const requests = telemetry.named('GraphqlListener(api)');
+      expect(
+        requests.map(({ attributes }) => [attributes['http.route'], attributes['graphql.operation.type']]),
+      ).toEqual([
+        [undefined, undefined],
+        ['/graphql', 'query'],
+        ['/graphql', undefined],
+      ]);
+      expect(requests[1]?.attributes).not.toHaveProperty(['graphql.operation.name']);
+      // Query.health has no resolver: no span of its own.
+      expect(telemetry.spans).toHaveLength(3);
     });
 
     it('fails the span of a request with a field that failed, and of a 500', async () => {
@@ -1803,13 +1850,31 @@ describe('GraphqlListener', () => {
       });
       await listenerOf().inject(contextOf(shop().resolve, true), { query: '{ order(id: 1) { id } }' });
 
-      expect(telemetry.spans.map(({ failure }) => failure?.type)).toEqual(['INTERNAL_SERVER_ERROR', '500']);
+      expect(telemetry.named('GraphqlListener(api)').map(({ failure }) => failure?.type)).toEqual([
+        'INTERNAL_SERVER_ERROR',
+        '500',
+      ]);
     });
 
     it('records nothing when telemetry is off (OBS-006)', async () => {
       telemetry = new RecordingTelemetry(false);
+      const check = new GraphqlHandler({
+        id: 'check',
+        store: expr(() => ({ ok: true })),
+        errors: [new GraphqlErrorForm({ condition: expr(() => false), message: expr(() => 'No') })],
+      });
+      const internal = new GraphqlErrorForm({ id: 'internal', condition: expr(() => true) });
+      const order = new GraphqlResolver('order', { handlers: [check], value: failing('x') });
 
       await listenerOf().inject(contextOf(shop().resolve), { query: '{ health }' });
+      await listenerOf({}, { ...resolvers(), handlers: [check] }).inject(contextOf(shop().resolve), {
+        query: ORDER_QUERY,
+        variables: { id: 'o-17' },
+      });
+      await listenerOf({}, { queries: [order], handlers: [check], errors: [internal] }).inject(
+        contextOf(shop().resolve),
+        { query: '{ order(id: 1) { id } health }' },
+      );
 
       expect(telemetry.spans).toEqual([]);
       expect(telemetry.measurements).toEqual([]);
@@ -1829,6 +1894,592 @@ describe('GraphqlListener, beside a port in use by another server', () => {
     } finally {
       await new Promise((resolve) => other.close(resolve));
     }
+  });
+});
+
+describe('spans that mirror the script (OBS-011)', () => {
+  const at = (line: number): SourceLocation => ({ file: 'index.tess', importChain: [], line, column: 3 });
+
+  // A shop whose orders hold items, each of a product, for fields of lists
+  // inside lists.
+  const NESTED = `
+    type Query {
+      orders: [Order!]!
+      order(id: ID!): Order
+      health: String
+    }
+    type Order {
+      id: ID!
+      status: String
+      customer: Customer
+      items: [Item!]!
+    }
+    type Item {
+      sku: String!
+      product: Product
+    }
+    type Product {
+      name: String!
+    }
+    type Customer {
+      name: String!
+    }
+  `;
+  const ORDERS = [
+    { id: 'o-1', customerId: 'c-1', items: [{ sku: 'a' }, { sku: 'b' }] },
+    { id: 'o-2', customerId: 'c-2', items: [{ sku: 'c' }] },
+  ];
+
+  // The runtime's workflows, which give the shop's data after the delay
+  // each call is given, by workflow and key, and note the span that is
+  // current when each is called, of which the span of its run is the child.
+  // get-customer fails for c-2.
+  function nested(delays: Record<string, number> = {}) {
+    const called: [string, string | undefined][] = [];
+    const resolve: WorkflowResolver = async (id, params) => {
+      called.push([id, telemetry.current()?.spanId]);
+      const { key } = params as { key?: string };
+      await new Promise((resolve_) => setTimeout(resolve_, delays[`${id} ${String(key)}`] ?? 0));
+      switch (id) {
+        case 'list-orders':
+          return { orders: ORDERS };
+        case 'get-items':
+          return { items: ORDERS.find((order) => order.id === key)?.items ?? [] };
+        case 'get-product':
+          return { product: { name: `Product ${String(key)}` } };
+        case 'get-customer':
+          if (key === 'c-2') {
+            throw new Error('No customer c-2');
+          }
+          return { customer: { name: 'Ada' } };
+        default:
+          return {};
+      }
+    };
+    return { called, resolve };
+  }
+
+  // A resolver of a field, which calls a workflow with the key that `key`
+  // gives, and answers with the field of the workflow's result named as its
+  // own field.
+  const calling = (
+    id: string,
+    workflow: string,
+    key: (values: Values) => unknown,
+    options: Partial<GraphqlResolverOptions> = {},
+  ): GraphqlResolver =>
+    new GraphqlResolver(id, {
+      workflow: new WorkflowCall(
+        workflow,
+        expr((values) => ({ key: key(values as Values) })),
+      ),
+      value: expr((values) => (values as Values).workflow?.[id]),
+      ...options,
+    });
+
+  const ordersQuery = (options: Partial<GraphqlResolverOptions> = {}): GraphqlResolver =>
+    calling('orders', 'list-orders', () => undefined, options);
+  const itemsField = (): GraphqlResolver =>
+    calling('items', 'get-items', ({ parent }) => parent?.id, { source: at(9) });
+  const productField = (): GraphqlResolver =>
+    calling('product', 'get-product', ({ parent }) => parent?.sku, { source: at(13) });
+  const customerField = (options: Partial<GraphqlResolverOptions> = {}): GraphqlResolver =>
+    calling('customer', 'get-customer', ({ parent }) => parent?.customerId, options);
+
+  // An error with an id, whose condition, if it has one, the field's values
+  // decide, and whose message names it.
+  const error = (
+    id: string,
+    condition?: (values: Values) => boolean,
+    options: GraphqlErrorFormOptions = {},
+  ): GraphqlErrorForm =>
+    new GraphqlErrorForm({
+      id,
+      condition: condition === undefined ? undefined : expr((values) => condition(values as Values)),
+      message: expr(() => `Error ${id}`),
+      ...options,
+    });
+
+  it('has a span for each field a resolver resolves, which the items of a list share, nested as the response nests', async () => {
+    // o-1's items come after o-2's product has resolved.
+    const runtime = nested({ 'get-items o-1': 30 });
+    const listener = listenerOf(
+      { schema: NESTED },
+      {
+        queries: [
+          ordersQuery({ errors: [error('empty', ({ workflow }) => workflow?.orders === undefined)], source: at(3) }),
+        ],
+        types: [new GraphqlType('Order', [itemsField()]), new GraphqlType('Item', [productField()])],
+      },
+    );
+
+    const reply = await listener.inject(contextOf(runtime.resolve), {
+      query: '{ orders { id items { sku product { name } } } }',
+    });
+
+    expect(reply.data).toEqual({
+      orders: [
+        {
+          id: 'o-1',
+          items: [
+            { sku: 'a', product: { name: 'Product a' } },
+            { sku: 'b', product: { name: 'Product b' } },
+          ],
+        },
+        { id: 'o-2', items: [{ sku: 'c', product: { name: 'Product c' } }] },
+      ],
+    });
+    // Order.id and Item.sku have no resolver, so no span.
+    expect(tree(telemetry)).toEqual([
+      ['GraphqlListener(api)', undefined, undefined],
+      ['Query(orders)', 'GraphqlListener(api)', undefined],
+      ['Error(empty)', 'Query(orders)', undefined],
+      ['Field(Order.items)', 'Query(orders)', undefined],
+      ['Field(Item.product)', 'Field(Order.items)', undefined],
+    ]);
+    const [request, orders, empty, items, product] = telemetry.spans;
+    const component = { 'tessere.component.type': 'GraphqlListener', 'tessere.component.id': 'api' };
+    expect(orders).toMatchObject({
+      kind: 'internal',
+      attributes: {
+        ...component,
+        'tessere.block.type': 'Query',
+        'tessere.block.id': 'orders',
+        'code.file.path': 'index.tess',
+        'code.line.number': 4,
+        'tessere.field.count': 1,
+      },
+    });
+    expect(empty).toMatchObject({
+      kind: 'internal',
+      attributes: { 'tessere.block.type': 'Error', 'tessere.block.id': 'empty', 'tessere.condition': false },
+    });
+    expect(items).toMatchObject({
+      kind: 'internal',
+      attributes: {
+        'tessere.block.type': 'Field',
+        'tessere.block.id': 'Order.items',
+        'code.line.number': 10,
+        'tessere.field.count': 2,
+      },
+    });
+    expect(product).toMatchObject({
+      kind: 'internal',
+      attributes: { 'tessere.block.id': 'Item.product', 'code.line.number': 14, 'tessere.field.count': 3 },
+    });
+    // The protocol's attributes stay on the request's span.
+    expect(product?.attributes).not.toHaveProperty(['graphql.operation.type']);
+    expect(product?.attributes).not.toHaveProperty(['tessere.field.failed']);
+    // Each item's call runs in its field's span, of which the span of the
+    // run it starts is the child.
+    expect(runtime.called).toEqual([
+      ['list-orders', orders?.spanId],
+      ['get-items', items?.spanId],
+      ['get-items', items?.spanId],
+      ['get-product', product?.spanId],
+      ['get-product', product?.spanId],
+      ['get-product', product?.spanId],
+    ]);
+    // Each span ends at the time its last item ended: a field's may start
+    // after the span of the field above it has ended.
+    for (const span of telemetry.spans) {
+      expect(span.endTime).toBeGreaterThanOrEqual(span.startTime);
+    }
+    expect(product?.endTime).toBeGreaterThanOrEqual(items?.endTime ?? Infinity);
+    expect(items?.startTime).toBeGreaterThanOrEqual(orders?.endTime ?? Infinity);
+    expect(request?.endTime).toBeGreaterThanOrEqual(product?.endTime ?? Infinity);
+  });
+
+  it('keeps apart the spans of two fields at two paths, and of two types at one path', async () => {
+    const id = (): GraphqlResolver => valued('id', ({ parent }) => parent?.id);
+    const search = valued('search', () => [
+      { __typename: 'Order', id: 'o-1', status: 'PLACED', total: 1 },
+      { __typename: 'Customer', id: 'c-1', name: 'Ada' },
+      { __typename: 'Order', id: 'o-2', status: 'PLACED', total: 2 },
+    ]);
+    const listener = listenerOf(
+      {},
+      {
+        queries: [orderQuery(), search],
+        types: [new GraphqlType('Order', [id()]), new GraphqlType('Customer', [id()])],
+      },
+    );
+
+    await listener.inject(contextOf(shop().resolve), {
+      query: `{
+        first: order(id: "o-17") { status }
+        second: order(id: "o-17") { status }
+        search(text: "a") { ... on Order { id } ... on Customer { id } }
+      }`,
+    });
+
+    expect(tree(telemetry)).toEqual([
+      ['GraphqlListener(api)', undefined, undefined],
+      ['Query(order)', 'GraphqlListener(api)', undefined],
+      ['Query(order)', 'GraphqlListener(api)', undefined],
+      ['Query(search)', 'GraphqlListener(api)', undefined],
+      ['Error(missing)', 'Query(order)', undefined],
+      ['Error(missing)', 'Query(order)', undefined],
+      ['Field(Order.id)', 'Query(search)', undefined],
+      ['Field(Customer.id)', 'Query(search)', undefined],
+    ]);
+    expect(telemetry.spans.map(({ attributes }) => attributes['tessere.field.count'])).toEqual([
+      undefined,
+      1,
+      1,
+      1,
+      undefined,
+      undefined,
+      2,
+      1,
+    ]);
+    // The error of each field at its own path.
+    const [first, second] = telemetry.named('Query(order)');
+    expect(telemetry.named('Error(missing)').map(({ parentSpanId }) => parentSpanId)).toEqual([
+      first?.spanId,
+      second?.spanId,
+    ]);
+  });
+
+  it("fails a field's span if any of its items failed, with how many", async () => {
+    const listener = listenerOf(
+      { schema: NESTED },
+      { queries: [ordersQuery()], types: [new GraphqlType('Order', [customerField()])] },
+    );
+
+    const reply = await listener.inject(contextOf(nested().resolve), { query: '{ orders { id customer { name } } }' });
+
+    expect(reply.data).toEqual({
+      orders: [
+        { id: 'o-1', customer: { name: 'Ada' } },
+        { id: 'o-2', customer: null },
+      ],
+    });
+    expect(tree(telemetry)).toEqual([
+      ['GraphqlListener(api)', undefined, { type: 'INTERNAL_SERVER_ERROR' }],
+      ['Query(orders)', 'GraphqlListener(api)', undefined],
+      ['Field(Order.customer)', 'Query(orders)', { type: 'Error', message: 'No customer c-2' }],
+    ]);
+    expect(telemetry.named('Field(Order.customer)')[0]?.attributes).toMatchObject({
+      'tessere.field.count': 2,
+      'tessere.field.failed': 1,
+    });
+  });
+
+  it('records an error on the span of the block where it occurred, and fails the spans it passes through', async () => {
+    const rejected = new WorkflowParamsError('refused', []);
+    const order = (options: Partial<GraphqlResolverOptions>): GraphqlResolver =>
+      new GraphqlResolver('order', { value: expr(() => ({ id: 'o-1' })), ...options });
+    const condition = new GraphqlErrorForm({ condition: failing('condition'), message: expr(() => 'x') });
+    const cases: [string, GraphqlResolver, unknown, [string, string][]][] = [
+      ["a resolver's value", order({ value: failing('value') }), { type: 'Error', message: 'value' }, []],
+      [
+        'a value that does not fit',
+        order({ value: expr(() => 7) }),
+        { type: 'Error', message: 'order: must be an object, of the type Order' },
+        [],
+      ],
+      [
+        "a call's parameters",
+        order({ workflow: new WorkflowCall('get-order', failing('params')) }),
+        { type: 'Error', message: 'params' },
+        [],
+      ],
+      [
+        'a run that fails',
+        order({ workflow: new WorkflowCall('broken', undefined) }),
+        { type: 'WORKFLOW_FAILED', message: 'The run failed' },
+        [],
+      ],
+      [
+        'parameters the run refuses',
+        order({ workflow: new WorkflowCall('refused', undefined) }),
+        { type: 'WORKFLOW_INVALID_PARAMS', message: rejected.message },
+        [],
+      ],
+      [
+        "a handler's store",
+        order({ handlers: [new GraphqlHandler({ store: failing('store') })] }),
+        { type: 'Error', message: 'store' },
+        [['Handler', 'Query(order)']],
+      ],
+      [
+        "an error's condition, in a handler",
+        order({ handlers: [new GraphqlHandler({ id: 'check', errors: [condition] })] }),
+        { type: 'Error', message: 'condition' },
+        [
+          ['Handler(check)', 'Query(order)'],
+          ['Error', 'Handler(check)'],
+        ],
+      ],
+    ];
+    const runs: WorkflowResolver = (id) =>
+      Promise.reject(
+        id === 'refused' ? rejected : Object.assign(new Error('The run failed'), { code: 'WORKFLOW_FAILED' }),
+      );
+    for (const [what, resolver, failure, inside] of cases) {
+      telemetry = new RecordingTelemetry();
+      const reply = await listenerOf({ schema: NESTED }, { queries: [resolver] }).inject(contextOf(runs), {
+        query: '{ order(id: "o-1") { id } }',
+      });
+      expect([what, reply.errors?.map(({ message }) => message)]).toEqual([what, ['Internal error']]);
+      expect([what, tree(telemetry)]).toEqual([
+        what,
+        [
+          ['GraphqlListener(api)', undefined, { type: 'INTERNAL_SERVER_ERROR' }],
+          ['Query(order)', 'GraphqlListener(api)', failure],
+          ...inside.map(([name, parent]) => [name, parent, failure]),
+        ],
+      ]);
+      expect([what, telemetry.named('Query(order)')[0]?.attributes['tessere.field.failed']]).toEqual([what, 1]);
+    }
+  });
+
+  it('has a span for each error tried, with the result of its condition, and none for those never tried', async () => {
+    const order = new GraphqlResolver('order', {
+      errors: [
+        error('gone', ({ args }) => args?.id === 'o-0'),
+        error('missing', ({ args }) => args?.id !== 'o-1'),
+        error('never'),
+      ],
+      value: expr(() => ({ id: 'o-1' })),
+    });
+    // The items of a list share an error's span, whose condition held for
+    // o-2's customer.
+    const customer = new GraphqlResolver('customer', {
+      errors: [error('no-customer', ({ parent }) => parent?.customerId === 'c-2'), error('always')],
+      value: expr(() => ({ name: 'Ada' })),
+    });
+    const listener = listenerOf(
+      { schema: NESTED },
+      { queries: [order, ordersQuery()], types: [new GraphqlType('Order', [customer])] },
+    );
+
+    const reply = await listener.inject(contextOf(nested().resolve), {
+      query: '{ order(id: "o-9") { id } orders { customer { name } } }',
+    });
+
+    expect(reply.errors?.map(({ message }) => message).sort()).toEqual([
+      'Error always',
+      'Error missing',
+      'Error no-customer',
+    ]);
+    // An error of the script's that answers a field fails nothing.
+    expect(tree(telemetry)).toEqual([
+      ['GraphqlListener(api)', undefined, undefined],
+      ['Query(order)', 'GraphqlListener(api)', undefined],
+      ['Error(gone)', 'Query(order)', undefined],
+      ['Query(orders)', 'GraphqlListener(api)', undefined],
+      ['Error(missing)', 'Query(order)', undefined],
+      ['Field(Order.customer)', 'Query(orders)', undefined],
+      ['Error(no-customer)', 'Field(Order.customer)', undefined],
+      ['Error(always)', 'Field(Order.customer)', undefined],
+    ]);
+    expect(telemetry.spans.map(({ attributes }) => attributes['tessere.condition'])).toEqual([
+      undefined,
+      undefined,
+      false,
+      undefined,
+      true,
+      undefined,
+      true,
+      // Without a condition, it has no tessere.condition.
+      undefined,
+    ]);
+  });
+
+  it("names the listener's handlers and errors that a resolver reaches through an alias with their @, where they are defined", async () => {
+    const inside: (string | undefined)[] = [];
+    const runtime = resolverOf(() => {
+      inside.push(telemetry.current()?.spanId);
+      return Promise.resolve({ ok: true });
+    });
+    const denied = error('denied', ({ workflow }) => workflow?.ok === false, { source: at(30) });
+    const check = new GraphqlHandler({
+      id: 'check',
+      workflow: new WorkflowCall('check-token', undefined),
+      errors: [denied],
+      source: at(20),
+    });
+    const store = new GraphqlHandler({ store: expr(() => ({ seen: true })) });
+    const order = new GraphqlResolver('order', {
+      handlers: [check, store],
+      errors: [denied, error('missing', () => false)],
+      value: expr(() => ({ id: 'o-1' })),
+    });
+    const customer = new GraphqlResolver('customer', { handlers: [check], value: expr(() => ({ name: 'Ada' })) });
+    const listener = listenerOf(
+      { schema: NESTED },
+      { queries: [order], types: [new GraphqlType('Order', [customer])], handlers: [check], errors: [denied] },
+    );
+
+    await listener.inject(contextOf(runtime.resolve), { query: '{ order(id: "o-1") { customer { name } } }' });
+
+    // One name and one line for each alias, in each field that reaches it.
+    expect(tree(telemetry)).toEqual([
+      ['GraphqlListener(api)', undefined, undefined],
+      ['Query(order)', 'GraphqlListener(api)', undefined],
+      ['Handler(@check)', 'Query(order)', undefined],
+      ['Error(@denied)', 'Handler(@check)', undefined],
+      ['Handler', 'Query(order)', undefined],
+      ['Error(@denied)', 'Query(order)', undefined],
+      ['Error(missing)', 'Query(order)', undefined],
+      ['Field(Order.customer)', 'Query(order)', undefined],
+      ['Handler(@check)', 'Field(Order.customer)', undefined],
+      ['Error(@denied)', 'Handler(@check)', undefined],
+    ]);
+    const handlers = telemetry.named('Handler(@check)');
+    expect(handlers.map(({ attributes }) => attributes)).toEqual([
+      expect.objectContaining({ 'tessere.block.type': 'Handler', 'tessere.block.id': 'check', 'code.line.number': 21 }),
+      expect.objectContaining({ 'tessere.block.type': 'Handler', 'tessere.block.id': 'check', 'code.line.number': 21 }),
+    ]);
+    expect(telemetry.named('Error(@denied)')[0]?.attributes).toMatchObject({
+      'tessere.block.type': 'Error',
+      'tessere.block.id': 'denied',
+      'code.line.number': 31,
+      'tessere.condition': false,
+    });
+    // The handler's call runs in the handler's span.
+    expect(inside).toEqual(handlers.map(({ spanId }) => spanId));
+  });
+
+  it("has a span for an error of the listener's that replaces its own where the listener builds it, named without @", async () => {
+    const internal = new GraphqlErrorForm({
+      id: 'internal',
+      condition: expr((values) => (values as Values).args?.id !== 'o-3'),
+      source: at(40),
+    });
+    const notImplemented = new GraphqlErrorForm({ id: 'not-implemented', source: at(50) });
+    const order = new GraphqlResolver('order', {
+      // Its store fails for o-2.
+      handlers: [new GraphqlHandler({ store: expr((values) => ((values as Values).args?.id === 'o-2' ? 7 : {})) })],
+      value: failing('value'),
+    });
+    const orders = valued('orders', () => [
+      { id: 'o-1', status: 7 },
+      { id: 'o-2', status: 8 },
+    ]);
+    const listener = listenerOf({ schema: NESTED }, { queries: [order, orders], errors: [internal, notImplemented] });
+
+    const reply = await listener.inject(contextOf(shop().resolve), {
+      query: `{
+        one: order(id: "o-1") { id }
+        two: order(id: "o-2") { id }
+        three: order(id: "o-3") { id }
+        health
+        orders { status }
+      }`,
+    });
+
+    expect(reply.errors?.map(({ message, path }) => [path?.join('.'), message]).sort()).toEqual([
+      ['health', 'Not implemented'],
+      ['one', 'Internal error'],
+      ['orders.0.status', 'Internal error'],
+      ['orders.1.status', 'Internal error'],
+      ['three', 'Internal error'],
+      ['two', 'Internal error'],
+    ]);
+    // Each span inside another, with how it failed and the result of its condition.
+    const inside = (parent: RecordedSpan | undefined): [string, unknown, unknown][] =>
+      parent === undefined
+        ? []
+        : telemetry
+            .childrenOf(parent)
+            .map(({ name, failure, attributes }) => [name, failure, attributes['tessere.condition']]);
+    const [request] = telemetry.named('GraphqlListener(api)');
+    const [one, two, three] = telemetry.named('Query(order)');
+    const [listed] = telemetry.named('Query(orders)');
+    const value = { type: 'Error', message: 'value' };
+    const store = { type: 'Error', message: 'The store of a handler must give an object' };
+    // Where the field failed: in its span, or its handler's. Its condition
+    // doesn't hold for o-3, whose field the listener's own error answers.
+    expect(inside(one)).toEqual([
+      ['Handler', undefined, undefined],
+      ['Error(internal)', undefined, true],
+    ]);
+    expect(inside(two)).toEqual([['Handler', store, undefined]]);
+    const [twoHandler] = telemetry.spans.filter(({ parentSpanId }) => parentSpanId === two?.spanId);
+    expect(inside(twoHandler)).toEqual([['Error(internal)', undefined, true]]);
+    expect(inside(three)).toEqual([
+      ['Handler', undefined, undefined],
+      ['Error(internal)', undefined, false],
+    ]);
+    // For a field without a resolver, which has no span, the span of the
+    // nearest field above it holds it, or the request's for a root field:
+    // Query.health, which none resolves, in the request's, and Order.status,
+    // whose value doesn't fit, in Query(orders)'s, one span for both orders.
+    expect(inside(request)).toEqual([
+      ['Query(order)', value, undefined],
+      ['Query(order)', store, undefined],
+      ['Query(order)', value, undefined],
+      ['Error(not-implemented)', undefined, undefined],
+      ['Query(orders)', undefined, undefined],
+    ]);
+    expect(inside(listed)).toEqual([['Error(internal)', undefined, true]]);
+    expect(telemetry.named('Error(internal)')[0]?.attributes).toMatchObject({
+      'tessere.block.type': 'Error',
+      'tessere.block.id': 'internal',
+      'code.line.number': 41,
+    });
+    expect(telemetry.named('Error(not-implemented)')[0]?.attributes).toMatchObject({ 'code.line.number': 51 });
+
+    // A resolver that reuses it, through an alias, names it with its @.
+    telemetry = new RecordingTelemetry();
+    const reusing = new GraphqlResolver('order', { errors: [notImplemented] });
+    await listenerOf({ schema: NESTED }, { queries: [reusing], errors: [notImplemented] }).inject(
+      contextOf(shop().resolve),
+      { query: '{ order(id: "o-1") { id } health }' },
+    );
+    expect(tree(telemetry)).toEqual([
+      ['GraphqlListener(api)', undefined, undefined],
+      ['Query(order)', 'GraphqlListener(api)', undefined],
+      ['Error(@not-implemented)', 'Query(order)', undefined],
+      ['Error(not-implemented)', 'GraphqlListener(api)', undefined],
+    ]);
+  });
+
+  it('fails the span of a replacement that fails', async () => {
+    const internal = new GraphqlErrorForm({ id: 'internal', message: failing('Nor this') });
+    const order = new GraphqlResolver('order', { value: failing('value') });
+
+    await listenerOf({ schema: NESTED }, { queries: [order], errors: [internal] }).inject(contextOf(shop().resolve), {
+      query: '{ order(id: "o-1") { id } }',
+    });
+
+    expect(tree(telemetry)).toEqual([
+      ['GraphqlListener(api)', undefined, { type: 'INTERNAL_SERVER_ERROR' }],
+      ['Query(order)', 'GraphqlListener(api)', { type: 'Error', message: 'value' }],
+      ['Error(internal)', 'Query(order)', { type: 'Error', message: 'Nor this' }],
+    ]);
+  });
+
+  it("emits the listener's own events in the request's span, and what the fields do in theirs", async () => {
+    const runtime = nested();
+    // The span each event is emitted in, which its record carries.
+    const emittedIn: [string, string | undefined][] = [];
+    const emit = events.emit.bind(events);
+    events.emit = (name, data) => {
+      emittedIn.push([name, telemetry.current()?.spanId]);
+      emit(name, data);
+    };
+    const listener = listenerOf(
+      { schema: NESTED },
+      { queries: [ordersQuery()], types: [new GraphqlType('Order', [customerField()])] },
+    );
+
+    await listener.inject(contextOf(runtime.resolve), { query: 'query Orders { orders { customer { name } } }' });
+
+    const [request] = telemetry.named('GraphqlListener(api)');
+    const [customer] = telemetry.named('Field(Order.customer)');
+    expect(emittedIn).toEqual([
+      ['request.received', request?.spanId],
+      ['field.failed', request?.spanId],
+      ['request.completed', request?.spanId],
+    ]);
+    expect(runtime.called.filter(([id]) => id === 'get-customer')).toEqual([
+      ['get-customer', customer?.spanId],
+      ['get-customer', customer?.spanId],
+    ]);
   });
 });
 

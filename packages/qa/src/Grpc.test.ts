@@ -196,6 +196,7 @@ type OtlpSpan = {
 };
 type Traces = { resourceSpans: { scopeSpans: { spans: OtlpSpan[] }[] }[] };
 
+const INTERNAL = 1;
 const SERVER = 2;
 const CLIENT = 3;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -377,11 +378,53 @@ describe('a gRPC listener and connector', () => {
     const spans = receiver.traces.flatMap(({ resourceSpans }) =>
       resourceSpans.flatMap(({ scopeSpans }) => scopeSpans.flatMap(({ spans: own }) => own)),
     );
-    const request = spans.find(({ name }) => name === 'GET /products/{sku}');
-    expect(request).toBeDefined();
+    const request = spans.find(
+      ({ name, attributes }) =>
+        name === 'HttpListener(api)' && attributesOf(attributes)['url.path'] === '/products/tea',
+    );
+    expect(request).toMatchObject({ kind: SERVER });
+    expect(attributesOf(request?.attributes ?? [])).toMatchObject({
+      'http.request.method': 'GET',
+      'http.route': '/products/{sku}',
+    });
     const trace = spans.filter(({ traceId }) => traceId === request?.traceId);
-    const call = trace.find(({ name, kind }) => name === 'shop.v1.Catalog/GetProduct' && kind === CLIENT);
-    const served = trace.find(({ name, kind }) => name === 'shop.v1.Catalog/GetProduct' && kind === SERVER);
+    // Both services' spans mirror their scripts (OBS-011): the API's, from
+    // its listener down to the connector's call, whose direct child is the
+    // catalogue's listener, with the route, handlers and responders it
+    // tried. A span for each block that acted, the responders whose
+    // condition was false among them; the route's handler of the listener's
+    // own, and its responder, are aliases, named with their @.
+    const byId = new Map(trace.map((span) => [span.spanId, span]));
+    const pathOf = (span: OtlpSpan): string => {
+      const parent = byId.get(span.parentSpanId ?? '');
+      return parent === undefined ? span.name : `${pathOf(parent)} > ${span.name}`;
+    };
+    const handler = 'HttpListener(api) > Route(product) > Handler';
+    const step = `${handler} > Workflow(@show-product) > ConnectorStep(product)`;
+    const listener = `${step} > GrpcConnector(@catalog-client) > GrpcListener(catalog)`;
+    const route = `${listener} > Route(get-product)`;
+    const tree = trace.map((span): [string, number] => [pathOf(span), span.kind]);
+    expect(tree.sort(([a], [b]) => (a < b ? -1 : 1))).toEqual([
+      ['HttpListener(api)', SERVER],
+      ['HttpListener(api) > Route(product)', INTERNAL],
+      [handler, INTERNAL],
+      [`${handler} > Responder`, INTERNAL],
+      [`${handler} > Responder(not-found)`, INTERNAL],
+      [`${handler} > Workflow(@show-product)`, INTERNAL],
+      [step, INTERNAL],
+      [`${step} > GrpcConnector(@catalog-client)`, CLIENT],
+      [listener, SERVER],
+      [route, INTERNAL],
+      [`${route} > Handler`, INTERNAL],
+      [`${route} > Handler > Responder(found)`, INTERNAL],
+      [`${route} > Handler > Responder(not-found)`, INTERNAL],
+      [`${route} > Handler > Workflow(@find-product)`, INTERNAL],
+      [`${route} > Handler > Workflow(@find-product) > DataStep(found)`, INTERNAL],
+      [`${route} > Handler(@caller)`, INTERNAL],
+      [`${route} > Handler(@caller) > Responder(@denied)`, INTERNAL],
+    ]);
+    const call = trace.find(({ name }) => name === 'GrpcConnector(@catalog-client)');
+    const served = trace.find(({ name }) => name === 'GrpcListener(catalog)');
     expect(served?.parentSpanId).toBe(call?.spanId);
     expect(attributesOf(call?.attributes ?? [])).toMatchObject({
       'rpc.system': 'grpc',
@@ -391,12 +434,12 @@ describe('a gRPC listener and connector', () => {
       'tessere.component.id': 'catalog-client',
     });
     expect(attributesOf(served?.attributes ?? [])).toMatchObject({
+      'rpc.system': 'grpc',
+      'rpc.service': 'shop.v1.Catalog',
+      'rpc.method': 'GetProduct',
       'rpc.grpc.status_code': 0,
       'tessere.route.id': 'get-product',
       'tessere.component.id': 'catalog',
     });
-    expect(
-      trace.some(({ name, parentSpanId }) => name === 'workflow find-product' && parentSpanId === served?.spanId),
-    ).toBe(true);
   });
 });

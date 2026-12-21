@@ -8,12 +8,12 @@ The design is in [the proposal](../../../docs/proposals/filesystem.md), a draft.
 
 The types this component provides to scripts, and how each is constructed, are declared in [manifest.yaml](manifest.yaml) (CORE-016):
 
-| Script type                           | Export               | Kind       | Constructed as                                                                                                                                           |
-| ------------------------------------- | -------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `FilesystemListener`                  | `FilesystemListener` | `listener` | `(id, Config, @Logger, $events, { description, enabled, session: Session, traced, telemetry: $telemetry, debug: $debug })`, then `setWatchers(Watchers)` |
-| `FilesystemListener/Watcher`          | `Watcher`            | `route`    | `(id, description, paths, ignore, on, existing, enabled, Workflow, Agent, $source)`, with exactly one of `Workflow` and `Agent`                          |
-| `FilesystemListener/Watcher/Workflow` | `WorkflowCall`       | `call`     | `(id, params, $source)`, with the id of the workflow it calls (DSL-107)                                                                                  |
-| `FilesystemListener/Watcher/Agent`    | `AgentCall`          | `call`     | `(id, params, $source)`, with the id of the agent it calls (DSL-107)                                                                                     |
+| Script type                           | Export               | Kind       | Constructed as                                                                                                                                                            |
+| ------------------------------------- | -------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FilesystemListener`                  | `FilesystemListener` | `listener` | `(id, Config, @Logger, $events, { description, enabled, session: Session, traced, telemetry: $telemetry, debug: $debug, source: $source })`, then `setWatchers(Watchers)` |
+| `FilesystemListener/Watcher`          | `Watcher`            | `route`    | `(id, description, paths, ignore, on, existing, enabled, Workflow, Agent, $source)`, with exactly one of `Workflow` and `Agent`                                           |
+| `FilesystemListener/Watcher/Workflow` | `WorkflowCall`       | `call`     | `(id, params, $source)`, with the id of the workflow it calls (DSL-107)                                                                                                   |
+| `FilesystemListener/Watcher/Agent`    | `AgentCall`          | `call`     | `(id, params, $source)`, with the id of the agent it calls (DSL-107)                                                                                                      |
 
 The listener's `enabled` and `Config` hold `root`, which is required, `createRoot` (false), `settle` (2000 milliseconds), `poll` (0), `concurrency` (4) and `drainTimeout` (10000 milliseconds). These, and a watcher's `enabled`, are expressions evaluated at instantiation. `Session` and `params` are run-time values, each one `IResolver` (CORE-037). `Session` has `file` in scope, and a watcher's call `file` and `session`, with `config` in both (DSL-092). The class takes what a script may leave out in one last object, `FilesystemListenerOptions` ([Constructors](../SPEC.md#constructors)), which also takes `fileWatcherFactory`, how it watches the files, for tests to replace: `watchFiles` unless given.
 
@@ -58,7 +58,17 @@ The listener reports its debug points (CORE-011, DBG-011) through its handle, `$
 
 The type takes its telemetry handle as `$telemetry` (FW-016), which records nothing in a distribution without a telemetry provider, as [the draft proposal for OpenTelemetry](../../../docs/proposals/opentelemetry.md) describes. Every span carries `tessere.component.type` and `tessere.component.id`. Durations are given in milliseconds, which the engine exports in seconds (NFR-014).
 
-- **A run** is in a span that starts a trace of its own, since nothing calls it, named for its watcher, `watch <id>`, with `tessere.watcher.id`, `tessere.file.event` (`created`, `changed` or `deleted`), `tessere.session.id`, `tessere.session.<name>` for each `Session` value that `traced` names (LSN-011), and `tessere.outcome`. The file's path is not on it, since a name can be personal data. A run that fails, or whose parameters can't be mapped or are refused, fails the span.
+Its spans mirror the script (OBS-011, [Telemetry](../SPEC.md#telemetry)):
+
+```text
+FilesystemListener(inbox)                      starts a trace   tessere.watcher.id = orders, tessere.file.event = created
+└─ Watcher(orders)
+   └─ Workflow(@import) > …
+```
+
+- **A run** is in the listener's span, which starts a trace of its own, since nothing calls it, named for the listener as the script writes it, `FilesystemListener(inbox)`, with `tessere.block.type`, `tessere.block.id`, and, for a listener written in a script, `code.file.path` and `code.line.number`, where it is written (its `$source`); and `tessere.watcher.id`, `tessere.file.event` (`created`, `changed` or `deleted`), `tessere.session.id`, `tessere.session.<name>` for each `Session` value that `traced` names (LSN-011), and `tessere.outcome`. The file's path is on none of its spans, since a name can be personal data. All its spans are `internal`.
+- **The watcher that takes the change** has a span inside it, `Watcher(orders)`, with `tessere.block.type`, `tessere.block.id`, and the watcher's `code.file.path` and `code.line.number`, which holds the span of the run of the workflow or agent it calls, `Workflow(@import)` or `Agent(@reader)`, which that names: the call and its run are one span. The mapping of the call's `params` is in it too. The listener's own events, such as `run.started` and `run.completed`, are emitted in the listener's span, so that their records carry it. A watcher takes a change by its paths and kinds, not by a condition, so the watchers that don't take it have none.
+- **Outcomes.** A run that fails, or whose parameters can't be mapped or are refused, fails both spans. The listener builds each span's name and attributes once, the first time telemetry records one.
 - **`tessere.listener.run.duration`**, a histogram of the duration of each run, with `tessere.component.id`, `tessere.watcher.id` and `tessere.outcome`.
 
 ## Status

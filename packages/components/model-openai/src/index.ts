@@ -1,7 +1,7 @@
 import OpenAI from 'openai';
 import type { ClientOptions } from 'openai';
 import type { ResponseCreateAndStreamParams } from 'openai/lib/responses/ResponseStream';
-import type { Config, IEventEmitter, ITelemetry } from '@tessere/core';
+import type { Config, IEventEmitter, ITelemetry, SourceLocation } from '@tessere/core';
 import { AbstractModel, outputInstruction, parseJson, toStrict, toStructuredOutput } from '@tessere/agent';
 import type { AssistantMessage, ModelEvent, ModelMessage, ModelReply, ModelRequest, ModelStop } from '@tessere/agent';
 
@@ -119,8 +119,11 @@ export class OpenAIModel extends AbstractModel {
   private readonly client: OpenAI;
 
   /**
-   * @param telemetry The type's `$telemetry`, which records each call
-   *   (OBS-003). Undefined to record nothing.
+   * @param telemetry The type's `$telemetry`, which records each call in a
+   *   span named after the model, such as `OpenAIModel(@gpt)` (OBS-003,
+   *   OBS-011). Undefined to record nothing.
+   * @param source Where the model is written, which its span names
+   *   (`$source`).
    */
   constructor(
     id: string,
@@ -128,8 +131,9 @@ export class OpenAIModel extends AbstractModel {
     private readonly config: OpenAIModelConfig,
     events: IEventEmitter<ModelEvent>,
     telemetry?: ITelemetry,
+    source?: SourceLocation,
   ) {
-    super(id, description, events, telemetry);
+    super(id, description, events, telemetry, source);
     this.client = new OpenAI({
       apiKey: config.apiKey,
       timeout: config.timeout ?? 120_000,
@@ -139,7 +143,7 @@ export class OpenAIModel extends AbstractModel {
     });
   }
 
-  /** Its type as scripts write it (CORE-001), which names the debug frame of a prompt step's calls. */
+  /** Its type as scripts write it (CORE-001), which names its spans and the debug frame of a prompt step's calls. */
   getType(): string {
     return 'OpenAIModel';
   }

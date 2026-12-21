@@ -2,6 +2,7 @@ export { FilesystemConnector, TYPE } from './FilesystemConnector';
 export type {
   FilesystemConnectorConfig,
   FilesystemConnectorEvent,
+  FilesystemConnectorOptions,
   FilesystemConnectorRequest,
   FilesystemConnectorResponse,
   FilesystemOperation,

@@ -289,9 +289,15 @@ types:
           Config,
           '@Logger',
           $events,
-          { description, session: Session, traced, telemetry: $telemetry, debug: $debug },
+          { description, session: Session, traced, telemetry: $telemetry, debug: $debug, source: $source },
         ]
+      # Routes and handlers refer to the listener-level handlers and
+      # responders, the very instances, which the listener is given too, so
+      # that it names the span of one reached through an alias with its `@`,
+      # as `Handler(@lookup)` (OBS-011).
       calls:
+        - method: setHandlers
+          args: [Handlers]
         - method: setResponders
           args: [Responders]
         - method: setRoutes

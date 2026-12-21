@@ -11,7 +11,7 @@ import type {
   Tool,
   TokenUsage,
 } from '@aws-sdk/client-bedrock-runtime';
-import type { Config, IEventEmitter, ITelemetry } from '@tessere/core';
+import type { Config, IEventEmitter, ITelemetry, SourceLocation } from '@tessere/core';
 import { AbstractModel, isOpen, outputInstruction, parseJson, toStrict, toStructuredOutput } from '@tessere/agent';
 import type { AssistantMessage, ModelEvent, ModelMessage, ModelReply, ModelRequest, ModelStop } from '@tessere/agent';
 
@@ -154,8 +154,11 @@ export class BedrockModel extends AbstractModel {
   private readonly client: BedrockRuntimeClient;
 
   /**
-   * @param telemetry The type's `$telemetry`, which records each call
-   *   (OBS-003). Undefined to record nothing.
+   * @param telemetry The type's `$telemetry`, which records each call in a
+   *   span named after the model, such as `BedrockModel(@claude)` (OBS-003,
+   *   OBS-011). Undefined to record nothing.
+   * @param source Where the model is written, which its span names
+   *   (`$source`).
    */
   constructor(
     id: string,
@@ -163,8 +166,9 @@ export class BedrockModel extends AbstractModel {
     private readonly config: BedrockModelConfig,
     events: IEventEmitter<ModelEvent>,
     telemetry?: ITelemetry,
+    source?: SourceLocation,
   ) {
-    super(id, description, events, telemetry);
+    super(id, description, events, telemetry, source);
     const { apiKey, accessKeyId, secretAccessKey, sessionToken } = config;
     if ((accessKeyId === undefined) !== (secretAccessKey === undefined)) {
       throw new Error(`The model '${id}' needs both accessKeyId and secretAccessKey, or neither`);
@@ -190,7 +194,7 @@ export class BedrockModel extends AbstractModel {
     });
   }
 
-  /** Its type as scripts write it (CORE-001), which names the debug frame of a prompt step's calls. */
+  /** Its type as scripts write it (CORE-001), which names its spans and the debug frame of a prompt step's calls. */
   getType(): string {
     return 'BedrockModel';
   }

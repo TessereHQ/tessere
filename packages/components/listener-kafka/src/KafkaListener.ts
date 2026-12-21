@@ -1,4 +1,5 @@
 import type {
+  BlockSpan,
   Config,
   Execution,
   IDebugger,
@@ -11,11 +12,13 @@ import type {
   ISpan,
   ITelemetry,
   ListenerContext,
+  SourceLocation,
   TraceCarrier,
   WorkflowRequest,
   WorkflowResult,
 } from '@tessere/core';
 import {
+  blockSpan,
   debugName,
   NOOP_DEBUGGER,
   NOOP_SPAN,
@@ -78,7 +81,11 @@ export type KafkaListenerOptions = {
    * for none.
    */
   readonly traced?: readonly string[] | undefined;
-  /** A consumer span for each message it handles, and its duration (OBS-003, OBS-004). Undefined to record nothing. */
+  /**
+   * For each message it handles, a consumer span of the listener's, with a
+   * span inside it for each route tried, and its duration (OBS-003, OBS-004,
+   * OBS-011). Undefined to record nothing.
+   */
   readonly telemetry?: ITelemetry | undefined;
   /**
    * Its debugger handle, `$debug`: in debug mode, each message a route takes
@@ -88,6 +95,12 @@ export type KafkaListenerOptions = {
    * to report nothing.
    */
   readonly debug?: IDebugger | undefined;
+  /**
+   * Where the listener is written (`$source`), which its spans give as
+   * `code.file.path` and `code.line.number` (OBS-011). Undefined for a
+   * listener built in code.
+   */
+  readonly source?: SourceLocation | undefined;
 };
 
 /** The events a Kafka listener emits. */
@@ -130,11 +143,28 @@ type Mode = {
 type Decision = { readonly reply: KafkaReply; readonly commit: boolean; readonly again?: number };
 
 // Why a message is rejected: the reason and the problems its event gives, and
-// the error, which its debug point reports.
-type Rejection = { readonly reason: string; readonly problems: unknown[]; readonly error: unknown };
+// the error, which its debug point reports. `recorded` when the error is
+// already on its route's span, where it occurred, as a condition's that
+// throws.
+type Rejection = {
+  readonly reason: string;
+  readonly problems: unknown[];
+  readonly error: unknown;
+  readonly recorded?: boolean;
+};
 
 // Why a message was given up, for its dead-letter headers.
 type Why = { readonly reason: string; readonly error: string; readonly attempts: number };
+
+// The route that took a message, or that rejects it, with its span, which
+// stays open for the route's work, and why it rejects it, if it does.
+type Taken = { readonly route: KafkaRoute; readonly span: ISpan; readonly rejection?: Rejection | undefined };
+
+// The spans of a message (OBS-011): the listener's, the consumer span, in
+// which the listener emits its own events, and that of the route that took
+// it, in which the route's work runs. Each is NOOP_SPAN while telemetry is
+// off.
+type Spans = { readonly message: ISpan; readonly route: ISpan };
 
 const TYPE = 'KafkaListener';
 const DEFAULT_CONCURRENCY = 10;
@@ -247,6 +277,11 @@ export class KafkaListener implements IListener, IInjectable {
   private stopping = false;
   // The one wait of `stop` for the runs in progress. Undefined until it stops.
   private draining: Promise<void> | undefined;
+  // The names and attributes of the spans of the listener and of its routes,
+  // built the first time telemetry records one, and kept: they are the same
+  // for every message (OBS-011).
+  private named: BlockSpan | undefined;
+  private readonly routeNames = new WeakMap<KafkaRoute, BlockSpan>();
 
   /**
    * @param logger The system log, for starting and stopping, rebalances, and
@@ -550,9 +585,12 @@ export class KafkaListener implements IListener, IInjectable {
   }
 
   // Handles one message in an execution of its own (LSN-007), whose session
-  // the runtime gives from the session mapping (EXC-004). A message no route
-  // takes makes no span; any other is handled in a consumer span, which goes
-  // on with the trace its producer sent.
+  // the runtime gives from the session mapping (EXC-004), in a consumer span
+  // of the listener's, `KafkaListener(orders)`, which starts when the message
+  // was read, and goes on with the trace its producer sent (OBS-011). The
+  // routes of its topic are tried in it, each in a span of its own, so a
+  // message no route takes has one too. The listener emits its own events in
+  // it, whatever route's span is current.
   private async process(context: ListenerContext, message: ConsumedMessage, mode: Mode): Promise<Decision> {
     const routes = this.byTopic.get(message.topic) ?? [];
     const [first] = routes;
@@ -561,120 +599,195 @@ export class KafkaListener implements IListener, IInjectable {
     }
     const { value, problem } = readMessage(message, first.format, first.keyFormat);
     const received = Date.now();
-    return context.execute({ values: { message: value }, session: this.options.session }, async (execution) => {
-      const fields = { topic: message.topic, partition: message.partition, offset: message.offset };
-      if (execution.sessionError !== undefined) {
-        this.events.emit('session.unmapped', { ...fields, error: execution.sessionError });
-      }
-      // A message that can't be read is rejected by the first route of its
-      // topic: no condition can choose another for it.
-      let route = first;
-      let rejection: Rejection | undefined =
-        problem === undefined ? undefined : { reason: 'format', problems: [problem], error: new Error(problem) };
-      if (rejection === undefined) {
-        const taken = await this.match(routes, execution);
-        if (taken === undefined) {
-          this.events.emit('message.skipped', fields);
-          return { reply: { outcome: 'skipped', action: 'commit' }, commit: true };
-        }
-        route = taken.route;
-        rejection = taken.rejection;
-      }
+    return context.execute({ values: { message: value }, session: this.options.session }, (execution) => {
       // While telemetry is off, nothing is built for it (OBS-006).
       const on = this.telemetry.enabled;
-      const span = on
-        ? this.telemetry.startSpan(`process ${message.topic}`, {
-            kind: 'consumer',
-            parent: this.telemetry.extract(carrierOf(message)),
-            startTime: received,
-            attributes: {
+      const span = on ? this.startMessage(message, execution, received) : NOOP_SPAN;
+      return span.run(async (): Promise<Decision> => {
+        try {
+          const fields = { topic: message.topic, partition: message.partition, offset: message.offset };
+          if (execution.sessionError !== undefined) {
+            this.events.emit('session.unmapped', { ...fields, error: execution.sessionError });
+          }
+          // A message that can't be read is rejected by the first route of
+          // its topic: no condition can choose another for it, so none is
+          // evaluated, and the route's span has no `tessere.condition`.
+          const taken: Taken | undefined =
+            problem === undefined
+              ? await this.match(routes, execution)
+              : {
+                  route: first,
+                  span: this.startRoute(first),
+                  rejection: { reason: 'format', problems: [problem], error: new Error(problem) },
+                };
+          if (taken === undefined) {
+            // The spans of its routes say why: each condition was false.
+            // `messaging.process.duration` counts only the messages a route
+            // took.
+            this.events.emit('message.skipped', fields);
+            if (on) {
+              span.setAttributes({ 'tessere.outcome': 'skipped' });
+            }
+            return { reply: { outcome: 'skipped', action: 'commit' }, commit: true };
+          }
+          const { route, rejection } = taken;
+          const spans: Spans = { message: span, route: taken.span };
+          // A rejection fails the message's span, and the route's, unless
+          // that already holds the error where it occurred: the route's span
+          // keeps its own error, and the message's says why it was rejected.
+          const rejecting: Spans = rejection?.recorded === true ? { message: span, route: NOOP_SPAN } : spans;
+          if (on) {
+            span.setAttributes({ 'tessere.route.id': route.getId() });
+          }
+          const start = performance.now();
+          // A message a route takes is a debug frame of its own, at the
+          // route, the first of its execution, on a thread named after the
+          // message, from a point that exposes it (DBG-011). The route's
+          // work runs in its span: the mapping of its call's parameters, and
+          // each run of what it calls, which that names.
+          const source = route.getSource();
+          const frame = {
+            name: debugName('Route', route.getId()),
+            thread: `${message.topic}[${String(message.partition)}]@${String(message.offset)}`,
+            source,
+          };
+          let decision: Decision;
+          try {
+            decision = await spans.route.run(() =>
+              this.debug.frame(frame, async () => {
+                if (this.debug.enabled) {
+                  await this.debug.point({ name: 'event', source, values: { message: value } });
+                  if (rejection !== undefined) {
+                    await this.debug.point({
+                      name: 'failure',
+                      source,
+                      values: executionValues(execution),
+                      error: rejection.error,
+                    });
+                  }
+                }
+                return rejection === undefined
+                  ? this.run(context, execution, route, message, fields, mode, spans)
+                  : this.reject(route, message, fields, rejection.reason, rejection.problems, mode, rejecting);
+              }),
+            );
+          } catch (error) {
+            this.failSpans(spans, error);
+            decision = this.fault(route, message, error, mode);
+          } finally {
+            spans.route.end();
+          }
+          const { outcome } = decision.reply;
+          if (on) {
+            span.setAttributes({ 'tessere.outcome': outcome });
+            this.durations.record(since(start), {
               'messaging.system': 'kafka',
               'messaging.operation.name': 'process',
-              'messaging.operation.type': 'process',
               'messaging.destination.name': message.topic,
-              'messaging.destination.partition.id': String(message.partition),
-              'messaging.kafka.offset': message.offset,
               'messaging.consumer.group.name': this.config.groupId,
-              'messaging.message.body.size': message.value?.byteLength ?? 0,
               'tessere.route.id': route.getId(),
-              ...sessionAttributes(execution.session, this.options.traced),
-            },
-          })
-        : NOOP_SPAN;
-      const start = performance.now();
-      // A message a route takes is a debug frame of its own, at the route,
-      // the first of its execution, on a thread named after the message,
-      // from a point that exposes it (DBG-011).
-      const source = route.getSource();
-      const frame = {
-        name: debugName('Route', route.getId()),
-        thread: `${message.topic}[${String(message.partition)}]@${String(message.offset)}`,
-        source,
-      };
-      let decision: Decision;
-      try {
-        decision = await span.run(() =>
-          this.debug.frame(frame, async () => {
-            if (this.debug.enabled) {
-              await this.debug.point({ name: 'event', source, values: { message: value } });
-              if (rejection !== undefined) {
-                await this.debug.point({
-                  name: 'failure',
-                  source,
-                  values: executionValues(execution),
-                  error: rejection.error,
-                });
-              }
-            }
-            return rejection === undefined
-              ? this.run(context, execution, route, message, fields, mode, span)
-              : this.reject(route, message, fields, rejection.reason, rejection.problems, mode, span);
-          }),
-        );
-      } catch (error) {
-        span.fail(error);
-        decision = this.fault(route, message, error, mode);
-      }
-      const { outcome } = decision.reply;
-      if (on) {
-        span.setAttributes({ 'tessere.outcome': outcome });
-        this.durations.record(since(start), {
-          'messaging.system': 'kafka',
-          'messaging.operation.name': 'process',
-          'messaging.destination.name': message.topic,
-          'messaging.consumer.group.name': this.config.groupId,
-          'tessere.route.id': route.getId(),
-          'tessere.outcome': outcome,
-          'error.type':
-            outcome === 'completed'
-              ? undefined
-              : decision.again === undefined
-                ? (rejection?.reason ?? route.getCall().kind)
-                : 'internal',
-          'tessere.component.id': this.id,
-        });
-      }
-      span.end();
-      return decision;
+              'tessere.outcome': outcome,
+              'error.type':
+                outcome === 'completed'
+                  ? undefined
+                  : decision.again === undefined
+                    ? (rejection?.reason ?? route.getCall().kind)
+                    : 'internal',
+              'tessere.component.id': this.id,
+            });
+          }
+          return decision;
+        } finally {
+          span.end();
+        }
+      });
     });
   }
 
-  // The first route of a message's topic whose condition holds, or whose
-  // condition failed, which rejects it.
-  private async match(
-    routes: readonly KafkaRoute[],
-    execution: Execution,
-  ): Promise<{ route: KafkaRoute; rejection?: Rejection } | undefined> {
+  // Starts a message's consumer span, named for the listener as the script
+  // writes it, with the attributes of OpenTelemetry's conventions for
+  // messaging. The route that takes the message is known only once its
+  // routes are tried, in the span: `tessere.route.id` follows then.
+  private startMessage(message: ConsumedMessage, execution: Execution, received: number): ISpan {
+    const named = (this.named ??= blockSpan(TYPE, this.id, { source: this.options.source }));
+    return this.telemetry.startSpan(named.name, {
+      kind: 'consumer',
+      parent: this.telemetry.extract(carrierOf(message)),
+      startTime: received,
+      attributes: {
+        ...named.attributes,
+        'messaging.system': 'kafka',
+        'messaging.operation.name': 'process',
+        'messaging.operation.type': 'process',
+        'messaging.destination.name': message.topic,
+        'messaging.destination.partition.id': String(message.partition),
+        'messaging.kafka.offset': message.offset,
+        'messaging.consumer.group.name': this.config.groupId,
+        'messaging.message.body.size': message.value?.byteLength ?? 0,
+        ...sessionAttributes(execution.session, this.options.traced),
+      },
+    });
+  }
+
+  // Starts the span of a route the listener tries, the child of the
+  // message's (OBS-011): `Route(placed)`, with the route's `code.*`. Its name
+  // and attributes are built the first time, and kept. While telemetry is
+  // off, it builds nothing, and gives NOOP_SPAN (OBS-006).
+  private startRoute(route: KafkaRoute): ISpan {
+    if (!this.telemetry.enabled) {
+      return NOOP_SPAN;
+    }
+    let named = this.routeNames.get(route);
+    if (named === undefined) {
+      named = blockSpan('Route', route.getId(), { source: route.getSource() });
+      this.routeNames.set(route, named);
+    }
+    return this.telemetry.startSpan(named.name, { attributes: named.attributes });
+  }
+
+  // Tries the routes of a message's topic in order, each in a span of its
+  // own, with the result of its condition, if it has one, as
+  // `tessere.condition` (OBS-011). The first whose condition holds takes the
+  // message, and its span stays open for its work; the routes after it are
+  // never tried, and have none. A route whose condition is false ends its
+  // span at once. One whose condition throws rejects the message, and its
+  // span fails with the error, which occurred there (OBS-011). Undefined for
+  // a message no route takes.
+  private async match(routes: readonly KafkaRoute[], execution: Execution): Promise<Taken | undefined> {
     for (const route of routes) {
+      const span = this.startRoute(route);
+      let holds: boolean;
       try {
-        if (await route.takes(execution.values())) {
-          return { route };
-        }
+        holds = await span.run(() => route.takes(execution.values()));
       } catch (error) {
-        return { route, rejection: { reason: 'condition', problems: [messageOf(error)], error } };
+        span.fail(error);
+        return { route, span, rejection: { reason: 'condition', problems: [messageOf(error)], error, recorded: true } };
       }
+      if (span.isRecording() && route.hasCondition()) {
+        span.setAttributes({ 'tessere.condition': holds });
+      }
+      if (holds) {
+        return { route, span };
+      }
+      span.end();
     }
     return undefined;
+  }
+
+  // Emits one of the listener's own events in the message's span, whose
+  // record carries it, whatever block's span is current, such as the
+  // route's: those are for what the script's blocks do (OBS-011).
+  private emit(spans: Spans, name: KafkaListenerEvent, data: Record<string, unknown>): void {
+    spans.message.run(() => {
+      this.events.emit(name, data);
+    });
+  }
+
+  // Fails the message's span, and the span of its route, which mirrors it
+  // (OBS-011).
+  private failSpans(spans: Spans, error: unknown): void {
+    spans.route.fail(error);
+    spans.message.fail(error);
   }
 
   // Runs a route's call for a message: maps its parameters once, and runs its
@@ -687,17 +800,20 @@ export class KafkaListener implements IListener, IInjectable {
     message: ConsumedMessage,
     fields: Readonly<Record<string, unknown>>,
     mode: Mode,
-    span: ISpan,
+    spans: Spans,
   ): Promise<Decision> {
     const call = route.getCall();
     const called = { ...fields, route: route.getId(), [call.kind]: call.getWorkflowId() };
-    this.events.emit('message.received', called);
+    this.emit(spans, 'message.received', called);
     let params: WorkflowRequest | undefined;
     try {
       params = await call.getParams(execution.values());
     } catch (error) {
       await this.failed(call, execution, error);
-      return this.reject(route, message, called, 'mapping', [messageOf(error)], mode, span);
+      // The mapping is the route's own work: its span keeps the error, where
+      // it occurred, and the message's says why it was rejected (OBS-011).
+      spans.route.fail(error);
+      return this.reject(route, message, called, 'mapping', [messageOf(error)], mode, { ...spans, route: NOOP_SPAN });
     }
     const start = performance.now();
     for (let attempt = mode.attempt; ; attempt += 1) {
@@ -717,15 +833,15 @@ export class KafkaListener implements IListener, IInjectable {
       } catch (error) {
         if (error instanceof WorkflowParamsError) {
           await this.failed(call, execution, error, { params });
-          return this.reject(route, message, called, 'parameters', [...error.problems], mode, span);
+          return this.reject(route, message, called, 'parameters', [...error.problems], mode, spans);
         }
         const next = route.afterFailure(attempt);
         if (next.action === 'retry') {
           // The workflow or agent reports its own failure, with the error
           // (WF-041); the listener says that it runs again, and when.
-          this.events.emit('message.retried', { ...called, reason: call.kind, attempt, delay: next.delay });
+          this.emit(spans, 'message.retried', { ...called, reason: call.kind, attempt, delay: next.delay });
           if (mode.once) {
-            span.fail(error);
+            this.failSpans(spans, error);
             return {
               reply: { route: route.getId(), outcome: 'failed', action: 'retry', delay: next.delay },
               commit: false,
@@ -734,14 +850,14 @@ export class KafkaListener implements IListener, IInjectable {
           if (!(await sleep(next.delay, mode.signal))) {
             // The partition was revoked, or the listener stops: whoever reads
             // the partition next handles the message again.
-            span.fail(error);
+            this.failSpans(spans, error);
             return { reply: { route: route.getId(), outcome: 'failed', action: 'retry' }, commit: false };
           }
           continue;
         }
-        span.fail(error);
+        this.failSpans(spans, error);
         const deadLetter = next.action === 'dead-letter' ? route.getDeadLetter() : undefined;
-        this.events.emit('message.failed', {
+        this.emit(spans, 'message.failed', {
           ...called,
           reason: call.kind,
           attempts: attempt,
@@ -759,7 +875,7 @@ export class KafkaListener implements IListener, IInjectable {
         );
       }
       execution.set(call.kind, result);
-      this.events.emit('message.completed', { ...called, attempts: attempt, duration: since(start) });
+      this.emit(spans, 'message.completed', { ...called, attempts: attempt, duration: since(start) });
       return { reply: { route: route.getId(), outcome: 'completed', action: 'commit', result }, commit: true };
     }
   }
@@ -793,12 +909,12 @@ export class KafkaListener implements IListener, IInjectable {
     reason: string,
     problems: unknown[],
     mode: Mode,
-    span: ISpan,
+    spans: Spans,
   ): Promise<Decision> {
     const action = route.afterRejection();
     const deadLetter = action === 'dead-letter' ? route.getDeadLetter() : undefined;
-    span.fail(reason);
-    this.events.emit('message.rejected', { ...fields, route: route.getId(), reason, problems, action, deadLetter });
+    this.failSpans(spans, reason);
+    this.emit(spans, 'message.rejected', { ...fields, route: route.getId(), reason, problems, action, deadLetter });
     if (action === 'stop') {
       if (!mode.once) {
         // Nothing after it in its partition is handled while the service

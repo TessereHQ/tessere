@@ -61,6 +61,16 @@ describe('debugName', () => {
   ])('names %s', (_what, type, id, name) => {
     expect(debugName(type, id)).toBe(name);
   });
+
+  it.each([
+    ['with its @, reached through a reference', 'HttpConnector', 'shop', true, 'HttpConnector(@shop)'],
+    ['without the @, reached otherwise', 'HttpConnector', 'shop', false, 'HttpConnector(shop)'],
+    ['without the @, unless the reference is given', 'HttpConnector', 'shop', undefined, 'HttpConnector(shop)'],
+    ['by its type alone, without an id, even through a reference', 'Handler', undefined, true, 'Handler'],
+    ['by its type alone, with an empty id, even through a reference', 'Handler', '', true, 'Handler'],
+  ])('names a definition %s', (_what, type, id, reference, name) => {
+    expect(debugName(type, id, { reference })).toBe(name);
+  });
 });
 
 describe('BREAKPOINT_KINDS', () => {

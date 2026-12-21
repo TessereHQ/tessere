@@ -195,7 +195,12 @@ function connector(config: Partial<Config> = {}, records?: [string, string, unkn
     { address: 'localhost:1', proto: PROTO, service: 'stock.v1.Inventory', tls: false, ...config },
     logger(records),
     emitter(emitted),
-    { description: 'Stock levels', telemetry: telemetry.handle('GrpcConnector', 'inventory') },
+    {
+      description: 'Stock levels',
+      telemetry: telemetry.handle('GrpcConnector', 'inventory'),
+      // Line 7 of the script, as an editor counts.
+      source: { file: 'shop.tess', importChain: [], line: 6, column: 2 },
+    },
   );
   made.push(made_);
   return made_;
@@ -292,19 +297,27 @@ describe('GrpcConnector', () => {
     expect(reserve.requestType.decode(calls[0]?.bytes ?? new Uint8Array())).toEqual({ skus: [], quantity: '0' });
   });
 
-  it("carries the trace on in the metadata, in place of a step's own, and records a client span and its duration", async () => {
+  it("carries the trace on in the metadata, in place of a step's own, and records a client span named for the connector as the script reaches it, and its duration", async () => {
     const port = await serve(() => reservation('r-3'));
     const made_ = connector({ address: `localhost:${String(port)}` });
     await telemetry
-      .handle('Test')
-      .span('step', {}, () => made_.do({ method: 'Reserve', metadata: { traceparent: 'mine' } }));
+      .handle('ConnectorStep', 'reserve')
+      .span('ConnectorStep(reserve)', {}, () => made_.do({ method: 'Reserve', metadata: { traceparent: 'mine' } }));
 
     const traceparent = calls[0]?.metadata.traceparent;
     expect(traceparent).toMatch(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/);
-    const span = telemetry.spans.find((recorded) => recorded.kind === 'client');
+    const [step, span] = telemetry.spans;
     expect(span).toMatchObject({
-      name: 'stock.v1.Inventory/Reserve',
+      name: 'GrpcConnector(@inventory)',
+      kind: 'client',
+      parentSpanId: step?.spanId,
       attributes: {
+        'tessere.component.type': 'GrpcConnector',
+        'tessere.component.id': 'inventory',
+        'tessere.block.type': 'GrpcConnector',
+        'tessere.block.id': 'inventory',
+        'code.file.path': 'shop.tess',
+        'code.line.number': 7,
         'rpc.system': 'grpc',
         'rpc.service': 'stock.v1.Inventory',
         'rpc.method': 'Reserve',
@@ -417,7 +430,11 @@ describe('GrpcConnector', () => {
     expect(await made_.do({ method: 'Lookup' })).toMatchObject({ body: { reservationId: 'r-4' } });
     expect(answered).toBe(3);
     expect(emitted).toEqual([['call.completed', expect.objectContaining({ attempts: 3 })]]);
-    expect(telemetry.spans.map((span) => span.attributes['tessere.attempt'])).toEqual([undefined, 2, 3]);
+    expect(telemetry.spans.map((span) => [span.name, span.attributes['tessere.attempt']])).toEqual([
+      ['GrpcConnector(@inventory)', undefined],
+      ['GrpcConnector(@inventory)', 2],
+      ['GrpcConnector(@inventory)', 3],
+    ]);
   });
 
   it('gives up after retryCount retries, and never tries again a method that is not marked', async () => {

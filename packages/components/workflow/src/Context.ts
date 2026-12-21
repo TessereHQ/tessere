@@ -115,7 +115,11 @@ export interface IStepRunner {
    */
   readonly debug: IDebugger;
   /**
-   * Runs one step with the context it is given.
+   * Runs one step with the context it is given, in a span of its own beneath
+   * the current one, named as the script writes the step, such as
+   * `ConnectorStep(ask)` (OBS-011). The span starts before the step's
+   * condition is evaluated, and a step whose condition is false ends it at
+   * once.
    *
    * In debug mode it reports the step's point, once its condition is known,
    * and, for the innermost step that fails, its failure (DBG-011).
@@ -134,9 +138,12 @@ export interface IStepRunner {
   /**
    * Runs a step as a part of the step that holds it, such as the step of a
    * switch's case, whose value is the switch's: with its condition, its log
-   * level, its points and the check of its `Result`, but in the scope of the
-   * step that holds it, without events or a span of its own, and without
-   * storing its value. A step whose condition does not hold gives `skipped`.
+   * level, its points and the check of its `Result`, and in a span of its
+   * own, named for the step as the script writes it, such as `BundleStep` for
+   * one without an id, which starts before its condition is evaluated
+   * (OBS-011); but in the scope of the step that holds it, without events of
+   * its own, and without storing its value. A step whose condition does not
+   * hold gives `skipped`.
    *
    * @param owner The id of the step that holds it, which its errors name.
    * @throws The step's error, wrapped as the failure of `owner`.
@@ -145,16 +152,39 @@ export interface IStepRunner {
   /**
    * Runs a step for one item of the step that holds it, as a for-each step
    * does, which gives `context` the item and its index: as `runPart` does,
-   * and besides, in the scope of `owner` with the item's index (EXC-005), in
-   * a span of its own beneath `owner`'s, with the item shown at the points
-   * of every step the run runs (DBG-011).
+   * whose span says the item's index, and besides, in the scope of `owner`
+   * with the item's index (EXC-005), with the item shown at the points of
+   * every step the run runs (DBG-011).
    *
    * @param owner The id of the step that holds it, which its errors name.
    * @throws The step's error, wrapped as the failure of `owner` for the
    *   item, whose index `owner`'s `step.failed` gives.
    */
   runItem(step: IStep, context: StepContext, owner: string, item: StepItem): Promise<StepOutcome>;
+  /**
+   * Runs `fn` in the span of a block that a step holds and runs, beneath the
+   * current one, such as the `Case` of a switch that runs, which holds the
+   * case's step (OBS-011): named as the script writes the block, with its
+   * place, and failed with the error `fn` throws. Its name and attributes are
+   * built the first time the block runs while telemetry is on, and kept for
+   * `block`, so a step gives the same object for a block every time. While
+   * telemetry is off, it only runs `fn`.
+   */
+  runBlock<T>(block: StepBlock, fn: () => Promise<T>): Promise<T>;
 }
+
+/**
+ * A block that a step holds and runs, other than a step, such as the `Case`
+ * of a switch (`IStepRunner.runBlock`).
+ */
+export type StepBlock = {
+  /** Its type as the script writes it, such as `Case` or `Default`. */
+  readonly type: string;
+  /** Undefined, or empty, for a block without an id. */
+  readonly id?: string | undefined;
+  /** Where it is written, its `$source`. Undefined for a block written in code. */
+  readonly source?: SourceLocation | undefined;
+};
 
 /**
  * A step of a workflow. Core defines no step interface (CORE-019): this is the

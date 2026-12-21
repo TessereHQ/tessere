@@ -1,7 +1,7 @@
 import { createServer } from 'node:net';
 import type { AddressInfo, Server, Socket } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
-import type { IEventEmitter, LogInput } from '@tessere/core';
+import type { IEventEmitter, LogInput, SourceLocation } from '@tessere/core';
 import { RecordingTelemetry } from '@tessere/core';
 import { Neo4jConnectorConfigError, Neo4jConnectorError, Neo4jQueryError } from './Errors';
 import { Neo4jConnector } from './Neo4jConnector';
@@ -672,6 +672,17 @@ describe('Neo4jConnector settings', () => {
     expect(built.getDescription()).toBe('The shop');
     expect(built.getConfig().uri).toBe(uri);
   });
+
+  it("gives a query's id, description and place in the script", () => {
+    const source = { file: 'shop.tess', importChain: [], line: 8, column: 4 };
+    const query = new Neo4jQuery('one', 'One', 'RETURN 1 AS one', { source });
+    expect([query.getId(), query.getDescription(), query.getSource(), customer.getSource()]).toEqual([
+      'one',
+      'One',
+      source,
+      undefined,
+    ]);
+  });
 });
 
 describe('Neo4jQuery', () => {
@@ -1174,22 +1185,73 @@ describe('Neo4jConnector in a cluster', () => {
   });
 });
 
-describe('Neo4jConnector telemetry', () => {
-  it('puts each attempt in a client span with its query, and fails the span with the code', async () => {
+describe('Neo4jConnector telemetry (OBS-003, OBS-004, OBS-011)', () => {
+  // Where the script defines the connector and its query: lines 4 and 9, as
+  // an editor counts.
+  const source: SourceLocation = { file: 'shop.tess', importChain: [], line: 3, column: 2 };
+  const querySource: SourceLocation = { file: 'shop.tess', importChain: [], line: 8, column: 4 };
+  const sourcedCustomer = new Neo4jQuery('customer', 'A customer', customer.cypher.source, { source: querySource });
+
+  function traced(
+    telemetry: RecordingTelemetry,
+    config: Record<string, unknown> = {},
+    queries = [sourcedCustomer, addPurchase],
+    options: { source?: SourceLocation } = { source },
+  ): Neo4jConnector {
+    const built = new Neo4jConnector(
+      'graph',
+      'The shop',
+      { uri, user: 'neo4j', password: 'secret', ...config },
+      queries,
+      events,
+      telemetry.handle('Neo4jConnector', 'graph'),
+      options,
+    );
+    connectors.push(built);
+    return built;
+  }
+
+  it("runs a query in a span of the connector's, which holds a client span of the query, with its Cypher and none of its values", async () => {
     const telemetry = new RecordingTelemetry();
-    const built = connector({ database: 'shop' }, [customer, addPurchase], telemetry);
+    const built = traced(telemetry, { database: 'shop' });
     fake.answer = () => ({ fields: ['id'], records: [['c1']] });
-    await built.do({ query: customer, params: { id: 'c1' } });
-    fake.answer = () => ({
-      failure: { code: 'Neo.ClientError.Schema.ConstraintValidationFailed', message: 'No', gqlStatus: '22N41' },
-    });
-    await failure(built.do({ query: addPurchase, params: { customer: 'c1', sku: 'TEA' } }));
-    fake.answer = () => ({ fields: ['one'], records: [[1n]] });
-    await built.do({ cypher: 'RETURN 1 AS one' });
-    const [read, write, step] = telemetry.spans;
-    expect(read?.name).toBe('MATCH customer');
-    expect(read?.kind).toBe('client');
-    expect(read?.attributes).toMatchObject({
+    await telemetry
+      .handle('ConnectorStep', 'find')
+      .span('ConnectorStep(find)', {}, () => built.do({ query: sourcedCustomer, params: { id: 'c1' } }));
+
+    const [step, call, attempt] = telemetry.spans;
+    expect(telemetry.spans).toHaveLength(3);
+    expect(call).toEqual(
+      expect.objectContaining({
+        name: 'Neo4jConnector(@graph)',
+        kind: 'internal',
+        parentSpanId: step?.spanId,
+        attributes: {
+          'tessere.component.type': 'Neo4jConnector',
+          'tessere.component.id': 'graph',
+          'tessere.block.type': 'Neo4jConnector',
+          'tessere.block.id': 'graph',
+          'code.file.path': 'shop.tess',
+          'code.line.number': 4,
+        },
+        failure: undefined,
+      }),
+    );
+    expect(attempt).toEqual(
+      expect.objectContaining({
+        name: 'Query(@customer)',
+        kind: 'client',
+        parentSpanId: call?.spanId,
+        failure: undefined,
+      }),
+    );
+    expect(attempt?.attributes).toEqual({
+      'tessere.component.type': 'Neo4jConnector',
+      'tessere.component.id': 'graph',
+      'tessere.block.type': 'Query',
+      'tessere.block.id': 'customer',
+      'code.file.path': 'shop.tess',
+      'code.line.number': 9,
       'db.system.name': 'neo4j',
       'db.namespace': 'shop',
       'db.operation.name': 'MATCH',
@@ -1198,18 +1260,168 @@ describe('Neo4jConnector telemetry', () => {
       'server.port': fake.port(),
       'tessere.query.id': 'customer',
     });
-    expect(JSON.stringify(read?.attributes)).not.toContain('c1');
-    expect(write?.attributes).toMatchObject({ 'error.type': 'NEO4J_CONSTRAINT', 'db.response.status_code': '22N41' });
-    expect(write?.failure).toMatchObject({ type: 'NEO4J_CONSTRAINT' });
-    expect(step?.name).toBe('RETURN shop');
+    expect(JSON.stringify(attempt?.attributes)).not.toContain('c1');
+    expect(telemetry.values('db.client.operation.duration').map(({ attributes }) => attributes)).toEqual([
+      {
+        'db.system.name': 'neo4j',
+        'db.namespace': 'shop',
+        'db.operation.name': 'MATCH',
+        'server.address': '127.0.0.1',
+        'server.port': fake.port(),
+        'tessere.query.id': 'customer',
+        'tessere.component.id': 'graph',
+      },
+    ]);
+  });
+
+  it("runs Cypher that a step gives in a client span of the connector's for each attempt", async () => {
+    const telemetry = new RecordingTelemetry();
+    const built = traced(telemetry, { database: 'shop' });
+    fake.answer = () => ({ fields: ['one'], records: [[1n]] });
+    await telemetry
+      .handle('ConnectorStep', 'one')
+      .span('ConnectorStep(one)', {}, () => built.do({ cypher: 'RETURN 1 AS one' }));
+
+    const [step, attempt] = telemetry.spans;
+    expect(telemetry.spans).toHaveLength(2);
+    expect(attempt).toEqual(
+      expect.objectContaining({ name: 'Neo4jConnector(@graph)', kind: 'client', parentSpanId: step?.spanId }),
+    );
+    expect(attempt?.attributes).toMatchObject({
+      'tessere.block.type': 'Neo4jConnector',
+      'tessere.block.id': 'graph',
+      'code.file.path': 'shop.tess',
+      'code.line.number': 4,
+      'db.operation.name': 'RETURN',
+      'db.namespace': 'shop',
+    });
+    expect(attempt?.attributes).not.toHaveProperty('tessere.query.id');
+  });
+
+  it("fails the spans of an operation that fails, with the connector's code and Neo4j's GQL status", async () => {
+    const telemetry = new RecordingTelemetry();
+    const built = traced(telemetry);
+    fake.answer = () => ({
+      failure: { code: 'Neo.ClientError.Schema.ConstraintValidationFailed', message: 'No', gqlStatus: '22N41' },
+    });
+    await failure(built.do({ query: addPurchase, params: { customer: 'c1', sku: 'TEA' } }));
+    await failure(built.do({ cypher: 'CREATE (c:Customer) RETURN c' }));
+
+    const [call, attempt, step] = telemetry.spans;
+    expect([call?.name, call?.failure?.type]).toEqual(['Neo4jConnector(@graph)', 'NEO4J_CONSTRAINT']);
+    expect(attempt?.name).toBe('Query(@add-purchase)');
+    // A query made in code has no place in a script.
+    expect(attempt?.attributes).not.toHaveProperty('code.line.number');
+    for (const span of [attempt, step]) {
+      expect(span?.attributes).toMatchObject({ 'error.type': 'NEO4J_CONSTRAINT', 'db.response.status_code': '22N41' });
+      expect(span?.failure).toMatchObject({ type: 'NEO4J_CONSTRAINT' });
+    }
+    expect(step?.name).toBe('Neo4jConnector(@graph)');
+    expect(telemetry.values('db.client.operation.duration').map(({ attributes }) => attributes)).toEqual([
+      expect.objectContaining({ 'error.type': 'NEO4J_CONSTRAINT', 'db.response.status_code': '22N41' }),
+      expect.objectContaining({ 'error.type': 'NEO4J_CONSTRAINT', 'db.response.status_code': '22N41' }),
+    ]);
+  });
+
+  it("gives each attempt of a query a span of its own, inside the call's", async () => {
+    const telemetry = new RecordingTelemetry();
+    let runs = 0;
+    fake.answer = () => {
+      runs += 1;
+      return runs === 1
+        ? { failure: { code: 'Neo.TransientError.Transaction.DeadlockDetected', message: 'Deadlock' } }
+        : { fields: ['id'], records: [['c1']] };
+    };
+    const built = traced(telemetry, { retryCount: 1 });
+
+    await expect(built.do({ query: sourcedCustomer, params: { id: 'c1' } })).resolves.toMatchObject({ rowCount: 1 });
+
+    const [call, ...attempts] = telemetry.spans;
+    expect([call?.name, call?.kind, call?.failure]).toEqual(['Neo4jConnector(@graph)', 'internal', undefined]);
     expect(
-      telemetry.measurements.filter(({ instrument }) => instrument === 'db.client.operation.duration'),
-    ).toHaveLength(3);
+      attempts.map(({ name, kind, parentSpanId, failure: failed }) => [
+        name,
+        kind,
+        parentSpanId === call?.spanId,
+        failed?.type,
+      ]),
+    ).toEqual([
+      ['Query(@customer)', 'client', true, 'NEO4J_CONFLICT'],
+      ['Query(@customer)', 'client', true, undefined],
+    ]);
+  });
+
+  it("fails each attempt's span whose connection can't be had, and the call's", async () => {
+    const telemetry = new RecordingTelemetry();
+    await fake.stop();
+    const built = traced(telemetry, { retryCount: 1, timeout: 2000 });
+
+    await expect(built.do({ query: sourcedCustomer, params: { id: 'c1' } })).rejects.toMatchObject({
+      code: 'NEO4J_CONNECTION',
+    });
+
+    expect(telemetry.spans.map(({ name, kind, failure: failed }) => [name, kind, failed?.type])).toEqual([
+      ['Neo4jConnector(@graph)', 'internal', 'NEO4J_CONNECTION'],
+      ['Query(@customer)', 'client', 'NEO4J_CONNECTION'],
+      ['Query(@customer)', 'client', 'NEO4J_CONNECTION'],
+    ]);
+    expect(telemetry.spans.every(({ endTime }) => endTime !== undefined)).toBe(true);
+  });
+
+  it("holds the query's plan in its attempt's span, which fails when the plan takes too long, or refuses a write", async () => {
+    const telemetry = new RecordingTelemetry();
+    fake.plan = () => ({ hang: true });
+    await failure(traced(telemetry, { timeout: 300 }).do({ query: sourcedCustomer, params: { id: 'c1' } }));
+    await fake.stop();
+    fake = new FakeNeo4j();
+    uri = await fake.start();
+    await failure(traced(telemetry, { readOnly: true }).do({ cypher: 'CREATE (c:Customer) RETURN c' }));
+
+    expect(fake.named('BEGIN')).toEqual([]);
+    expect(telemetry.spans.map(({ name, kind, failure: failed }) => [name, kind, failed?.type])).toEqual([
+      ['Neo4jConnector(@graph)', 'internal', 'NEO4J_TIMEOUT'],
+      ['Query(@customer)', 'client', 'NEO4J_TIMEOUT'],
+      ['Neo4jConnector(@graph)', 'client', 'NEO4J_READ_ONLY'],
+    ]);
+    // Its transaction never began, so neither has a duration of an operation.
+    expect(telemetry.values('db.client.operation.duration')).toEqual([]);
+  });
+
+  it("fails the span of a call of a query that it refuses, which runs nothing and has no query's span", async () => {
+    const telemetry = new RecordingTelemetry();
+    const built = traced(telemetry);
+
+    await expect(built.do({ query: sourcedCustomer, params: {} })).rejects.toMatchObject({
+      code: 'NEO4J_INVALID_REQUEST',
+    });
+
+    expect(fake.runs()).toEqual([]);
+    expect(telemetry.spans.map(({ name, failure: failed }) => [name, failed?.type])).toEqual([
+      ['Neo4jConnector(@graph)', 'NEO4J_INVALID_REQUEST'],
+    ]);
+  });
+
+  it("names each span the same way for every call, and a connector's made in code without a place", async () => {
+    const telemetry = new RecordingTelemetry();
+    const built = traced(telemetry, {}, [customer], {});
+
+    await built.do({ query: customer, params: { id: 'c1' } });
+    await built.do({ query: customer, params: { id: 'c2' } });
+
+    expect(telemetry.spans.map(({ name }) => name)).toEqual([
+      'Neo4jConnector(@graph)',
+      'Query(@customer)',
+      'Neo4jConnector(@graph)',
+      'Query(@customer)',
+    ]);
+    expect(telemetry.spans.flatMap(({ attributes }) => Object.keys(attributes))).not.toContain('code.line.number');
   });
 
   it('records nothing while telemetry is off', async () => {
     const telemetry = new RecordingTelemetry(false);
-    await connector({}, [customer], telemetry).do({ query: customer, params: { id: 'c1' } });
+    const built = traced(telemetry);
+    await built.do({ query: sourcedCustomer, params: { id: 'c1' } });
+    await built.do({ cypher: 'RETURN 1 AS one' });
     expect(telemetry.spans).toEqual([]);
     expect(telemetry.measurements).toEqual([]);
   });

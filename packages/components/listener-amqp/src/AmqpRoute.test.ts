@@ -20,9 +20,11 @@ describe('AmqpRoute', () => {
   });
 
   it('takes every message without a condition, and those its condition holds for', async () => {
+    expect(route().hasCondition()).toBe(false);
     await expect(route().takes({})).resolves.toBe(true);
     const condition: IResolver = { resolve: (context) => Promise.resolve((context.message as { n: number }).n > 1) };
     const some = route({ condition });
+    expect(some.hasCondition()).toBe(true);
     await expect(some.takes({ message: { n: 2 } })).resolves.toBe(true);
     await expect(some.takes({ message: { n: 1 } })).resolves.toBe(false);
   });

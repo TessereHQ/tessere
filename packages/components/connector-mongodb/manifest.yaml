@@ -254,7 +254,7 @@ types:
             error: { type: string }
             duration: { type: number, description: Milliseconds }
     construct:
-      args: [$id, description, Config, Queries, $events, $telemetry]
+      args: [$id, description, Config, Queries, $events, $telemetry, { source: $source }]
       calls:
         - method: checkQueries
     types:
@@ -290,4 +290,4 @@ types:
           required: [collection, operation]
           additionalProperties: false
         construct:
-          args: [$id, $attributes]
+          args: [$id, $attributes, { source: $source }]

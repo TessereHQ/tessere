@@ -1,6 +1,13 @@
+import type { SourceLocation } from '@tessere/core';
 import { PostgresQueryError } from './Errors';
 import { lineAndColumn, parseSql, SqlError } from './Sql';
 import type { Sql } from './Sql';
+
+/** What a `PostgresQuery` may be made without. */
+export type PostgresQueryOptions = {
+  /** Where the script defines the query, its `$source`, for its spans. Undefined for one made in code. */
+  readonly source?: SourceLocation | undefined;
+};
 
 /**
  * A statement, or several, that a Postgres connector runs when a step names
@@ -21,6 +28,7 @@ export class PostgresQuery {
     private readonly id: string,
     private readonly description: string | undefined,
     sql: string,
+    private readonly options: PostgresQueryOptions = {},
   ) {
     try {
       this.sql = parseSql(sql);
@@ -44,5 +52,9 @@ export class PostgresQuery {
 
   getDescription(): string | undefined {
     return this.description;
+  }
+
+  getSource(): SourceLocation | undefined {
+    return this.options.source;
   }
 }

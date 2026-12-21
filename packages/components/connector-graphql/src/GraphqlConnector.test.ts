@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import type { IEventEmitter } from '@tessere/core';
+import type { IEventEmitter, SourceLocation } from '@tessere/core';
 import { RecordingTelemetry } from '@tessere/core';
 import { GraphqlError } from '@tessere/graphql';
 import type { GraphqlConnectorConfig, GraphqlConnectorOptions, GraphqlConnectorRequest } from '.';
@@ -140,7 +140,8 @@ async function closedPort(): Promise<string> {
 describe('GraphqlConnector', () => {
   describe('constructor', () => {
     it('says what it is', () => {
-      const product = new GraphqlQuery('product', PRODUCT, { description: 'A product by its SKU' });
+      const source = { file: 'shop.tess', importChain: [], line: 19, column: 4 };
+      const product = new GraphqlQuery('product', PRODUCT, { description: 'A product by its SKU', source });
       const { connector } = connect({}, { description: 'The catalog', queries: [product] });
 
       expect(connector.getId()).toBe('catalog');
@@ -148,10 +149,11 @@ describe('GraphqlConnector', () => {
       expect(connector.getDescription()).toBe('The catalog');
       expect(connector.getConfig()).toEqual({ endpoint });
       expect(connector.getQueries()).toEqual([product]);
-      expect([product.getId(), product.getDescription(), product.document]).toEqual([
+      expect([product.getId(), product.getDescription(), product.document, product.getSource()]).toEqual([
         'product',
         'A product by its SKU',
         PRODUCT,
+        source,
       ]);
     });
 
@@ -650,37 +652,189 @@ describe('GraphqlConnector', () => {
     });
   });
 
-  describe('telemetry (OBS-003, OBS-004)', () => {
-    it("makes each call in the HTTP connector's client span, with GraphQL's attributes", async () => {
+  describe('telemetry (OBS-003, OBS-004, OBS-011)', () => {
+    // Where the script defines the connector and its query: lines 12 and 20,
+    // as an editor counts.
+    const source: SourceLocation = { file: 'shop.tess', importChain: [], line: 11, column: 2 };
+    const querySource: SourceLocation = { file: 'shop.tess', importChain: [], line: 19, column: 4 };
+
+    const traced = (
+      telemetry: RecordingTelemetry,
+      config: Partial<GraphqlConnectorConfig> = {},
+    ): { connector: GraphqlConnector; product: GraphqlQuery } => {
+      const product = new GraphqlQuery('product', PRODUCT, { source: querySource });
+      const { connector } = connect(config, {
+        queries: [product],
+        telemetry: telemetry.handle('GraphqlConnector', 'catalog'),
+        source,
+      });
+      return { connector, product };
+    };
+
+    it("makes each attempt of a document of the step's own a client span named for the connector, with GraphQL's attributes", async () => {
       const telemetry = new RecordingTelemetry();
-      const { connector } = connect({}, { telemetry: telemetry.handle('GraphqlConnector', 'catalog') });
+      const { connector } = traced(telemetry);
 
-      await connector.do({ document: RESERVE, variables: { sku: 'x', quantity: 1 } });
+      await telemetry
+        .handle('ConnectorStep', 'reserve')
+        .span('ConnectorStep(reserve)', {}, () =>
+          connector.do({ document: RESERVE, variables: { sku: 'x', quantity: 1 } }),
+        );
 
-      expect(telemetry.spans).toEqual([
+      const [step, call] = telemetry.spans;
+      expect(telemetry.spans).toHaveLength(2);
+      expect(call).toEqual(
         expect.objectContaining({
-          name: 'POST /graphql',
+          name: 'GraphqlConnector(@catalog)',
           kind: 'client',
+          parentSpanId: step?.spanId,
           attributes: expect.objectContaining({
             'tessere.component.type': 'GraphqlConnector',
             'tessere.component.id': 'catalog',
+            'tessere.block.type': 'GraphqlConnector',
+            'tessere.block.id': 'catalog',
+            'code.file.path': 'shop.tess',
+            'code.line.number': 12,
             'http.request.method': 'POST',
+            'url.template': '/graphql',
             'graphql.operation.type': 'mutation',
             'graphql.operation.name': 'Reserve',
             'http.response.status_code': 200,
           }) as unknown,
         }),
-      ]);
-      expect(received[0]?.headers.traceparent).toBe(
-        `00-${telemetry.spans[0]?.traceId ?? ''}-${telemetry.spans[0]?.spanId ?? ''}-01`,
       );
+      expect(received[0]?.headers.traceparent).toBe(`00-${call?.traceId ?? ''}-${call?.spanId ?? ''}-01`);
+    });
+
+    it("makes a call of one of its queries a span of the connector's, which holds a client span of the query", async () => {
+      const telemetry = new RecordingTelemetry();
+      const { connector, product } = traced(telemetry);
+
+      await telemetry
+        .handle('ConnectorStep', 'find')
+        .span('ConnectorStep(find)', {}, () => connector.do({ query: product, variables: { sku: 'x' } }));
+
+      const [step, call, query] = telemetry.spans;
+      expect(telemetry.spans).toHaveLength(3);
+      expect(call).toEqual(
+        expect.objectContaining({
+          name: 'GraphqlConnector(@catalog)',
+          kind: 'internal',
+          parentSpanId: step?.spanId,
+          attributes: {
+            'tessere.component.type': 'GraphqlConnector',
+            'tessere.component.id': 'catalog',
+            'tessere.block.type': 'GraphqlConnector',
+            'tessere.block.id': 'catalog',
+            'code.file.path': 'shop.tess',
+            'code.line.number': 12,
+          },
+          failure: undefined,
+        }),
+      );
+      expect(query).toEqual(
+        expect.objectContaining({
+          name: 'Query(@product)',
+          kind: 'client',
+          parentSpanId: call?.spanId,
+          attributes: expect.objectContaining({
+            'tessere.component.type': 'GraphqlConnector',
+            'tessere.component.id': 'catalog',
+            'tessere.block.type': 'Query',
+            'tessere.block.id': 'product',
+            'code.file.path': 'shop.tess',
+            'code.line.number': 20,
+            'http.request.method': 'POST',
+            'url.template': '/graphql',
+            'graphql.operation.type': 'query',
+            'graphql.operation.name': 'Product',
+            'http.response.status_code': 200,
+          }) as unknown,
+        }),
+      );
+      expect(received[0]?.headers.traceparent).toBe(`00-${query?.traceId ?? ''}-${query?.spanId ?? ''}-01`);
+    });
+
+    it("gives each attempt of a query a span of its own, inside the call's", async () => {
+      const telemetry = new RecordingTelemetry();
+      const { connector, product } = traced(telemetry, { retryCount: 1 });
+      let dropped = false;
+      answer = (_request, response) => {
+        if (!dropped) {
+          dropped = true;
+          response.socket?.destroy();
+          return;
+        }
+        json(response, 200, { data: { product: { name: 'Tea' } } });
+      };
+
+      await connector.do({ query: product, variables: { sku: 'x' } });
+
+      const [call, ...attempts] = telemetry.spans;
+      expect(call?.name).toBe('GraphqlConnector(@catalog)');
+      expect(
+        attempts.map(({ name, parentSpanId, attributes, failure }) => [
+          name,
+          parentSpanId === call?.spanId,
+          attributes['http.request.resend_count'],
+          failure === undefined,
+        ]),
+      ).toEqual([
+        ['Query(@product)', true, undefined, false],
+        ['Query(@product)', true, 1, true],
+      ]);
+    });
+
+    it('fails the span of a call of a query that got no response, and of each attempt', async () => {
+      const telemetry = new RecordingTelemetry();
+      const { connector, product } = traced(telemetry, { endpoint: await closedPort() });
+
+      await failure(connector.do({ query: product, variables: { sku: 'x' } }));
+
+      expect(telemetry.spans.map(({ name, failure: failed }) => [name, failed?.type])).toEqual([
+        ['GraphqlConnector(@catalog)', 'GRAPHQL_CALL_FAILED'],
+        ['Query(@product)', 'TypeError'],
+      ]);
+    });
+
+    it("fails the span of a call of a query that it refuses, which sends nothing and has no query's span", async () => {
+      const telemetry = new RecordingTelemetry();
+      const { connector, product } = traced(telemetry, { schema: SCHEMA });
+
+      await failure(connector.do({ query: product, variables: { sku: 1 } }));
+
+      expect(received).toEqual([]);
+      expect(telemetry.spans.map(({ name, failure: failed }) => [name, failed?.type])).toEqual([
+        ['GraphqlConnector(@catalog)', 'GRAPHQL_INVALID_REQUEST'],
+      ]);
+    });
+
+    it("names each span the same way for every call, and a connector's made in code without a place", async () => {
+      const telemetry = new RecordingTelemetry();
+      const product = new GraphqlQuery('product', PRODUCT);
+      const { connector } = connect(
+        {},
+        { queries: [product], telemetry: telemetry.handle('GraphqlConnector', 'catalog') },
+      );
+
+      await connector.do({ query: product, variables: { sku: 'x' } });
+      await connector.do({ query: product, variables: { sku: 'y' } });
+
+      expect(telemetry.spans.map(({ name }) => name)).toEqual([
+        'GraphqlConnector(@catalog)',
+        'Query(@product)',
+        'GraphqlConnector(@catalog)',
+        'Query(@product)',
+      ]);
+      expect(telemetry.spans.flatMap(({ attributes }) => Object.keys(attributes))).not.toContain('code.line.number');
     });
 
     it('records nothing when telemetry is off (OBS-006)', async () => {
       const telemetry = new RecordingTelemetry(false);
-      const { connector } = connect({}, { telemetry: telemetry.handle('GraphqlConnector', 'catalog') });
+      const { connector, product } = traced(telemetry);
 
       await connector.do({ document: '{ products { sku } }' });
+      await connector.do({ query: product, variables: { sku: 'x' } });
 
       expect(telemetry.spans).toEqual([]);
     });

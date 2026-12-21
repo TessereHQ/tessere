@@ -66,6 +66,14 @@ export class GrpcResponder {
     return this.options.code;
   }
 
+  /**
+   * Whether it has a condition, whose result its span gives as
+   * `tessere.condition` (OBS-011). False for one without, which always answers.
+   */
+  hasCondition(): boolean {
+    return this.options.condition !== undefined;
+  }
+
   /** Whether it answers, with the execution's values. */
   async matches(context: ExpressionContext): Promise<boolean> {
     return this.options.condition === undefined ? true : Boolean(await this.options.condition.resolve(context));

@@ -1,4 +1,5 @@
 import type {
+  BlockSpan,
   Config,
   Execution,
   IDebugger,
@@ -16,6 +17,7 @@ import type {
   WorkflowResult,
 } from '@tessere/core';
 import {
+  blockSpan,
   debugName,
   NOOP_DEBUGGER,
   NOOP_SPAN,
@@ -86,6 +88,12 @@ export type GrpcListenerOptions = {
    * to report nothing.
    */
   readonly debug?: IDebugger | undefined;
+  /**
+   * Where the listener is written, `$source`, which the span of each call
+   * gives as `code.file.path` and `code.line.number` (OBS-011). Undefined
+   * for one written in code.
+   */
+  readonly source?: SourceLocation | undefined;
 };
 
 /** The events a gRPC listener emits. */
@@ -139,6 +147,12 @@ type Outcome = {
   readonly response: Readonly<Record<string, unknown>>;
   /** The responder that answered, at which the reply's debug point is. Undefined for the listener's own answer. */
   readonly source?: SourceLocation | undefined;
+  /**
+   * What a block of the script failed with, for an answer the listener gives
+   * because of it, which fails the spans of the blocks it passes through
+   * (OBS-011). Undefined for none.
+   */
+  readonly error?: unknown;
 };
 
 // A responder's answer, and as the reply's debug point shows it.
@@ -191,8 +205,20 @@ export class GrpcListener implements IListener, IInjectable {
   // The route of each method it serves, by the method's full name.
   private readonly byMethod = new Map<string, GrpcRoute>();
   private overrides = new Map<StatusName, GrpcResponder>();
+  // The listener-level handlers and responders: a block of a route that is
+  // one of them is reached through an alias, such as `Handler(@lookup)`,
+  // which its span is named for (OBS-011).
+  private handlers: ReadonlySet<GrpcHandler> = new Set();
+  private responders: ReadonlySet<GrpcResponder> = new Set();
   private server: GrpcServer | undefined;
   private port: number | undefined;
+  // The names and attributes of the spans of the listener and of its blocks,
+  // those of a block reached through an alias apart, built the first time
+  // telemetry records one, and kept: they are the same for every call
+  // (OBS-011).
+  private named: BlockSpan | undefined;
+  private readonly blocks = new WeakMap<object, BlockSpan>();
+  private readonly aliases = new WeakMap<object, BlockSpan>();
 
   /**
    * @param logger The system log, for starting and stopping, and faults the script did not cause.
@@ -284,11 +310,19 @@ export class GrpcListener implements IListener, IInjectable {
   }
 
   /**
+   * Sets the listener-level handlers, which run only where a route refers to
+   * one, `Handler(@id)`, which the runtime gives it as the same handler, so
+   * that the listener can tell the alias, which names its span (OBS-011).
+   */
+  setHandlers(handlers: readonly GrpcHandler[] | undefined): void {
+    this.handlers = new Set(handlers);
+  }
+
+  /**
    * Sets the listener-level responders. One whose id names an answer the
    * listener gives itself, one of `BUILT_IN_RESPONSES`, replaces it; handlers
-   * reuse the others, where the script writes `Responder(@id)`, which the
-   * runtime gives them as the same responder. The listener-level handlers are
-   * not set: routes refer to them in the same way.
+   * reuse any of them, where the script writes `Responder(@id)`, which the
+   * runtime gives them as the same responder.
    *
    * @throws Error for a responder without an id, or two with the same id.
    */
@@ -312,6 +346,7 @@ export class GrpcListener implements IListener, IInjectable {
       }
     }
     this.overrides = overrides;
+    this.responders = new Set(responders);
   }
 
   /**
@@ -429,7 +464,11 @@ export class GrpcListener implements IListener, IInjectable {
   // message as `request` and its metadata as `metadata`, and the session the
   // runtime gives from the session mapping (EXC-004). The call has a server
   // span (OBS-003), from when it arrived until it is answered, which
-  // continues the trace its caller sent, if any.
+  // continues the trace its caller sent, if any. It is named for the
+  // listener, as the script writes it, `GrpcListener(api)` (OBS-011), and its
+  // attributes give the service and the method, which OpenTelemetry's name
+  // for it, `shop.v1.Orders/PlaceOrder`, is made of. Everything the execution
+  // does runs in it, the listener's own events included.
   private async handle(context: ListenerContext, call: ServerCall): Promise<ServerAnswer> {
     const { method, metadata, signal, arrivedAt } = call;
     const route = this.byMethod.get(method.fullName);
@@ -445,21 +484,24 @@ export class GrpcListener implements IListener, IInjectable {
     return context.execute({ values: { request, metadata }, session: this.options.session }, (execution) => {
       // While telemetry is off, nothing is built for it (OBS-006).
       const on = this.telemetry.enabled;
-      const span = on
-        ? this.telemetry.startSpan(method.fullName, {
-            kind: 'server',
-            parent: this.telemetry.extract(metadata),
-            startTime: arrivedAt,
-            attributes: {
-              'rpc.system': 'grpc',
-              'rpc.service': method.service,
-              'rpc.method': method.name,
-              'server.port': this.port,
-              ...sessionAttributes(execution.session, this.options.traced),
-              'tessere.route.id': route?.getId(),
-            },
-          })
-        : NOOP_SPAN;
+      let span: ISpan = NOOP_SPAN;
+      if (on) {
+        const named = (this.named ??= blockSpan(TYPE, this.id, { source: this.options.source }));
+        span = this.telemetry.startSpan(named.name, {
+          kind: 'server',
+          parent: this.telemetry.extract(metadata),
+          startTime: arrivedAt,
+          attributes: {
+            ...named.attributes,
+            'rpc.system': 'grpc',
+            'rpc.service': method.service,
+            'rpc.method': method.name,
+            'server.port': this.port,
+            ...sessionAttributes(execution.session, this.options.traced),
+            'tessere.route.id': route?.getId(),
+          },
+        });
+      }
       return span.run(async () => {
         try {
           const fields = { ...(route === undefined ? {} : { route: route.getId() }), method: method.fullName };
@@ -468,31 +510,33 @@ export class GrpcListener implements IListener, IInjectable {
           }
           const outcome =
             route === undefined
-              ? await this.outcome(method, fields, execution, () =>
+              ? await this.outcome(span, method, fields, execution, () =>
                   this.builtIn('UNIMPLEMENTED', method, execution, 'request.unmatched', fields),
                 )
               : // A call that a route takes is a debug frame of its own, at
                 // the route, on a thread named after its method (DBG-011).
-                await this.debug.frame(
-                  { name: debugName('Route', route.getId()), thread: method.fullName, source: route.getSource() },
-                  async () => {
-                    const answered = await this.outcome(method, fields, execution, () =>
-                      this.run(context, route, method, execution, problems),
-                    );
-                    // The reply is at the responder that gave it, or at the
-                    // route for an answer of the listener's own. One whose
-                    // call has been cancelled, as when its deadline passed
-                    // while it was paused, isn't sent.
-                    if (this.debug.enabled) {
-                      await this.debug.point({
-                        name: 'reply',
-                        source: answered.source ?? route.getSource(),
-                        values: { ...executionValues(execution), response: answered.response },
-                        ...(signal.aborted ? { note: 'not sent: the call was cancelled' } : {}),
-                      });
-                    }
-                    return answered;
-                  },
+                await this.inRoute(route, () =>
+                  this.debug.frame(
+                    { name: debugName('Route', route.getId()), thread: method.fullName, source: route.getSource() },
+                    async () => {
+                      const answered = await this.outcome(span, method, fields, execution, () =>
+                        this.run(context, route, method, execution, problems, span),
+                      );
+                      // The reply is at the responder that gave it, or at the
+                      // route for an answer of the listener's own. One whose
+                      // call has been cancelled, as when its deadline passed
+                      // while it was paused, isn't sent.
+                      if (this.debug.enabled) {
+                        await this.debug.point({
+                          name: 'reply',
+                          source: answered.source ?? route.getSource(),
+                          values: { ...executionValues(execution), response: answered.response },
+                          ...(signal.aborted ? { note: 'not sent: the call was cancelled' } : {}),
+                        });
+                      }
+                      return answered;
+                    },
+                  ),
                 );
           if (on) {
             this.answered(span, outcome);
@@ -522,11 +566,70 @@ export class GrpcListener implements IListener, IInjectable {
             });
           }
           return outcome.answer;
+        } catch (error) {
+          // An error that escapes, such as one of a debug point, fails the
+          // call's span as it fails the route's.
+          span.fail(error);
+          throw error;
         } finally {
           span.end();
         }
       });
     });
+  }
+
+  // Runs a call that a route takes in the route's span, `Route(id)`, the
+  // child of the call's (OBS-011), until the call is answered. It mirrors the
+  // call's outcome: a status that is the server's fault fails it, with the
+  // status's name, as it fails the call's span.
+  private async inRoute(route: GrpcRoute, fn: () => Promise<Outcome>): Promise<Outcome> {
+    const span = this.startBlock(route, 'Route', route.getId(), route.getSource(), false);
+    try {
+      const outcome = await span.run(fn);
+      if (isServerFault(outcome.answer.status)) {
+        span.fail(outcome.answer.status);
+      }
+      return outcome;
+    } catch (error) {
+      span.fail(error);
+      throw error;
+    } finally {
+      span.end();
+    }
+  }
+
+  // Starts the span of a block of the script that the listener tries, the
+  // child of the span current now (OBS-011): named as the script writes the
+  // block, `Handler` or `Responder(found)`, or, for one of the listener's own
+  // that a route reaches through an alias, `Handler(@lookup)`, whose `code.*`
+  // are where it is defined. Its name and attributes are built the first
+  // time, and kept. While telemetry is off, it builds nothing, and gives
+  // NOOP_SPAN (OBS-006).
+  private startBlock(
+    block: object,
+    type: string,
+    id: string | undefined,
+    source: SourceLocation | undefined,
+    reference: boolean,
+  ): ISpan {
+    if (!this.telemetry.enabled) {
+      return NOOP_SPAN;
+    }
+    const names = reference ? this.aliases : this.blocks;
+    let named = names.get(block);
+    if (named === undefined) {
+      named = blockSpan(type, id, { reference, source });
+      names.set(block, named);
+    }
+    return this.telemetry.startSpan(named.name, { attributes: named.attributes });
+  }
+
+  // Gives the result of a responder's condition on its span, as
+  // `tessere.condition`, if it has one (OBS-011).
+  private conditionOf(span: ISpan, responder: GrpcResponder, holds: boolean): void {
+    if (span.isRecording() && responder.hasCondition()) {
+      span.setAttributes({ 'tessere.condition': holds });
+    }
   }
 
   // How a call of a route's method ends: its request message read, and the
@@ -538,9 +641,15 @@ export class GrpcListener implements IListener, IInjectable {
     method: GrpcMethod,
     execution: Execution,
     problems: readonly string[] | undefined,
+    span: ISpan,
   ): Promise<Outcome> {
     const fields = { route: route.getId(), method: method.fullName };
-    this.events.emit('request.received', fields);
+    // The listener's own event is emitted in the call's span, whose record
+    // carries it, not in the route's, which is for what the script's blocks
+    // do (OBS-011).
+    span.run(() => {
+      this.events.emit('request.received', fields);
+    });
     if (problems !== undefined) {
       return this.builtIn('INVALID_ARGUMENT', method, execution, 'request.rejected', {
         ...fields,
@@ -556,12 +665,38 @@ export class GrpcListener implements IListener, IInjectable {
       await this.debug.point({ name: 'event', source: route.getSource(), values: { request, metadata } });
     }
     for (const handler of route.getHandlers()) {
-      const outcome = await this.runHandler(context, handler, method, execution, fields);
+      const outcome = await this.tryHandler(context, handler, method, execution, fields);
       if (outcome !== undefined) {
         return outcome;
       }
     }
     return this.builtIn('INTERNAL', method, execution, 'request.failed', { ...fields, reason: 'responder' });
+  }
+
+  // Runs one handler in its span, the child of the route's (OBS-011):
+  // `Handler`, `Handler(id)`, or `Handler(@lookup)` for one of the listener's
+  // own, reached through an alias. An error of a block inside it, which the
+  // listener answers, fails it as it passes through.
+  private async tryHandler(
+    context: ListenerContext,
+    handler: GrpcHandler,
+    method: GrpcMethod,
+    execution: Execution,
+    fields: Readonly<Record<string, unknown>>,
+  ): Promise<Outcome | undefined> {
+    const span = this.startBlock(handler, 'Handler', handler.getId(), handler.getSource(), this.handlers.has(handler));
+    try {
+      const outcome = await span.run(() => this.runHandler(context, handler, method, execution, fields));
+      if (outcome?.error !== undefined) {
+        span.fail(outcome.error);
+      }
+      return outcome;
+    } catch (error) {
+      span.fail(error);
+      throw error;
+    } finally {
+      span.end();
+    }
   }
 
   // Runs one handler: its call, if it has one, then its store, whose values
@@ -596,11 +731,12 @@ export class GrpcListener implements IListener, IInjectable {
       stored = await handler.getStore(execution.values());
     } catch (error) {
       await this.failed(handler.getSource(), execution, error);
-      return this.builtIn('INTERNAL', method, execution, 'request.failed', {
+      const failed = await this.builtIn('INTERNAL', method, execution, 'request.failed', {
         ...ids,
         reason: 'store',
         error: messageOf(error),
       });
+      return { ...failed, error };
     }
     if (stored !== undefined) {
       // A value that is undefined is left out; null is kept.
@@ -609,29 +745,44 @@ export class GrpcListener implements IListener, IInjectable {
       execution.set('vars', { ...vars, ...Object.fromEntries(given) });
     }
 
+    // Each responder tried has a span (OBS-011), with the result of its
+    // condition; the one that answers is the last. A responder whose
+    // expressions fail, or whose answer doesn't fit, is the script's error,
+    // which fails its span.
     for (const responder of handler.getResponders()) {
       const responderId = responder.getId();
       const named = { ...ids, ...(responderId === undefined ? {} : { responder: responderId }) };
+      const span = this.startBlock(
+        responder,
+        'Responder',
+        responderId,
+        responder.getSource(),
+        this.responders.has(responder),
+      );
       let answered: Answered;
       try {
-        if (!(await responder.matches(execution.values()))) {
+        const holds = await span.run(() => responder.matches(execution.values()));
+        this.conditionOf(span, responder, holds);
+        if (!holds) {
+          span.end();
           continue;
         }
-        answered = await this.answer(responder, method, execution, 'OK');
+        answered = await span.run(() => this.answer(responder, method, execution, 'OK'));
+        span.end();
       } catch (error) {
+        span.fail(error);
+        span.end();
         await this.failed(responder.getSource(), execution, error);
-        if (error instanceof ValueError) {
-          return this.builtIn('INTERNAL', method, execution, 'request.failed', {
-            ...named,
-            reason: 'response',
-            problems: error.problems,
-          });
-        }
-        return this.builtIn('INTERNAL', method, execution, 'request.failed', {
-          ...named,
-          reason: 'responder',
-          error: messageOf(error),
-        });
+        const failed = await this.builtIn(
+          'INTERNAL',
+          method,
+          execution,
+          'request.failed',
+          error instanceof ValueError
+            ? { ...named, reason: 'response', problems: error.problems }
+            : { ...named, reason: 'responder', error: messageOf(error) },
+        );
+        return { ...failed, error };
       }
       return { event: 'request.completed', data: named, ...answered, source: responder.getSource() };
     }
@@ -660,11 +811,12 @@ export class GrpcListener implements IListener, IInjectable {
       params = await call.getParams(execution.values());
     } catch (error) {
       await this.failed(call.getSource(), execution, error);
-      return this.builtIn('INTERNAL', method, execution, 'request.failed', {
+      const failed = await this.builtIn('INTERNAL', method, execution, 'request.failed', {
         ...ids,
         reason: 'mapping',
         error: messageOf(error),
       });
+      return { ...failed, error };
     }
     // The call's point, once its parameters are mapped (DBG-011). The run of
     // what it calls has a frame of its own.
@@ -675,6 +827,9 @@ export class GrpcListener implements IListener, IInjectable {
         values: { ...executionValues(execution), params },
       });
     }
+    // The call has no span of its own: the run's, which the workflow or the
+    // agent starts as the child of the handler's, `Workflow(@order)`, is the
+    // call's (OBS-011), and what it fails with fails the handler's too.
     let result: WorkflowResult;
     try {
       result = await context.workflowResolver(call.getWorkflowId(), params as WorkflowRequest);
@@ -683,14 +838,16 @@ export class GrpcListener implements IListener, IInjectable {
       // reports nothing, so the call's outcome says what is wrong with them.
       if (error instanceof WorkflowParamsError) {
         await this.failed(call.getSource(), execution, error, { params });
-        return this.builtIn('INTERNAL', method, execution, 'request.failed', {
+        const rejected = await this.builtIn('INTERNAL', method, execution, 'request.failed', {
           ...ids,
           reason: 'parameters',
           problems: error.problems,
         });
+        return { ...rejected, error };
       }
       // The workflow or agent reports its own failure, with the error (WF-041).
-      return this.builtIn('INTERNAL', method, execution, 'request.failed', { ...ids, reason: call.kind });
+      const failed = await this.builtIn('INTERNAL', method, execution, 'request.failed', { ...ids, reason: call.kind });
+      return { ...failed, error };
     }
     execution.set(call.kind, result);
     return undefined;
@@ -725,8 +882,9 @@ export class GrpcListener implements IListener, IInjectable {
   }
 
   // How a call ends: `fn`'s outcome, or, for a fault the script did not
-  // cause, INTERNAL.
+  // cause, INTERNAL, which is logged in the call's span, `span`.
   private async outcome(
+    span: ISpan,
     method: GrpcMethod,
     fields: Record<string, unknown>,
     execution: Execution,
@@ -735,7 +893,9 @@ export class GrpcListener implements IListener, IInjectable {
     try {
       return await fn();
     } catch (error) {
-      this.failedUnexpectedly(fields, error);
+      span.run(() => {
+        this.failedUnexpectedly(fields, error);
+      });
       return this.builtIn('INTERNAL', method, execution, 'request.failed', { ...fields, reason: 'internal' });
     }
   }
@@ -744,6 +904,13 @@ export class GrpcListener implements IListener, IInjectable {
   // responder that replaces it, if there is one and its condition holds, else
   // one that names only the status (RSP-002). A replacement that fails is the
   // script's error: the call fails with the plain INTERNAL.
+  //
+  // The replacement acts here, so its span is the child of the span current
+  // here (OBS-011): the handler's, for a failure in it, the route's, for a
+  // call that none of its handlers answers, or whose message can't be read,
+  // or the call's, for a call that no route takes. It is named as the
+  // responder, without `@`, with the result of its condition. An answer the
+  // listener gives itself, with no block, has none.
   private async builtIn(
     status: StatusName,
     method: GrpcMethod,
@@ -756,17 +923,20 @@ export class GrpcListener implements IListener, IInjectable {
       return { event, data, ...plainAnswer(status) };
     }
     const responder = override.getId();
+    const span = this.startBlock(override, 'Responder', responder, override.getSource(), false);
     try {
-      if (!(await override.matches(execution.values()))) {
+      const holds = await span.run(() => override.matches(execution.values()));
+      this.conditionOf(span, override, holds);
+      if (!holds) {
+        span.end();
         return { event, data, ...plainAnswer(status) };
       }
-      return {
-        event,
-        data: { ...data, responder },
-        ...(await this.answer(override, method, execution, status)),
-        source: override.getSource(),
-      };
+      const answered = await span.run(() => this.answer(override, method, execution, status));
+      span.end();
+      return { event, data: { ...data, responder }, ...answered, source: override.getSource() };
     } catch (error) {
+      span.fail(error);
+      span.end();
       await this.failed(override.getSource(), execution, error);
       // The failure is the replacement's now: the problems or the error of
       // the one it replaced no longer say why.

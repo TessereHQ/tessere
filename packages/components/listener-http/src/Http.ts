@@ -35,6 +35,12 @@ export interface IHttpResponder {
    * which answers with 200, or with the status of the response it replaces.
    */
   getStatusCode?(): number | undefined;
+  /**
+   * Whether the responder has a condition, whose result its span gives as
+   * `tessere.condition` (OBS-011). False, or not implemented, for one
+   * without, which always answers.
+   */
+  hasCondition?(): boolean;
   /** @param context The execution's values. */
   matches(context: ExpressionContext): Promise<boolean>;
   /**

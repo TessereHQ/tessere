@@ -62,6 +62,11 @@ export class Output {
     return this.source;
   }
 
+  /** Whether it has a condition, whose result its span gives as `tessere.condition` (OBS-011). */
+  hasCondition(): boolean {
+    return this.condition !== undefined;
+  }
+
   /** Whether the output is written for the run whose values `context` holds. */
   async matches(context: ExpressionContext): Promise<boolean> {
     return this.condition === undefined ? true : Boolean(await this.condition.resolve(context));

@@ -187,7 +187,7 @@ types:
               items: { type: string }
               description: What is wrong, each naming where, which never shows a variable's value.
     construct:
-      args: [$id, Config, $events, { description, queries: Queries, telemetry: $telemetry }]
+      args: [$id, Config, $events, { description, queries: Queries, telemetry: $telemetry, source: $source }]
     types:
       # Inside a GraphqlConnector, "Query" means this type.
       Query:
@@ -210,4 +210,4 @@ types:
           required: [document]
           additionalProperties: false
         construct:
-          args: [$id, document, { description }]
+          args: [$id, document, { description, source: $source }]

@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
-import type { IEventEmitter, LogInput } from '@tessere/core';
+import type { IEventEmitter, LogInput, SourceLocation } from '@tessere/core';
 import { RecordingTelemetry } from '@tessere/core';
 
 // The connector's behavior around the driver, with a stand-in for mysql2
@@ -781,13 +781,21 @@ describe('MysqlConnector.checkQueries', () => {
 });
 
 describe('the connector', () => {
-  it('describes itself, and closes once', async () => {
+  it('describes itself and its queries, and closes once', async () => {
     const { connector, pool } = connectorOf();
     expect([connector.getType(), connector.getId(), connector.getDescription(), connector.getConfig()]).toEqual([
       'MysqlConnector',
       'shop',
       'The shop',
       expect.objectContaining(where),
+    ]);
+    const source = { file: 'shop.tess', importChain: [], line: 8, column: 4 };
+    const query = new MysqlQuery('one', 'One', 'SELECT 1', { source });
+    expect([query.getId(), query.getDescription(), query.getSource(), byId().getSource()]).toEqual([
+      'one',
+      'One',
+      source,
+      undefined,
     ]);
     await connector.close();
     await connector.close();
@@ -820,39 +828,81 @@ describe('the connector', () => {
   });
 });
 
-describe('telemetry (OBS-003, OBS-004)', () => {
-  function traced(telemetry: RecordingTelemetry, queries: InstanceType<typeof MysqlQuery>[] = []): Connector {
-    return new MysqlConnector(
+describe('telemetry (OBS-003, OBS-004, OBS-011)', () => {
+  // Where the script defines the connector and its query: lines 4 and 9, as
+  // an editor counts.
+  const source: SourceLocation = { file: 'shop.tess', importChain: [], line: 3, column: 2 };
+  const querySource: SourceLocation = { file: 'shop.tess', importChain: [], line: 8, column: 4 };
+
+  function traced(
+    telemetry: RecordingTelemetry,
+    queries: InstanceType<typeof MysqlQuery>[] = [],
+    config: Partial<ConnectorConfig> = {},
+    options: { source?: SourceLocation } = { source },
+  ): { connector: Connector; pool: FakePool } {
+    const connector = new MysqlConnector(
       'shop',
       'The shop',
-      where,
+      { ...where, ...config },
       queries,
       new Events(),
       telemetry.handle('MysqlConnector', 'shop'),
+      options,
     );
+    const pool = pools.at(-1);
+    if (pool === undefined) {
+      throw new Error('No pool was created');
+    }
+    return { connector, pool };
   }
 
-  it('runs a query in a client span named for its operation and its id, with its SQL and none of its values', async () => {
+  const sourcedById = () =>
+    new MysqlQuery('order-by-id', 'One order', 'SELECT id, status, total FROM orders WHERE id = :id', {
+      source: querySource,
+    });
+
+  it("runs a query in a span of the connector's, which holds a client span of the query, with its SQL and none of its values", async () => {
     const telemetry = new RecordingTelemetry();
-    const query = byId();
+    const query = sourcedById();
     server.reply = () => ({ fields: orderFields, rows: [[1, 'open', '12.50']] });
-    const connector = traced(telemetry, [query]);
+    const { connector } = traced(telemetry, [query]);
     await telemetry
       .handle('ConnectorStep', 'find')
-      .span('step find', {}, () => connector.do({ query, params: { id: 7 } }));
+      .span('ConnectorStep(find)', {}, () => connector.do({ query, params: { id: 7 } }));
 
-    const [step, operation] = telemetry.spans;
-    expect(operation).toEqual(
+    const [step, call, attempt] = telemetry.spans;
+    expect(telemetry.spans).toHaveLength(3);
+    expect(call).toEqual(
       expect.objectContaining({
-        name: 'SELECT order-by-id',
-        kind: 'client',
+        name: 'MysqlConnector(@shop)',
+        kind: 'internal',
         parentSpanId: step?.spanId,
+        attributes: {
+          'tessere.component.type': 'MysqlConnector',
+          'tessere.component.id': 'shop',
+          'tessere.block.type': 'MysqlConnector',
+          'tessere.block.id': 'shop',
+          'code.file.path': 'shop.tess',
+          'code.line.number': 4,
+        },
         failure: undefined,
       }),
     );
-    expect(operation?.attributes).toEqual({
+    expect(attempt).toEqual(
+      expect.objectContaining({
+        name: 'Query(@order-by-id)',
+        kind: 'client',
+        parentSpanId: call?.spanId,
+        failure: undefined,
+      }),
+    );
+    expect(attempt?.attributes).toEqual({
       'tessere.component.type': 'MysqlConnector',
       'tessere.component.id': 'shop',
+      'tessere.block.type': 'Query',
+      'tessere.block.id': 'order-by-id',
+      'code.file.path': 'shop.tess',
+      'code.line.number': 9,
       'db.system.name': 'mysql',
       'db.namespace': 'shop',
       'db.operation.name': 'SELECT',
@@ -864,17 +914,161 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     expect(telemetry.values('db.client.connection.wait_time').map(({ attributes }) => attributes)).toEqual([
       { 'db.client.connection.pool.name': 'shop' },
     ]);
+    expect(telemetry.values('db.client.operation.duration').map(({ attributes }) => attributes)).toEqual([
+      {
+        'db.system.name': 'mysql',
+        'db.namespace': 'shop',
+        'db.operation.name': 'SELECT',
+        'server.address': 'db',
+        'server.port': 3306,
+        'tessere.query.id': 'order-by-id',
+        'tessere.component.id': 'shop',
+      },
+    ]);
+  });
+
+  it("runs SQL that a step gives in a client span of the connector's for each attempt", async () => {
+    const telemetry = new RecordingTelemetry();
+    server.reply = () => ({ fields: [{ name: 'n', columnType: 3 }], rows: [[2]] });
+    const { connector } = traced(telemetry);
+    await telemetry
+      .handle('ConnectorStep', 'count')
+      .span('ConnectorStep(count)', {}, () => connector.do({ sql: 'SELECT count(*) AS n FROM orders' }));
+
+    const [step, attempt] = telemetry.spans;
+    expect(telemetry.spans).toHaveLength(2);
+    expect(attempt).toEqual(
+      expect.objectContaining({ name: 'MysqlConnector(@shop)', kind: 'client', parentSpanId: step?.spanId }),
+    );
+    expect(attempt?.attributes).toMatchObject({
+      'tessere.block.type': 'MysqlConnector',
+      'tessere.block.id': 'shop',
+      'code.file.path': 'shop.tess',
+      'code.line.number': 4,
+      'db.operation.name': 'SELECT',
+      'db.namespace': 'shop',
+    });
+    expect(attempt?.attributes).not.toHaveProperty('tessere.query.id');
+  });
+
+  it("gives each attempt of a query a span of its own, inside the call's", async () => {
+    const telemetry = new RecordingTelemetry();
+    const deadlock = serverError(1213, '40001', 'Deadlock found when trying to get lock; try restarting transaction');
+    let calls = 0;
+    server.reply = () => {
+      calls += 1;
+      return calls === 1 ? { error: deadlock } : { fields: orderFields, rows: [[1, 'open', '12.50']] };
+    };
+    const query = sourcedById();
+    const { connector } = traced(telemetry, [query], { retryCount: 1 });
+
+    await expect(connector.do({ query, params: { id: 7 } })).resolves.toMatchObject({ rowCount: 1 });
+
+    const [call, ...attempts] = telemetry.spans;
+    expect([call?.name, call?.kind, call?.failure]).toEqual(['MysqlConnector(@shop)', 'internal', undefined]);
+    expect(
+      attempts.map(({ name, kind, parentSpanId, failure, attributes }) => [
+        name,
+        kind,
+        parentSpanId === call?.spanId,
+        failure?.type,
+        attributes['db.response.status_code'],
+      ]),
+    ).toEqual([
+      ['Query(@order-by-id)', 'client', true, 'MYSQL_CONFLICT', '1213'],
+      ['Query(@order-by-id)', 'client', true, undefined, undefined],
+    ]);
+  });
+
+  it("fails each attempt's span whose connection can't be had, and the call's", async () => {
+    const telemetry = new RecordingTelemetry();
+    server.connectError = () =>
+      Object.assign(new Error('connect ECONNREFUSED 10.0.0.1:3306'), { code: 'ECONNREFUSED' });
+    const query = sourcedById();
+    const { connector } = traced(telemetry, [query], { retryCount: 1 });
+
+    await expect(connector.do({ query, params: { id: 7 } })).rejects.toMatchObject({ code: 'MYSQL_CONNECTION' });
+    await expect(connector.do({ sql: 'SELECT 1' })).rejects.toMatchObject({ code: 'MYSQL_CONNECTION' });
+
+    expect(telemetry.spans.map(({ name, kind, failure }) => [name, kind, failure?.type])).toEqual([
+      ['MysqlConnector(@shop)', 'internal', 'MYSQL_CONNECTION'],
+      ['Query(@order-by-id)', 'client', 'MYSQL_CONNECTION'],
+      ['Query(@order-by-id)', 'client', 'MYSQL_CONNECTION'],
+      ['MysqlConnector(@shop)', 'client', 'MYSQL_CONNECTION'],
+      ['MysqlConnector(@shop)', 'client', 'MYSQL_CONNECTION'],
+    ]);
+    expect(telemetry.spans.every(({ endTime }) => endTime !== undefined)).toBe(true);
+    // An attempt that had no connection has no duration of an operation.
+    expect(telemetry.values('db.client.operation.duration')).toEqual([]);
+    expect(telemetry.values('db.client.connection.wait_time')).toHaveLength(4);
+  });
+
+  it('starts the span of an attempt before it has a connection, so that the wait for one is inside it', async () => {
+    const telemetry = new RecordingTelemetry();
+    server.hold = true;
+    server.reply = () => ({ fields: [{ name: 'one', columnType: 3 }], rows: [[1]] });
+    const { connector, pool } = traced(telemetry);
+
+    const call = connector.do({ sql: 'SELECT 1 AS one' });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // The attempt waits for a connection, inside its span.
+    const [attempt] = telemetry.spans;
+    expect([attempt?.name, attempt?.endTime]).toEqual(['MysqlConnector(@shop)', undefined]);
+    pool.late?.(null, pool.create());
+    await expect(call).resolves.toMatchObject({ row: { one: 1 } });
+
+    expect(attempt?.endTime).toBeDefined();
+    const [wait] = telemetry.values('db.client.connection.wait_time').map(({ value }) => value);
+    const [duration] = telemetry.values('db.client.operation.duration').map(({ value }) => value);
+    expect(wait).toBeGreaterThanOrEqual(40);
+    // The operation is measured from when it has its connection.
+    expect(duration).toBeLessThan(wait ?? 0);
+  });
+
+  it("fails the span of a call of a query that it refuses, which runs nothing and has no query's span", async () => {
+    const telemetry = new RecordingTelemetry();
+    const query = sourcedById();
+    const { connector } = traced(telemetry, [query]);
+
+    await expect(connector.do({ query, params: {} })).rejects.toMatchObject({ code: 'MYSQL_INVALID_REQUEST' });
+
+    expect(server.executed).toEqual([]);
+    expect(telemetry.spans.map(({ name, failure }) => [name, failure?.type])).toEqual([
+      ['MysqlConnector(@shop)', 'MYSQL_INVALID_REQUEST'],
+    ]);
+  });
+
+  it("names each span the same way for every call, and a connector's made in code without a place", async () => {
+    const telemetry = new RecordingTelemetry();
+    const query = byId();
+    server.reply = () => ({ fields: orderFields, rows: [[1, 'open', '12.50']] });
+    const { connector } = traced(telemetry, [query], {}, {});
+
+    await connector.do({ query, params: { id: 1 } });
+    await connector.do({ query, params: { id: 2 } });
+
+    expect(telemetry.spans.map(({ name }) => name)).toEqual([
+      'MysqlConnector(@shop)',
+      'Query(@order-by-id)',
+      'MysqlConnector(@shop)',
+      'Query(@order-by-id)',
+    ]);
+    expect(telemetry.spans.flatMap(({ attributes }) => Object.keys(attributes))).not.toContain('code.line.number');
   });
 
   it('records no telemetry while it is off', async () => {
     // Handles that are off still record what they are asked for; this covers
     // the wait for a connection too.
     const telemetry = new RecordingTelemetry(false);
-    const query = byId();
+    const query = sourcedById();
     server.reply = () => ({ fields: orderFields, rows: [[1, 'open', '12.50']] });
-    await expect(traced(telemetry, [query]).do({ query, params: { id: 7 } })).resolves.toMatchObject({
+    const { connector } = traced(telemetry, [query]);
+    await expect(connector.do({ query, params: { id: 7 } })).resolves.toMatchObject({
       rowCount: 1,
       row: { id: 1, status: 'open', total: 12.5 },
+    });
+    await expect(connector.do({ sql: 'SELECT id, status, total FROM orders' })).resolves.toMatchObject({
+      rowCount: 1,
     });
     expect(telemetry.spans).toEqual([]);
     expect(telemetry.measurements).toEqual([]);
@@ -883,11 +1077,11 @@ describe('telemetry (OBS-003, OBS-004)', () => {
   it("fails the span of an operation that fails, with the connector's code and MySQL's error number", async () => {
     const telemetry = new RecordingTelemetry();
     server.reply = () => ({ error: serverError(1146, '42S02', "Table 'shop.orderz' doesn't exist") });
-    const connector = traced(telemetry);
+    const { connector } = traced(telemetry);
     await expect(connector.do({ sql: 'SELECT id FROM orderz' })).rejects.toBeInstanceOf(MysqlConnectorError);
 
     const [span] = telemetry.spans;
-    expect(span?.name).toBe('SELECT shop');
+    expect(span?.name).toBe('MysqlConnector(@shop)');
     expect(span?.failure?.type).toMatch(/^MYSQL_/);
     expect(span?.attributes['db.response.status_code']).toBe('1146');
     expect(telemetry.values('db.client.operation.duration')[0]?.attributes).toMatchObject({
@@ -909,6 +1103,7 @@ describe('telemetry (OBS-003, OBS-004)', () => {
       telemetry.handle('MysqlConnector', 'db'),
     );
     await connector.do({ sql: 'SELECT 1;\n SELECT 2' });
+    expect(telemetry.spans[0]?.name).toBe('MysqlConnector(@db)');
     expect(telemetry.spans[0]?.attributes).toMatchObject({
       'db.operation.name': 'BATCH',
       'db.operation.batch.size': 2,

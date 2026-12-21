@@ -78,6 +78,11 @@ export type ProvidedToolResult = {
 /**
  * A component that offers tools of another system, such as a connector to an
  * MCP server, so that agents can use them without knowing the protocol.
+ *
+ * An agent records no span of its own for a tool it calls: the provider's
+ * call is the tool's span. So a provider puts the attributes the agent gives
+ * under `TOOL_CALL` on its call's span, its own winning where both name one,
+ * and runs what it calls with `{}` under the key (CORE-054).
  */
 export interface IToolProvider {
   /** The tools the system offers. A provider may keep the list for a time. */

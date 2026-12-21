@@ -24,6 +24,7 @@ export type ConnectorTool = {
 export class ConnectorTools {
   private readonly provider: IToolProvider;
   private readonly prefix: string;
+  private readonly connectorType: string;
   private readonly frame: DebugFrame;
 
   /**
@@ -55,11 +56,12 @@ export class ConnectorTools {
     }
     this.provider = target;
     this.prefix = prefix ?? '';
-    // The frame of a call, named after the connector as the script writes it,
-    // such as `McpConnector(github)`, as a connector step's call is.
+    // The frame of a call, named after the connector as the script reaches
+    // it, through a reference, such as `McpConnector(@github)`, as a
+    // connector step's call is.
     const { getType } = target as { getType?: unknown };
-    const type = typeof getType === 'function' ? String(getType.call(target)) : 'Connector';
-    this.frame = { name: debugName(type, id), source };
+    this.connectorType = typeof getType === 'function' ? String(getType.call(target)) : 'Connector';
+    this.frame = { name: debugName(this.connectorType, id, { reference: true }), source };
   }
 
   getId(): string {
@@ -68,6 +70,16 @@ export class ConnectorTools {
 
   getSource(): SourceLocation | undefined {
     return this.source;
+  }
+
+  /**
+   * The connector's type as scripts write it, such as `McpConnector`, which
+   * names the frame of a call of one of its tools, and the span an agent
+   * records for a call that fails before it goes out. `Connector` for a
+   * connector that gives no type.
+   */
+  getConnectorType(): string {
+    return this.connectorType;
   }
 
   /** The debug frame of a call of one of its tools, at the entry, named after the connector (DBG-011). */

@@ -1,5 +1,14 @@
-import type { Config, IConnector, IEventEmitter, IHistogram, ITelemetry, TelemetryAttributes } from '@tessere/core';
-import { NOOP_TELEMETRY } from '@tessere/core';
+import type {
+  BlockSpan,
+  Config,
+  IConnector,
+  IEventEmitter,
+  IHistogram,
+  ITelemetry,
+  SourceLocation,
+  TelemetryAttributes,
+} from '@tessere/core';
+import { blockSpan, NOOP_TELEMETRY } from '@tessere/core';
 import pg from 'pg';
 import type { FieldDef, PoolClient, PoolConfig, QueryResult } from 'pg';
 import Cursor from 'pg-cursor';
@@ -13,6 +22,9 @@ import type { Sql, Statement } from './Sql';
 import { fromPostgres, toPostgres, UnsafeNumberError } from './Values';
 
 export const TYPE = 'PostgresConnector';
+
+// The type of a connector's query, as the script writes it inside its connector.
+const QUERY_TYPE = 'Query';
 
 // The manifest's defaults.
 const DEFAULT_PORT = 5432;
@@ -65,6 +77,12 @@ export type PostgresConnectorConfig = Config & {
   verify?: boolean;
   /** The name the connections give, which `pg_stat_activity` shows. `tessere` if not given. */
   applicationName?: string;
+};
+
+/** What a `PostgresConnector` may be made without. */
+export type PostgresConnectorOptions = {
+  /** Where the script defines the connector, its `$source`, for its spans. Undefined for one made in code. */
+  readonly source?: SourceLocation | undefined;
 };
 
 /**
@@ -272,11 +290,17 @@ export class PostgresConnector implements IConnector<PostgresConnectorRequest, P
   // The SQL that steps gave, read once.
   private readonly stepSql = new Map<string, Sql>();
   private closed = false;
+  // The name and attributes of the connector's spans, and of each query's,
+  // built the first time telemetry is on, and kept, since they are the same
+  // for every call.
+  private named: BlockSpan | undefined;
+  private readonly queryNames = new Map<PostgresQuery, BlockSpan>();
 
   /**
    * @param telemetry The connector's `$telemetry`: a client span for each
-   *   attempt of an operation, the durations of operations and of the waits
-   *   for a connection, and the pool's connections (OBS-003, OBS-004).
+   *   attempt of an operation, inside a span of the call for one of its
+   *   queries, the durations of operations and of the waits for a
+   *   connection, and the pool's connections (OBS-003, OBS-004, OBS-011).
    *   Undefined to record nothing.
    * @throws PostgresConnectorConfigError if the settings don't say where the
    *   database is, or say it twice, or a setting is not valid.
@@ -288,6 +312,7 @@ export class PostgresConnector implements IConnector<PostgresConnectorRequest, P
     queries: readonly PostgresQuery[] | undefined,
     private readonly events: IEventEmitter<PostgresConnectorEvent>,
     private readonly telemetry: ITelemetry = NOOP_TELEMETRY,
+    private readonly options: PostgresConnectorOptions = {},
   ) {
     this.queries = queries ?? [];
     this.readOnly = this.flag('readOnly', false);
@@ -407,12 +432,29 @@ export class PostgresConnector implements IConnector<PostgresConnectorRequest, P
    *   operation fails.
    */
   async do(request: PostgresConnectorRequest): Promise<PostgresConnectorResponse> {
-    const start = performance.now();
     const raw = isRecord(request) ? request : undefined;
+    // While telemetry is off, nothing is built for it (OBS-006).
+    const query = this.telemetry.enabled ? this.declared(raw) : undefined;
+    if (query === undefined) {
+      return this.call(raw, undefined);
+    }
+    // A call of one of its queries has a span of its own, which covers its
+    // retries and holds the query's span for each attempt (OBS-011).
+    const { name, attributes } = this.connectorSpan();
+    return this.telemetry.span(name, { attributes }, () => this.call(raw, this.querySpan(query)));
+  }
+
+  // A call, with the span of each attempt named for the query it runs, if
+  // given, and else for the connector.
+  private async call(
+    raw: Record<string, unknown> | undefined,
+    named: BlockSpan | undefined,
+  ): Promise<PostgresConnectorResponse> {
+    const start = performance.now();
     const label = this.label(raw);
     try {
       const { sql, params } = this.parse(raw);
-      const response = await this.run(sql, params, label);
+      const response = await this.run(sql, params, label, named);
       this.events.emit('call.completed', {
         ...label,
         statements: sql.statements.length,
@@ -592,10 +634,11 @@ export class PostgresConnector implements IConnector<PostgresConnectorRequest, P
     sql: Sql,
     params: Readonly<Record<string, unknown>>,
     label: Label,
+    named: BlockSpan | undefined,
   ): Promise<PostgresConnectorResponse> {
     for (let attempt = 1; ; attempt += 1) {
       try {
-        return await this.attempt(sql, params, label);
+        return await this.attempt(sql, params, label, named);
       } catch (error) {
         if (attempt > this.retryCount || !this.repeatable(error)) {
           throw error;
@@ -635,15 +678,64 @@ export class PostgresConnector implements IConnector<PostgresConnectorRequest, P
     return error.phase !== 'commit' || this.readOnly;
   }
 
-  // One attempt: a connection from the pool, its statements in a transaction
-  // of their own, and their result read and converted before the commit.
-  // The wait for the connection is recorded on its own, so that a pool that
-  // is too small shows as waiting rather than as a slow database; the
-  // attempt's span starts once it has a connection (OBS-003).
+  // One attempt, in a client span of its own from its start, named for the
+  // query it runs, `Query(@order-by-id)`, or else for the connector as the
+  // script reaches it, `PostgresConnector(@db)` (OBS-011), so that the wait
+  // for a connection is inside it, and a connection that can't be had fails
+  // it. Its SQL is on it, since its values are always sent apart from it;
+  // they never are. A failure fails the span with the connector's code for
+  // it, and Postgres's SQLSTATE, if Postgres gave one.
   private async attempt(
     sql: Sql,
     params: Readonly<Record<string, unknown>>,
     label: Label,
+    named: BlockSpan | undefined,
+  ): Promise<PostgresConnectorResponse> {
+    // While telemetry is off, nothing is built for it (OBS-006).
+    if (!this.telemetry.enabled) {
+      return this.connected(sql, params, undefined);
+    }
+    const attributes: TelemetryAttributes = {
+      'db.system.name': 'postgresql',
+      'db.namespace': this.where.namespace,
+      'db.operation.name': operationOf(sql),
+      'server.address': this.where.address,
+      'server.port': this.where.port,
+      'tessere.query.id': 'query' in label ? label.query : undefined,
+    };
+    const block = named ?? this.connectorSpan();
+    const span = this.telemetry.startSpan(block.name, {
+      kind: 'client',
+      attributes: {
+        ...block.attributes,
+        ...attributes,
+        'db.query.text': sql.statements.map(({ text }) => text).join(';\n'),
+        'db.operation.batch.size': sql.statements.length > 1 ? sql.statements.length : undefined,
+      },
+    });
+    try {
+      return await span.run(() => this.connected(sql, params, attributes));
+    } catch (error) {
+      const known = this.failure(error, false);
+      span.setAttributes(this.failureAttributes(known));
+      span.fail(known);
+      throw error;
+    } finally {
+      span.end();
+    }
+  }
+
+  // What an attempt does: a connection from the pool, its statements in a
+  // transaction of their own, and their result read and converted before
+  // the commit. The wait for the connection is recorded on its own, and the
+  // operation's duration from when it has one, so that a pool that is too
+  // small shows as waiting rather than as a slow database (OBS-004). The
+  // attributes of the attempt's span, for its duration, are undefined while
+  // telemetry is off.
+  private async connected(
+    sql: Sql,
+    params: Readonly<Record<string, unknown>>,
+    attributes: TelemetryAttributes | undefined,
   ): Promise<PostgresConnectorResponse> {
     // One budget for the attempt: waiting for a connection, which the pool
     // bounds by the timeout too, and then running the statements.
@@ -660,56 +752,49 @@ export class PostgresConnector implements IConnector<PostgresConnectorRequest, P
         this.waits.record(since(waiting), { 'db.client.connection.pool.name': this.id });
       }
     }
-    return this.traced(sql, label, () => this.runOn(client, release, sql, params, deadline));
-  }
-
-  // An attempt that has a connection, in a client span of its own, named for
-  // its operation and its query, or its database: `SELECT find-orders`. Its
-  // SQL is on it, since its values are always sent apart from it; they never
-  // are. A failure fails the span with the connector's code for it, and
-  // Postgres's SQLSTATE, if Postgres gave one.
-  private async traced(
-    sql: Sql,
-    label: Label,
-    fn: () => Promise<PostgresConnectorResponse>,
-  ): Promise<PostgresConnectorResponse> {
-    // While telemetry is off, nothing is built for it (OBS-006).
-    if (!this.telemetry.enabled) {
-      return fn();
+    if (attributes === undefined) {
+      return this.runOn(client, release, sql, params, deadline);
     }
-    const operation = operationOf(sql);
-    const query = 'query' in label ? label.query : undefined;
-    const attributes: TelemetryAttributes = {
-      'db.system.name': 'postgresql',
-      'db.namespace': this.where.namespace,
-      'db.operation.name': operation,
-      'server.address': this.where.address,
-      'server.port': this.where.port,
-      'tessere.query.id': query,
-    };
-    const target = query ?? this.where.namespace;
-    const span = this.telemetry.startSpan(target === undefined ? operation : `${operation} ${target}`, {
-      kind: 'client',
-      attributes: {
-        ...attributes,
-        'db.query.text': sql.statements.map(({ text }) => text).join(';\n'),
-        'db.operation.batch.size': sql.statements.length > 1 ? sql.statements.length : undefined,
-      },
-    });
     const start = performance.now();
     let failure: TelemetryAttributes = {};
     try {
-      return await span.run(fn);
+      return await this.runOn(client, release, sql, params, deadline);
     } catch (error) {
-      const known = this.failure(error, false);
-      failure = { 'error.type': known.code, 'db.response.status_code': known.fields.sqlState };
-      span.setAttributes(failure);
-      span.fail(known);
+      failure = this.failureAttributes(this.failure(error, false));
       throw error;
     } finally {
-      span.end();
       this.durations.record(since(start), { ...attributes, ...failure, 'tessere.component.id': this.id });
     }
+  }
+
+  // The attributes of an attempt that failed: the connector's code for it,
+  // and Postgres's SQLSTATE, if Postgres gave one.
+  private failureAttributes(known: { code: PostgresErrorCode; fields: PostgresErrorFields }): TelemetryAttributes {
+    return { 'error.type': known.code, 'db.response.status_code': known.fields.sqlState };
+  }
+
+  // The name and attributes of the connector's spans, as the script reaches
+  // it, through a reference: `PostgresConnector(@db)`.
+  private connectorSpan(): BlockSpan {
+    this.named ??= blockSpan(TYPE, this.id, { reference: true, source: this.options.source });
+    return this.named;
+  }
+
+  // The name and attributes of a query's span, as the script reaches it,
+  // `Query(@order-by-id)`, built once for each query.
+  private querySpan(query: PostgresQuery): BlockSpan {
+    let named = this.queryNames.get(query);
+    if (named === undefined) {
+      named = blockSpan(QUERY_TYPE, query.getId(), { reference: true, source: query.getSource() });
+      this.queryNames.set(query, named);
+    }
+    return named;
+  }
+
+  // The query of the connector's that a request runs, if it runs one.
+  private declared(request: Record<string, unknown> | undefined): PostgresQuery | undefined {
+    const query = request?.query;
+    return query instanceof PostgresQuery && this.queries.includes(query) ? query : undefined;
   }
 
   // What an attempt does once it has a connection.

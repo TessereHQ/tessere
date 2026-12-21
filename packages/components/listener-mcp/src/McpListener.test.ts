@@ -19,6 +19,7 @@ import type {
   LogInput,
   ScopeKey,
   Session,
+  SourceLocation,
   WorkflowResolver,
 } from '@tessere/core';
 import {
@@ -62,8 +63,15 @@ class Logs implements ILogger {
 
 class Events implements IEventEmitter {
   readonly emitted: { name: string; data: unknown }[] = [];
+  // The span current as each event was emitted, which the runtime's records
+  // carry (TOTEL-014), while a test gives `current`.
+  readonly spans: [string, string | undefined][] = [];
+  current: (() => string | undefined) | undefined;
   emit(name: string, data?: LogInput): void {
     this.emitted.push({ name, data: typeof data === 'function' ? (data as () => unknown)() : data });
+    if (this.current !== undefined) {
+      this.spans.push([name, this.current()]);
+    }
   }
 }
 
@@ -124,6 +132,7 @@ async function serve(
     context?: IExecutionContext;
     telemetry?: ITelemetry;
     debug?: IDebugger;
+    source?: SourceLocation;
     config?: Pick<McpListenerConfig, 'allowedHosts' | 'allowedOrigins'>;
     drainTimeout?: number;
   } = {},
@@ -148,6 +157,7 @@ async function serve(
       traced: options.traced,
       telemetry: options.telemetry,
       debug: options.debug,
+      source: options.source,
     },
   );
   listener.setTools(tools);
@@ -845,6 +855,31 @@ describe('McpListener, with a client that asks for progress', () => {
       },
     ]);
   });
+
+  it("emits its events in the listener's span, a form's that fails in the run too", async () => {
+    const telemetry = new RecordingTelemetry();
+    const failing = new ProgressOptions(undefined, false, false, [
+      new ProgressEventForm('broken', 'tool.started', undefined, { resolve: () => Promise.reject(new Error('no')) }),
+    ]);
+    // The run is in a span of its own, which the workflow names, as the
+    // progress events it reports are.
+    const run = telemetry.handle('Workflow', 'assistant');
+    const { base, events } = await serve(
+      [new McpTool('assistant', workflow('assistant', { type: 'object' }), undefined, undefined, failing)],
+      (id, params) => run.span('Workflow(@assistant)', {}, () => resolve(id, params)),
+      { context: values, telemetry: telemetry.handle('McpListener', 'order-tools') },
+    );
+    events.current = () => telemetry.current()?.spanId;
+    await callWithProgress(base, 'assistant', 'p4');
+
+    const [server] = telemetry.named('McpListener(order-tools)');
+    expect(telemetry.named('Workflow(@assistant)')[0]?.parentSpanId).toBe(server?.spanId);
+    expect(events.spans).toEqual([
+      ['progress.event.failed', server?.spanId],
+      ['progress.event.failed', server?.spanId],
+      ['tool.completed', server?.spanId],
+    ]);
+  });
 });
 
 describe('a call of a tool it is given to handle (inject)', () => {
@@ -939,15 +974,17 @@ describe('a call of a tool it is given to handle (inject)', () => {
   });
 });
 
-describe('telemetry (OBS-003, OBS-004)', () => {
+describe('telemetry (OBS-003, OBS-004, OBS-011)', () => {
   const TRACE_ID = '4bf92f3577b34da6a3ce929d0e0e4736';
   const PARENT_ID = '00f067aa0ba902b7';
   const traceparent = `00-${TRACE_ID}-${PARENT_ID}-01`;
   // A tool whose parameters all come from the client.
   const plain = new McpTool('find-orders', workflow('find-orders', orders), 'Lists the orders', undefined);
   const ORDERS = { status: 'open', customerId: 'c1' };
+  // Where the listener is written: line 12 of the script, counted from 0.
+  const written: SourceLocation = { file: 'index.tess', importChain: [], line: 11, column: 3 };
 
-  it("calls a tool in a server span that continues the trace of the request's _meta, in which its workflow runs", async () => {
+  it("calls a tool in a server span named for the listener, which continues the trace of the request's _meta", async () => {
     const telemetry = new RecordingTelemetry();
     const inside: (string | undefined)[] = [];
     const { rpc } = await serve(
@@ -956,19 +993,23 @@ describe('telemetry (OBS-003, OBS-004)', () => {
         inside.push(telemetry.current()?.spanId);
         return Promise.resolve({ orders: [] });
       },
-      { telemetry: telemetry.handle('McpListener', 'order-tools') },
+      { telemetry: telemetry.handle('McpListener', 'order-tools'), source: written },
     );
     await rpc('tools/call', { name: 'find-orders', arguments: ORDERS, _meta: { traceparent } });
 
     expect(telemetry.spans).toEqual([
       expect.objectContaining({
-        name: 'tools/call find-orders',
+        name: 'McpListener(order-tools)',
         kind: 'server',
         traceId: TRACE_ID,
         parentSpanId: PARENT_ID,
         attributes: {
           'tessere.component.type': 'McpListener',
           'tessere.component.id': 'order-tools',
+          'tessere.block.type': 'McpListener',
+          'tessere.block.id': 'order-tools',
+          'code.file.path': 'index.tess',
+          'code.line.number': 12,
           'mcp.method.name': 'tools/call',
           'gen_ai.tool.name': 'find-orders',
           'tessere.session.id': 's1',
@@ -980,6 +1021,39 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     expect(telemetry.values('mcp.server.operation.duration').map(({ attributes }) => attributes)).toEqual([
       { 'mcp.method.name': 'tools/call', 'gen_ai.tool.name': 'find-orders' },
     ]);
+  });
+
+  it("holds the span of the tool's run, which what it calls names, and none of the tool's own", async () => {
+    const telemetry = new RecordingTelemetry();
+    // The workflow names its run's span, as the call block the tool is: `Workflow(@find-orders)`.
+    const run = telemetry.handle('Workflow', 'find-orders');
+    const { rpc } = await serve([plain], () => run.span('Workflow(@find-orders)', {}, () => ({ orders: [] })), {
+      telemetry: telemetry.handle('McpListener', 'order-tools'),
+    });
+    await rpc('tools/call', { name: 'find-orders', arguments: ORDERS });
+
+    expect(telemetry.spans.map(({ name, kind }) => [name, kind])).toEqual([
+      ['McpListener(order-tools)', 'server'],
+      ['Workflow(@find-orders)', 'internal'],
+    ]);
+    const [server, called] = telemetry.spans;
+    expect(server?.parentSpanId).toBeUndefined();
+    expect(called?.parentSpanId).toBe(server?.spanId);
+  });
+
+  it('builds the name of its spans once, and gives a listener built in code no place in a script', async () => {
+    const telemetry = new RecordingTelemetry();
+    const { rpc } = await serve([plain], () => Promise.resolve({ orders: [] }), {
+      telemetry: telemetry.handle('McpListener', 'order-tools'),
+    });
+    await rpc('tools/call', { name: 'find-orders', arguments: ORDERS });
+    await rpc('tools/list');
+
+    expect(telemetry.spans.map(({ name }) => name)).toEqual(['McpListener(order-tools)', 'McpListener(order-tools)']);
+    for (const span of telemetry.spans) {
+      expect(span.attributes).not.toHaveProperty(['code.file.path']);
+      expect(span.attributes).not.toHaveProperty(['code.line.number']);
+    }
   });
 
   it('puts the session values traced names on the span, and only those, never on the duration (LSN-011)', async () => {
@@ -1006,15 +1080,26 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     ]);
   });
 
-  it('continues the trace of the headers of an MCP request without one in its _meta, and lists tools in a span', async () => {
+  it("continues the trace of the headers of an MCP request without one in its _meta, and lists tools in the listener's span alone", async () => {
     const telemetry = new RecordingTelemetry();
     const { rpc } = await serve([plain], () => Promise.resolve({}), {
       telemetry: telemetry.handle('McpListener', 'order-tools'),
     });
     await rpc('tools/list', {}, { traceparent });
     expect(telemetry.spans).toEqual([
-      expect.objectContaining({ name: 'tools/list', traceId: TRACE_ID, parentSpanId: PARENT_ID }),
+      expect.objectContaining({
+        name: 'McpListener(order-tools)',
+        kind: 'server',
+        traceId: TRACE_ID,
+        parentSpanId: PARENT_ID,
+        attributes: expect.objectContaining({
+          'tessere.block.type': 'McpListener',
+          'tessere.block.id': 'order-tools',
+          'mcp.method.name': 'tools/list',
+        }) as unknown,
+      }),
     ]);
+    expect(telemetry.spans[0]?.attributes).not.toHaveProperty(['gen_ai.tool.name']);
   });
 
   it('fails the span of a tool whose workflow fails, and not of one whose arguments are refused', async () => {
@@ -1036,7 +1121,8 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     expect(failed?.attributes['tessere.outcome']).toBe('failed');
     expect(refused?.failure).toBeUndefined();
     expect(refused?.attributes['tessere.outcome']).toBe('rejected');
-    expect(unknown?.name).toBe('tools/call nope');
+    expect(unknown?.name).toBe('McpListener(order-tools)');
+    expect(unknown?.attributes['gen_ai.tool.name']).toBe('nope');
     expect(unknown?.failure?.type).toBeDefined();
     expect(telemetry.values('mcp.server.operation.duration').map(({ attributes }) => attributes['error.type'])).toEqual(
       ['Error', undefined, unknown?.failure?.type],
@@ -1071,7 +1157,28 @@ describe('telemetry (OBS-003, OBS-004)', () => {
       },
     );
     expect(telemetry.spans).toEqual([
-      expect.objectContaining({ name: 'tools/call find-orders', traceId: TRACE_ID, parentSpanId: PARENT_ID }),
+      expect.objectContaining({ name: 'McpListener(order-tools)', traceId: TRACE_ID, parentSpanId: PARENT_ID }),
+    ]);
+  });
+
+  it("emits the events of a call it is given to handle in the listener's span, a session mapping that fails too", async () => {
+    const telemetry = new RecordingTelemetry();
+    const events = new Events();
+    events.current = () => telemetry.current()?.spanId;
+    const listener = new McpListener('order-tools', { port: 0 }, new Logs(), events, undefined, {
+      telemetry: telemetry.handle('McpListener', 'order-tools'),
+      session: { resolve: () => Promise.reject(new Error('No headers')) },
+    });
+    listener.setTools([plain]);
+    await listener.inject(
+      contextOf(() => Promise.resolve({})),
+      { tool: 'find-orders', arguments: ORDERS },
+    );
+    const [server] = telemetry.named('McpListener(order-tools)');
+    expect(server?.spanId).toBeDefined();
+    expect(events.spans).toEqual([
+      ['session.unmapped', server?.spanId],
+      ['tool.completed', server?.spanId],
     ]);
   });
 });
@@ -1116,9 +1223,9 @@ describe('debug points (DBG-011)', () => {
     );
 
     expect(recording.frames).toMatchObject([
-      { name: 'Workflow(find-orders)', source: at(4), parent: undefined, threadName: 'tools/call find-orders' },
+      { name: 'Workflow(@find-orders)', source: at(4), parent: undefined, threadName: 'tools/call find-orders' },
     ]);
-    expect(recording.trace()).toEqual(['call Workflow(find-orders)', 'reply Workflow(find-orders)']);
+    expect(recording.trace()).toEqual(['call Workflow(@find-orders)', 'reply Workflow(@find-orders)']);
     const [call, reply] = recording.points;
     // The call's point is its event's too: it shows the request, and the client's arguments.
     expect(call).toMatchObject({
@@ -1157,10 +1264,10 @@ describe('debug points (DBG-011)', () => {
     );
 
     expect(recording.trace()).toEqual([
-      'failure Workflow(find-orders)',
-      'reply Workflow(find-orders)',
-      'call Workflow(lookup)',
-      'reply Workflow(lookup)',
+      'failure Workflow(@find-orders)',
+      'reply Workflow(@find-orders)',
+      'call Workflow(@lookup)',
+      'reply Workflow(@lookup)',
     ]);
     expect(recording.named('failure')[0]).toMatchObject({
       error: broken,
@@ -1183,10 +1290,10 @@ describe('debug points (DBG-011)', () => {
     expect(recording.frames).toEqual([]);
 
     await rpc('tools/call', { name: 'find-orders', arguments: { customerId: 'c1', status: 'open' } });
-    expect(recording.trace()).toEqual(['call Workflow(find-orders)', 'reply Workflow(find-orders)']);
+    expect(recording.trace()).toEqual(['call Workflow(@find-orders)', 'reply Workflow(@find-orders)']);
   });
 
-  it("names a tool's frame after what it calls, and reports nothing while debugging is off", async () => {
+  it("names a tool's frame after what it calls, as a reference, and reports nothing while debugging is off", async () => {
     const assistant: IWorkflow & { getType(): string } = {
       ...workflow('assistant', { type: 'object', properties: [] }),
       getType: () => 'Agent',
@@ -1196,7 +1303,7 @@ describe('debug points (DBG-011)', () => {
       contextOf(() => Promise.resolve('Hello')),
       { tool: 'assistant', arguments: {} },
     );
-    expect(recording.frames.map(({ name }) => name)).toEqual(['Agent(assistant)']);
+    expect(recording.frames.map(({ name }) => name)).toEqual(['Agent(@assistant)']);
 
     const off = new RecordingDebugger(false);
     await debugged(off, [new McpTool('assistant', assistant, undefined, undefined)]).inject(

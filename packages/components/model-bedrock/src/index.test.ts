@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { crc32 } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
 import type { IEventEmitter, LogInput } from '@tessere/core';
+import { RecordingTelemetry } from '@tessere/core';
 import type { ModelEvent, ModelRequest } from '@tessere/agent';
 import { BedrockModel, PROVIDER } from '.';
 
@@ -441,6 +442,37 @@ describe('BedrockModel', () => {
     const failure = model({ timeout: 50 }).generate(hi);
     await expect(failure).rejects.toMatchObject({ code: 'MODEL_CALL_FAILED' });
     await expect(failure).rejects.toThrow('timed out');
+  });
+
+  it('records each call in a client span named after it, as the script reaches it, with its provider', async () => {
+    answers.push({ events: reply([{ text: 'Hi' }]) });
+    const telemetry = new RecordingTelemetry();
+    const named = new BedrockModel(
+      'bedrock',
+      undefined,
+      { region: 'us-east-1', model: 'anthropic.claude-test', baseUrl, retryCount: 0, apiKey: 'test-key' },
+      new Events(),
+      telemetry.handle('BedrockModel', 'bedrock'),
+      { file: 'index.tess', importChain: [], line: 6, column: 3 },
+    );
+    await named.generate({ instructions: '', messages: [{ role: 'user', text: 'Hi' }], tools: [] });
+    // A model is reached through a reference, `model = @bedrock` (OBS-011).
+    expect(telemetry.spans).toEqual([
+      expect.objectContaining({
+        name: 'BedrockModel(@bedrock)',
+        kind: 'client',
+        failure: undefined,
+        attributes: expect.objectContaining({
+          'tessere.block.type': 'BedrockModel',
+          'tessere.block.id': 'bedrock',
+          'code.file.path': 'index.tess',
+          'code.line.number': 7,
+          'gen_ai.operation.name': 'chat',
+          'gen_ai.provider.name': 'aws.bedrock',
+          'gen_ai.request.model': 'anthropic.claude-test',
+        }),
+      }),
+    ]);
   });
 
   it("defaults to the region's address and the default AWS credentials", () => {

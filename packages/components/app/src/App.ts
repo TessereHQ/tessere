@@ -1,6 +1,8 @@
 import type {
+  BlockSpan,
   Config,
   Execution,
+  ExpressionContext,
   IApp,
   IConnector,
   IDebugger,
@@ -17,6 +19,7 @@ import type {
   WorkflowResult,
 } from '@tessere/core';
 import {
+  blockSpan,
   debugName,
   NOOP_DEBUGGER,
   NOOP_SPAN,
@@ -186,6 +189,12 @@ export class App implements IApp {
   private options: readonly Option[] = [];
   private outputs: readonly Output[] = [];
   private commands: readonly Command[] = [];
+  // The names and attributes of the spans of its commands and outputs, each
+  // built the first time telemetry records it, and kept: they are the same
+  // for every run (OBS-011). An output reached through a reference has a
+  // name of its own, with the `@`.
+  private readonly named = new WeakMap<Command | Output, BlockSpan>();
+  private readonly referenced = new WeakMap<Output, BlockSpan>();
 
   /**
    * @param config Undefined for an app without a `Config`, whose config is
@@ -437,18 +446,23 @@ export class App implements IApp {
     writer: Writer,
   ): Promise<number> {
     const name = command.getName();
-    // Each run starts a trace of its own: nothing calls it (OBS-003).
-    // While telemetry is off, nothing is built for it (OBS-006).
+    // Each run is in its command's span, which starts a trace of its own,
+    // since nothing calls it (OBS-003), named as the script writes the
+    // command (OBS-011). The app is the resource, and has none. While
+    // telemetry is off, nothing is built for it (OBS-006).
     const on = this.telemetry.enabled;
-    const span = on
-      ? this.telemetry.startSpan(`command ${name}`, {
-          root: true,
-          attributes: {
-            'tessere.command.id': name,
-            ...sessionAttributes(execution.session, command.getTraced()),
-          },
-        })
-      : NOOP_SPAN;
+    let span: ISpan = NOOP_SPAN;
+    if (on) {
+      const named = this.spanOf(command, () => blockSpan('Command', name, { source: command.getSource() }));
+      span = this.telemetry.startSpan(named.name, {
+        root: true,
+        attributes: {
+          ...named.attributes,
+          'tessere.command.id': name,
+          ...sessionAttributes(execution.session, command.getTraced()),
+        },
+      });
+    }
     const start = performance.now();
     // A run is a debug frame of its own, at the command, the first of its
     // execution, on a thread named after the app and the command, without
@@ -562,7 +576,8 @@ export class App implements IApp {
 
   // Writes the first of the command's outputs whose condition holds, other
   // than `failed` (APP-010). When none holds, nothing is written, and the
-  // exit code is 0.
+  // exit code is 0. One of the app's outputs is reached through a
+  // reference, `Output(@json)`.
   private async complete(
     command: Command,
     execution: Execution,
@@ -571,10 +586,13 @@ export class App implements IApp {
   ): Promise<{ id: string | undefined; exitCode: number }> {
     const values = execution.values();
     for (const output of command.getOutputs()) {
-      if (await output.matches(values)) {
-        const written = await output.write(values);
-        await this.replyPoint(output.getSource() ?? command.getSource(), { ...result, ...written });
-        writer.write(written);
+      const written = await this.tryOutput(output, this.outputs.includes(output), values, async () => {
+        const given = await output.write(values);
+        await this.replyPoint(output.getSource() ?? command.getSource(), { ...result, ...given });
+        writer.write(given);
+        return given;
+      });
+      if (written !== undefined) {
         return { id: output.getId(), exitCode: written.exitCode };
       }
     }
@@ -582,11 +600,66 @@ export class App implements IApp {
     return { id: undefined, exitCode: 0 };
   }
 
+  // Tries an output, in a span of its own inside the command's (OBS-011),
+  // named as the script writes it, `Output(done)`, or `Output(@json)` for one
+  // reached through a reference: evaluates its condition, which the span
+  // gives as `tessere.condition`, if it has one, and, if it holds, writes it
+  // with `write`, in the span. A span whose condition is false ends at once;
+  // one whose expressions fail fails. Undefined when the condition doesn't
+  // hold.
+  private tryOutput(
+    output: Output,
+    reference: boolean,
+    values: ExpressionContext,
+    write: () => Promise<Written>,
+  ): Promise<Written | undefined> {
+    const tried = async (span: ISpan): Promise<Written | undefined> => {
+      const holds = await output.matches(values);
+      if (output.hasCondition() && span.isRecording()) {
+        span.setAttributes({ 'tessere.condition': holds });
+      }
+      return holds ? write() : undefined;
+    };
+    // While telemetry is off, nothing is built for it (OBS-006).
+    if (!this.telemetry.enabled) {
+      return tried(NOOP_SPAN);
+    }
+    const build = () => blockSpan('Output', output.getId(), { reference, source: output.getSource() });
+    const named = reference ? this.referenceOf(output, build) : this.spanOf(output, build);
+    return this.telemetry.span(named.name, { attributes: named.attributes }, tried);
+  }
+
+  // The name and attributes of a command's or an output's span, built once.
+  private spanOf(block: Command | Output, build: () => BlockSpan): BlockSpan {
+    let named = this.named.get(block);
+    if (named === undefined) {
+      named = build();
+      this.named.set(block, named);
+    }
+    return named;
+  }
+
+  // The name and attributes of the span of an output reached through a
+  // reference, built once.
+  private referenceOf(output: Output, build: () => BlockSpan): BlockSpan {
+    let named = this.referenced.get(output);
+    if (named === undefined) {
+      named = build();
+      this.referenced.set(output, named);
+    }
+    return named;
+  }
+
   // Writes the output of a command that failed (APP-012): the command's
   // `Output(failed)`, or else the app's, the first whose condition holds,
   // with the failure as `error`; or else the default, which writes the
   // app's command, the command's name and `message` to stderr, and gives 1.
   // Undefined `message` says only that the command failed: the log says why.
+  // Each output tried has a span inside the command's: the command's, with
+  // the `@` if it is the app's reached through a reference, and the app's,
+  // which replaces the default, without it. Each is tried once: the app's
+  // isn't tried again when the command's is that output, reached through a
+  // reference. The default has none.
   private async fail(
     command: Command,
     execution: Execution,
@@ -594,15 +667,26 @@ export class App implements IApp {
     error: CommandError,
     message?: string,
   ): Promise<number> {
-    const replacements = [command.getFailedOutput(), this.outputs.find((output) => output.getId() === FAILED)];
+    const own = command.getFailedOutput();
+    const shared = this.outputs.find((output) => output.getId() === FAILED);
+    const replacements: [Output | undefined, boolean][] = [
+      [own, own !== undefined && this.outputs.includes(own)],
+      [shared === own ? undefined : shared, false],
+    ];
     try {
       execution.set('error', error);
       const values = execution.values();
-      for (const output of replacements) {
-        if (output !== undefined && (await output.matches(values))) {
-          const written = await output.write(values, true);
-          await this.replyPoint(output.getSource(), { error, ...written });
-          writer.write(written);
+      for (const [output, reference] of replacements) {
+        if (output === undefined) {
+          continue;
+        }
+        const written = await this.tryOutput(output, reference, values, async () => {
+          const given = await output.write(values, true);
+          await this.replyPoint(output.getSource(), { error, ...given });
+          writer.write(given);
+          return given;
+        });
+        if (written !== undefined) {
           return written.exitCode;
         }
       }

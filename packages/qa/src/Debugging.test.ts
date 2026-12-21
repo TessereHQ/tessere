@@ -563,8 +563,8 @@ describe('debugging (DBG-008, DBG-011, DBG-012)', () => {
     // workflow that runs it, to the route's call.
     const stack = await stackOf(client, stop.threadId);
     expect(stack.map(({ name, line }) => [name, line])).toEqual([
-      ['Workflow(round)', lineOf('DataStep(rounded)')],
-      ['Workflow(convert)', lineOf('WorkflowStep(round)')],
+      ['Workflow(@round)', lineOf('DataStep(rounded)')],
+      ['Workflow(@convert)', lineOf('WorkflowStep(round)')],
       ['Route(convert)', lineOf('Workflow(@convert)')],
     ]);
     expect(stack.every(({ source }) => source?.path === script)).toBe(true);
@@ -625,10 +625,10 @@ describe('debugging (DBG-008, DBG-011, DBG-012)', () => {
     // Into the workflow's start, then to its first step, the bundle.
     await client.ok('stepIn', { threadId });
     await client.stopped(threadId);
-    expect(await at(threadId)).toEqual(['Workflow(convert)', lineOf('  Workflow(convert)')]);
+    expect(await at(threadId)).toEqual(['Workflow(@convert)', lineOf('  Workflow(convert)')]);
     await client.ok('next', { threadId });
     await client.stopped(threadId);
-    expect(await at(threadId)).toEqual(['Workflow(convert)', lineOf('BundleStep(rates)')]);
+    expect(await at(threadId)).toEqual(['Workflow(@convert)', lineOf('BundleStep(rates)')]);
 
     // Into the bundle: each of its steps runs at once on a thread of its own,
     // which pauses at its first point.
@@ -650,7 +650,7 @@ describe('debugging (DBG-008, DBG-011, DBG-012)', () => {
     expect((await stackOf(client, eur)).map(({ name }) => name)).toEqual([
       'ConnectorStep(eur)',
       'BundleStep(rates)',
-      'Workflow(convert)',
+      'Workflow(@convert)',
       'Route(convert)',
     ]);
 
@@ -660,7 +660,7 @@ describe('debugging (DBG-008, DBG-011, DBG-012)', () => {
     await client.ok('stepIn', { threadId: eur });
     await client.stopped(eur);
     const [call] = await stackOf(client, eur);
-    expect(call?.name).toBe('HttpConnector(bank)');
+    expect(call?.name).toBe('HttpConnector(@bank)');
     const request = await scopeOf(client, call?.id ?? 0, 'Call');
     expect(request.request?.value).toContain('path: "/rates/eur"');
     await client.ok('next', { threadId: eur });
@@ -675,15 +675,15 @@ describe('debugging (DBG-008, DBG-011, DBG-012)', () => {
     // pauses at the workflow's next step.
     await client.ok('continue', { threadId: eur });
     await client.stopped(threadId);
-    expect(await at(threadId)).toEqual(['Workflow(convert)', lineOf('WorkflowStep(round)')]);
+    expect(await at(threadId)).toEqual(['Workflow(@convert)', lineOf('WorkflowStep(round)')]);
 
     // Into the sub-workflow, then out to the step after the one that ran it.
     await client.ok('stepIn', { threadId });
     await client.stopped(threadId);
-    expect(await at(threadId)).toEqual(['Workflow(round)', lineOf('  Workflow(round)')]);
+    expect(await at(threadId)).toEqual(['Workflow(@round)', lineOf('  Workflow(round)')]);
     await client.ok('stepOut', { threadId });
     await client.stopped(threadId);
-    expect(await at(threadId)).toEqual(['Workflow(convert)', lineOf('DataStep(checked)')]);
+    expect(await at(threadId)).toEqual(['Workflow(@convert)', lineOf('DataStep(checked)')]);
 
     await client.ok('continue', { threadId });
     expect(await answer).toEqual({ eur: 92, usd: 108 });
@@ -696,7 +696,7 @@ describe('debugging (DBG-008, DBG-011, DBG-012)', () => {
     expect(stop).toMatchObject({ reason: 'exception', description: 'Paused on a failure' });
     expect(String(stop.text)).toContain('toFixed() digits argument must be between 0 and 100');
     const [top] = await stackOf(client, stop.threadId);
-    expect([top?.name, top?.line]).toEqual(['Workflow(precise)', lineOf('DataStep(third)')]);
+    expect([top?.name, top?.line]).toEqual(['Workflow(@precise)', lineOf('DataStep(third)')]);
     expect(await client.ok('exceptionInfo', { threadId: stop.threadId })).toMatchObject({
       exceptionId: 'RangeError',
       breakMode: 'always',
@@ -752,9 +752,9 @@ describe('debugging tests (TEST-014, DBG-011, DBG-017)', () => {
     ]);
     await client.ok('stepIn', { threadId });
     await client.stopped(threadId);
-    expect(await where(threadId)).toEqual(['Agent(assistant)', lineIn(ASSISTANT, '  Agent(assistant)'), script]);
+    expect(await where(threadId)).toEqual(['Agent(@assistant)', lineIn(ASSISTANT, '  Agent(assistant)'), script]);
     expect((await stackOf(client, threadId)).map(({ name }) => name)).toEqual([
-      'Agent(assistant)',
+      'Agent(@assistant)',
       'Test(prices-a-parcel)',
     ]);
     expect(await evaluate(threadId, '{{ params.question }}')).toBe('"What does 2 kg to the Netherlands cost?"');
@@ -773,12 +773,12 @@ describe('debugging tests (TEST-014, DBG-011, DBG-017)', () => {
     await client.ok('continue', { threadId: asked.threadId });
     const step = await client.stopped();
     expect(await where(step.threadId)).toEqual([
-      'Workflow(shipping-cost)',
+      'Workflow(@shipping-cost)',
       lineIn(ASSISTANT, 'DataStep(cost)'),
       script,
     ]);
     const stack = (await stackOf(client, step.threadId)).map(({ name }) => name);
-    expect(stack.slice(-2)).toEqual(['Agent(assistant)', 'Test(prices-a-parcel)']);
+    expect(stack.slice(-2)).toEqual(['Agent(@assistant)', 'Test(prices-a-parcel)']);
     expect(await evaluate(step.threadId, '{{ params.weight * 10 }}')).toBe('20');
 
     // The mock is asked again, with the tool's result, and answers.

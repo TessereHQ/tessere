@@ -771,7 +771,7 @@ describe('Runtime.test in debug mode (DBG-008, TEST-014)', () => {
     ]);
     // What a test's call runs is in its frame, on its thread.
     const [first] = tests;
-    const workflow = recording.frames.find(({ name, parent }) => name === 'Workflow(price)' && parent === first);
+    const workflow = recording.frames.find(({ name, parent }) => name === 'Workflow(@price)' && parent === first);
     expect(workflow?.threadId).toBe(first?.threadId);
     const ofFirst = recording.points.filter(({ threadId }) => threadId === first?.threadId).map(({ name }) => name);
     expect(ofFirst.slice(0, 4)).toEqual(['test', 'call', 'start', 'step']);

@@ -148,4 +148,4 @@ types:
               description: 'The reason, led by the HTTP status if there is one, such as `HTTP 401 Unauthorized`'
             duration: { type: number, description: Milliseconds }
     construct:
-      args: [$id, description, Config, $events, $telemetry]
+      args: [$id, description, Config, $events, $telemetry, { source: $source, context: $context }]
