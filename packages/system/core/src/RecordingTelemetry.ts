@@ -62,6 +62,12 @@ export type RecordingTelemetryOptions = {
   readonly capture?: readonly CaptureKind[] | 'all' | undefined;
   /** When: on spans that failed, by default, or on every span. */
   readonly when?: CaptureWhen | undefined;
+  /**
+   * The headers its handles capture, of a call, a request or a message, in
+   * any case, as `TESSERE_TELEMETRY_CAPTURE_HEADERS` names them. None by
+   * default.
+   */
+  readonly headers?: readonly string[] | undefined;
 };
 
 /** One value that an instrument recorded, or an observer reported. */
@@ -150,6 +156,7 @@ export class RecordingTelemetry implements ITelemetryProvider {
   private readonly observers: Observer[] = [];
   private readonly capture: ReadonlySet<CaptureKind>;
   private readonly when: CaptureWhen;
+  private readonly headers: readonly string[];
 
   /**
    * @param enabled False to give handles that are off, as while telemetry is
@@ -165,6 +172,7 @@ export class RecordingTelemetry implements ITelemetryProvider {
   ) {
     this.capture = new Set(options.capture === 'all' ? CAPTURE_KINDS : (options.capture ?? []));
     this.when = options.when ?? 'failed';
+    this.headers = Object.freeze((options.headers ?? []).map((name) => name.trim().toLowerCase()));
   }
 
   forComponent(component: TelemetryComponent): ITelemetry {
@@ -260,6 +268,7 @@ export class RecordingTelemetry implements ITelemetryProvider {
         this.observers.push({ instrument: name, options, component, observe });
       },
       captures: (kind) => this.enabled && this.capture.has(kind),
+      capturedHeaders: () => this.headers,
     };
   }
 

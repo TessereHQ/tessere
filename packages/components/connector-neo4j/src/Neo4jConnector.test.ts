@@ -1440,3 +1440,88 @@ describe('Neo4jConnector.close', () => {
     expect(fake.named('GOODBYE').length).toBeGreaterThan(0);
   });
 });
+
+describe('Neo4jConnector capture of calls (OBS-014)', () => {
+  function captured(telemetry: RecordingTelemetry, config: Record<string, unknown> = {}): Neo4jConnector {
+    return connector(config, [customer, addPurchase], telemetry);
+  }
+
+  const constraint = {
+    failure: {
+      code: 'Neo.ClientError.Schema.ConstraintValidationFailed',
+      message: "Node(7) already exists with label `Customer` and property `id` = 'c1'",
+      gqlStatus: '22N41',
+    },
+  };
+
+  it("captures the values of a query's parameters by name on each attempt's span, as the step gave them, and no record", async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['calls'], when: 'always' });
+    fake.answer = () => ({ fields: ['id', 'name'], records: [['c1', 'Ann']] });
+    await captured(telemetry).do({ query: customer, params: { id: 'c1' } });
+    await captured(telemetry).do({ cypher: 'RETURN $n AS n, $tags AS tags', params: { n: 7, tags: ['a', 'b'] } });
+
+    const [call, attempt, own] = telemetry.spans;
+    expect(call?.captured).toEqual([]);
+    expect(attempt?.name).toBe('Query(@customer)');
+    expect(attempt?.attributes['db.query.parameter.id']).toBe('c1');
+    expect(attempt?.captured.map(({ kind }) => kind)).toEqual(['calls']);
+    expect(JSON.stringify(attempt?.attributes)).not.toContain('Ann');
+    expect(own?.attributes).toMatchObject({ 'db.query.parameter.n': 7, 'db.query.parameter.tags': '["a","b"]' });
+    expect(own?.attributes).not.toHaveProperty(['tessere.error.causes']);
+  });
+
+  it("captures under 'failed' only on an attempt that failed, with the causes of Neo4j's error", async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['calls'] });
+    const built = captured(telemetry);
+    fake.answer = () => ({ fields: ['id', 'name'], records: [['c1', 'Ann']] });
+    await built.do({ query: customer, params: { id: 'c1' } });
+    expect(telemetry.captureCalls).toBe(1);
+    expect(telemetry.capturesBuilt).toBe(0);
+    fake.answer = () => constraint;
+    await failure(built.do({ query: addPurchase, params: { customer: 'c1', sku: 'TEA' } }));
+
+    const succeeded = telemetry.spans[1];
+    const failed = telemetry.spans[3];
+    expect(succeeded?.attributes).not.toHaveProperty(['db.query.parameter.id']);
+    expect(failed?.name).toBe('Query(@add-purchase)');
+    expect(failed?.attributes).toMatchObject({
+      'db.query.parameter.customer': 'c1',
+      'db.query.parameter.sku': 'TEA',
+      'tessere.error.causes': [constraint.failure.message],
+    });
+    expect(telemetry.capturesBuilt).toBe(1);
+  });
+
+  it("captures the causes of a connection that can't be had, and none of the connector's own errors", async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['calls'] });
+    await failure(
+      captured(telemetry, { readOnly: true }).do({ cypher: 'CREATE (c:Customer {id: $id})', params: { id: 'c9' } }),
+    );
+    await fake.stop();
+    await expect(
+      captured(telemetry, { timeout: 2000 }).do({ query: customer, params: { id: 'c1' } }),
+    ).rejects.toMatchObject({ code: 'NEO4J_CONNECTION' });
+
+    const [readOnly, , unreachable] = telemetry.spans;
+    expect(readOnly?.attributes).toMatchObject({ 'db.query.parameter.id': 'c9' });
+    expect(readOnly?.attributes).not.toHaveProperty(['tessere.error.causes']);
+    expect(unreachable?.name).toBe('Query(@customer)');
+    expect(unreachable?.attributes['tessere.error.causes']).toEqual(
+      expect.arrayContaining([expect.stringMatching(/ECONNREFUSED/)]),
+    );
+  });
+
+  it('keeps and builds nothing while calls are not captured, or telemetry is off', async () => {
+    fake.answer = () => ({ fields: ['id', 'name'], records: [['c1', 'Ann']] });
+    const other = new RecordingTelemetry(true, { capture: ['params', 'results', 'outputs'], when: 'always' });
+    await captured(other).do({ query: customer, params: { id: 'c1' } });
+    expect(other.captureCalls).toBe(0);
+    expect(other.spans[1]?.attributes).not.toHaveProperty(['db.query.parameter.id']);
+
+    const off = new RecordingTelemetry(false, { capture: 'all', when: 'always' });
+    await captured(off).do({ query: customer, params: { id: 'c1' } });
+    expect(off.captureCalls).toBe(0);
+    expect(off.capturesBuilt).toBe(0);
+    expect(off.spans).toEqual([]);
+  });
+});

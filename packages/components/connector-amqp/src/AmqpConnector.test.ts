@@ -419,3 +419,89 @@ describe('AmqpConnector', () => {
     expect(fake.closed).toBe(1);
   });
 });
+
+describe('capture of calls (OBS-012, OBS-014)', () => {
+  // The operator names credential headers too, which are never captured.
+  const HEADERS = ['type', 'traceparent', 'authorization', 'x-api-key'];
+
+  const ORDER = {
+    address: 'orders',
+    value: { orderId: 'o-1', quantity: 2 },
+    properties: { Type: 'OrderPlaced', Authorization: 'Bearer t0k3n', 'x-api-key': 'k3y' },
+  };
+
+  it('captures what a send sent: the body and the application properties by name, never a credential', async () => {
+    telemetry = new RecordingTelemetry(true, { capture: ['calls'], when: 'always', headers: HEADERS });
+    await connector().do(ORDER);
+
+    const [span] = telemetry.spans;
+    expect(span?.attributes).toEqual(
+      expect.objectContaining({
+        'tessere.messaging.message.body': '{"orderId":"o-1","quantity":2}',
+        'tessere.messaging.header.type': ['OrderPlaced'],
+        'tessere.messaging.header.traceparent': [expect.stringMatching(/^00-/)],
+      }),
+    );
+    const names = Object.keys(span?.attributes ?? {});
+    expect(names.filter((name) => /authorization|api-key/.test(name))).toEqual([]);
+    expect(JSON.stringify(span?.attributes)).not.toMatch(/t0k3n|k3y/);
+    expect(span?.captured.map(({ kind }) => kind)).toEqual(['calls']);
+  });
+
+  it('captures each of several messages, in order, and a body in Base64 as its type and size', async () => {
+    telemetry = new RecordingTelemetry(true, { capture: ['calls'], when: 'always', headers: HEADERS });
+    await connector().do({
+      address: 'images',
+      format: 'base64',
+      contentType: 'image/png',
+      messages: [
+        { value: 'AAEC', properties: { type: 'Thumb' } },
+        { value: 'AA==', properties: { type: 'Full' } },
+      ],
+    });
+
+    expect(telemetry.spans[0]?.attributes).toEqual(
+      expect.objectContaining({
+        'tessere.messaging.message.body': '["‹binary image/png, 3 bytes›","‹binary image/png, 1 byte›"]',
+        'tessere.messaging.header.type': ['Thumb', 'Full'],
+      }),
+    );
+  });
+
+  it("captures under 'failed' only on a send that failed, with the causes of its error", async () => {
+    telemetry = new RecordingTelemetry(true, { capture: ['calls'], headers: HEADERS });
+    const made = connector();
+    await made.do(ORDER);
+    expect(telemetry.captureCalls).toBe(1);
+    expect(telemetry.capturesBuilt).toBe(0);
+
+    fake.reply = () =>
+      Promise.reject(
+        new AmqpError('the broker went away', 'AMQP_ERROR', undefined, { cause: new Error('connect ECONNREFUSED') }),
+      );
+    await expect(made.do(ORDER)).rejects.toMatchObject({ code: 'AMQP_ERROR' });
+
+    const [succeeded, failed] = telemetry.spans;
+    expect(succeeded?.attributes).not.toHaveProperty(['tessere.messaging.message.body']);
+    expect(failed?.attributes).toEqual(
+      expect.objectContaining({
+        'tessere.messaging.message.body': '{"orderId":"o-1","quantity":2}',
+        'tessere.error.causes': ['connect ECONNREFUSED'],
+      }),
+    );
+    expect(telemetry.capturesBuilt).toBe(1);
+  });
+
+  it('keeps and builds nothing while calls are not captured, or telemetry is off', async () => {
+    telemetry = new RecordingTelemetry(true, { capture: ['params', 'results', 'outputs'], when: 'always' });
+    await connector().do(ORDER);
+    expect(telemetry.captureCalls).toBe(0);
+    expect(telemetry.spans[0]?.attributes).not.toHaveProperty(['tessere.messaging.message.body']);
+
+    telemetry = new RecordingTelemetry(false, { capture: 'all', when: 'always', headers: HEADERS });
+    await connector().do(ORDER);
+    expect(telemetry.captureCalls).toBe(0);
+    expect(telemetry.capturesBuilt).toBe(0);
+    expect(telemetry.spans).toEqual([]);
+  });
+});

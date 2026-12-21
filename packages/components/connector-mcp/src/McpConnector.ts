@@ -5,13 +5,25 @@ import type {
   IEventEmitter,
   IExecutionContext,
   IHistogram,
+  ISpan,
   ITelemetry,
   IToolProvider,
   ProvidedTool,
   ProvidedToolResult,
   SourceLocation,
 } from '@tessere/core';
-import { blockSpan, DomainError, errorType, NOOP_TELEMETRY, TOOL_CALL } from '@tessere/core';
+import {
+  blockSpan,
+  capture,
+  captures,
+  DomainError,
+  errorCauses,
+  errorType,
+  headerAttributes,
+  NOOP_TELEMETRY,
+  redactedUrl,
+  TOOL_CALL,
+} from '@tessere/core';
 import {
   Client,
   ProtocolError,
@@ -568,7 +580,9 @@ export class McpConnector implements IConnector<McpConnectorRequest, McpConnecto
   // server in the request's `_meta` (SEP-414). A call of a tool that an agent
   // makes is the span of the agent's tool, which takes the attributes the
   // agent gives it, under its own. An attempt that fails fails the span, and
-  // so does a tool that reports a failure, as `tool_error`.
+  // so does a tool that reports a failure, as `tool_error`. While the
+  // operator captures `calls`, the span captures what the attempt sent and
+  // what it failed with.
   private async traced<T>(call: Call, fn: (meta: Record<string, string>) => Promise<T>): Promise<T> {
     // While telemetry is off, nothing is built for it (OBS-006).
     if (!this.telemetry.enabled) {
@@ -594,7 +608,16 @@ export class McpConnector implements IConnector<McpConnectorRequest, McpConnecto
         async (span) => {
           const meta: Record<string, string> = {};
           this.telemetry.inject(meta);
-          const result = await fn(meta);
+          const exchange = this.capturing(span);
+          let result: T;
+          try {
+            result = await fn(meta);
+          } catch (error) {
+            if (exchange !== undefined) {
+              exchange.error = error;
+            }
+            throw error;
+          }
           if ((result as { isError?: unknown } | null)?.isError === true) {
             failure = 'tool_error';
             span.fail(failure);
@@ -608,6 +631,26 @@ export class McpConnector implements IConnector<McpConnectorRequest, McpConnecto
     } finally {
       this.durations.record(since(start), { ...attributes, 'error.type': failure, 'tessere.component.id': this.id });
     }
+  }
+
+  // Gives an attempt's span what it sent, and what it failed with, which it
+  // captures when it ends, if it qualifies (OBS-014): the URL with its query,
+  // redacted (OBS-012); the headers of the settings the operator names,
+  // never a header of OBS-012, such as `authorization`; and the causes of
+  // the error it failed with. A tool's arguments and result are not among
+  // them. Nothing is kept, nor any function made, unless the operator
+  // captures `calls` and the span is recording.
+  private capturing(span: ISpan): { error?: unknown } | undefined {
+    if (!captures(this.telemetry, 'calls') || !span.isRecording()) {
+      return undefined;
+    }
+    const exchange: { error?: unknown } = {};
+    capture(span, 'calls', () => ({
+      'url.full': redactedUrl(this.url),
+      'tessere.error.causes': errorCauses(exchange.error),
+      ...headerAttributes(this.telemetry, 'http.request.header.', this.config.headers),
+    }));
+    return exchange;
   }
 
   // The connection to the server, opened the first time it is needed, for

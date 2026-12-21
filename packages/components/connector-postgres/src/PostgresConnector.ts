@@ -4,11 +4,12 @@ import type {
   IConnector,
   IEventEmitter,
   IHistogram,
+  ISpan,
   ITelemetry,
   SourceLocation,
   TelemetryAttributes,
 } from '@tessere/core';
-import { blockSpan, NOOP_TELEMETRY } from '@tessere/core';
+import { blockSpan, capture, captures, errorCauses, NOOP_TELEMETRY } from '@tessere/core';
 import pg from 'pg';
 import type { FieldDef, PoolClient, PoolConfig, QueryResult } from 'pg';
 import Cursor from 'pg-cursor';
@@ -131,6 +132,17 @@ function messageOf(error: unknown): string {
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
+
+// The values of a call's parameters, as the step gave them, each as
+// `db.query.parameter.<name>`, as OpenTelemetry's conventions name them,
+// which the engine writes as JSON, masks and cuts (OBS-014, OBS-016).
+function parameterAttributes(params: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(params).map(([name, value]) => [`db.query.parameter.${name}`, value]));
+}
+
+// What an attempt failed with, which its span captures when it ends, if it
+// qualifies (OBS-014): kept only while the connector captures `calls`.
+type Captured = { error?: unknown };
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -683,8 +695,9 @@ export class PostgresConnector implements IConnector<PostgresConnectorRequest, P
   // script reaches it, `PostgresConnector(@db)` (OBS-011), so that the wait
   // for a connection is inside it, and a connection that can't be had fails
   // it. Its SQL is on it, since its values are always sent apart from it;
-  // they never are. A failure fails the span with the connector's code for
-  // it, and Postgres's SQLSTATE, if Postgres gave one.
+  // they aren't, unless the operator captures `calls`. A failure fails the
+  // span with the connector's code for it, and Postgres's SQLSTATE, if
+  // Postgres gave one.
   private async attempt(
     sql: Sql,
     params: Readonly<Record<string, unknown>>,
@@ -713,9 +726,13 @@ export class PostgresConnector implements IConnector<PostgresConnectorRequest, P
         'db.operation.batch.size': sql.statements.length > 1 ? sql.statements.length : undefined,
       },
     });
+    const captured = this.capturing(span, params);
     try {
       return await span.run(() => this.connected(sql, params, attributes));
     } catch (error) {
+      if (captured !== undefined) {
+        captured.error = error;
+      }
       const known = this.failure(error, false);
       span.setAttributes(this.failureAttributes(known));
       span.fail(known);
@@ -723,6 +740,33 @@ export class PostgresConnector implements IConnector<PostgresConnectorRequest, P
     } finally {
       span.end();
     }
+  }
+
+  // Gives an attempt's span what it sent, and what it failed with, which it
+  // captures when it ends, if it qualifies (OBS-014): the values of its
+  // parameters, as the step gave them, by name; and the causes of the error
+  // of Postgres or its driver that it failed with, not of one of the
+  // connector's own, nor of a timeout, whose message is the span's status.
+  // No row is captured. Nothing is kept, nor any function made, unless the
+  // operator captures `calls` and the span is recording.
+  private capturing(span: ISpan, params: Readonly<Record<string, unknown>>): Captured | undefined {
+    if (!captures(this.telemetry, 'calls') || !span.isRecording()) {
+      return undefined;
+    }
+    const captured: Captured = {};
+    capture(span, 'calls', () => {
+      const { error } = captured;
+      const cause = error instanceof AttemptError ? error.cause : error;
+      const own =
+        (error instanceof AttemptError && error.timedOut) ||
+        cause instanceof Problem ||
+        cause instanceof UnsafeNumberError;
+      return {
+        'tessere.error.causes': own ? undefined : errorCauses(error),
+        ...parameterAttributes(params),
+      };
+    });
+    return captured;
   }
 
   // What an attempt does: a connection from the pool, its statements in a

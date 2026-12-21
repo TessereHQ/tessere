@@ -21,8 +21,12 @@ import type {
 import type { EntryStats, Location, Sandbox } from './Sandbox';
 import { shown } from './Sandbox';
 
-/** What an operation gives, and how many bytes it read or wrote, for its event. */
-export type Outcome<T> = { readonly response: T; readonly bytes?: number };
+/**
+ * What an operation gives, and how many bytes it read or wrote, for its
+ * event, and, for a read, the bytes it read, which its span captures in
+ * Base64 as their size (OBS-016).
+ */
+export type Outcome<T> = { readonly response: T; readonly bytes?: number; readonly data?: Uint8Array };
 
 // Flags that are not on every system, such as on Windows, are 0 there.
 const optional = constants as { O_NOFOLLOW?: number; O_NONBLOCK?: number };
@@ -238,6 +242,7 @@ export async function read(
     return {
       response: { path, content: decode(bytes, format), size: bytes.length, modified: stats.mtime.toISOString() },
       bytes: bytes.length,
+      data: bytes,
     };
   } finally {
     await handle.close();

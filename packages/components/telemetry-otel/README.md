@@ -14,6 +14,7 @@ services:
       - '%env(TESSERE_TELEMETRY)%'
       - capture: '%env(TESSERE_TELEMETRY_CAPTURE)%'
         captureWhen: '%env(TESSERE_TELEMETRY_CAPTURE_WHEN)%'
+        captureHeaders: '%env(TESSERE_TELEMETRY_CAPTURE_HEADERS)%'
 
 telemetry: '@Telemetry'
 ```
@@ -31,11 +32,12 @@ OTEL_TRACES_SAMPLER_ARG=0.1
 
 When a service starts, the engine writes one record to the system log: which signals it exports, and where, and what its spans capture.
 
-Spans hold no values of the requests they trace unless the operator names the kinds to capture, for an incident: `params`, `results` and `outputs` of workflows and steps, or `all`. By default they are captured only on spans that failed; `always` captures them on every span. Values are masked, as the script's schemas and secrets say, and cut to a size. A kind the engine doesn't capture stops the service from starting:
+Spans hold no values of the requests they trace unless the operator names the kinds to capture, for an incident: `params`, `results` and `outputs` of workflows and steps, `calls` of connectors, or `all`, and the headers that `calls` captures, never those that hold credentials. By default they are captured only on spans that failed; `always` captures them on every span. Values are masked, as the script's schemas and secrets say, and cut to a size. A kind the engine doesn't capture stops the service from starting:
 
 ```sh
-TESSERE_TELEMETRY_CAPTURE=params,outputs
+TESSERE_TELEMETRY_CAPTURE=params,outputs,calls
 TESSERE_TELEMETRY_CAPTURE_WHEN=failed
+TESSERE_TELEMETRY_CAPTURE_HEADERS=content-type,x-request-id
 ```
 
 In TypeScript, with an OpenTelemetry SDK the application sets up itself, give it `register: false`, and the components record into that SDK:
@@ -46,7 +48,7 @@ import { OpenTelemetry } from '@tessere/telemetry-otel';
 const telemetry = new OpenTelemetry(true, { register: false });
 ```
 
-There, the options take what spans capture too, as `{ register: false, capture: ['params', 'outputs'], captureWhen: 'failed' }`.
+There, the options take what spans capture too, as `{ register: false, capture: ['params', 'calls'], captureWhen: 'failed', captureHeaders: ['x-request-id'] }`.
 
 Log records go over OTLP through a sink, [`@tessere/sink-otel`](../sink-otel/README.md). The behavior is specified in [SPEC.md](SPEC.md).
 

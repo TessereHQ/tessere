@@ -16,11 +16,12 @@ import type {
   IEventEmitter,
   IHistogram,
   ILogger,
+  ISpan,
   ITelemetry,
   SourceLocation,
   TelemetryAttributes,
 } from '@tessere/core';
-import { blockSpan, NOOP_TELEMETRY } from '@tessere/core';
+import { blockSpan, capture, captures, errorCauses, NOOP_TELEMETRY } from '@tessere/core';
 import type { RedisClient } from './Client';
 import { createRedisClient } from './Client';
 import type { Call, RedisCommand, RedisConnectorRequest } from './Commands';
@@ -110,6 +111,10 @@ function isConnectionError(error: unknown): boolean {
 // A command's error, and whether it is safe to send the command again.
 type Failure = { readonly error: RedisConnectorError; readonly retryable: boolean };
 type Outcome = { readonly value: unknown } | { readonly failure: Failure };
+
+// What an attempt failed with, which its span captures when it ends, if it
+// qualifies (OBS-014): kept only while the connector captures `calls`.
+type Captured = { error?: unknown };
 
 /**
  * Runs one Redis command for each step that uses it: the script type
@@ -341,7 +346,9 @@ export class RedisConnector implements IConnector<RedisConnectorRequest, RedisCo
   // on, named for the connector as the script reaches it, through a
   // reference, `RedisConnector(@cache)` (OBS-011), with the attribute that
   // the conventions' name is made of, the command. It starts before the
-  // command is sent, so that the wait for a connection is inside it.
+  // command is sent, so that the wait for a connection is inside it. While
+  // the operator captures `calls`, it captures the causes of the error it
+  // failed with.
   private async attempt(call: Call): Promise<Outcome> {
     // While telemetry is off, nothing is built for it (OBS-006).
     if (!this.telemetry.enabled) {
@@ -362,8 +369,12 @@ export class RedisConnector implements IConnector<RedisConnectorRequest, RedisCo
       named.name,
       { kind: 'client', attributes: { ...named.attributes, ...attributes } },
       async (span) => {
+        const captured = this.capturing(span);
         const sent = await this.send(call);
         if ('failure' in sent) {
+          if (captured !== undefined) {
+            captured.error = sent.failure.error;
+          }
           span.setAttributes({ 'db.response.status_code': sent.failure.error.redisError });
           span.fail(sent.failure.error);
         }
@@ -377,6 +388,21 @@ export class RedisConnector implements IConnector<RedisConnectorRequest, RedisCo
       'db.response.status_code': failure?.redisError,
     });
     return outcome;
+  }
+
+  // Gives an attempt's span what it failed with, which it captures when it
+  // ends, if it qualifies (OBS-014): the causes of its error, those of Redis
+  // or of the client, outermost first, as `tessere.error.causes`, the
+  // connector's own message being the span's status. No key, field or value
+  // is captured, nor a reply. Nothing is kept, nor any function made, unless
+  // the operator captures `calls` and the span is recording.
+  private capturing(span: ISpan): Captured | undefined {
+    if (!captures(this.telemetry, 'calls') || !span.isRecording()) {
+      return undefined;
+    }
+    const captured: Captured = {};
+    capture(span, 'calls', () => ({ 'tessere.error.causes': errorCauses(captured.error) }));
+    return captured;
   }
 
   // Sends a call, within the timeout, and reads its reply.

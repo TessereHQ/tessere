@@ -104,13 +104,15 @@ services:
   # Distribution does. Off by default (OBS-005).
   # TESSERE_TELEMETRY_CAPTURE names the kinds of values its spans capture,
   # none by default, and TESSERE_TELEMETRY_CAPTURE_WHEN when: on spans that
-  # failed, by default, or always (OBS-014).
+  # failed, by default, or always; TESSERE_TELEMETRY_CAPTURE_HEADERS names the
+  # headers they capture, none by default (OBS-014).
   Telemetry:
     class: '@tessere/telemetry-otel#OpenTelemetry'
     args:
       - '%env(TESSERE_TELEMETRY)%'
       - capture: '%env(TESSERE_TELEMETRY_CAPTURE)%'
         captureWhen: '%env(TESSERE_TELEMETRY_CAPTURE_WHEN)%'
+        captureHeaders: '%env(TESSERE_TELEMETRY_CAPTURE_HEADERS)%'
 
   # The debug session, while a test runs a service in debug mode (DBG-008),
   # as the Standard Distribution does: a debugger of the test's own attaches

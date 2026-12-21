@@ -3,6 +3,7 @@ import { SECRET_MASK, SENSITIVE_MASK } from './Debugger';
 import { Secrets } from './Secrets';
 import {
   CAPTURE_BUDGET,
+  CapturedList,
   capturedAttributes,
   capturedValue,
   TELEMETRY_VALUE_LENGTH,
@@ -245,5 +246,31 @@ describe('capturedAttributes', () => {
         length: 50,
       })['tessere.output'],
     ).toMatch(new RegExp(`^\\{"token":"${SECRET_MASK}","note":"x+…"\\}$`));
+  });
+});
+
+describe('CapturedList', () => {
+  it('stays a list of strings, each masked for the secrets', () => {
+    expect(capturedValue(new CapturedList(['r-1', 'token hunter2']), { secrets: new Secrets(['hunter2']) })).toEqual([
+      'r-1',
+      `token ${SECRET_MASK}`,
+    ]);
+  });
+
+  it('gives nothing for an empty list', () => {
+    expect(capturedValue(new CapturedList([]))).toBeUndefined();
+  });
+
+  it('keeps within the length, cutting a string and marking those left out', () => {
+    expect(capturedValue(new CapturedList(['a'.repeat(30), 'b', 'c']), { length: 30 })).toEqual([
+      `${'a'.repeat(21)}…`,
+      '… 2 more',
+    ]);
+    expect(capturedValue(new CapturedList(['abc', 'x'.repeat(40)]), { length: 20 })).toEqual([
+      'abc',
+      `${'x'.repeat(16)}…`,
+    ]);
+    expect(capturedValue(new CapturedList(['abc', 'x'.repeat(40), 'y']), { length: 20 })).toEqual(['abc', '… 2 more']);
+    expect(capturedValue(new CapturedList(['ab', 'cd']), { length: 10 })).toEqual(['ab', 'cd']);
   });
 });

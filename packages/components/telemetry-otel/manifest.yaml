@@ -2,8 +2,8 @@
 # types to scripts. Its service is the telemetry provider a distribution names
 # under `telemetry` (CORE-047), which `tessere distro update` wires, switched
 # by TESSERE_TELEMETRY: off unless it is true (OBS-005). What its spans
-# capture, and when, are TESSERE_TELEMETRY_CAPTURE and
-# TESSERE_TELEMETRY_CAPTURE_WHEN (OBS-014).
+# capture, when, and which headers, are TESSERE_TELEMETRY_CAPTURE,
+# TESSERE_TELEMETRY_CAPTURE_WHEN and TESSERE_TELEMETRY_CAPTURE_HEADERS (OBS-014).
 types: {}
 
 services:
@@ -13,4 +13,5 @@ services:
       - '%env(TESSERE_TELEMETRY)%'
       - capture: '%env(TESSERE_TELEMETRY_CAPTURE)%'
         captureWhen: '%env(TESSERE_TELEMETRY_CAPTURE_WHEN)%'
+        captureHeaders: '%env(TESSERE_TELEMETRY_CAPTURE_HEADERS)%'
     telemetry: true

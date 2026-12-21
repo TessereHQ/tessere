@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type {
   BlockSpan,
   Config,
@@ -5,10 +6,19 @@ import type {
   IEventEmitter,
   IHistogram,
   ILogger,
+  ISpan,
   ITelemetry,
   SourceLocation,
 } from '@tessere/core';
-import { blockSpan, NOOP_TELEMETRY } from '@tessere/core';
+import {
+  blockSpan,
+  capture,
+  capturedBody,
+  captures,
+  errorCauses,
+  headerAttributes,
+  NOOP_TELEMETRY,
+} from '@tessere/core';
 import type {
   ClientSecurity,
   ClientTlsSettings,
@@ -124,6 +134,24 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+// A call a step's options ask for, checked.
+type Prepared = {
+  readonly operation: string;
+  readonly body: unknown;
+  readonly headers: Record<string, unknown> | undefined;
+  readonly httpHeaders: Record<string, string>;
+  readonly timeout: number | undefined;
+};
+
+// What an attempt got back, which its span captures when it ends, if it
+// qualifies (OBS-014): kept only while the connector captures `calls`.
+type Exchange = {
+  // The server's answer, whatever it is.
+  response?: SoapResponse;
+  // What an attempt that got no answer, or one it couldn't read, failed with.
+  error?: unknown;
+};
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -187,6 +215,11 @@ export class SoapConnector implements IConnector<SoapConnectorRequest, SoapConne
   private readonly durations: IHistogram;
   private readonly server: { readonly address: string; readonly port: number };
   private readonly source: SourceLocation | undefined;
+  // The HTTP headers of the settings, checked, which each call sends.
+  private readonly httpHeaders: Readonly<Record<string, string>>;
+  // The call each attempt is of, while the connector captures `calls`, so
+  // that an attempt's span captures what the step gave (OBS-014).
+  private readonly calls = new AsyncLocalStorage<Prepared>();
   // The name and attributes of each attempt's span, built the first time
   // telemetry is on, and kept, since they are the same for every call.
   private named: BlockSpan | undefined;
@@ -253,6 +286,7 @@ export class SoapConnector implements IConnector<SoapConnectorRequest, SoapConne
       throw new Error(`${what}: headers must be an object of SOAP header blocks, by local name`);
     }
     const httpHeaders = this.checked(() => checkHttpHeaders(config.httpHeaders, 'httpHeaders'));
+    this.httpHeaders = httpHeaders;
     const security = this.checked(() => securityOf(config.security));
     const auth = this.checked(() => authOf(config.auth));
     for (const warning of this.contract.warnings) {
@@ -329,7 +363,11 @@ export class SoapConnector implements IConnector<SoapConnectorRequest, SoapConne
     const name = typeof request.operation === 'string' ? request.operation : '';
     let response: SoapResponse;
     try {
-      response = await this.client.call(this.prepare(request));
+      const prepared = this.prepare(request);
+      // Only while it captures `calls` is the call kept for its attempts.
+      response = await (captures(this.telemetry, 'calls')
+        ? this.calls.run(prepared, () => this.client.call(prepared))
+        : this.client.call(prepared));
     } catch (error) {
       throw this.failed(name, start, error);
     }
@@ -379,13 +417,7 @@ export class SoapConnector implements IConnector<SoapConnectorRequest, SoapConne
   }
 
   // The client's call a step's options ask for, checked.
-  private prepare(request: SoapConnectorRequest): {
-    operation: string;
-    body: unknown;
-    headers: Record<string, unknown> | undefined;
-    httpHeaders: Record<string, string>;
-    timeout: number | undefined;
-  } {
+  private prepare(request: SoapConnectorRequest): Prepared {
     const invalid = (message: string): SoapError =>
       new SoapError(`${this.what} can't make the call: ${message}`, 'SOAP_INVALID_REQUEST');
     if (!isText(request.operation)) {
@@ -411,7 +443,8 @@ export class SoapConnector implements IConnector<SoapConnectorRequest, SoapConne
   // connector as the script reaches it, through a reference,
   // `SoapConnector(@crm)` (OBS-011), with the attributes that the
   // conventions' name is made of, the service and the operation. It carries
-  // its trace on in the call's HTTP headers.
+  // its trace on in the call's HTTP headers. While the operator captures
+  // `calls`, the span captures what the attempt sent and got back.
   private async attempt(
     attempt: SoapAttempt,
     run: (httpHeaders?: Record<string, string>) => Promise<SoapResponse>,
@@ -448,8 +481,12 @@ export class SoapConnector implements IConnector<SoapConnectorRequest, SoapConne
       async (span): Promise<{ response: SoapResponse; type?: string } | { error: unknown; type: string }> => {
         const carrier: Record<string, string> = {};
         this.telemetry.inject(carrier);
+        const exchange = this.capturing(span, carrier);
         try {
           const response = await run(carrier);
+          if (exchange !== undefined) {
+            exchange.response = response;
+          }
           const type = response.fault?.code ?? (response.status >= 400 ? String(response.status) : undefined);
           span.setAttributes({
             'http.response.status_code': response.status,
@@ -460,6 +497,9 @@ export class SoapConnector implements IConnector<SoapConnectorRequest, SoapConne
           }
           return { response, ...(type === undefined ? {} : { type }) };
         } catch (error) {
+          if (exchange !== undefined) {
+            exchange.error = error;
+          }
           const type = error instanceof SoapError ? error.code : 'SOAP_UNKNOWN';
           span.fail(type);
           return { error, type };
@@ -476,6 +516,46 @@ export class SoapConnector implements IConnector<SoapConnectorRequest, SoapConne
       throw outcome.error;
     }
     return outcome.response;
+  }
+
+  // Gives an attempt's span what it sent and got back, which it captures when
+  // it ends, if it qualifies (OBS-014): the HTTP headers the operator names,
+  // of the request, the settings', the step's and the trace's, and of the
+  // response, never a header of OBS-012; the envelope's content as the
+  // connector holds it, the step's SOAP header blocks and message, and the
+  // answer's, its header blocks and its message or its fault, as the step
+  // stores them, never the envelope's text, which the client writes and
+  // reads, with WS-Security's token in it; and the causes of the error an
+  // attempt that got no answer failed with. Nothing is kept, nor any
+  // function made, unless the operator captures `calls` and the span is
+  // recording.
+  private capturing(span: ISpan, carrier: Readonly<Record<string, string>>): Exchange | undefined {
+    if (!captures(this.telemetry, 'calls') || !span.isRecording()) {
+      return undefined;
+    }
+    const call = this.calls.getStore();
+    const exchange: Exchange = {};
+    capture(span, 'calls', () => {
+      const { response, error } = exchange;
+      const headers = { ...this.config.headers, ...call?.headers };
+      return {
+        'tessere.error.causes': errorCauses(error),
+        ...headerAttributes(this.telemetry, 'http.request.header.', {
+          ...this.httpHeaders,
+          ...call?.httpHeaders,
+          ...carrier,
+        }),
+        'tessere.soap.request.headers': Object.keys(headers).length === 0 ? undefined : headers,
+        'tessere.rpc.request.body': capturedBody(call?.body),
+        ...headerAttributes(this.telemetry, 'http.response.header.', response?.httpHeaders),
+        'tessere.soap.response.headers':
+          response?.headers === null || response?.headers === undefined || Object.keys(response.headers).length === 0
+            ? undefined
+            : response.headers,
+        'tessere.rpc.response.body': capturedBody(response?.fault ?? response?.body ?? undefined),
+      };
+    });
+    return exchange;
   }
 
   // Reports a call that failed, and gives the error to throw for it.

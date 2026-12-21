@@ -827,3 +827,88 @@ describe('telemetry (OBS-003, OBS-011)', () => {
     expect(telemetry.spans[1]?.failure?.type).toBe('FS_INVALID_REQUEST');
   });
 });
+
+describe('capture of calls (OBS-014)', () => {
+  function capturing(telemetry: RecordingTelemetry): FilesystemConnector {
+    return new FilesystemConnector(
+      'files',
+      'Files',
+      { root },
+      new Events(),
+      telemetry.handle('FilesystemConnector', 'files'),
+    );
+  }
+
+  it('captures the request and the response of each operation, what a file holds among them', async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['calls'], when: 'always' });
+    const connector = capturing(telemetry);
+    await connector.do({ operation: 'write', path: 'inbox/ada.json', content: { id: 8 } });
+    await connector.do({ operation: 'read', path: 'inbox/order.json', format: 'json' });
+
+    const [written, read] = telemetry.spans;
+    expect(JSON.parse(String(written?.attributes['tessere.file.request']))).toEqual({
+      path: 'inbox/ada.json',
+      content: { id: 8 },
+    });
+    expect(JSON.parse(String(written?.attributes['tessere.file.response']))).toEqual({
+      path: 'inbox/ada.json',
+      size: 14,
+      created: true,
+    });
+    expect(JSON.parse(String(read?.attributes['tessere.file.response']))).toMatchObject({
+      path: 'inbox/order.json',
+      content: { id: 7, total: 12.5 },
+    });
+    expect(read?.captured.map(({ kind }) => kind)).toEqual(['calls']);
+  });
+
+  it('captures content in Base64 as the size of its bytes', async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['calls'], when: 'always' });
+    const connector = capturing(telemetry);
+    await connector.do({ operation: 'write', path: 'logo.png', content: 'AAEC', format: 'base64' });
+    await connector.do({ operation: 'read', path: 'logo.png', format: 'base64' });
+
+    const [written, read] = telemetry.spans;
+    expect(JSON.parse(String(written?.attributes['tessere.file.request']))).toEqual({
+      path: 'logo.png',
+      content: '‹binary 3 bytes›',
+      format: 'base64',
+    });
+    expect(JSON.parse(String(read?.attributes['tessere.file.response']))).toMatchObject({
+      content: '‹binary 3 bytes›',
+    });
+    expect(JSON.stringify(telemetry.spans)).not.toContain('AAEC');
+  });
+
+  it("captures under 'failed' only on an operation that failed, and never the system's messages, which name the host's path", async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['calls'] });
+    const connector = capturing(telemetry);
+    await connector.do({ operation: 'stat', path: 'notes.txt' });
+    expect(telemetry.captureCalls).toBe(1);
+    expect(telemetry.capturesBuilt).toBe(0);
+    await expect(connector.do({ operation: 'read', path: 'inbox/missing.json' })).rejects.toBeInstanceOf(
+      FilesystemConnectorError,
+    );
+
+    const [succeeded, failed] = telemetry.spans;
+    expect(succeeded?.attributes).not.toHaveProperty(['tessere.file.request']);
+    expect(JSON.parse(String(failed?.attributes['tessere.file.request']))).toEqual({ path: 'inbox/missing.json' });
+    expect(failed?.attributes).not.toHaveProperty(['tessere.file.response']);
+    expect(failed?.attributes).not.toHaveProperty(['tessere.error.causes']);
+    expect(JSON.stringify(telemetry.spans)).not.toContain(base);
+    expect(telemetry.capturesBuilt).toBe(1);
+  });
+
+  it('keeps and builds nothing while calls are not captured, or telemetry is off', async () => {
+    const other = new RecordingTelemetry(true, { capture: ['params', 'results', 'outputs'], when: 'always' });
+    await capturing(other).do({ operation: 'read', path: 'notes.txt' });
+    expect(other.captureCalls).toBe(0);
+    expect(other.spans[0]?.attributes).not.toHaveProperty(['tessere.file.request']);
+
+    const off = new RecordingTelemetry(false, { capture: 'all', when: 'always' });
+    await capturing(off).do({ operation: 'read', path: 'notes.txt' });
+    expect(off.captureCalls).toBe(0);
+    expect(off.capturesBuilt).toBe(0);
+    expect(off.spans).toEqual([]);
+  });
+});

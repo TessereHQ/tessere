@@ -1032,3 +1032,106 @@ describe('SoapConnector', () => {
     expect(received[0]?.headers.traceparent).toBeUndefined();
   });
 });
+
+describe('capture of calls (OBS-012, OBS-014)', () => {
+  // The operator names credential headers too, which are never captured.
+  const HEADERS = ['x-request-id', 'x-served-by', 'x-tenant', 'authorization', 'x-api-key'];
+
+  const FAULT = envelope(
+    SOAP11,
+    '<s:Fault><faultcode>s:Client</faultcode><faultstring xml:lang="en-US">No such customer</faultstring><detail><c:CustomerNotFound xmlns:c="urn:crm"><c:customerId>7</c:customerId></c:CustomerNotFound></detail></s:Fault>',
+  );
+
+  const capturing = (options: ConstructorParameters<typeof RecordingTelemetry>[1]) =>
+    new RecordingTelemetry(true, options);
+
+  it('captures what each attempt sent and got back, the HTTP headers by name, and never a credential', async () => {
+    const recording = capturing({ capture: ['calls'], when: 'always', headers: HEADERS });
+    const { port } = await serve(answering(200, CUSTOMER));
+    await connector(
+      {
+        address: at(port),
+        headers: { CorrelationId: 'from-config' },
+        httpHeaders: { 'X-Tenant': 'acme', 'X-API-Key': 'k3y' },
+        auth: { username: 'ann', password: 'pa55' },
+      },
+      recording,
+    ).do({ operation: 'GetCustomer', body: { customerId: 7 }, httpHeaders: { 'X-Request-Id': 'call-1' } });
+
+    const [span] = recording.spans;
+    expect(span?.attributes).toEqual(
+      expect.objectContaining({
+        'http.request.header.x-tenant': ['acme'],
+        'http.request.header.x-request-id': ['call-1'],
+        'tessere.soap.request.headers': '{"CorrelationId":"from-config"}',
+        'tessere.rpc.request.body': '{"customerId":7}',
+        'http.response.header.x-served-by': ['crm-1'],
+        'tessere.rpc.response.body': '{"GetCustomerResult":{"tags":["vip"],"name":"Ada","balance":"12.50"}}',
+      }),
+    );
+    const names = Object.keys(span?.attributes ?? {});
+    expect(names.filter((name) => /authorization|api-key/.test(name))).toEqual([]);
+    expect(JSON.stringify(span?.attributes)).not.toMatch(/k3y|pa55|YW5uOnBhNTU/);
+    expect(span?.captured.map(({ kind }) => kind)).toEqual(['calls']);
+  });
+
+  it("captures under 'failed' only on an attempt that failed, a fault as the answer's body", async () => {
+    const recording = capturing({ capture: ['calls'], headers: HEADERS });
+    let answer = answering(200, CUSTOMER);
+    const { port } = await serve((received, response, index) => {
+      answer(received, response, index);
+    });
+    const made_ = connector({ address: at(port) }, recording);
+    await made_.do({ operation: 'GetCustomer', body: { customerId: 7 } });
+    expect(recording.captureCalls).toBe(1);
+    expect(recording.capturesBuilt).toBe(0);
+
+    answer = answering(500, FAULT);
+    await made_.do({ operation: 'GetCustomer', body: { customerId: 7 } });
+
+    const [succeeded, failed] = recording.spans;
+    expect(succeeded?.attributes).not.toHaveProperty(['tessere.rpc.request.body']);
+    expect(failed?.attributes).toEqual(
+      expect.objectContaining({
+        'tessere.rpc.request.body': '{"customerId":7}',
+        'http.response.header.x-served-by': ['crm-1'],
+      }),
+    );
+    expect(JSON.parse(String(failed?.attributes['tessere.rpc.response.body']))).toMatchObject({
+      name: 'CustomerNotFound',
+      code: 'Sender',
+      reason: 'No such customer',
+      detail: { customerId: 7 },
+    });
+    expect(recording.capturesBuilt).toBe(1);
+  });
+
+  it('keeps and builds nothing while calls are not captured, or telemetry is off', async () => {
+    const { port } = await serve(answering(200, CUSTOMER));
+    const other = capturing({ capture: ['params', 'results', 'outputs'], when: 'always' });
+    await connector({ address: at(port) }, other).do({ operation: 'GetCustomer', body: { customerId: 7 } });
+    expect(other.captureCalls).toBe(0);
+    expect(other.spans[0]?.attributes).not.toHaveProperty(['tessere.rpc.request.body']);
+
+    const off = new RecordingTelemetry(false, { capture: 'all', when: 'always', headers: HEADERS });
+    await connector({ address: at(port) }, off).do({ operation: 'GetCustomer', body: { customerId: 7 } });
+    expect(off.captureCalls).toBe(0);
+    expect(off.capturesBuilt).toBe(0);
+    expect(off.spans).toEqual([]);
+  });
+
+  it('captures the causes of the error an attempt that got no answer failed with', async () => {
+    const recording = capturing({ capture: ['calls'] });
+    const port = await closedPort();
+    await expect(
+      connector({ address: at(port), retryCount: 0 }, recording).do({
+        operation: 'GetCustomer',
+        body: { customerId: 7 },
+      }),
+    ).rejects.toMatchObject({ code: 'SOAP_UNAVAILABLE' });
+
+    expect(recording.spans[0]?.attributes['tessere.error.causes']).toEqual(
+      expect.arrayContaining([expect.stringMatching(/ECONNREFUSED/)]),
+    );
+  });
+});

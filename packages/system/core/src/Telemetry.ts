@@ -194,6 +194,14 @@ export interface ITelemetry {
    * components call it through Core's `captures`.
    */
   captures?(kind: CaptureKind): boolean;
+  /**
+   * The names of the headers that the operator captures, of a call, a
+   * request or a message, while it captures `calls` or `requests` (OBS-014),
+   * in lower case, as `TESSERE_TELEMETRY_CAPTURE_HEADERS` names them.
+   * Optional, for a provider that captures none: components read it through
+   * Core's `headerAttributes`, which never captures a header of OBS-012.
+   */
+  capturedHeaders?(): readonly string[];
 }
 
 /**

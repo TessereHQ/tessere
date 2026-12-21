@@ -1269,3 +1269,158 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     expect(telemetry.measurements).toEqual([]);
   });
 });
+
+describe('capture of calls (OBS-012, OBS-014)', () => {
+  const server = createServer((request, response) => {
+    const status = Number(/\/status\/(\d+)/.exec(request.url ?? '')?.[1] ?? '200');
+    response.statusCode = status;
+    response.setHeader('content-type', 'application/json');
+    response.setHeader('x-request-id', 'answer-1');
+    response.setHeader('set-cookie', 'session=s3cr3t');
+    response.end(request.url?.startsWith('/broken') === true ? '{"stock": ' : JSON.stringify({ status, left: 2 }));
+  });
+  let baseUrl = '';
+  let port = 0;
+
+  beforeAll(async () => {
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    port = (server.address() as AddressInfo).port;
+    baseUrl = `http://127.0.0.1:${port}`;
+  });
+
+  afterAll(async () => {
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  beforeEach(() => {
+    global.fetch = realFetch;
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  // The operator names credential headers too, which are never captured.
+  const HEADERS = ['x-request-id', 'content-type', 'authorization', 'x-api-key', 'set-cookie'];
+
+  const connector = (telemetry: RecordingTelemetry, config: Partial<HttpConnectorConfig> = {}) =>
+    new HttpConnector(
+      'stock',
+      'Stock',
+      { baseUrl, headers: { Authorization: 'Bearer t0k3n', 'X-API-Key': 'k3y' }, ...config },
+      new Events(),
+      telemetry.handle('HttpConnector', 'stock'),
+    );
+
+  const ORDER: HttpConnectorRequest = {
+    method: HttpConnectorMethod.POST,
+    path: '/status/201?token=abc&item=7',
+    query: { Signature: 'f00', page: '2' },
+    headers: { 'X-Request-Id': 'call-1' },
+    body: { item: 7, count: 2 },
+  };
+
+  it('captures what each attempt sent and got back, with the query redacted, and never a credential header', async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['calls'], when: 'always', headers: HEADERS });
+    await connector(telemetry).do(ORDER);
+
+    const [span] = telemetry.spans;
+    expect(span?.attributes).toEqual(
+      expect.objectContaining({
+        'url.full': `${baseUrl}/status/201?token=REDACTED&item=7&Signature=REDACTED&page=2`,
+        'http.request.header.x-request-id': ['call-1'],
+        'http.request.header.content-type': ['application/json'],
+        'http.request.body.content': '{"item":7,"count":2}',
+        'http.response.header.x-request-id': ['answer-1'],
+        'http.response.header.content-type': ['application/json'],
+        'http.response.body.content': '{"status":201,"left":2}',
+      }),
+    );
+    const names = Object.keys(span?.attributes ?? {});
+    expect(names.filter((name) => /authorization|api-key|cookie/.test(name))).toEqual([]);
+    expect(JSON.stringify(span?.attributes)).not.toMatch(/t0k3n|k3y|s3cr3t|abc|f00/);
+    expect(span?.captured.map(({ kind }) => kind)).toEqual(['calls']);
+  });
+
+  it("captures under 'failed' only on an attempt that failed, and builds nothing for one that succeeded", async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['calls'], headers: HEADERS });
+    const calls = connector(telemetry);
+    await calls.do({ method: HttpConnectorMethod.GET, path: '/status/200' });
+    expect(telemetry.captureCalls).toBe(1);
+    expect(telemetry.capturesBuilt).toBe(0);
+    await calls.do({ method: HttpConnectorMethod.GET, path: '/status/404?item=7' });
+
+    const [succeeded, failed] = telemetry.spans;
+    expect(succeeded?.attributes['url.full']).toBe(`${baseUrl}/status/200`);
+    expect(succeeded?.attributes).not.toHaveProperty(['http.response.body.content']);
+    expect(failed?.attributes).toEqual(
+      expect.objectContaining({
+        'url.full': `${baseUrl}/status/404?item=7`,
+        'http.response.body.content': '{"status":404,"left":2}',
+      }),
+    );
+    expect(telemetry.capturesBuilt).toBe(1);
+  });
+
+  it('keeps and builds nothing while calls are not captured, or telemetry is off', async () => {
+    const other = new RecordingTelemetry(true, { capture: ['params', 'results', 'outputs'], when: 'always' });
+    await connector(other).do(ORDER);
+    expect(other.captureCalls).toBe(0);
+    expect(other.spans[0]?.attributes['url.full']).toBe(`${baseUrl}/status/201`);
+
+    const off = new RecordingTelemetry(false, { capture: 'all', when: 'always', headers: HEADERS });
+    await connector(off).do(ORDER);
+    expect(off.captureCalls).toBe(0);
+    expect(off.capturesBuilt).toBe(0);
+    expect(off.spans).toEqual([]);
+  });
+
+  it('captures the causes of the error an attempt failed with', async () => {
+    // A port that nothing listens on: one of a server that has closed.
+    const closed = createServer();
+    await new Promise<void>((resolve) => closed.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${(closed.address() as AddressInfo).port}`;
+    await new Promise((resolve) => closed.close(resolve));
+    const telemetry = new RecordingTelemetry(true, { capture: ['calls'] });
+    await expect(
+      connector(telemetry, { baseUrl: url }).do({ method: HttpConnectorMethod.GET, path: '/stock' }),
+    ).rejects.toThrow(HttpConnectorRequestError);
+
+    expect(telemetry.spans[0]?.attributes['tessere.error.causes']).toEqual([expect.stringMatching(/ECONNREFUSED/)]);
+  });
+
+  it('never records the user and the password of a base URL, captured or not', async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['calls'] });
+    await expect(
+      connector(telemetry, { baseUrl: `http://ann:pw@127.0.0.1:${port}` }).do({
+        method: HttpConnectorMethod.GET,
+        path: '/stock?key=1',
+      }),
+    ).rejects.toThrow(HttpConnectorRequestError);
+
+    expect(telemetry.spans[0]?.attributes['url.full']).toBe(
+      `http://REDACTED:REDACTED@127.0.0.1:${port}/stock?key=REDACTED`,
+    );
+    expect(JSON.stringify(telemetry.spans[0]?.attributes)).not.toMatch(/ann|pw@/);
+  });
+
+  it('captures the text of a body that says it is JSON, but is not', async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['calls'] });
+    await expect(connector(telemetry).do({ method: HttpConnectorMethod.GET, path: '/broken' })).rejects.toThrow(
+      HttpConnectorRequestError,
+    );
+
+    expect(telemetry.spans[0]?.attributes['http.response.body.content']).toBe('{"stock": ');
+  });
+
+  it('reads no body again, nor copies one, to capture it', async () => {
+    const clone = jest.spyOn(Response.prototype, 'clone');
+    const text = jest.spyOn(Response.prototype, 'text');
+    const telemetry = new RecordingTelemetry(true, { capture: ['calls'], when: 'always', headers: HEADERS });
+    await connector(telemetry).do(ORDER);
+
+    expect(clone).not.toHaveBeenCalled();
+    expect(text).toHaveBeenCalledTimes(1);
+    expect(telemetry.spans[0]?.attributes['http.response.body.content']).toBe('{"status":201,"left":2}');
+  });
+});
