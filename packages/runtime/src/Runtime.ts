@@ -1075,7 +1075,8 @@ export class Runtime {
    * the `name` and `version` of its root block if they are given as text,
    * the distribution, the process it runs in, and the values of the
    * script's secrets, read as the build reads them, which the provider masks
-   * in what it records on a span (NFR-002). `start` calls it for the
+   * in what it records on a span (NFR-002), and the session of the code
+   * running now, which it gives each span (OBS-017). `start` calls it for the
    * worker it runs in. The primary of a service on several workers calls it
    * for its own records, since it builds nothing. `close` flushes it.
    *
@@ -1090,6 +1091,7 @@ export class Runtime {
     // The secrets of the build, read when the provider records, since the
     // build starts after the provider, and reads them as it goes (NFR-002).
     const build = () => this.build;
+    const { context } = this.serviceLocator;
     const service: TelemetryService = {
       name: textOf(model, 'name'),
       version: textOf(model, 'version'),
@@ -1097,6 +1099,9 @@ export class Runtime {
       get secrets() {
         return build()?.secrets ?? [];
       },
+      // The session of the code that starts a span, which the provider gives
+      // it (OBS-017).
+      session: () => context.session(),
       ...('worker' in process ? { worker: process.worker } : { primary: true }),
     };
     const log = 'worker' in process ? withWorker(this.log, process.worker) : this.log;

@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import type { Session } from './ExecutionContext';
 import type {
   CapturedValues,
   CaptureKind,
@@ -56,6 +57,14 @@ export type RecordedSpan = {
    * they were given. Empty unless it qualified.
    */
   readonly captured: readonly RecordedCapture[];
+  /**
+   * The session of the code that started it, as the `session` of the service
+   * `start` was given reads it there, which the engine gives the span
+   * (OBS-017), so that a test checks that a component starts its spans in the
+   * execution's context. Undefined outside an execution, and before `start`,
+   * or for a service that gives no `session`.
+   */
+  readonly session: Session | undefined;
 };
 
 /** The values of a kind that a span captured, as the component gave them. */
@@ -134,6 +143,8 @@ function messageOf(error: unknown): string | undefined {
  * spans record them when they end, if they failed or were refused under
  * `failed`, as the engine does, and what it records of
  * `traced` and of captures is written with Core's helpers, without secrets.
+ * Each span records the session it starts in, from the service `start` was
+ * given, as `session`, rather than as the attributes the engine gives it.
  */
 export class RecordingTelemetry implements ITelemetryProvider {
   /** Every span, in the order they started. */
@@ -332,6 +343,7 @@ export class RecordingTelemetry implements ITelemetryProvider {
       failure: undefined,
       refused: false,
       captured: [],
+      session: this.services.at(-1)?.session?.(),
     };
     this.spans.push(record);
 

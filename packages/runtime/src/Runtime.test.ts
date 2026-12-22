@@ -1387,6 +1387,7 @@ describe('the telemetry of a service (FW-017)', () => {
         version: '1.4.0',
         distribution: { name: '@tessere/test-distribution', version: '0.0.0' },
         secrets: [],
+        session: expect.any(Function),
         worker: { number: 1, count: 1 },
       },
     ]);
@@ -1407,6 +1408,40 @@ describe('the telemetry of a service (FW-017)', () => {
     });
     const [service] = recorded(runtime).services;
     expect(service?.secrets).toEqual(['t0ken']);
+  });
+
+  it('gives the provider the session of the code that starts a span, so that each span of a run records its own (OBS-017)', async () => {
+    const script = await writeScript(
+      HELLO.replace(
+        '  HttpListener(api)\n',
+        '  HttpListener(api)\n    Session\n      requestId = {{ request.headers["x-request-id"] }}\n',
+      ),
+    );
+    const [port, runtime] = await onFreePort(async (port) => {
+      const runtime = await Runtime.create(traced, { env: { ...env, PORT: String(port) } });
+      running.push(runtime);
+      await runtime.start(script);
+      return runtime;
+    });
+    for (const requestId of ['r-1', 'r-2']) {
+      const response = await fetch(`http://127.0.0.1:${port}/hello`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-request-id': requestId },
+        body: JSON.stringify({ name: 'Ada' }),
+      });
+      expect(response.status).toBe(200);
+      await response.text();
+    }
+    const telemetry = recorded(runtime);
+    const steps = telemetry.named('DataStep(message)');
+    expect(steps.map((span) => span.session?.requestId)).toEqual(['r-1', 'r-2']);
+    for (const step of steps) {
+      const request = telemetry.spans.find(
+        (span) => span.name === 'HttpListener(api)' && span.traceId === step.traceId,
+      );
+      expect(request?.session).toBe(step.session);
+    }
+    expect(steps[0]?.session?.id).not.toBe(steps[1]?.session?.id);
   });
 
   it('gives the provider no secrets before the build has read them', async () => {
@@ -1453,6 +1488,7 @@ describe('the telemetry of a service (FW-017)', () => {
         name: 'Hello',
         distribution: { name: '@tessere/test-distribution', version: '0.0.0' },
         secrets: [],
+        session: expect.any(Function),
         primary: true,
       },
     ]);

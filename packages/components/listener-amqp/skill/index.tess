@@ -23,10 +23,10 @@ Service
       password = {{ config.amqp.password }}
       // The press takes two jobs at once.
       concurrency = 2
-    // In each log record of the message's run.
+    // In each log record of the message's run, and on each of its spans while telemetry is on.
     Session
       job = {{ message.value?.job }}
-    // On the span of each message too, while telemetry is on.
+    // On the message's span from its start too.
     traced = ["job"]
     Routes
       Route(approved)

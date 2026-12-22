@@ -22,7 +22,8 @@ types:
             Values of your own for the session each call is handled in, such as
             `requestId = {{ metadata["x-request-id"] }}`. Every record of the call holds them in its `session`, beside
             the `id`, which only the runtime sets: `tessere validate` refuses one named `id`, and one that is undefined
-            is left out. They read the call as it came in, before anything else runs.
+            is left out. They read the call as it came in, before anything else runs. While telemetry is on, every span
+            of the call's run holds them too, each as `tessere.session.<name>`, so keep credentials out of them.
           x-tessere: { expression: runtime, scope: [request, metadata], reservedKeys: [id] }
         # A list of the session values that also go on spans (LSN-011), or a
         # map of values, which the listener evaluates once each call is

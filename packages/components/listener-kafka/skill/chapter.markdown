@@ -62,7 +62,7 @@ KafkaListener(rental)
 - **Both are `null` when the message has none,** and `message.value.ride` fails then, in a `condition` too. Where a topic has tombstones, take them in its first route.
 - **Headers are text,** and their names keep their case. One that was sent twice is a list, which equals no text.
 - A workflow has no clock, so pass it `message.timestamp`, when the message was sent.
-- A value of the listener's `Session`, such as `correlationId` from a header, is in each log record of the message's run, and on its span only if `traced` names it, as `traced = ["correlationId"]`, while telemetry is on. Never name personal data. Written as a map, `traced` puts values of your own on the span, as `traced` with `type = {{ message.headers.type }}` below it, and a `Route` takes one for its own span, such as `order = {{ message.value.orderId }}`. Neither reads `authorization` or a header like it, which `validate` refuses.
+- A value of the listener's `Session`, such as `correlationId` from a header, is in each log record of the message's run, and, while telemetry is on, on every span of it, each as `tessere.session.<name>`. Keep credentials, and personal data you don't want in traces, out of the `Session`. Written as a map, `traced` puts values of your own on the span, as `traced` with `type = {{ message.headers.type }}` below it, and a `Route` takes one for its own span, such as `order = {{ message.value.orderId }}`. Neither reads `authorization` or a header like it, which `validate` refuses.
 - **A message that no route takes is done,** and shows in the log only at `debug`. A misspelt header in a `condition` drops all of them that way, so test each route with a message as its sender really writes it.
 
 ## Checking a message

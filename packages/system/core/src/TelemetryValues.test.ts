@@ -6,6 +6,8 @@ import {
   CapturedList,
   capturedAttributes,
   capturedValue,
+  SESSION_BUDGET,
+  sessionTelemetry,
   TELEMETRY_VALUE_LENGTH,
   tracedAttributes,
   tracedValue,
@@ -272,5 +274,67 @@ describe('CapturedList', () => {
     ]);
     expect(capturedValue(new CapturedList(['abc', 'x'.repeat(40), 'y']), { length: 20 })).toEqual(['abc', '… 2 more']);
     expect(capturedValue(new CapturedList(['ab', 'cd']), { length: 10 })).toEqual(['ab', 'cd']);
+  });
+});
+
+describe('sessionTelemetry', () => {
+  it("gives the session's id and each of its values, written as a traced value is, in its order", () => {
+    const session = Object.freeze({
+      id: 'f3c1',
+      requestId: 'r-1',
+      attempt: 2,
+      vip: true,
+      tags: ['a', 'b'],
+      customer: { id: 7 },
+      none: null,
+    });
+    const { attributes, dropped } = sessionTelemetry(session);
+    expect(Object.entries(attributes)).toEqual([
+      ['tessere.session.id', 'f3c1'],
+      ['tessere.session.requestId', 'r-1'],
+      ['tessere.session.attempt', 2],
+      ['tessere.session.vip', true],
+      ['tessere.session.tags', ['a', 'b']],
+      ['tessere.session.customer', '{"id":7}'],
+    ]);
+    expect(dropped).toEqual([]);
+    expect(Object.isFrozen(attributes)).toBe(true);
+  });
+
+  it("masks the script's secrets and cuts each value", () => {
+    const secrets = new Secrets(['s3cr3t-token']);
+    const { attributes } = sessionTelemetry(
+      { id: 'f3c1', token: 'Bearer s3cr3t-token', note: 'x'.repeat(100) },
+      { secrets, length: 20 },
+    );
+    expect(attributes['tessere.session.token']).toBe(`Bearer ${SECRET_MASK}`);
+    expect(attributes['tessere.session.note']).toBe(`${'x'.repeat(19)}…`);
+    expect(attributes['tessere.session.id']).toBe('f3c1');
+  });
+
+  it('keeps 16 values, the first first, and names those it leaves out', () => {
+    const values = Object.fromEntries(Array.from({ length: 20 }, (_, index) => [`v${index}`, index]));
+    const { attributes, dropped } = sessionTelemetry({ id: 'f3c1', ...values });
+    expect(SESSION_BUDGET.values).toBe(16);
+    expect(Object.keys(attributes)).toHaveLength(17);
+    expect(attributes['tessere.session.v15']).toBe(15);
+    expect(dropped).toEqual([
+      'tessere.session.v16',
+      'tessere.session.v17',
+      'tessere.session.v18',
+      'tessere.session.v19',
+    ]);
+  });
+
+  it('keeps 4 KiB of text, leaving out what would pass it, but not what fits after', () => {
+    const { attributes, dropped } = sessionTelemetry({
+      id: 'f3c1',
+      first: 'a'.repeat(3000),
+      second: 'b'.repeat(2000),
+      third: 'c'.repeat(1000),
+    });
+    expect(SESSION_BUDGET.size).toBe(4096);
+    expect(Object.keys(attributes)).toEqual(['tessere.session.id', 'tessere.session.first', 'tessere.session.third']);
+    expect(dropped).toEqual(['tessere.session.second']);
   });
 });

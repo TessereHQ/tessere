@@ -26,7 +26,9 @@ types:
           description: >-
             Values of your own for the session each change is handled in, such as `file = {{ file.path }}`. Every record
             of the change's run holds them in its `session`, beside the `id`, which only the runtime sets:
-            `tessere validate` refuses one named `id`, and one that is undefined is left out.
+            `tessere validate` refuses one named `id`, and one that is undefined is left out. While telemetry is on,
+            every span of the change's run holds them too, each as `tessere.session.<name>`, so keep credentials out of
+            them.
           x-tessere: { expression: runtime, scope: [file], reservedKeys: [id] }
         # A list of the session values that also go on spans (LSN-011), or a
         # map of values, which the listener evaluates once each change is

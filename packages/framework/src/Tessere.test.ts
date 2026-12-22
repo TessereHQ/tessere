@@ -409,10 +409,24 @@ describe('telemetry (FW-016, FW-017)', () => {
   it('starts the telemetry with the service, and flushes it after the log when the service stops', async () => {
     const { tessere, sink, telemetry } = await traced();
     await tessere.start(serviceOf([new Listener()]));
-    expect(telemetry.services).toEqual([{ name: 'Fake' }]);
+    expect(telemetry.services).toEqual([{ name: 'Fake', session: expect.any(Function) }]);
     await tessere.stop();
     expect(telemetry.flushes).toBe(1);
     expect(sink.flushes).toBeGreaterThan(0);
+  });
+
+  it('gives the telemetry the session of the code that starts a span (OBS-017)', async () => {
+    const { tessere, telemetry } = await traced();
+    await tessere.start(serviceOf([new Listener()]));
+    const handle = tessere.telemetryOf('FakeListener', 'api');
+    handle.startSpan('outside').end();
+    const session = await tessere.context.execute({}, async (execution) => {
+      await handle.span('inside', {}, () => undefined);
+      return execution.session;
+    });
+    await tessere.stop();
+    expect(telemetry.named('outside')[0]?.session).toBeUndefined();
+    expect(telemetry.named('inside')[0]?.session).toBe(session);
   });
 
   it('ties the log of the service to the trace of the code that writes it', async () => {

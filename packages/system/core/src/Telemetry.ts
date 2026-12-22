@@ -297,6 +297,14 @@ export type TelemetryService = {
    * TypeScript, whose provider masks nothing.
    */
   readonly secrets?: readonly string[] | undefined;
+  /**
+   * The session of the code running now, undefined outside an execution
+   * (EXC-001), which the provider gives every span that starts in it, its id
+   * and its values (OBS-017). Called where a span starts, in the code that
+   * starts it. Undefined for a service that gives none, whose spans carry
+   * only what components give them.
+   */
+  readonly session?: (() => Session | undefined) | undefined;
 };
 
 /**

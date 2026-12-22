@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
@@ -14,8 +15,10 @@ import {
   refuse,
   SECRET_MASK,
   SENSITIVE_MASK,
+  sessionAttributes,
   traced,
   type ILogger,
+  type Session,
   type TelemetryService,
 } from '@tessere/core';
 import { OpenTelemetry, type OpenTelemetryOptions } from './OpenTelemetry';
@@ -1451,6 +1454,250 @@ describe('OpenTelemetry', () => {
       await telemetry.flush();
 
       expect(attributesOf(receiver.span('run').attributes)).toMatchObject({ 'tessere.result': 'ok' });
+    });
+  });
+
+  describe('the session', () => {
+    const WORKFLOW = { type: 'Workflow', id: 'order', package: { name: '@tessere/workflow', version: '0.1.0' } };
+
+    // The executions of a service, as the runtime keeps them, and a service
+    // that gives the session of the code running now, counting how often it
+    // is asked.
+    function withSessions(secrets: string[] = []): {
+      service: TelemetryService;
+      run: <T>(session: Session, fn: () => T) => T;
+      asked: () => number;
+    } {
+      const store = new AsyncLocalStorage<Session>();
+      let asked = 0;
+      return {
+        service: {
+          ...SERVICE,
+          secrets,
+          session: () => {
+            asked += 1;
+            return store.getStore();
+          },
+        },
+        run: (session, fn) => store.run(session, fn),
+        asked: () => asked,
+      };
+    }
+
+    it('goes on every span that starts in an execution, its id and each of its values, and on none outside', async () => {
+      const { service, run } = withSessions();
+      const telemetry = await started(service);
+      const handle = telemetry.forComponent(WORKFLOW);
+      const request = Object.freeze({ id: 'f3c1', requestId: 'r-1', attempt: 2, tags: ['a'], customer: { id: 7 } });
+      const schedule = Object.freeze({ id: '9e07', requestId: 'clock-1' });
+
+      handle.startSpan('outside').end();
+      await run(request, () =>
+        handle.span('listener', { attributes: { 'tessere.session.id': 'f3c1' } }, () =>
+          handle.span('step', {}, () => handle.span('client', { kind: 'client' }, () => undefined)),
+        ),
+      );
+      await run(schedule, () => handle.span('other run', {}, () => undefined));
+      await telemetry.flush();
+
+      expect(attributesOf(receiver.span('outside').attributes)).not.toHaveProperty(['tessere.session.id']);
+      for (const name of ['listener', 'step', 'client']) {
+        expect(attributesOf(receiver.span(name).attributes)).toMatchObject({
+          'tessere.session.id': 'f3c1',
+          'tessere.session.requestId': 'r-1',
+          'tessere.session.attempt': 2,
+          'tessere.session.tags': ['a'],
+          'tessere.session.customer': '{"id":7}',
+        });
+        expect(attributesOf(receiver.span(name).attributes)).not.toHaveProperty(['tessere.session_dropped']);
+      }
+      expect(attributesOf(receiver.span('other run').attributes)).toMatchObject({
+        'tessere.session.id': '9e07',
+        'tessere.session.requestId': 'clock-1',
+      });
+    });
+
+    it("masks the script's secrets in its values, and cuts them", async () => {
+      process.env.OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT = '64';
+      const { service, run } = withSessions(['hunter2']);
+      const telemetry = await started(service);
+      await run(Object.freeze({ id: 'f3c1', token: 'Bearer hunter2', note: 'x'.repeat(5000) }), () =>
+        telemetry.forComponent(WORKFLOW).span('run', {}, () => undefined),
+      );
+      await telemetry.flush();
+
+      const attributes = attributesOf(receiver.span('run').attributes);
+      expect(attributes['tessere.session.token']).toBe(`Bearer ${SECRET_MASK}`);
+      expect(attributes['tessere.session.note']).toBe(`${'x'.repeat(63)}…`);
+      expect(JSON.stringify(receiver.spans())).not.toMatch(/hunter2/);
+    });
+
+    it('takes 16 of its values, the first first, and counts those it leaves out', async () => {
+      const { service, run } = withSessions();
+      const telemetry = await started(service);
+      const values = Object.fromEntries(Array.from({ length: 20 }, (_, index) => [`v${index}`, index]));
+      await run(Object.freeze({ id: 'f3c1', ...values }), () =>
+        telemetry.forComponent(WORKFLOW).span('run', {}, () => undefined),
+      );
+      await telemetry.flush();
+
+      const attributes = attributesOf(receiver.span('run').attributes);
+      expect(attributes['tessere.session.v15']).toBe(15);
+      expect(attributes).not.toHaveProperty(['tessere.session.v16']);
+      expect(attributes['tessere.session_dropped']).toBe(4);
+    });
+
+    it("keeps what a span started with, such as the values a listener's traced list names, and counts nothing twice", async () => {
+      const { service, run } = withSessions();
+      const telemetry = await started(service);
+      const values = Object.fromEntries(Array.from({ length: 20 }, (_, index) => [`v${index}`, index]));
+      const session = Object.freeze({ id: 'f3c1', note: 'from the session', ...values });
+      // A component's own value, under a name the engine would set too.
+      const given = { ...sessionAttributes(session, ['v18']), 'tessere.session.note': 'as the component gave it' };
+      await run(session, () =>
+        telemetry.forComponent(WORKFLOW).span('listener', { attributes: given }, () => undefined),
+      );
+      await telemetry.flush();
+
+      const attributes = attributesOf(receiver.span('listener').attributes);
+      expect(attributes['tessere.session.note']).toBe('as the component gave it');
+      expect(attributes['tessere.session.v18']).toBe(18);
+      // The note and v0 to v14 fill the 16; v15 to v19 are left out, but for
+      // v18, which the span has.
+      expect(attributes['tessere.session.v14']).toBe(14);
+      expect(attributes).not.toHaveProperty(['tessere.session.v15']);
+      expect(attributes['tessere.session_dropped']).toBe(4);
+    });
+
+    it('is counted among the attributes of a span, so that what it captures leaves room for it', async () => {
+      process.env.OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT = '30';
+      const { service, run } = withSessions();
+      const telemetry = await started(service, systemLog().log, { capture: 'all', captureWhen: 'always' });
+      const session = Object.freeze({ id: 'f3c1', requestId: 'r-1', tenant: 'acme' });
+      await run(session, () =>
+        telemetry
+          .forComponent(WORKFLOW)
+          .span('listener', { attributes: sessionAttributes(session, ['requestId']) }, (span) => {
+            capture(span, 'outputs', () =>
+              Object.fromEntries(Array.from({ length: 40 }, (_, index) => [`tessere.output.${index}`, index])),
+            );
+          }),
+      );
+      await telemetry.flush();
+
+      const attributes = attributesOf(receiver.span('listener').attributes);
+      // Thirty, less the five it has, the component's two, the session's id,
+      // its requestId and its tenant, less one for the count: 24 captured.
+      expect(Object.keys(attributes)).toHaveLength(30);
+      expect(attributes['tessere.session.tenant']).toBe('acme');
+      expect(attributes['tessere.output.23']).toBe(23);
+      expect(attributes).not.toHaveProperty(['tessere.output.24']);
+      expect(attributes['tessere.capture.dropped']).toBe(16);
+    });
+
+    it("yields to the span's count limit, leaving room for what the component sets after the span starts", async () => {
+      process.env.OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT = '24';
+      const { service, run } = withSessions();
+      const telemetry = await started(service);
+      const values = Object.fromEntries(Array.from({ length: 20 }, (_, index) => [`v${index}`, index]));
+      await expect(
+        run(Object.freeze({ id: 'f3c1', ...values }), () =>
+          telemetry
+            .forComponent(WORKFLOW)
+            .span(
+              'listener',
+              { kind: 'server', attributes: { 'http.request.method': 'GET', 'url.path': '/' } },
+              (span) => {
+                span.setAttributes({ 'http.response.status_code': 500, 'tessere.outcome': 'failed' });
+                throw Object.assign(new Error('failed'), { code: 'BROKEN' });
+              },
+            ),
+        ),
+      ).rejects.toThrow('failed');
+      await telemetry.flush();
+
+      const attributes = attributesOf(receiver.span('listener').attributes);
+      // 24, less the four it started with, less 16 for what the component
+      // sets after: four, the id, two values and the count.
+      expect(attributes).toMatchObject({
+        'tessere.session.id': 'f3c1',
+        'tessere.session.v0': 0,
+        'tessere.session.v1': 1,
+        'tessere.session_dropped': 18,
+        'http.response.status_code': 500,
+        'tessere.outcome': 'failed',
+        'error.type': 'BROKEN',
+      });
+      expect(attributes).not.toHaveProperty(['tessere.session.v2']);
+    });
+
+    it('keeps its id first, when the limit leaves room for nothing else', async () => {
+      process.env.OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT = '20';
+      const { service, run } = withSessions();
+      const telemetry = await started(service);
+      await run(Object.freeze({ id: 'f3c1', requestId: 'r-1' }), () =>
+        telemetry.forComponent(WORKFLOW).span('run', { attributes: { a: 1 } }, () => undefined),
+      );
+      await telemetry.flush();
+
+      // 20, less the three it started with, less 16: room for the id alone.
+      const attributes = attributesOf(receiver.span('run').attributes);
+      expect(attributes['tessere.session.id']).toBe('f3c1');
+      expect(attributes).not.toHaveProperty(['tessere.session.requestId']);
+      expect(attributes).not.toHaveProperty(['tessere.session_dropped']);
+    });
+
+    it('is written once for each session, however many of its spans record', async () => {
+      const { service, run } = withSessions();
+      const telemetry = await started(service);
+      const handle = telemetry.forComponent(WORKFLOW);
+      let reads = 0;
+      const session = Object.freeze({
+        id: 'f3c1',
+        get requestId() {
+          reads += 1;
+          return 'r-1';
+        },
+      });
+      await run(session, () => handle.span('first', {}, () => handle.span('second', {}, () => undefined)));
+      await run(session, () => handle.span('third', {}, () => undefined));
+      await telemetry.flush();
+
+      expect(reads).toBe(1);
+      expect(attributesOf(receiver.span('third').attributes)).toMatchObject({ 'tessere.session.requestId': 'r-1' });
+    });
+
+    it("isn't asked for while telemetry is off, nor for a span that isn't sampled", async () => {
+      const off = withSessions();
+      engine = new OpenTelemetry('false');
+      await engine.start(off.service, systemLog().log);
+      const handle = engine.forComponent(WORKFLOW);
+      await off.run(Object.freeze({ id: 'f3c1' }), () => handle.span('run', {}, () => undefined));
+      expect(off.asked()).toBe(0);
+      await engine.flush();
+
+      process.env.OTEL_TRACES_SAMPLER = 'always_off';
+      const unsampled = withSessions();
+      const telemetry = await started(unsampled.service);
+      await unsampled.run(Object.freeze({ id: 'f3c1' }), () =>
+        telemetry.forComponent(WORKFLOW).span('run', {}, () => undefined),
+      );
+      await telemetry.flush();
+      expect(unsampled.asked()).toBe(0);
+      expect(receiver.spans()).toEqual([]);
+    });
+
+    it('adds nothing, and fails nothing, when the service fails to give the session', async () => {
+      const telemetry = await started({
+        ...SERVICE,
+        session: () => {
+          throw new Error('broken');
+        },
+      });
+      await telemetry.forComponent(WORKFLOW).span('run', {}, () => undefined);
+      await telemetry.flush();
+
+      expect(attributesOf(receiver.span('run').attributes)).not.toHaveProperty(['tessere.session.id']);
     });
   });
 

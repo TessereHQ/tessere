@@ -174,7 +174,10 @@ export class Tessere {
     }
     const processor = new Processor(service, this.logger, this.context);
     try {
-      await this.telemetry?.start({ name: service.getName() }, this.logger);
+      // The session of the code that starts a span, which the provider gives
+      // it (OBS-017).
+      const { context } = this;
+      await this.telemetry?.start({ name: service.getName(), session: () => context.session() }, this.logger);
       await processor.start();
     } catch (error) {
       await this.flush();

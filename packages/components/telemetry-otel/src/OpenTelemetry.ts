@@ -31,6 +31,7 @@ import {
   NOOP_SPAN,
   NOOP_TELEMETRY,
   Secrets,
+  sessionTelemetry,
   TELEMETRY_VALUE_LENGTH,
   tracedAttributes,
   type CapturedValues,
@@ -45,6 +46,8 @@ import {
   type ITelemetryProvider,
   type IUpDownCounter,
   type MeasurementRecorder,
+  type Session,
+  type SessionTelemetry,
   type SpanKind,
   type SpanOptions,
   type TelemetryAttributes,
@@ -235,6 +238,14 @@ const GENAI_CAPTURE_VARIABLES = [
 // or OTEL_ATTRIBUTE_COUNT_LIMIT says otherwise: the SDK's default.
 const ATTRIBUTE_COUNT_LIMIT = 128;
 
+// The attributes of a span that the session's leave room for, under the
+// span's count limit, for what its component sets after it starts, which
+// the SDK would drop once the limit is reached: a status code, `error.type`,
+// `tessere.outcome`, the block's `traced` values and the like. As many as a
+// session gives at most, so that under the default limit, 128, the session's
+// attributes never yield: the HTTP listener's span starts with 17.
+const SESSION_RESERVE = 16;
+
 /**
  * What spans capture, and when (OBS-014): the kinds, and the headers, in lower
  * case, without those of OBS-012, which are `ignored`.
@@ -377,6 +388,11 @@ class Engine {
   // masks made of them when they were last read.
   private secretsOf: () => readonly string[] = () => [];
   private masks: { readonly from: readonly string[]; readonly count: number; readonly secrets: Secrets } | undefined;
+  // The session of the code running now, as the service gives it, and the
+  // attributes of each session, made the first time a span of its run
+  // records, and kept while the session is (OBS-017).
+  private sessionOf: () => Session | undefined = () => undefined;
+  private readonly sessions = new WeakMap<Session, SessionTelemetry>();
   /** What spans capture, and when: nothing until the engine starts with telemetry on. */
   capture: Capture = { kinds: new Set(), when: 'failed', headers: [], ignored: [] };
   /**
@@ -385,9 +401,36 @@ class Engine {
    */
   limits = { length: TELEMETRY_VALUE_LENGTH, count: ATTRIBUTE_COUNT_LIMIT };
 
-  /** Reads the script's secrets from the service, when a span records. */
-  maskSecretsOf(service: TelemetryService): void {
+  /**
+   * Reads the script's secrets from the service, when a span records, and the
+   * session of the code that starts a span, when it records.
+   */
+  readFrom(service: TelemetryService): void {
     this.secretsOf = () => service.secrets ?? [];
+    this.sessionOf = service.session ?? (() => undefined);
+  }
+
+  // The attributes of the session of the code running now, for a span that
+  // records (OBS-017): made once for each session, which the runtime freezes,
+  // with the script's secrets masked and each value cut. Undefined outside an
+  // execution, and for a session the service can't give, since telemetry
+  // never fails the work it describes.
+  session(): SessionTelemetry | undefined {
+    let session: Session | undefined;
+    try {
+      session = this.sessionOf();
+    } catch {
+      return undefined;
+    }
+    if (session === undefined) {
+      return undefined;
+    }
+    let made = this.sessions.get(session);
+    if (made === undefined) {
+      made = sessionTelemetry(session, { secrets: this.secrets(), length: this.limits.length });
+      this.sessions.set(session, made);
+    }
+    return made;
   }
 
   // The masks of the script's secrets, read live, since the runtime starts
@@ -720,8 +763,49 @@ class Handle implements ITelemetry {
       trace.setSpan(base, span).setValue(OFFSET, offset),
       startedAt,
       offset,
-      Object.keys(attributes).length,
+      Object.keys(attributes).length + this.addSession(span, attributes),
     );
+  }
+
+  // Gives a span that records the session it starts in (OBS-017): its id and
+  // its values, as the engine keeps them for the session, and how many of its
+  // values were left out, as `tessere.session_dropped`. A value the span
+  // started with under the same name, such as one a listener's `traced` list
+  // names, or the id a component gives, stays as the component gave it, and
+  // a value the cap left out that the span started with isn't counted as left
+  // out. They yield to the span's count limit too: they take only the room
+  // that the limit leaves after the attributes the span started with, less
+  // `SESSION_RESERVE` for what its component sets after it starts, the id
+  // first, then the values in the session's order, with one kept for the
+  // count of those left out. Set after the span starts, so that a sampler
+  // doesn't see them, and nothing is built for a span that doesn't record
+  // (OBS-006). Gives how many attributes it set.
+  private addSession(span: OtelSpan, started: Attributes): number {
+    if (!span.isRecording()) {
+      return 0;
+    }
+    const session = this.engine.session();
+    if (session === undefined) {
+      return 0;
+    }
+    const candidates = Object.entries(session.attributes).filter(([name]) => !Object.hasOwn(started, name));
+    let dropped = session.dropped.filter((name) => !Object.hasOwn(started, name)).length;
+    const room = Math.max(0, this.engine.limits.count - Object.keys(started).length - SESSION_RESERVE);
+    let kept = candidates;
+    if (candidates.length + (dropped > 0 ? 1 : 0) > room) {
+      // The id first, and the values that fit beside it and the count.
+      const id = candidates.filter(([name]) => name === 'tessere.session.id');
+      const values = candidates.filter(([name]) => name !== 'tessere.session.id');
+      const fit = Math.max(0, room - id.length - 1);
+      kept = [...id, ...values.slice(0, fit)].slice(0, room);
+      dropped += values.length - Math.min(fit, values.length);
+    }
+    const added: Attributes = Object.fromEntries(kept);
+    if (dropped > 0 && Object.keys(added).length < room) {
+      added['tessere.session_dropped'] = dropped;
+    }
+    span.setAttributes(added);
+    return Object.keys(added).length;
   }
 
   extract(carrier: TraceCarrier): TraceParent | undefined {
@@ -875,7 +959,7 @@ export class OpenTelemetry implements ITelemetryProvider {
       this.warnOfCapture(log);
       return;
     }
-    this.engine.maskSecretsOf(service);
+    this.engine.readFrom(service);
     const captured = {
       capture: capture.kinds.size === 0 ? 'none' : [...capture.kinds].join(', '),
       captureWhen: capture.when,
