@@ -117,7 +117,7 @@ export type WorkflowOptions = {
   /** Undefined for none. */
   steps?: readonly IStep[] | undefined;
   /**
-   * The workflow's `traced` map: values, by name, that the span of each run
+   * The workflow's `Telemetry`: values, by name, that the span of each run
    * records once it is done (OBS-013), resolved with `config`, `params` and
    * `state`, as its `Result` is. Undefined for none.
    */
@@ -454,7 +454,7 @@ export class Workflow implements IWorkflow {
       state.values = failure?.values ?? state.values;
       return { kind: 'failed', error, state: state.values };
     } finally {
-      // The run's traced values, once it is done, also when it failed, with
+      // The run's Telemetry values, once it is done, also when it failed, with
       // the state its steps left (OBS-013).
       if (on && this.traced !== undefined) {
         const named = this.named ?? blockSpan('Workflow', this.id, { reference: true, source: this.source });

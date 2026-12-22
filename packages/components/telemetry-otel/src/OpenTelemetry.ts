@@ -241,7 +241,7 @@ const ATTRIBUTE_COUNT_LIMIT = 128;
 // The attributes of a span that the session's leave room for, under the
 // span's count limit, for what its component sets after it starts, which
 // the SDK would drop once the limit is reached: a status code, `error.type`,
-// `tessere.outcome`, the block's `traced` values and the like. As many as a
+// `tessere.outcome`, the block's `Telemetry` values and the like. As many as a
 // session gives at most, so that under the default limit, 128, the session's
 // attributes never yield: the HTTP listener's span starts with 17.
 const SESSION_RESERVE = 16;
@@ -396,7 +396,7 @@ class Engine {
   /** What spans capture, and when: nothing until the engine starts with telemetry on. */
   capture: Capture = { kinds: new Set(), when: 'failed', headers: [], ignored: [] };
   /**
-   * How long a value a span holds by `traced` or by capture may be, and how
+   * How long a value a span holds by `Telemetry` or by capture may be, and how
    * many attributes a span keeps, as the engine read them when it started.
    */
   limits = { length: TELEMETRY_VALUE_LENGTH, count: ATTRIBUTE_COUNT_LIMIT };
@@ -774,8 +774,7 @@ class Handle implements ITelemetry {
   // Gives a span that records the session it starts in (OBS-017): its id and
   // its values, as the engine keeps them for the session, and how many of its
   // values were left out, as `tessere.session_dropped`. A value the span
-  // started with under the same name, such as one a listener's `traced` list
-  // names, or the id a component gives, stays as the component gave it, and
+  // started with under the same name, such as the id a component gives, stays as the component gave it, and
   // a value the cap left out that the span started with isn't counted as left
   // out. They yield to the span's count limit too: they take only the room
   // that the limit leaves after the attributes the span started with, less

@@ -219,7 +219,7 @@ type Given = {
   handlers?: GraphqlHandler[];
   errors?: GraphqlErrorForm[];
   session?: IResolver;
-  traced?: readonly string[] | Readonly<Record<string, IResolver>>;
+  traced?: Readonly<Record<string, IResolver>>;
   source?: SourceLocation;
 };
 
@@ -1826,22 +1826,25 @@ describe('GraphqlListener', () => {
       }
     });
 
-    it('puts the session values traced names on the span, and only those (LSN-011)', async () => {
+    it("gives the span the session's id, and leaves its values to the provider (LSN-011, OBS-017)", async () => {
       const session = expr((values) => ({
         correlationId: (values.request as { headers: Record<string, string> }).headers['x-correlation-id'],
         customer: 'Ada',
       }));
-      const listener = listenerOf({}, { ...resolvers(), session, traced: ['correlationId'] });
+      const listener = listenerOf({}, { ...resolvers(), session });
       const url = await startedOf(listener, contextOf(shop().resolve));
 
       await post(url, { query: ORDER_QUERY, variables: { id: 'o-17' } }, { 'x-correlation-id': 'c-1' });
 
       const [span] = telemetry.spans;
-      expect(span?.attributes).toMatchObject({ 'tessere.session.id': 's1', 'tessere.session.correlationId': 'c-1' });
+      expect(span?.attributes).toMatchObject({ 'tessere.session.id': 's1' });
+      expect(span?.attributes).not.toHaveProperty(['tessere.session.correlationId']);
       expect(span?.attributes).not.toHaveProperty(['tessere.session.customer']);
-      expect(telemetry.measurements.flatMap(({ attributes }) => Object.keys(attributes))).not.toContain(
-        'tessere.session.correlationId',
-      );
+      expect(
+        telemetry.measurements
+          .flatMap(({ attributes }) => Object.keys(attributes))
+          .filter((name) => name.startsWith('tessere.session.')),
+      ).toEqual([]);
     });
 
     it("names the span for the listener whatever the request, and doesn't rename it for the operation", async () => {
@@ -2686,7 +2689,7 @@ describe('debug points (DBG-011)', () => {
   });
 });
 
-// A resolver that says what it reads, as the builder's do, for a traced map
+// A resolver that says what it reads, as the builder's do, for a Telemetry value
 // whose masks depend on it.
 const reading = (reads: readonly string[], fn: (values: Record<string, unknown>) => unknown): IResolver => ({
   ...expr(fn),
@@ -2828,7 +2831,7 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
     }
   });
 
-  it("puts the values of the listener's map on its span, from the request as it came in and the session, and of a resolver's on its field's span, once", async () => {
+  it("puts the values of the listener's Telemetry on its span, from the request as it came in and the session, and of a resolver's on its field's span, once", async () => {
     let evaluated = 0;
     const orders = new GraphqlResolver('orders', {
       value: expr(() => [ORDER, { ...ORDER, id: 'o-18', customerId: 'c-2' }]),
@@ -2874,27 +2877,28 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
 
     const [request, other] = telemetry.named('GraphqlListener(api)');
     expect(request?.attributes).toMatchObject({
-      'tessere.traced.requestId': 'r-1',
-      'tessere.traced.client': 'shop',
+      'tessere.telemetry.requestId': 'r-1',
+      'tessere.telemetry.client': 'shop',
       // The request as it came in, before its operation was known.
-      'tessere.traced.operation': 'none',
+      'tessere.telemetry.operation': 'none',
     });
+    // The session's values are the provider's to add (OBS-017).
     expect(request?.attributes).not.toHaveProperty(['tessere.session.requestId']);
-    expect(telemetry.named('Query(orders)')[0]?.attributes).toMatchObject({ 'tessere.traced.first': 2 });
+    expect(telemetry.named('Query(orders)')[0]?.attributes).toMatchObject({ 'tessere.telemetry.first': 2 });
     expect(telemetry.named('Field(Order.customer)')[0]?.attributes).toMatchObject({
-      'tessere.traced.customer': 'c-1',
+      'tessere.telemetry.customer': 'c-1',
       // What its errors and its value read, without what vars holds.
-      'tessere.traced.keys': 'agent,args,config,parent,request,session,vars,workflow',
-      'tessere.traced.vars': true,
+      'tessere.telemetry.keys': 'agent,args,config,parent,request,session,vars,workflow',
+      'tessere.telemetry.vars': true,
     });
     // Once for the field's span, which its two values share.
     expect(evaluated).toBe(1);
     // A request off the listener's path has the listener's values too.
-    expect(other?.attributes['tessere.traced.requestId']).toBe('r-1');
-    expect(events.names()).not.toContain('traced.failed');
+    expect(other?.attributes['tessere.telemetry.requestId']).toBe('r-1');
+    expect(events.names()).not.toContain('telemetry.failed');
   });
 
-  describe("masks what a field's map reads of its parent that the Result of the call that gave it marks sensitive (OBS-013)", () => {
+  describe("masks what a field's Telemetry reads of its parent that the Result of the call that gave it marks sensitive (OBS-013)", () => {
     // get-order's result, the order, whose total is sensitive.
     const ORDER_RESULT: Schema = {
       type: 'object',
@@ -2910,7 +2914,7 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
       getSignature: () => ({ id: 'get-order', result, holdsSensitive }),
       run: () => Promise.resolve({}),
     });
-    // The parent's values that Order.customer's map reads.
+    // The parent's values that Order.customer's Telemetry reads.
     const parent = (field: string) => reading([`parent.${field}`], (values) => (values as Values).parent?.[field]);
 
     async function traced(order: GraphqlResolver, query = '{ order(id: 1) { customer { name } } }') {
@@ -2931,9 +2935,9 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
         workflow: new WorkflowCall('get-order', undefined, undefined, target(ORDER_RESULT)),
       });
       expect(await traced(order)).toMatchObject({
-        'tessere.traced.id': 'o-17',
-        'tessere.traced.total': SENSITIVE_MASK,
-        'tessere.traced.all': SENSITIVE_MASK,
+        'tessere.telemetry.id': 'o-17',
+        'tessere.telemetry.total': SENSITIVE_MASK,
+        'tessere.telemetry.all': SENSITIVE_MASK,
       });
     });
 
@@ -2961,8 +2965,8 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
       );
       await post(url, { query: '{ orders { customer { name } } }' });
       expect(telemetry.named('Field(Order.customer)')[0]?.attributes).toMatchObject({
-        'tessere.traced.id': 'o-17',
-        'tessere.traced.total': SENSITIVE_MASK,
+        'tessere.telemetry.id': 'o-17',
+        'tessere.telemetry.total': SENSITIVE_MASK,
       });
     });
 
@@ -2972,8 +2976,8 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
         value: expr((values) => (values as Values).workflow),
       });
       expect(await traced(order)).toMatchObject({
-        'tessere.traced.id': SENSITIVE_MASK,
-        'tessere.traced.total': SENSITIVE_MASK,
+        'tessere.telemetry.id': SENSITIVE_MASK,
+        'tessere.telemetry.total': SENSITIVE_MASK,
       });
     });
 
@@ -2982,11 +2986,11 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
         workflow: new WorkflowCall('get-order', undefined, undefined, target(undefined, false)),
         value: expr((values) => (values as Values).workflow),
       });
-      expect(await traced(order)).toMatchObject({ 'tessere.traced.id': 'o-17', 'tessere.traced.total': 12.5 });
+      expect(await traced(order)).toMatchObject({ 'tessere.telemetry.id': 'o-17', 'tessere.telemetry.total': 12.5 });
     });
   });
 
-  it('records a header that holds credentials, or all of them, that a value of a map reads as REDACTED', async () => {
+  it('records a header that holds credentials, or all of them, that a Telemetry value reads as REDACTED', async () => {
     const header = (name: string) => (values: Record<string, unknown>) =>
       (values.request as { headers: Record<string, string> }).headers[name];
     const order = new GraphqlResolver('order', {
@@ -3010,11 +3014,11 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
     await post(url, { query: '{ order(id: 1) { id } }' }, { authorization: 'Bearer s3cret', 'x-client': 'shop' });
 
     expect(telemetry.spans[0]?.attributes).toMatchObject({
-      'tessere.traced.auth': 'REDACTED',
-      'tessere.traced.all': 'REDACTED',
-      'tessere.traced.client': 'shop',
+      'tessere.telemetry.auth': 'REDACTED',
+      'tessere.telemetry.all': 'REDACTED',
+      'tessere.telemetry.client': 'shop',
     });
-    expect(telemetry.named('Query(order)')[0]?.attributes['tessere.traced.auth']).toBe('REDACTED');
+    expect(telemetry.named('Query(order)')[0]?.attributes['tessere.telemetry.auth']).toBe('REDACTED');
     expect(JSON.stringify(telemetry.spans)).not.toContain('s3cret');
   });
 
@@ -3025,15 +3029,15 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
       await listener.inject(contextOf(shop().resolve), { query: '{ order(id: 1) { id } }' });
     }
 
-    expect(events.data('traced.failed').map((data) => (data as unknown as () => unknown)())).toEqual([
+    expect(events.data('telemetry.failed').map((data) => (data as unknown as () => unknown)())).toEqual([
       { block: 'Query(order)', name: 'order', error: { message: 'no such' } },
       { block: 'GraphqlListener(api)', name: 'client', error: { message: 'no such' } },
     ]);
-    expect(telemetry.values('tessere.traced.failures').map(({ attributes }) => attributes)).toEqual([
-      { 'tessere.block.type': 'Query', 'tessere.block.id': 'order', 'tessere.traced.name': 'order' },
-      { 'tessere.block.type': 'GraphqlListener', 'tessere.block.id': 'api', 'tessere.traced.name': 'client' },
-      { 'tessere.block.type': 'Query', 'tessere.block.id': 'order', 'tessere.traced.name': 'order' },
-      { 'tessere.block.type': 'GraphqlListener', 'tessere.block.id': 'api', 'tessere.traced.name': 'client' },
+    expect(telemetry.values('tessere.telemetry.failures').map(({ attributes }) => attributes)).toEqual([
+      { 'tessere.block.type': 'Query', 'tessere.block.id': 'order', 'tessere.telemetry_name': 'order' },
+      { 'tessere.block.type': 'GraphqlListener', 'tessere.block.id': 'api', 'tessere.telemetry_name': 'client' },
+      { 'tessere.block.type': 'Query', 'tessere.block.id': 'order', 'tessere.telemetry_name': 'order' },
+      { 'tessere.block.type': 'GraphqlListener', 'tessere.block.id': 'api', 'tessere.telemetry_name': 'client' },
     ]);
     expect(telemetry.spans.every(({ failure }) => failure === undefined)).toBe(true);
   });
@@ -3194,7 +3198,7 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
     });
   });
 
-  it('evaluates no map while telemetry is off (OBS-006)', async () => {
+  it('evaluates no Telemetry while telemetry is off (OBS-006)', async () => {
     telemetry = new RecordingTelemetry(false);
     let evaluated = 0;
     const counting = expr(() => {

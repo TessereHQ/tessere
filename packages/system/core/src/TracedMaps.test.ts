@@ -37,10 +37,10 @@ describe('TracedMaps', () => {
         },
       ),
     );
-    expect(recording.spans[0]?.attributes).toMatchObject({ 'tessere.traced.order': 3 });
+    expect(recording.spans[0]?.attributes).toMatchObject({ 'tessere.telemetry.order': 3 });
     expect(
-      Object.keys(recording.spans[0]?.attributes ?? {}).filter((name) => name.startsWith('tessere.traced.')),
-    ).toEqual(['tessere.traced.order']);
+      Object.keys(recording.spans[0]?.attributes ?? {}).filter((name) => name.startsWith('tessere.telemetry.')),
+    ).toEqual(['tessere.telemetry.order']);
   });
 
   it('records a value as the mask it gives, asking once for each expression', async () => {
@@ -56,8 +56,8 @@ describe('TracedMaps', () => {
       await telemetry.span('run', {}, (span) => traced.record(span, block, {}));
     }
     expect(recording.spans[1]?.attributes).toMatchObject({
-      'tessere.traced.card': SENSITIVE_MASK,
-      'tessere.traced.id': 3,
+      'tessere.telemetry.card': SENSITIVE_MASK,
+      'tessere.telemetry.id': 3,
     });
     expect(asked).toBe(2);
   });
@@ -78,11 +78,11 @@ describe('TracedMaps', () => {
     expect(failures).toEqual([
       { block: 'Route(order)', name: 'item', location: 'index.tess:5:9', error: { message: 'state.order is null' } },
     ]);
-    expect(recording.values('tessere.traced.failures').map(({ value, attributes }) => [value, attributes])).toEqual([
-      [1, { 'tessere.block.type': 'Route', 'tessere.block.id': 'order', 'tessere.traced.name': 'item' }],
-      [1, { 'tessere.block.type': 'Route', 'tessere.block.id': 'order', 'tessere.traced.name': 'item' }],
+    expect(recording.values('tessere.telemetry.failures').map(({ value, attributes }) => [value, attributes])).toEqual([
+      [1, { 'tessere.block.type': 'Route', 'tessere.block.id': 'order', 'tessere.telemetry_name': 'item' }],
+      [1, { 'tessere.block.type': 'Route', 'tessere.block.id': 'order', 'tessere.telemetry_name': 'item' }],
     ]);
-    expect(recording.spans[1]?.attributes).toMatchObject({ 'tessere.traced.id': 3 });
+    expect(recording.spans[1]?.attributes).toMatchObject({ 'tessere.telemetry.id': 3 });
   });
 
   it("evaluates nothing for a span that isn't recording", async () => {

@@ -142,7 +142,7 @@ function messageOf(error: unknown): string | undefined {
  * one trace. With the kinds to capture, its handles capture them, and its
  * spans record them when they end, if they failed or were refused under
  * `failed`, as the engine does, and what it records of
- * `traced` and of captures is written with Core's helpers, without secrets.
+ * `Telemetry` and of captures is written with Core's helpers, without secrets.
  * Each span records the session it starts in, from the service `start` was
  * given, as `session`, rather than as the attributes the engine gives it.
  */

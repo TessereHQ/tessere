@@ -35,7 +35,7 @@ export type KafkaRouteOptions = {
   readonly source?: SourceLocation | undefined;
   /**
    * Values, by name, that the route's span records as
-   * `tessere.traced.<name>`, once a message it takes is handled (OBS-013).
+   * `tessere.telemetry.<name>`, once a message it takes is handled (OBS-013).
    * Undefined for none.
    */
   readonly traced?: Readonly<Record<string, IResolver>> | undefined;
@@ -139,7 +139,7 @@ export class KafkaRoute {
     return this.call;
   }
 
-  /** Its `traced` map, if it has one (OBS-013). */
+  /** Its `Telemetry`, if it has one (OBS-013). */
   getTraced(): Readonly<Record<string, IResolver>> | undefined {
     return this.options.traced;
   }

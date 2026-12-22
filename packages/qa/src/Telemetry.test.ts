@@ -174,10 +174,9 @@ const ORDERS = `Service
 
 // A service whose requests carry a correlation id, which its Session takes
 // from a header. Every span of a request carries each value of its session,
-// the customer too (OBS-017), and `traced` names the correlation id, which
-// the request's span also starts with (LSN-011). Every exported log record
-// carries them too, under the same names, whatever the layout gives under
-// one of them (SOTEL-001, SOTEL-008).
+// without the script naming them (OBS-017, LSN-011). Every exported log
+// record carries them too, under the same names, whatever the layout gives
+// under one of them (SOTEL-001, SOTEL-008).
 const CORRELATED = `Service
   name = "Orders"
 
@@ -198,7 +197,6 @@ const CORRELATED = `Service
     Session
       correlationId = {{ request.headers["x-correlation-id"] }}
       customer = "Ada"
-    traced = ["correlationId"]
 
     Config
       port = {{ config.port }}
@@ -432,7 +430,7 @@ async function mcpStandIn(): Promise<{
   return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, calls };
 }
 
-// A service whose workflow names what identifies a request in traced, and
+// A service whose workflow names what identifies a request in Telemetry, and
 // whose step fails for an order it can't find: with capture on, the spans
 // that failed hold what the run was given, masked by its Params (OBS-013,
 // OBS-014). Its step's Result says what its value holds, nothing sensitive,
@@ -469,7 +467,7 @@ const DETAILED = `Service
       card: string
         sensitive = true
     Result: any
-    traced
+    Telemetry
       order = {{ params.id }}
       card = {{ params.card }}
       found = {{ state.find?.name }}
@@ -483,15 +481,55 @@ const DETAILED = `Service
           name: string
           nullable = true
         resolver = {{ [{ id: 1, name: "Kettle" }].find((order) => order.id === params.id) ?? null }}
-        traced
+        Telemetry
           name = {{ state.find.name }}
       AssertStep(known)
         condition = {{ state.find !== null }}
         message = "Every order asked for exists"
 `;
 
-// A listener whose traced is a map, and a route whose traced is one too
-// (OBS-013), which refuses an order that isn't there with a 404, and a
+// A script written before Telemetry: a listener's list of its session's
+// values, and the maps of a route and a workflow, which `tessere validate`
+// refuses (DSL-141).
+const OLD = `Service
+  name = "old"
+
+  Config
+    port = %env(PORT, "8080")%
+
+  HttpListener(api)
+    Session
+      requestId = {{ request.headers["x-request-id"] }}
+    traced = ["requestId"]
+    Config
+      port = {{ config.port }}
+    Routes
+      Route(order)
+        method = "GET"
+        path = "/orders/{id}"
+        traced
+          order = {{ Number(request.params.id) }}
+        Handlers
+          Handler
+            Workflow(@order)
+              params
+                id = {{ Number(request.params.id) }}
+            Responders
+              Responder
+                body = {{ workflow }}
+
+  Workflow(order)
+    Params
+      id: integer
+    Result: any
+    traced
+      order = {{ params.id }}
+    Steps
+      DataStep(order)
+        resolver = {{ params.id }}
+`;
+
+// A listener with Telemetry, and a route with Telemetry too (OBS-013), which refuses an order that isn't there with a 404, and a
 // request that no route takes.
 const LISTENING = `Service
   name = "listening"
@@ -504,7 +542,7 @@ const LISTENING = `Service
       port = {{ config.port }}
     Session
       requestId = {{ request.headers["x-request-id"] }}
-    traced
+    Telemetry
       requestId = {{ session.requestId }}
       client = {{ request.headers["x-client"] }}
 
@@ -512,7 +550,7 @@ const LISTENING = `Service
       Route(order)
         method = "GET"
         path = "/orders/{id}"
-        traced
+        Telemetry
           order = {{ Number(request.params.id) }}
           status = {{ workflow.status }}
 
@@ -912,7 +950,7 @@ describe('telemetry', () => {
       'tessere.session.correlationId': 'c-1',
     });
     expect(onSpan['tessere.session.id']).toEqual(expect.any(String));
-    // The customer, which the list doesn't name, goes on the span too (OBS-017).
+    // The customer goes on the span too (OBS-017).
     expect(onSpan['tessere.session.customer']).toBe('Ada');
 
     type Logs = { resourceLogs: { scopeLogs: { logRecords: OtlpLogRecord[] }[] }[] };
@@ -1028,7 +1066,7 @@ describe('telemetry', () => {
     expect(new Set(servers.map((server) => attributesOf(server.attributes)['tessere.session.id'])).size).toBe(2);
   });
 
-  it('puts the values a workflow names in traced on its spans, and captures those of the spans that failed', async () => {
+  it('puts the values a workflow names in Telemetry on its spans, and captures those of the spans that failed', async () => {
     const collector = await serve(() => ({ status: 200, type: 'application/json', body: '{}' }));
     closing.push(
       () =>
@@ -1087,27 +1125,27 @@ describe('telemetry', () => {
       .map(({ attributes }) => attributesOf(attributes));
     const [found, missing] = runs;
     expect(found).toMatchObject({
-      'tessere.traced.order': 1,
-      'tessere.traced.card': '‹sensitive›',
-      'tessere.traced.found': 'Kettle',
+      'tessere.telemetry.order': 1,
+      'tessere.telemetry.card': '‹sensitive›',
+      'tessere.telemetry.found': 'Kettle',
       // A literal, and a template that reads nothing sensitive, as they are.
-      'tessere.traced.stage': 'checkout',
-      'tessere.traced.label': 'order 1',
-      'tessere.traced.paid': '‹sensitive›',
+      'tessere.telemetry.stage': 'checkout',
+      'tessere.telemetry.label': 'order 1',
+      'tessere.telemetry.paid': '‹sensitive›',
     });
     // Under failed, the run that completed captures nothing.
     expect(found).not.toHaveProperty('tessere.params');
     expect(missing).toMatchObject({
-      'tessere.traced.order': 2,
-      'tessere.traced.card': '‹sensitive›',
+      'tessere.telemetry.order': 2,
+      'tessere.telemetry.card': '‹sensitive›',
       'tessere.params': '{"id":2,"card":"‹sensitive›"}',
     });
-    expect(missing).not.toHaveProperty('tessere.traced.found');
-    expect(finds[0]).toMatchObject({ 'tessere.traced.name': 'Kettle' });
+    expect(missing).not.toHaveProperty('tessere.telemetry.found');
+    expect(finds[0]).toMatchObject({ 'tessere.telemetry.name': 'Kettle' });
     // The step that succeeded captures no output, and its value that failed
     // records nothing.
     expect(finds[1]).not.toHaveProperty('tessere.output');
-    expect(finds[1]).not.toHaveProperty('tessere.traced.name');
+    expect(finds[1]).not.toHaveProperty('tessere.telemetry.name');
     // The assertion that failed captures what its condition read, and the
     // one that held nothing, under failed.
     const known = spans
@@ -1118,7 +1156,7 @@ describe('telemetry', () => {
     expect(JSON.stringify(spans)).not.toContain('4111-1111');
   });
 
-  it('puts the values a listener and its route name in traced on their spans, and captures what a refused request received and answered', async () => {
+  it('puts the values a listener and its route name in Telemetry on their spans, and captures what a refused request received and answered', async () => {
     const collector = await serve(() => ({ status: 200, type: 'application/json', body: '{}' }));
     closing.push(
       () =>
@@ -1182,11 +1220,15 @@ describe('telemetry', () => {
       .map(({ attributes }) => attributesOf(attributes));
     const [found, missing, unmatched] = requests;
     for (const request of requests) {
-      expect(request).toMatchObject({ 'tessere.traced.requestId': 'r-1', 'tessere.traced.client': 'shop' });
+      expect(request).toMatchObject({
+        'tessere.session.requestId': 'r-1',
+        'tessere.telemetry.requestId': 'r-1',
+        'tessere.telemetry.client': 'shop',
+      });
     }
     expect(routes).toEqual([
-      expect.objectContaining({ 'tessere.traced.order': 1, 'tessere.traced.status': 'open' }),
-      expect.objectContaining({ 'tessere.traced.order': 9, 'tessere.traced.status': 'missing' }),
+      expect.objectContaining({ 'tessere.telemetry.order': 1, 'tessere.telemetry.status': 'open' }),
+      expect.objectContaining({ 'tessere.telemetry.order': 9, 'tessere.telemetry.status': 'missing' }),
     ]);
     // Under failed, only the request that its route refused captures what it
     // received and answered; the one that no route takes doesn't.
@@ -1397,13 +1439,13 @@ describe('telemetry', () => {
     });
   });
 
-  it("refuses a listener's traced value that reads a query parameter of OBS-012, or whose Mustache section hides what it reads", async () => {
-    const traced = `    traced
+  it("refuses a listener's Telemetry value that reads a query parameter of OBS-012, or whose Mustache section hides what it reads", async () => {
+    const telemetry = `    Telemetry
       requestId = {{ session.requestId }}
       client = {{ request.headers["x-client"] }}
 `;
-    if (!LISTENING.includes(traced)) {
-      throw new Error("The script's traced map changed");
+    if (!LISTENING.includes(telemetry)) {
+      throw new Error("The script's Telemetry changed");
     }
     const dir = await mkdtemp(join(tmpdir(), 'tessere-telemetry-'));
     closing.push(() => rm(dir, { recursive: true, force: true }));
@@ -1411,8 +1453,8 @@ describe('telemetry', () => {
     await writeFile(
       script,
       LISTENING.replace(
-        traced,
-        `    traced
+        telemetry,
+        `    Telemetry
       token = {{ request.query.Access_Token }}
       auth = (mus){{ {{#config}}{{request.headers.authorization}}{{/config}} }}
       page = {{ request.query.page }}
@@ -1426,12 +1468,55 @@ describe('telemetry', () => {
         {
           code: 'DSL_NOT_ALLOWED',
           message:
-            'This expression reads request.query.Access_Token, which is or holds a query parameter that holds credentials or a signature, such as token: a traced value never reads one, nor all of request.query, so name another parameter, such as page',
+            'This expression reads request.query.Access_Token, which is or holds a query parameter that holds credentials or a signature, such as token: a Telemetry value never reads one, nor all of request.query, so name another parameter, such as page',
         },
         {
           code: 'DSL_NOT_ALLOWED',
           message:
             "What this expression reads can't be told, as inside a template's section, so it may read what holds credentials at request.headers, request.query, and its span would record it as REDACTED: read each value where it can be told, such as outside a section",
+        },
+      ]);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it('refuses the old traced, a map and a list, with what to write instead and a fix (DSL-141)', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'tessere-telemetry-'));
+    closing.push(() => rm(dir, { recursive: true, force: true }));
+    const script = join(dir, 'index.tess');
+    await writeFile(script, OLD);
+    const runtime = await Runtime.create(distribution, { env: { LOG_LEVEL: 'fatal', PORT: '8080' } });
+    try {
+      const { diagnostics } = await runtime.validate(script);
+      expect(
+        diagnostics.map(({ code, message, location, fixes }) => ({
+          code,
+          message,
+          line: location?.line,
+          fixes: (fixes ?? []).map(({ title, edits }) => ({ title, texts: edits.map(({ text }) => text) })),
+        })),
+      ).toEqual([
+        {
+          code: 'DSL_UNKNOWN_ATTRIBUTE',
+          message:
+            "HttpListener has no 'traced': its span no longer names the session's values, since every span of its run holds them all, as tessere.session.<name>. Remove it",
+          line: 9,
+          fixes: [{ title: "Remove 'traced'", texts: [''] }],
+        },
+        {
+          code: 'DSL_UNKNOWN_ATTRIBUTE',
+          message:
+            "Route has no 'traced': it is now written Telemetry, a block of Tessere's, as Session is, with the same values below it",
+          line: 16,
+          fixes: [{ title: "Change to 'Telemetry'", texts: ['Telemetry'] }],
+        },
+        {
+          code: 'DSL_UNKNOWN_ATTRIBUTE',
+          message:
+            "Workflow has no 'traced': it is now written Telemetry, a block of Tessere's, as Session is, with the same values below it",
+          line: 31,
+          fixes: [{ title: "Change to 'Telemetry'", texts: ['Telemetry'] }],
         },
       ]);
     } finally {

@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { parse } from 'yaml';
+import { completeManifest } from './Complete';
 import type { Manifest } from './Manifest';
 
 function messageOf(error: unknown): string {
@@ -62,13 +63,15 @@ export async function readPackage(name: string, from: string): Promise<PackageIn
 
 /**
  * Reads the component manifest of an installed package: the YAML file its
- * `package.json` names under `tessere.manifest` (CORE-016). The package's code
- * is not loaded (CORE-017).
+ * `package.json` names under `tessere.manifest` (CORE-016), completed with
+ * the `Telemetry` of each type marked `span` (CORE-056, `completeManifest`).
+ * The package's code is not loaded (CORE-017).
  *
  * @param name The package name, such as `@tessere/listener-http`.
  * @param from A file the package is found from, as Node.js finds packages for
  *   a file there, such as a distribution's `services.yaml`.
- * @throws Error if the package cannot be found or has no component manifest.
+ * @throws Error if the package cannot be found or has no component manifest,
+ *   or if its manifest declares what is Tessere's (CORE-056).
  */
 export async function readManifest(name: string, from: string): Promise<Manifest> {
   const { directory, metadata } = await readPackage(name, from);
@@ -76,7 +79,7 @@ export async function readManifest(name: string, from: string): Promise<Manifest
   if (path === undefined) {
     throw new Error(`The package '${name}' has no component manifest`);
   }
-  return parse(await readFile(join(directory, path), 'utf8')) as Manifest;
+  return completeManifest(parse(await readFile(join(directory, path), 'utf8')) as Manifest, name);
 }
 
 /**

@@ -228,7 +228,7 @@ export interface IStep {
   getAssertion?(): IResolver | undefined;
   /**
    * The values, by name, that the step's span records once the step is done
-   * (OBS-013), from its `traced` attribute; the runner evaluates them, only
+   * (OBS-013), from its `Telemetry`; the runner evaluates them, only
    * while the span is recording. Undefined, or not implemented, for none.
    */
   getTraced?(): Readonly<Record<string, IResolver>> | undefined;

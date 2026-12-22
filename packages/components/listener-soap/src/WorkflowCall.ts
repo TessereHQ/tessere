@@ -19,7 +19,7 @@ export class WorkflowCall {
    * @param source Where the call is written, which its debug point is at
    *   (`$source`).
    * @param target What it calls, `$target`, whose `Result` says what of its
-   *   result a `traced` map masks (OBS-013). Undefined for a call written in
+   *   result a `Telemetry` masks (OBS-013). Undefined for a call written in
    *   code without it, whose result nothing masks.
    */
   constructor(

@@ -89,13 +89,11 @@ export type KafkaListenerOptions = {
   /** The session mapping (EXC-004), from `message`. Undefined for none. */
   readonly session?: IResolver | undefined;
   /**
-   * What also goes on the span of each message (LSN-011, OBS-013): a list of
-   * the names of the session's values, each as `tessere.session.<name>`,
-   * beside its id; or a map of values, by name, each as
-   * `tessere.traced.<name>`, resolved once the message is handled, from
-   * `message` and `session`. Undefined for none.
+   * The listener's `Telemetry`: values, by name, that the span of each
+   * message records as `tessere.telemetry.<name>` (OBS-013), resolved once
+   * the message is handled, from `message` and `session`. Undefined for none.
    */
-  readonly traced?: readonly string[] | Readonly<Record<string, IResolver>> | undefined;
+  readonly traced?: Readonly<Record<string, IResolver>> | undefined;
   /**
    * For each message it handles, a consumer span of the listener's, with a
    * span inside it for each route tried, and its duration (OBS-003, OBS-004,
@@ -127,7 +125,7 @@ export type KafkaListenerEvent =
   | 'message.retried'
   | 'message.rejected'
   | 'message.failed'
-  | 'traced.failed';
+  | 'telemetry.failed';
 
 /** How a message's handling ended, as `inject` gives it, and what the listener does next with it. */
 export type KafkaReply = {
@@ -190,7 +188,7 @@ type Spans = { readonly message: ISpan; readonly route: ISpan };
 
 const TYPE = 'KafkaListener';
 // Where a message's headers are, for its expressions, whose headers of
-// OBS-012 no traced value records.
+// OBS-012 no Telemetry value records.
 const HEADERS = ['message.headers'];
 const headerMasked = headerMask(HEADERS);
 const DEFAULT_CONCURRENCY = 10;
@@ -224,12 +222,6 @@ function capturedPart(bytes: Uint8Array | null, read: unknown, format: KafkaForm
     return undefined;
   }
   return format === 'base64' || unread ? capturedBody(bytes) : capturedBody(read);
-}
-
-// Whether a listener's `traced` is a list of the session's names, rather
-// than a map of values.
-function isList(traced: KafkaListenerOptions['traced']): traced is readonly string[] {
-  return Array.isArray(traced);
 }
 
 function since(start: number): number {
@@ -297,10 +289,7 @@ export class KafkaListener implements IListener, IInjectable {
   private readonly telemetry: ITelemetry;
   private readonly debug: IDebugger;
   private readonly durations: IHistogram;
-  // What `traced` gives: the session's names, as a list, or values, as a map.
-  private readonly tracedList: readonly string[] | undefined;
-  private readonly tracedMap: Readonly<Record<string, IResolver>> | undefined;
-  // Evaluates the traced maps of the listener and of its routes (OBS-013).
+  // Evaluates the Telemetry of the listener and of its routes (OBS-013).
   private readonly tracedMaps: TracedMaps<TracedBlock & { readonly called?: Callees }>;
   private routes: KafkaRoute[] = [];
   // The routes of each topic, in the order the script gives them.
@@ -369,14 +358,12 @@ export class KafkaListener implements IListener, IInjectable {
       description: 'How long handling a message of Kafka takes',
       duration: true,
     });
-    this.tracedList = isList(options.traced) ? options.traced : undefined;
-    this.tracedMap = isList(options.traced) ? undefined : options.traced;
     this.tracedMaps = new TracedMaps(this.telemetry, {
       failed: (data) => {
-        this.events.emit('traced.failed', data);
+        this.events.emit('telemetry.failed', data);
       },
-      // What reads a header of OBS-012, and, in a map that reads what a
-      // call gave back, what the Result of its workflow or agent marks
+      // What reads a header of OBS-012, and, in a Telemetry that reads
+      // what a call gave back, what the Result of its workflow or agent marks
       // sensitive.
       mask: (resolver, block) =>
         headerMasked(resolver) ?? (block.called === undefined ? undefined : calledMask(resolver, block.called)),
@@ -650,7 +637,7 @@ export class KafkaListener implements IListener, IInjectable {
   // routes of its topic are tried in it, each in a span of its own, so a
   // message no route takes has one too. The listener emits its own events in
   // it, whatever route's span is current. Once the message is handled, the
-  // span gets the values of the listener's traced map (OBS-013), and what it
+  // span gets the values of the listener's Telemetry (OBS-013), and what it
   // captures of `requests` (OBS-014).
   private async process(context: ListenerContext, message: ConsumedMessage, mode: Mode): Promise<Decision> {
     const routes = this.byTopic.get(message.topic) ?? [];
@@ -765,14 +752,15 @@ export class KafkaListener implements IListener, IInjectable {
           }
           return decision;
         } finally {
-          // The listener's map reads the message as it was read, whatever
-          // route took it, if any.
-          if (this.tracedMap !== undefined) {
+          // The listener's Telemetry reads the message as it was read,
+          // whatever route took it, if any.
+          const traced = this.options.traced;
+          if (traced !== undefined) {
             const named = this.named ?? blockSpan(TYPE, this.id);
             const { config, session } = execution.values();
             await this.tracedMaps.record(
               span,
-              { key: this, type: TYPE, id: this.id, name: named.name, traced: this.tracedMap },
+              { key: this, type: TYPE, id: this.id, name: named.name, traced },
               { config, session, message: value },
             );
           }
@@ -782,10 +770,10 @@ export class KafkaListener implements IListener, IInjectable {
     });
   }
 
-  // Gives a route's span the values of its traced map (OBS-013), once the
+  // Gives a route's span the values of its Telemetry (OBS-013), once the
   // message is handled, in the scope of its call: `message`, `session`,
   // `config`, and `workflow` or `agent`, the result of what it called, once
-  // it has one. `vars` is there, undefined, as no scope of `traced` has it.
+  // it has one. `vars` is there, undefined, as no scope of `Telemetry` has it.
   private async traceRoute(route: KafkaRoute, span: ISpan, execution: Execution): Promise<void> {
     const map = route.getTraced();
     if (map === undefined || !span.isRecording()) {
@@ -853,7 +841,7 @@ export class KafkaListener implements IListener, IInjectable {
         'messaging.kafka.offset': message.offset,
         'messaging.consumer.group.name': this.config.groupId,
         'messaging.message.body.size': message.value?.byteLength ?? 0,
-        ...sessionAttributes(execution.session, this.tracedList),
+        ...sessionAttributes(execution.session),
       },
     });
   }

@@ -82,7 +82,7 @@ export class Watcher {
    * @param source Where the watcher is written, which the debug points of the
    *   changes it handles are at (`$source`).
    * @param traced Values, by name, that the watcher's span records as
-   *   `tessere.traced.<name>`, once a change it handles is handled (OBS-013).
+   *   `tessere.telemetry.<name>`, once a change it handles is handled (OBS-013).
    *   Undefined for none.
    * @throws Error unless exactly one of `workflow` and `agent` is given, or
    *   if a pattern is not one, or a kind of change is not one.
@@ -147,7 +147,7 @@ export class Watcher {
     return this.call;
   }
 
-  /** Its `traced` map, if it has one (OBS-013). */
+  /** Its `Telemetry`, if it has one (OBS-013). */
   getTraced(): Readonly<Record<string, IResolver>> | undefined {
     return this.traced;
   }

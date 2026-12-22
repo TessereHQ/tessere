@@ -173,13 +173,12 @@ Each request is handled in an execution of its own, whose session ties its log r
 HttpListener(api)
   Session
     requestId = {{ request.headers["x-request-id"] }}
-  traced = ["requestId"]
   // ...
 ```
 
 Every record of the request holds these values in its `session`, beside the `id`, as in `session.requestId`. A value that is undefined, such as a header the request doesn't have, is left out, and `id` can't be one of yours: `tessere validate` refuses it. If the block fails, the request is still handled, with only the session's `id`, and the listener reports `session.unmapped`. Workflows can't read the session: pass what a workflow needs through the handler's `params`.
 
-While telemetry is on, each request's span has the session's `id`, as `tessere.session.id`. So does every other span of the request's run, with each value of the `Session`, as `tessere.session.<name>`, so that a trace can be found by it: `requestId` above is on them as `tessere.session.requestId`. Keep credentials, and personal data you don't want in traces, out of the `Session`. Written as a map, as `traced` with `client = {{ request.headers["x-client"] }}` below it, it puts values of your own on the span instead, as `tessere.traced.<name>`, and a `Route` takes such a map for its own span. While the operator captures `requests`, a request answered with a 4xx, or one that failed, also carries its query, the headers the operator names, and the bodies of the request and the response. While the operator captures `conditions`, the span of a responder or a validator with a `condition` carries what it read, as `tessere.condition.reads`, with `vars`, credentials and what a workflow's `Result` marks `sensitive` masked.
+While telemetry is on, each request's span has the session's `id`, as `tessere.session.id`. So does every other span of the request's run, with each value of the `Session`, as `tessere.session.<name>`, so that a trace can be found by it: `requestId` above is on them as `tessere.session.requestId`. Keep credentials, and personal data you don't want in traces, out of the `Session`. A `Telemetry` block, with values such as `client = {{ request.headers["x-client"] }}` below it, puts values of your own on the request's span, as `tessere.telemetry.<name>`, and a `Route` takes a `Telemetry` for its own span. While the operator captures `requests`, a request answered with a 4xx, or one that failed, also carries its query, the headers the operator names, and the bodies of the request and the response. While the operator captures `conditions`, the span of a responder or a validator with a `condition` carries what it read, as `tessere.condition.reads`, with `vars`, credentials and what a workflow's `Result` marks `sensitive` masked.
 
 ### When something goes wrong
 

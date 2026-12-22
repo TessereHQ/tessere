@@ -11,6 +11,17 @@ types:
     # It runs in every worker of a service that runs on several: each
     # connection reaches one of them, and nothing is kept between calls.
     workers: all
+    # Its Telemetry is read once each call is answered, while its span
+    # records (OBS-013, CORE-056). `headers` says where the HTTP headers are,
+    # whose credentials no value may read (OBS-012).
+    span:
+      scope: [request, headers, httpHeaders, soap, security, addressing, client, session]
+      headers: [httpHeaders]
+      description: >-
+        They read the call as it came in, as `Session` does, and `session`, such as
+        `client = {{ httpHeaders["x-client"] }}`, once the call is answered. Name what a trace is found by, or what
+        explains it. A value never reads `vars`, nor an HTTP header that holds credentials, such as `authorization`; one
+        that reads the username token's password is recorded as `REDACTED`.
     schema:
       type: object
       properties:
@@ -28,27 +39,6 @@ types:
             expression: runtime
             scope: [request, headers, httpHeaders, soap, security, addressing, client]
             reservedKeys: [id]
-        # A list of the session values that also go on spans (LSN-011), or a
-        # map of values, which the listener evaluates once each call is
-        # answered, while its span records (OBS-013). `headers` says where the
-        # HTTP headers are, whose credentials no value may read (OBS-012).
-        traced:
-          type: [array, object]
-          items: { type: string, minLength: 1 }
-          additionalProperties: { x-tessere: { expression: runtime } }
-          description: >-
-            What also goes on the span of each call, while telemetry is on: a list of names of `Session` values, each
-            as `tessere.session.<name>` beside `tessere.session.id`, such as `traced = ["correlationId"]`; or a map of
-            values, each an expression, as `tessere.traced.<name>`, such as `client = {{ httpHeaders["x-client"] }}`,
-            which reads the call as it came in, as `Session` does, and `session`, once the call is answered. Name what
-            a trace is found by, or what explains it. A value never reads `vars`, nor an HTTP header that holds
-            credentials, such as `authorization`; one that reads the username token's password is recorded as
-            `REDACTED`. Give a name the same type everywhere, and no dot. An expression that fails records nothing, and
-            is reported once, as a warning; a name the `Session` doesn't give adds nothing.
-          x-tessere:
-            traced: true
-            scope: [request, headers, httpHeaders, soap, security, addressing, client, session]
-            headers: [httpHeaders]
         Config:
           type: object
           description: >-
@@ -358,20 +348,20 @@ types:
             document: { type: string, description: 'What was asked for, such as wsdl or xsd=1' }
             status: { type: integer }
             duration: { type: number, description: Milliseconds }
-      # A traced value that fails is told once for each block and name, so
+      # A Telemetry value that fails is told once for each block and name, so
       # that a mistake shows without a record for each call. The metric
-      # tessere.traced.failures counts every failure.
-      traced.failed:
+      # tessere.telemetry.failures counts every failure.
+      telemetry.failed:
         level: warn
-        message: A traced value failed
+        message: A Telemetry value failed
         description: >-
-          An expression of the listener's or a route's `traced` failed, so its span doesn't hold the value. It is
+          An expression of the listener's or a route's `Telemetry` failed, so its span doesn't hold the value. It is
           written the first time that block's value fails, and not again. The call isn't affected.
         data:
           type: object
           properties:
             block: { type: string, description: 'The block, as its span is named, such as `Route(place)`' }
-            name: { type: string, description: The name of the value in its `traced` }
+            name: { type: string, description: The name of the value in its `Telemetry` }
             location: { type: string, description: 'Where the expression is in the script: file:line:column' }
             error:
               type: object
@@ -446,7 +436,7 @@ types:
           Config,
           '@Logger',
           $events,
-          { description, session: Session, traced, telemetry: $telemetry, debug: $debug, source: $source },
+          { description, session: Session, traced: Telemetry, telemetry: $telemetry, debug: $debug, source: $source },
         ]
       # Routes and handlers refer to the listener-level handlers and
       # responders, the very instances, which the listener is given too, so
@@ -466,6 +456,15 @@ types:
         export: SoapRoute
         description: Serves one operation with its handlers, which run in order until one answers.
         id: required
+        # Its Telemetry is read once the call is answered, while the route's span
+        # records (OBS-013, CORE-056).
+        span:
+          headers: [httpHeaders]
+          description: >-
+            They read what the route's responders read, but `vars`: the call, `session`, and `workflow` or `agent`, such
+            as `sku = {{ request.sku }}`, once the call is answered. A value never reads an HTTP header that holds
+            credentials, such as `authorization`; one that reads the username token's password is recorded as
+            `REDACTED`.
         schema:
           type: object
           properties:
@@ -486,24 +485,10 @@ types:
                 a check of a username token, with or without a workflow, goes before the one that answers the others.
                 When none answers, the call is answered with a Receiver fault.
               items: { x-tessere: { component: { type: Handler } } }
-            # Evaluated once the call is answered, while the route's span
-            # records (OBS-013).
-            traced:
-              type: object
-              additionalProperties: { x-tessere: { expression: runtime } }
-              description: >-
-                Values that identify or explain the call, each an expression, which go on the route's span in a trace
-                as `tessere.traced.<name>`, such as `sku = {{ request.sku }}`. They read what the route's responders
-                read, but `vars`: the call, `session`, and `workflow` or `agent`, once the call is answered, while
-                telemetry is on and the trace is sampled. A value never reads an HTTP header that holds credentials,
-                such as `authorization`; one that reads the username token's password is recorded as `REDACTED`. Give a
-                name the same type everywhere, so that a trace view finds it, and no dot. An expression that fails
-                records nothing, and is reported once, as a warning.
-              x-tessere: { traced: true, headers: [httpHeaders] }
           required: [operation, Handlers]
           additionalProperties: false
         construct:
-          args: [$id, operation, Handlers, { description, source: $source, traced }]
+          args: [$id, operation, Handlers, { description, source: $source, traced: Telemetry }]
 
       # Inside a SoapListener, "Handler" means this type. It runs as an
       # HttpListener's handler does, without validators: the WSDL's schemas

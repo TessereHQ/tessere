@@ -186,10 +186,10 @@ describe('tracedValue', () => {
 });
 
 describe('tracedAttributes', () => {
-  it('gives each value as tessere.traced.<name>, and nothing for one that writes nothing', () => {
+  it('gives each value as tessere.telemetry.<name>, and nothing for one that writes nothing', () => {
     expect(tracedAttributes({ order: 3, stage: 'awaiting stock', missing: undefined, none: null })).toEqual({
-      'tessere.traced.order': 3,
-      'tessere.traced.stage': 'awaiting stock',
+      'tessere.telemetry.order': 3,
+      'tessere.telemetry.stage': 'awaiting stock',
     });
   });
 });

@@ -16,6 +16,7 @@ import {
   partialSchema,
   propertyOf,
   selectorsOf,
+  TELEMETRY,
 } from '@tessere/manifest';
 import type {
   ComponentSelector,
@@ -214,7 +215,7 @@ export type ValidateOptions = {
 };
 
 // Where the id of an `@id` reference is written, without its `@`.
-// The types a traced value can give that the DSL tells apart (DSL-140).
+// The types a value of a block's Telemetry can give that the DSL tells apart (DSL-140).
 type TracedType = 'string' | 'number' | 'boolean';
 
 function typeWord(type: TracedType): string {
@@ -322,7 +323,7 @@ class Validation {
   // first: the types each accepts, and the ids its blocks have used so far,
   // at any depth (WF-022).
   private readonly uniqueIds: UniqueIds[] = [];
-  // The type each name of a traced map gives where it is first given, if the
+  // The type each name of a Telemetry gives where it is first given, if the
   // DSL can tell, across the script (DSL-140).
   private readonly tracedTypes = new Map<string, { type: TracedType; location: SourceLocation | null }>();
   private readonly rootPlace: Place;
@@ -490,11 +491,19 @@ class Validation {
       this.checkKeysOf(node, schema);
       this.checkMissingRequests(node, schema);
     }
+    // A block's Telemetry, whose names are checked as those of an object
+    // that has the option (DSL-140).
+    const telemetry = !place.unresolved && schema?.['x-tessere']?.telemetry === true;
     node.attributes.forEach((attribute, index) => {
       const { name, value, location } = attribute;
-      const entered = this.enterEntry(name, 'attribute', node, location, schema, place, undefined, attribute.end);
+      const entered =
+        this.oldTraced(attribute, node, schema, place) ??
+        this.enterEntry(name, 'attribute', node, location, schema, place, undefined, attribute.end);
       const { property, inner } = this.withRequest(entered, node);
       const at = fixed.has(name) ? { ...inner, fixed: true } : inner;
+      if (telemetry) {
+        this.checkTracedName(name, value, at, location);
+      }
       // Config is evaluated top to bottom: only keys above this one exist yet.
       this.visitValue(
         value,
@@ -508,6 +517,76 @@ class Validation {
     for (const child of node.children) {
       this.visitEntry(child, node, schema, place);
     }
+  }
+
+  // The `traced` that a block wrote before its type took Telemetry (DSL-141),
+  // on a block whose type takes it and declares no `traced` of its own: an
+  // unknown attribute, with what to write instead, and its fix. Undefined
+  // for any other attribute, which is checked as any other.
+  private oldTraced(
+    attribute: Attribute,
+    node: Node,
+    schema: ManifestSchema | undefined,
+    place: Place,
+  ): { property: undefined; inner: Place } | undefined {
+    const { name, value, location } = attribute;
+    if (
+      name !== 'traced' ||
+      place.unresolved ||
+      place.data ||
+      schema?.properties === undefined ||
+      Object.hasOwn(schema.properties, name) ||
+      schema.properties[TELEMETRY]?.['x-tessere']?.telemetry !== true
+    ) {
+      return undefined;
+    }
+    if (value instanceof ListValue) {
+      // A list named values of the session, which every span of the run now
+      // holds: deleted, with its items.
+      const last = attribute.end?.line ?? location?.line;
+      this.report(
+        'DSL_UNKNOWN_ATTRIBUTE',
+        `${node.name} has no 'traced': its span no longer names the session's values, since every span of its run holds them all, as tessere.session.<name>. Remove it`,
+        location,
+        'error',
+        location === null || last === undefined
+          ? []
+          : [
+              {
+                title: "Remove 'traced'",
+                edits: [
+                  {
+                    location: { ...location, column: 0, end: { line: last + 1, column: 0 } },
+                    text: '',
+                  },
+                ],
+              },
+            ],
+      );
+    } else {
+      // A map is written with its values below its name (DSL-128), as a data
+      // child is, so renaming its line is the whole fix.
+      this.report(
+        'DSL_UNKNOWN_ATTRIBUTE',
+        `${node.name} has no 'traced': it is now written ${TELEMETRY}, a block of Tessere's, as Session is, with the same values below it`,
+        location,
+        'error',
+        location === null || !(value instanceof ObjectValue)
+          ? []
+          : [
+              {
+                title: `Change to '${TELEMETRY}'`,
+                edits: [
+                  {
+                    location: { ...location, end: { line: location.line, column: location.column + name.length } },
+                    text: TELEMETRY,
+                  },
+                ],
+              },
+            ],
+      );
+    }
+    return { property: undefined, inner: { ...place, unresolved: true } };
   }
 
   private visitEntry(child: Node, parent: Node, schema: ManifestSchema | undefined, place: Place): void {
@@ -760,7 +839,7 @@ class Validation {
 
   // The names whose shape a schema block gives inside a block or a property
   // (DSL-094), such as a workflow's `params`, or the `workflow` a handler's
-  // responders read; and what the checks of traced maps know of them, with
+  // responders read; and what the checks of Telemetry know of them, with
   // the names and schema blocks around whose schemas mark a value sensitive
   // (DSL-140).
   private withShapes(place: Place, schema: ManifestSchema | undefined, node: Node): Place {
@@ -1689,7 +1768,7 @@ class Validation {
       if (!place.unresolved && schema !== undefined) {
         this.checkObjectKeys(value, schema, path, location);
       }
-      const traced = !place.unresolved && schema?.['x-tessere']?.traced === true;
+      const traced = !place.unresolved && schema?.['x-tessere']?.telemetry === true;
       for (const entry of value.entries) {
         const property = propertyOf(schema, entry.name);
         const inner = enter(place, property);
@@ -1701,15 +1780,15 @@ class Validation {
     }
   }
 
-  // A name of a block's traced map (DSL-140): one segment of
-  // `tessere.traced.<name>`, without a dot, and of one type across the
+  // A name of a block's Telemetry (DSL-140): one segment of
+  // `tessere.telemetry.<name>`, without a dot, and of one type across the
   // script, where the DSL can tell it, so that a trace view that searches a
   // name by its type finds every span that gives it.
   private checkTracedName(name: string, value: AttributeValue, place: Place, location: SourceLocation | null): void {
     if (name.includes('.')) {
       this.report(
         'DSL_INVALID_VALUE',
-        `The traced name '${name}' has a dot: each name is one part of tessere.traced.<name>, such as 'orderId'`,
+        `The ${TELEMETRY} name '${name}' has a dot: each name is one part of tessere.telemetry.<name>, such as 'orderId'`,
         location,
       );
       return;
@@ -1725,14 +1804,14 @@ class Validation {
       const where = first.location === null ? 'elsewhere' : `at ${placeIn(first.location)}`;
       this.report(
         'DSL_EXPRESSION_WARNING',
-        `The traced value '${name}' gives ${typeWord(type)} here, and ${typeWord(first.type)} ${where}: a trace view finds a name by its type, so give it one type everywhere`,
+        `The ${TELEMETRY} value '${name}' gives ${typeWord(type)} here, and ${typeWord(first.type)} ${where}: a trace view finds a name by its type, so give it one type everywhere`,
         location,
         'warning',
       );
     }
   }
 
-  // The type a value of a traced map gives, where the DSL can tell: a
+  // The type a value of a block's Telemetry gives, where the DSL can tell: a
   // literal's, a template's, which is text, and that of an expression that
   // only reads a path whose shape a schema gives (DSL-094).
   private tracedType(value: AttributeValue, place: Place): TracedType | undefined {
@@ -2122,9 +2201,9 @@ class Validation {
     }
   }
 
-  // What an expression of a traced map reads (DSL-140): never `vars`,
+  // What an expression of a Telemetry reads (DSL-140): never `vars`,
   // which holds what a script keeps from an event, such as a token, and
-  // which no scope of `traced` has, refused once, here, rather than as a
+  // which no scope of `Telemetry` has, refused once, here, rather than as a
   // name out of scope; never a header of OBS-012, nor all of an event's
   // headers, where the map's `headers` say they are, nor a query parameter
   // of OBS-012, nor all of the query, where its `query` says it is, nor
@@ -2144,7 +2223,7 @@ class Validation {
     if (names.delete('vars')) {
       this.report(
         'DSL_NOT_ALLOWED',
-        'A traced value never reads vars, which holds what a script keeps of an event, such as a token: name what identifies the work instead',
+        `A ${TELEMETRY} value never reads vars, which holds what a script keeps of an event, such as a token: name what identifies the work instead`,
         location,
       );
     }
@@ -2153,7 +2232,7 @@ class Validation {
     if (credentials.length > 0) {
       this.report(
         'DSL_NOT_ALLOWED',
-        `This expression reads ${listOf(credentials)}, which is or holds a header that holds credentials or a client's address, such as authorization: a traced value never reads one, nor all of ${listOf(headers)}, so name another header, such as x-request-id`,
+        `This expression reads ${listOf(credentials)}, which is or holds a header that holds credentials or a client's address, such as authorization: a ${TELEMETRY} value never reads one, nor all of ${listOf(headers)}, so name another header, such as x-request-id`,
         location,
       );
     }
@@ -2162,7 +2241,7 @@ class Validation {
     if (parameters.length > 0) {
       this.report(
         'DSL_NOT_ALLOWED',
-        `This expression reads ${listOf(parameters)}, which is or holds a query parameter that holds credentials or a signature, such as token: a traced value never reads one, nor all of ${listOf(query)}, so name another parameter, such as page`,
+        `This expression reads ${listOf(parameters)}, which is or holds a query parameter that holds credentials or a signature, such as token: a ${TELEMETRY} value never reads one, nor all of ${listOf(query)}, so name another parameter, such as page`,
         location,
       );
     }
@@ -2173,7 +2252,7 @@ class Validation {
     if (credentialReads.length > 0) {
       this.report(
         'DSL_NOT_ALLOWED',
-        `This expression reads ${listOf(credentialReads)}, which is or holds a value that holds credentials, such as a cookie: a traced value never reads one at ${listOf(credentialPaths)}, nor all of them`,
+        `This expression reads ${listOf(credentialReads)}, which is or holds a value that holds credentials, such as a cookie: a ${TELEMETRY} value never reads one at ${listOf(credentialPaths)}, nor all of them`,
         location,
       );
     }

@@ -76,7 +76,7 @@ export type AgentEvent =
   | 'tool.completed'
   | 'tool.failed'
   | 'message.generated'
-  | 'traced.failed';
+  | 'telemetry.failed';
 
 /** An agent's `Params` block (WF-002, WF-045): what its parameters must match, and the rules they must meet. */
 export type AgentParams = WorkflowParams;
@@ -201,7 +201,7 @@ export class Agent implements IWorkflow {
   // `prompt`, with those parameters, which its `Params` mask in what a
   // model's span shows of them.
   private readonly paramsPrompts = new WeakMap<ModelMessage, unknown>();
-  // Evaluates its traced map (OBS-013).
+  // Evaluates its Telemetry (OBS-013).
   private readonly tracedMaps: TracedMaps;
   private readonly logLevel: LogLevel | undefined;
   private readonly tools: readonly AgentTool[];
@@ -239,9 +239,10 @@ export class Agent implements IWorkflow {
    *   frame, with points at its start, each turn and reply, each tool and
    *   its end, and its end, and its timeout leaves out the time it spends
    *   paused (DBG-011, DBG-016).
-   * @param traced Values, by name, that the span of each run records once
-   *   it is done (OBS-013), resolved with `config`, `params` and `result`,
-   *   the answer, undefined for a run that failed. Undefined for none.
+   * @param traced Its `Telemetry`: values, by name, that the span of each
+   *   run records once it is done (OBS-013), resolved with `config`, `params`
+   *   and `result`, the answer, undefined for a run that failed. Undefined for
+   *   none.
    * @throws Error if a schema is not valid, or `logLevel` is not a level.
    */
   constructor(
@@ -292,7 +293,7 @@ export class Agent implements IWorkflow {
     };
     this.tracedMaps = new TracedMaps(telemetry, {
       failed: (data) => {
-        events.emit('traced.failed', data);
+        events.emit('telemetry.failed', data);
       },
       mask: (resolver) => (this.isMasked(resolver) ? SENSITIVE_MASK : undefined),
     });
@@ -337,8 +338,8 @@ export class Agent implements IWorkflow {
    * anything `sensitive`: what its answer may repeat, since the model reads
    * its parameters and its tools' results, and what an expression that
    * reads all its scope may read. Its signature says so to its callers,
-   * such as a listener's route or a workflow's step, whose `traced` maps
-   * read its answer (OBS-013). The tools of a connector say nothing of what
+   * such as a listener's route or a workflow's step, whose `Telemetry`
+   * reads its answer (OBS-013). The tools of a connector say nothing of what
    * they give, so they count as holding nothing.
    */
   holdsSensitive(): boolean {
@@ -535,7 +536,7 @@ export class Agent implements IWorkflow {
       }
       throw error;
     } finally {
-      // The run's traced values, once it is done, also when it failed, with
+      // The run's Telemetry values, once it is done, also when it failed, with
       // its answer if it has one (OBS-013).
       if (on && this.traced !== undefined) {
         this.named ??= this.spanOf();
@@ -549,7 +550,7 @@ export class Agent implements IWorkflow {
     }
   }
 
-  // Whether a value of the agent's traced map is recorded as ‹sensitive›:
+  // Whether a value of the agent's Telemetry is recorded as ‹sensitive›:
   // its expression reads a path of `params` that its `Params` mark
   // sensitive, or of `result` that its `Result` marks sensitive, or, where
   // the Result doesn't say what the answer holds, none at all or `any`,

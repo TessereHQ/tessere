@@ -20,8 +20,9 @@ AmqpListener(print-room)
   // In each log record of the message's run, and on each of its spans while telemetry is on.
   Session
     job = {{ message.value?.job }}
-  // On the message's span from its start too.
-  traced = ["job"]
+  // On the message's span, as tessere.telemetry.subject.
+  Telemetry
+    subject = {{ message.subject }}
   Routes
     Route(approved)
       address = {{ config.amqp.jobs }}
@@ -42,7 +43,7 @@ AmqpListener(print-room)
       // ...
 ```
 
-While telemetry is on, every span of the message's run holds the session's values, each as `tessere.session.<name>`, so keep credentials, and personal data you don't want in traces, out of the `Session`. Written as a map, `traced` puts values of your own on the message's span, such as `subject = {{ message.subject }}`, and a `Route` takes one for its own span, such as `job = {{ message.value.job }}`. Never name personal data, nor read a property that holds credentials, such as `authorization`, which `validate` refuses.
+While telemetry is on, every span of the message's run holds the session's values, each as `tessere.session.<name>`, so keep credentials, and personal data you don't want in traces, out of the `Session`. A `Telemetry` block puts values of your own on the message's span, as `tessere.telemetry.<name>`, such as `subject` above, and a `Route` takes one for its own span, such as `job = {{ message.value.job }}`. Never name personal data, nor read a property that holds credentials, such as `authorization`, which `validate` refuses.
 
 ## The broker
 

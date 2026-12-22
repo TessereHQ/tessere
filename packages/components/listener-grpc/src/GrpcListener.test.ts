@@ -306,7 +306,7 @@ function listenerOf(
     responders?: GrpcResponder[];
     handlers?: GrpcHandler[];
     session?: IResolver;
-    traced?: readonly string[] | Readonly<Record<string, IResolver>>;
+    traced?: Readonly<Record<string, IResolver>>;
     debug?: RecordingDebugger;
     source?: SourceLocation;
   } = {},
@@ -1140,22 +1140,20 @@ describe('GrpcListener', () => {
     ]);
   });
 
-  it('puts the session values traced names on the span, and only those (LSN-011)', async () => {
+  it("puts the session's id on the span, and none of its values, which the engine gives every span (LSN-011)", async () => {
     const session = expr((values) => ({
       correlationId: (values as Values).metadata?.['x-correlation-id'],
       customer: 'Ada',
     }));
     const { resolve } = resolverOf(() => Promise.resolve({ orderId: 'o-1' }));
-    const client = await startOf(listenerOf({}, undefined, { session, traced: ['correlationId'] }), contextOf(resolve));
+    const client = await startOf(listenerOf({}, undefined, { session }), contextOf(resolve));
 
     await call(client, 'shop.v1.Orders/PlaceOrder', ORDER, [['x-correlation-id', 'c-1']]);
 
     const [span] = telemetry.spans;
-    expect(span?.attributes).toMatchObject({ 'tessere.session.id': 's1', 'tessere.session.correlationId': 'c-1' });
+    expect(span?.attributes).toMatchObject({ 'tessere.session.id': 's1' });
+    expect(span?.attributes).not.toHaveProperty(['tessere.session.correlationId']);
     expect(span?.attributes).not.toHaveProperty(['tessere.session.customer']);
-    expect(telemetry.measurements.flatMap(({ attributes }) => Object.keys(attributes))).not.toContain(
-      'tessere.session.correlationId',
-    );
   });
 
   it('records no telemetry while it is off', async () => {
@@ -1796,7 +1794,7 @@ describe('spans that mirror the script (OBS-011)', () => {
   });
 });
 
-// A resolver that says what it reads, as the builder's do, for a traced map
+// A resolver that says what it reads, as the builder's do, for a Telemetry
 // whose masks depend on it.
 const reading = (reads: readonly string[], fn: (values: Record<string, unknown>) => unknown): IResolver => ({
   ...expr(fn),
@@ -1917,18 +1915,7 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
     }
   });
 
-  it('keeps putting the session values that a list names on the span, as tessere.session.<name> (LSN-011)', async () => {
-    const session = expr((values) => ({ requestId: (values as Values).metadata?.['x-request-id'] }));
-    const listener = listenerOf({}, undefined, { session, traced: ['requestId'] });
-    await listener.inject(contextOf(outOfStockRun().resolve), { ...PLACE, metadata: METADATA });
-
-    expect(telemetry.spans[0]?.attributes).toMatchObject({ 'tessere.session.requestId': 'r-1' });
-    expect(Object.keys(telemetry.spans[0]?.attributes ?? {}).some((name) => name.startsWith('tessere.traced.'))).toBe(
-      false,
-    );
-  });
-
-  it("puts the values of the listener's map on its span, from the call as it came in and the session, and of a route's on the route's span", async () => {
+  it("puts the values of the listener's Telemetry on its span, from the call as it came in and the session, and of a route's on the route's span", async () => {
     const route = new GrpcRoute(
       'place',
       'shop.v1.Orders/PlaceOrder',
@@ -1956,25 +1943,23 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
 
     const [placedCall, unmatched] = telemetry.named('GrpcListener(orders)');
     expect(placedCall?.attributes).toMatchObject({
-      'tessere.traced.client': 'shop',
-      'tessere.traced.requestId': 'r-1',
-      'tessere.traced.method': 'customerId,items',
+      'tessere.telemetry.client': 'shop',
+      'tessere.telemetry.requestId': 'r-1',
+      'tessere.telemetry.method': 'customerId,items',
     });
-    // No list, so no session values but its id.
-    expect(placedCall?.attributes).not.toHaveProperty(['tessere.session.requestId']);
     expect(telemetry.named('Route(place)')[0]?.attributes).toMatchObject({
-      'tessere.traced.customer': 'c-1',
-      'tessere.traced.order': 'o-1',
+      'tessere.telemetry.customer': 'c-1',
+      'tessere.telemetry.order': 'o-1',
       // What a route's responders read, without what vars holds.
-      'tessere.traced.keys': 'config,metadata,request,session,vars,workflow',
-      'tessere.traced.vars': true,
+      'tessere.telemetry.keys': 'config,metadata,request,session,vars,workflow',
+      'tessere.telemetry.vars': true,
     });
     // A call that no route takes has the listener's values too.
-    expect(unmatched?.attributes['tessere.traced.client']).toBe('app');
-    expect(events.names()).not.toContain('traced.failed');
+    expect(unmatched?.attributes['tessere.telemetry.client']).toBe('app');
+    expect(events.names()).not.toContain('telemetry.failed');
   });
 
-  it('records metadata that holds credentials, or all of it, that a value of a map reads as REDACTED', async () => {
+  it('records metadata that holds credentials, or all of it, that a value of a Telemetry reads as REDACTED', async () => {
     const header = (name: string) => (values: Record<string, unknown>) => (values as Values).metadata?.[name];
     const listener = listenerOf({}, undefined, {
       traced: {
@@ -1989,9 +1974,9 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
     });
 
     expect(telemetry.spans[0]?.attributes).toMatchObject({
-      'tessere.traced.auth': 'REDACTED',
-      'tessere.traced.all': 'REDACTED',
-      'tessere.traced.client': 'shop',
+      'tessere.telemetry.auth': 'REDACTED',
+      'tessere.telemetry.all': 'REDACTED',
+      'tessere.telemetry.client': 'shop',
     });
   });
 
@@ -2010,20 +1995,20 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
     }
 
     // Its data is built only if the event is written.
-    expect(events.data('traced.failed').map((data) => (data as unknown as () => unknown)())).toEqual([
+    expect(events.data('telemetry.failed').map((data) => (data as unknown as () => unknown)())).toEqual([
       { block: 'Route(place)', name: 'order', error: { message: 'no such metadata' } },
       { block: 'GrpcListener(orders)', name: 'client', error: { message: 'no such metadata' } },
     ]);
-    expect(telemetry.values('tessere.traced.failures').map(({ attributes }) => attributes)).toEqual([
-      { 'tessere.block.type': 'Route', 'tessere.block.id': 'place', 'tessere.traced.name': 'order' },
-      { 'tessere.block.type': 'GrpcListener', 'tessere.block.id': 'orders', 'tessere.traced.name': 'client' },
-      { 'tessere.block.type': 'Route', 'tessere.block.id': 'place', 'tessere.traced.name': 'order' },
-      { 'tessere.block.type': 'GrpcListener', 'tessere.block.id': 'orders', 'tessere.traced.name': 'client' },
+    expect(telemetry.values('tessere.telemetry.failures').map(({ attributes }) => attributes)).toEqual([
+      { 'tessere.block.type': 'Route', 'tessere.block.id': 'place', 'tessere.telemetry_name': 'order' },
+      { 'tessere.block.type': 'GrpcListener', 'tessere.block.id': 'orders', 'tessere.telemetry_name': 'client' },
+      { 'tessere.block.type': 'Route', 'tessere.block.id': 'place', 'tessere.telemetry_name': 'order' },
+      { 'tessere.block.type': 'GrpcListener', 'tessere.block.id': 'orders', 'tessere.telemetry_name': 'client' },
     ]);
     expect(telemetry.spans.every(({ failure }) => failure === undefined)).toBe(true);
   });
 
-  it('evaluates no map while telemetry is off (OBS-006)', async () => {
+  it('evaluates no Telemetry while telemetry is off (OBS-006)', async () => {
     telemetry = new RecordingTelemetry(false);
     let evaluated = 0;
     const counting = expr(() => {

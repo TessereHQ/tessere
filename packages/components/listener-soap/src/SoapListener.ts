@@ -95,14 +95,12 @@ export type SoapListenerOptions = {
    */
   readonly session?: IResolver | undefined;
   /**
-   * What also goes on the span of each call (LSN-011, OBS-013): a list of
-   * the names of the session's values, each as `tessere.session.<name>`,
-   * beside its id; or a map of values, by name, each as
-   * `tessere.traced.<name>`, resolved once the call is answered, from the
-   * call as it came in, as the session mapping reads it, and `session`.
-   * Undefined for none.
+   * The listener's `Telemetry`: values, by name, that the span of each call
+   * records as `tessere.telemetry.<name>` (OBS-013), resolved once the call
+   * is answered, from the call as it came in, as the session mapping reads
+   * it, and `session`. Undefined for none.
    */
-  readonly traced?: readonly string[] | Readonly<Record<string, IResolver>> | undefined;
+  readonly traced?: Readonly<Record<string, IResolver>> | undefined;
   /** A server span for each call, and its duration (OBS-003, OBS-004). Undefined to record nothing. */
   readonly telemetry?: ITelemetry | undefined;
   /**
@@ -131,7 +129,7 @@ export type SoapListenerEvent =
   | 'request.cancelled'
   | 'operation.unimplemented'
   | 'wsdl.served'
-  | 'traced.failed';
+  | 'telemetry.failed';
 
 /** What `inject` gives: the answer the call got, as a connector's step stores it. */
 export type SoapListenerReply = {
@@ -175,9 +173,9 @@ const CALL_VALUES = ['request', 'headers', 'httpHeaders', 'soap', 'security', 'a
 const ANSWERED_BY = ['route', 'endpoint', 'operation', 'version', 'handler', 'workflow', 'agent'] as const;
 
 // Where a call's HTTP headers are, for its expressions, whose headers of
-// OBS-012 no traced value records.
+// OBS-012 no Telemetry value records.
 const HEADERS = ['httpHeaders'];
-// The username token's password, which no traced value records either.
+// The username token's password, which no Telemetry value records either.
 const PASSWORD = 'security.usernameToken.password';
 // The faults that are the client's: a call a route took that is answered
 // with one of them is refused (OBS-014). A Receiver fault is the server's,
@@ -233,7 +231,7 @@ type Run = {
 type Exchange = { sent?: Outcome | undefined };
 
 // What a call is, as it came in: its values, which the session mapping and
-// the listener's traced map read.
+// the listener's Telemetry read.
 type CallValues = Readonly<Record<string, unknown>>;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -249,13 +247,7 @@ function since(start: number): number {
   return Math.round((performance.timeOrigin + performance.now() - start) * 10) / 10;
 }
 
-// Whether a listener's `traced` is a list of the session's names, rather
-// than a map of values.
-function isList(traced: SoapListenerOptions['traced']): traced is readonly string[] {
-  return Array.isArray(traced);
-}
-
-// The mask of the traced maps (OBS-012): `REDACTED` for an expression that
+// The mask of the Telemetry (OBS-012): `REDACTED` for an expression that
 // reads an HTTP header of OBS-012, all of them, or the username token's
 // password, what holds it, or what is below it, such as its `trim` in
 // `password.trim()`, which no span holds, and for one whose engine
@@ -327,10 +319,9 @@ export class SoapListener implements IListener, IInjectable {
   private readonly telemetry: ITelemetry;
   private readonly debug: IDebugger;
   private readonly durations: IHistogram;
-  // What `traced` gives: the session's names, as a list, or values, as a map.
-  private readonly tracedList: readonly string[];
+  // Its `Telemetry`, whose values go on the span of each event (OBS-013).
   private readonly tracedMap: Readonly<Record<string, IResolver>> | undefined;
-  // Evaluates the traced maps of the listener and of its routes (OBS-013).
+  // Evaluates the Telemetry of the listener and of its routes (OBS-013).
   private readonly tracedMaps: TracedMaps<TracedBlock & { readonly called?: Callees }>;
   private routes: readonly SoapRoute[] = [];
   // The route of each operation it serves, by `<endpoint>/<operation>`.
@@ -414,14 +405,13 @@ export class SoapListener implements IListener, IInjectable {
       description: 'How long answering a SOAP call takes',
       duration: true,
     });
-    this.tracedList = isList(options.traced) ? options.traced : [];
-    this.tracedMap = isList(options.traced) ? undefined : options.traced;
+    this.tracedMap = options.traced;
     this.tracedMaps = new TracedMaps(this.telemetry, {
       failed: (data) => {
-        this.events.emit('traced.failed', data);
+        this.events.emit('telemetry.failed', data);
       },
-      // What reads a header of OBS-012, and, in a map that reads what a
-      // call gave back, what the Result of its workflow or agent marks
+      // What reads a header of OBS-012, and, in a Telemetry that reads
+      // what a call gave back, what the Result of its workflow or agent marks
       // sensitive.
       mask: (resolver, block) =>
         tracedMask(resolver) ?? (block.called === undefined ? undefined : calledMask(resolver, block.called)),
@@ -786,7 +776,7 @@ export class SoapListener implements IListener, IInjectable {
   // service and the operation, if it is known, which OpenTelemetry's name for
   // it, `OrderService/PlaceOrder`, is made of. Everything the execution does
   // runs in it, the listener's own events included. Once the call is
-  // answered, it gets the values of the listener's traced map (OBS-013),
+  // answered, it gets the values of the listener's Telemetry (OBS-013),
   // which read the call as it came in, `values`, and what it captures of
   // `requests` (OBS-014).
   private inSpan<T>(
@@ -813,7 +803,7 @@ export class SoapListener implements IListener, IInjectable {
           'rpc.method': operation,
           'server.port': this.server?.port,
           'tessere.soap.version': target.version,
-          ...sessionAttributes(execution.session, this.tracedList),
+          ...sessionAttributes(execution.session),
           'tessere.route.id': route?.getId(),
         },
       });
@@ -828,7 +818,7 @@ export class SoapListener implements IListener, IInjectable {
         span.fail(error);
         throw error;
       } finally {
-        // The listener's map reads the call as it came in, as its Session
+        // The listener's Telemetry reads the call as it came in, as its Session
         // does, whatever route took it.
         if (this.tracedMap !== undefined && named !== undefined) {
           const { config, session } = execution.values();
@@ -881,7 +871,7 @@ export class SoapListener implements IListener, IInjectable {
   // `Route(id)`, the child of the call's (OBS-011), until it is answered. It
   // mirrors the call's outcome: a `Receiver` fault fails it, as it fails the
   // call's span, and a fault of the client's refuses it (OBS-014). It gets
-  // the values of the route's traced map once the call is answered
+  // the values of the route's Telemetry once the call is answered
   // (OBS-013).
   private async inRoute(run: Run, route: SoapRoute, signal: AbortSignal, fn: () => Promise<Outcome>): Promise<Outcome> {
     const span = this.startBlock(route, 'Route', route.getId(), route.getSource(), false);
@@ -902,7 +892,7 @@ export class SoapListener implements IListener, IInjectable {
     }
   }
 
-  // Gives a route's span the values of its traced map (OBS-013), once the
+  // Gives a route's span the values of its Telemetry (OBS-013), once the
   // call is answered, in the scope of its responders without what `vars`
   // holds: the call, `session`, what was called, and, for a refused call,
   // `problems`. `vars` is there, undefined, since its expressions are
@@ -957,7 +947,7 @@ export class SoapListener implements IListener, IInjectable {
   // Gives a responder's span what its condition read, which it captures
   // when it ends, if the operator captures conditions and it qualifies
   // (OBS-014), before the condition is evaluated, so that one that fails is
-  // captured too: masked as a traced value is, REDACTED for what reads an
+  // captured too: masked as a Telemetry value is, REDACTED for what reads an
   // HTTP header of OBS-012 or the username token's password and, for a
   // handler's responder, ‹sensitive› for what the Result of what the handler
   // called marks sensitive, and for a listener-level responder, what any

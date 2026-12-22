@@ -55,6 +55,9 @@ Service
       found: boolean
       total?: number
       label?: string
+    // On the span of each run in a trace, as tessere.telemetry.garage.
+    Telemetry
+      garage = {{ params.garage }}
     Steps
       DataStep(garage)
         resolver = {{ config.garages.find((garage) => garage.id === params.garage) }}

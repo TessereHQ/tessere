@@ -214,19 +214,19 @@ describe('LogRecorder', () => {
     expect(recorder.getRecords()).toEqual([record]);
   });
 
-  it('gives a failure for each traced.failed event it receives, whatever its level, and none for the log (TEST-016)', async () => {
+  it('gives a failure for each telemetry.failed event it receives, whatever its level, and none for the log (TEST-016)', async () => {
     const recorder = new LogRecorder();
     const event = (name: string, data: unknown) =>
       ({ name, type: 'Workflow', component: 'order', level: LogLevel.WARN, message: 'm', data }) as ComponentEvent;
     recorder.receive(
-      event('traced.failed', {
+      event('telemetry.failed', {
         block: 'ConnectorStep(stock)',
         name: 'item',
         location: 'index.tess:31:11',
         error: { message: 'state.order is null' },
       }),
     );
-    recorder.receive(event('traced.failed', { name: 'order' }));
+    recorder.receive(event('telemetry.failed', { name: 'order' }));
     recorder.receive(event('step.failed', {}));
     // A record of the log isn't counted again.
     await recorder.write([
@@ -236,17 +236,17 @@ describe('LogRecorder', () => {
           level: 'WARN',
           stream: 'app',
           message: 'm',
-          event: { name: 'traced.failed', type: 'Workflow', data: { name: 'again' } },
+          event: { name: 'telemetry.failed', type: 'Workflow', data: { name: 'again' } },
         },
         output: {},
       },
     ]);
     expect(recorder.tracedFailures()).toEqual([
       {
-        message: "The traced value 'item' of ConnectorStep(stock) failed: state.order is null",
+        message: "The Telemetry value 'item' of ConnectorStep(stock) failed: state.order is null",
         source: { file: 'index.tess', importChain: [], line: 30, column: 10 },
       },
-      { message: "The traced value 'order' failed" },
+      { message: "The Telemetry value 'order' failed" },
     ]);
   });
 });

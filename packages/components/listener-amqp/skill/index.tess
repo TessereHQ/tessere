@@ -26,8 +26,9 @@ Service
     // In each log record of the message's run, and on each of its spans while telemetry is on.
     Session
       job = {{ message.value?.job }}
-    // On the message's span from its start too.
-    traced = ["job"]
+    // On the message's span, as tessere.telemetry.subject.
+    Telemetry
+      subject = {{ message.subject }}
     Routes
       Route(approved)
         address = {{ config.amqp.jobs }}

@@ -117,13 +117,12 @@ export type GraphqlListenerOptions = {
   /** The session mapping (EXC-004), from `request`. Undefined for none. */
   readonly session?: IResolver | undefined;
   /**
-   * What also goes on the span of each request (LSN-011, OBS-013): a list of
-   * the names of the session's values, each as `tessere.session.<name>`,
-   * beside its id; or a map of values, by name, each as
-   * `tessere.traced.<name>`, resolved once the request is answered, from the
-   * request as it came in, `request`, and `session`. Undefined for none.
+   * The listener's `Telemetry` (LSN-011, OBS-013): values, by name, that the
+   * span of each request records as `tessere.telemetry.<name>`, resolved once
+   * the request is answered, from the request as it came in, `request`, and
+   * `session`. Undefined for none.
    */
-  readonly traced?: readonly string[] | Readonly<Record<string, IResolver>> | undefined;
+  readonly traced?: Readonly<Record<string, IResolver>> | undefined;
   /**
    * A server span for each request, with the spans of the fields its
    * resolvers resolve, and of the blocks they try, inside it, and the
@@ -157,7 +156,7 @@ export type GraphqlListenerEvent =
   | 'request.cancelled'
   | 'field.failed'
   | 'field.unimplemented'
-  | 'traced.failed'
+  | 'telemetry.failed'
   | 'graphiql.served';
 
 /** What `inject` gives: the answer the request got. */
@@ -279,7 +278,7 @@ const INTERNAL = BUILT_IN_ERRORS.internal ?? { message: 'Internal error', code: 
 // A field's name, which a resolver's id gives.
 const NAME = /^[_A-Za-z][_0-9A-Za-z]*$/;
 // Where a request's headers are, for its expressions, whose headers of
-// OBS-012 no traced value records.
+// OBS-012 no Telemetry value records.
 const HEADERS = ['request.headers'];
 const headerMasked = headerMask(HEADERS);
 
@@ -319,12 +318,6 @@ function queryOf(target: string | undefined): string | undefined {
   const question = raw.indexOf('?');
   const query = question < 0 ? '' : raw.slice(question + 1);
   return query === '' ? undefined : query;
-}
-
-// Whether a listener's `traced` is a list of the session's names, rather
-// than a map of values.
-function isList(traced: GraphqlListenerOptions['traced']): traced is readonly string[] {
-  return Array.isArray(traced);
 }
 
 // A request's body, or undefined for one larger than `limit` bytes, which
@@ -442,12 +435,11 @@ export class GraphqlListener implements IListener, IInjectable {
   private readonly telemetry: ITelemetry;
   private readonly debug: IDebugger;
   private readonly durations: IHistogram;
-  // What `traced` gives: the session's names, as a list, or values, as a map.
-  private readonly traced: readonly string[];
-  private readonly tracedMap: Readonly<Record<string, IResolver>> | undefined;
-  // Evaluates the traced maps of the listener and of its resolvers (OBS-013).
+  // The listener's Telemetry, values by name (OBS-013).
+  private readonly traced: Readonly<Record<string, IResolver>> | undefined;
+  // Evaluates the Telemetry of the listener and of its resolvers (OBS-013).
   private readonly tracedMaps: TracedMaps<TracedBlock & { readonly called?: Callees }>;
-  // The spans of fields whose traced map a request has recorded: once, for
+  // The spans of fields whose Telemetry a request has recorded: once, for
   // its first value, since its values share the span.
   private readonly tracedFields = new WeakSet<SharedSpan>();
   // The spans of errors that the items of a field share, whose condition's
@@ -537,13 +529,12 @@ export class GraphqlListener implements IListener, IInjectable {
       description: 'Duration of HTTP server requests',
       duration: true,
     });
-    this.traced = isList(options.traced) ? options.traced : [];
-    this.tracedMap = isList(options.traced) ? undefined : options.traced;
+    this.traced = options.traced;
     this.tracedMaps = new TracedMaps(this.telemetry, {
       failed: (data) => {
-        this.events.emit('traced.failed', data);
+        this.events.emit('telemetry.failed', data);
       },
-      // What reads a header of OBS-012, and, in a map that reads what a
+      // What reads a header of OBS-012, and, in a Telemetry that reads what a
       // call gave back, what the Result of its workflow or agent marks
       // sensitive.
       mask: (resolver, block) =>
@@ -749,7 +740,7 @@ export class GraphqlListener implements IListener, IInjectable {
     this.parents = undefined;
   }
 
-  // What a value of an object type, which a field's traced map reads as
+  // What a value of an object type, which a field's Telemetry reads as
   // `parent`, may hold of what the resolvers' calls gave back (OBS-013), as
   // the signatures that `calledMask` masks `parent` by: the call of each
   // resolver whose value is its call's result, by its Result, or that of
@@ -1050,7 +1041,7 @@ export class GraphqlListener implements IListener, IInjectable {
             'url.path': path,
             'url.scheme': 'http',
             'server.port': incoming.port,
-            ...sessionAttributes(execution.session, this.traced),
+            ...sessionAttributes(execution.session),
           },
         });
       }
@@ -1110,13 +1101,13 @@ export class GraphqlListener implements IListener, IInjectable {
           }
           return outcome.answer;
         } finally {
-          // The listener's map reads the request as it came in, as its
+          // The listener's Telemetry reads the request as it came in, as its
           // Session does, whatever its operation.
-          if (this.tracedMap !== undefined && span.isRecording()) {
+          if (this.traced !== undefined && span.isRecording()) {
             const named = this.named ?? blockSpan(TYPE, this.id);
             await this.tracedMaps.record(
               span,
-              { key: this, type: TYPE, id: this.id, name: named.name, traced: this.tracedMap },
+              { key: this, type: TYPE, id: this.id, name: named.name, traced: this.traced },
               { config: execution.values().config, session: execution.values().session, request },
             );
           }
@@ -1428,7 +1419,7 @@ export class GraphqlListener implements IListener, IInjectable {
   }
 
   // Runs a field's work, and gives the field's span the values of its
-  // resolver's traced map (OBS-013), once its first value in the request is
+  // resolver's Telemetry (OBS-013), once its first value in the request is
   // resolved or has failed, and not for those after it, which share the
   // span, in the scope of its errors and its value without what `vars`
   // holds. `vars` is there, undefined, since its expressions are compiled in
@@ -1589,8 +1580,8 @@ export class GraphqlListener implements IListener, IInjectable {
   // Gives an error's span what its condition read, as
   // `tessere.condition.reads`, which it builds when it ends, if the operator
   // captures conditions and it qualifies (OBS-014): once for the items of a
-  // field that share the span, the first item's, as its traced values are
-  // evaluated once. Masked as a field's traced values are: a header of
+  // field that share the span, the first item's, as its Telemetry values are
+  // evaluated once. Masked as a field's Telemetry values are: a header of
   // OBS-012 as REDACTED, and what the Result of a workflow or an agent that
   // its scope's `workflow`, `agent` or `parent` may hold, which `called`
   // gives, marks sensitive as ‹sensitive›. Nothing is kept otherwise.

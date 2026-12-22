@@ -137,7 +137,7 @@ describe('AgentStep', () => {
   });
 });
 
-describe('AgentStep, traced (OBS-013) and captured (OBS-014)', () => {
+describe('AgentStep, its Telemetry (OBS-013) and captured (OBS-014)', () => {
   const token: Schema = {
     type: 'object',
     properties: [
@@ -152,7 +152,7 @@ describe('AgentStep, traced (OBS-013) and captured (OBS-014)', () => {
     readsComplete: true,
   });
 
-  it("records its traced values, reading its own value, masked by its agent's Result, and captures its output", async () => {
+  it("records its Telemetry values, reading its own value, masked by its agent's Result, and captures its output", async () => {
     const telemetry = new RecordingTelemetry(true, { capture: ['outputs'], when: 'always' });
     const step = new AgentStep(
       'reply',
@@ -178,13 +178,13 @@ describe('AgentStep, traced (OBS-013) and captured (OBS-014)', () => {
 
     const [span] = telemetry.named('AgentStep(reply)');
     expect(span?.attributes).toMatchObject({
-      'tessere.traced.answer': 'yes',
-      'tessere.traced.token': SENSITIVE_MASK,
+      'tessere.telemetry.answer': 'yes',
+      'tessere.telemetry.token': SENSITIVE_MASK,
     });
     expect(JSON.parse(String(span?.attributes['tessere.output']))).toEqual({ answer: 'yes', token: SENSITIVE_MASK });
   });
 
-  it('masks a traced value that reads the text of an agent that holds something sensitive', async () => {
+  it('masks a Telemetry value that reads the text of an agent that holds something sensitive', async () => {
     const telemetry = new RecordingTelemetry();
     const holding: IWorkflow = {
       getId: () => 'assistant',
@@ -204,6 +204,6 @@ describe('AgentStep, traced (OBS-013) and captured (OBS-014)', () => {
         telemetry: telemetry.handle('Workflow', 'caller'),
       },
     ).run({}, {});
-    expect(telemetry.named('AgentStep(reply)')[0]?.attributes['tessere.traced.said']).toBe(SENSITIVE_MASK);
+    expect(telemetry.named('AgentStep(reply)')[0]?.attributes['tessere.telemetry.said']).toBe(SENSITIVE_MASK);
   });
 });

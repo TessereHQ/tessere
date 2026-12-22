@@ -1,3 +1,4 @@
+export { completeManifest, TELEMETRY, TELEMETRY_DESCRIPTION } from './Complete';
 export {
   argumentNames,
   breaksDependency,
@@ -28,6 +29,7 @@ export type {
   ManifestLevel,
   ManifestSchema,
   ManifestService,
+  ManifestSpan,
   ManifestType,
   SchemaField,
   SchemaOptions,

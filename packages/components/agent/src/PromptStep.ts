@@ -59,8 +59,8 @@ export class PromptStep extends AbstractStep {
    * @param execution The execution context, in which the step finds the
    *   budget and the signal of an agent's run around it. Undefined for a
    *   step that never runs inside one.
-   * @param traced Values, by name, that the step's span records once it is
-   *   done (OBS-013), which the workflow's runner evaluates, with the step's
+   * @param traced Its `Telemetry`: values, by name, that the step's span
+   *   records once it is done (OBS-013), which the workflow's runner evaluates, with the step's
    *   value under its id, as the steps after it read it. Undefined for none.
    * @throws Error if the Result schema is not valid.
    */

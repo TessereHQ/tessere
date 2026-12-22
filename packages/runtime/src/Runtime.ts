@@ -21,7 +21,7 @@ import { isApp, isService, RecordingTelemetry, SERVICE_MODEL_VALUE_KEY } from '@
 import { answersWithoutCommand } from '@tessere/cli';
 import { Dsl, EXPORT_FORMAT } from '@tessere/dsl';
 import type { DistributionExport, DslResult, SourceReader } from '@tessere/dsl';
-import { readPackage } from '@tessere/manifest';
+import { readPackage, TELEMETRY } from '@tessere/manifest';
 import { isMock, LogRecorder, planTests } from '@tessere/test';
 import type { FileResult, Plan, PlannedTest, Test, TestResult } from '@tessere/test';
 import { Builder, ConfigError } from './Builder';
@@ -251,21 +251,21 @@ function textOf(model: ServiceModelNode, name: string): string | undefined {
 }
 
 // The listeners of a script: the blocks of kind listener in its root.
-// Whether a block of the model, at any depth, gives a traced map (OBS-013),
-// rather than a listener's list of session values (LSN-011).
-function hasTracedMap(node: ServiceModelNode): boolean {
-  const traced = node.attributes.traced;
+// Whether a block of the model, at any depth, gives Telemetry (OBS-013,
+// CORE-056), a data child, which the model holds among its attributes.
+function hasTelemetry(node: ServiceModelNode): boolean {
+  const values = node.attributes[TELEMETRY];
   if (
-    typeof traced === 'object' &&
-    traced !== null &&
-    !Array.isArray(traced) &&
-    !Object.hasOwn(traced, SERVICE_MODEL_VALUE_KEY)
+    typeof values === 'object' &&
+    values !== null &&
+    !Array.isArray(values) &&
+    !Object.hasOwn(values, SERVICE_MODEL_VALUE_KEY)
   ) {
     return true;
   }
   return Object.values(node.children)
     .flat()
-    .some((child) => hasTracedMap(child));
+    .some((child) => hasTelemetry(child));
 }
 
 function listenerNodes(model: ServiceModelNode): ServiceModelNode[] {
@@ -1121,11 +1121,11 @@ export class Runtime {
     }
     const asked = [
       ...((this.env.TESSERE_TELEMETRY_CAPTURE ?? '').trim() === '' ? [] : ['TESSERE_TELEMETRY_CAPTURE']),
-      ...(hasTracedMap(model) ? ['traced'] : []),
+      ...(hasTelemetry(model) ? [TELEMETRY] : []),
     ];
     if (asked.length > 0) {
       log.warn(
-        "The telemetry provider can't record the values of events, so spans hold none of those the operator captures or the script names in traced",
+        "The telemetry provider can't record the values of events, so spans hold none of those the operator captures or the script names in Telemetry",
         { asked },
       );
     }

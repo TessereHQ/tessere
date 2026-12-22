@@ -163,16 +163,16 @@ export class TestLog {}
 /**
  * A sink that keeps the records it is given, for the report of a test
  * (LOG-017), and a subscriber to the events of what the test builds, which
- * keeps the `traced.failed` ones, whatever their level, since a block's log
+ * keeps the `telemetry.failed` ones, whatever their level, since a block's log
  * level may keep them out of the log (TEST-016).
  */
 export class LogRecorder implements ILogSink, IEventSubscriber {
   private readonly records: LogRecord[] = [];
-  // The data of each traced.failed event received.
+  // The data of each telemetry.failed event received.
   private readonly failedTraces: unknown[] = [];
 
   receive(event: ComponentEvent): void {
-    if (event.name === 'traced.failed') {
+    if (event.name === 'telemetry.failed') {
       this.failedTraces.push(event.data);
     }
   }
@@ -191,8 +191,8 @@ export class LogRecorder implements ILogSink, IEventSubscriber {
   }
 
   /**
-   * A failure for each value of a `traced` map that failed (TEST-016): each
-   * `traced.failed` event a component emitted, such as the workflow's, which
+   * A failure for each value of a block's `Telemetry` that failed
+   * (TEST-016): each `telemetry.failed` event a component emitted, such as the workflow's, which
    * names its block, the value and where its expression is, as it received
    * it, whatever its level. A mistake in one would otherwise show only once
    * the service runs with telemetry on.
@@ -204,7 +204,7 @@ export class LogRecorder implements ILogSink, IEventSubscriber {
       }
       const { block, name: value, location, error } = data as Record<string, unknown>;
       const message = (error as { message?: unknown } | undefined)?.message;
-      const what = typeof value === 'string' ? `The traced value '${value}'` : 'A traced value';
+      const what = typeof value === 'string' ? `The Telemetry value '${value}'` : 'A Telemetry value';
       const of = typeof block === 'string' ? ` of ${block}` : '';
       const why = typeof message === 'string' ? `: ${message}` : '';
       const source = typeof location === 'string' ? sourceOf(location) : undefined;

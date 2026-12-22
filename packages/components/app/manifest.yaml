@@ -170,20 +170,20 @@ types:
             error: { type: string, description: 'For the reasons mapping and output, the error' }
             problems: { type: array, description: 'For the reason parameters, what the workflow or agent found wrong' }
             duration: { type: number, description: 'Milliseconds, for the reasons workflow and agent' }
-      # A traced value that fails is told once for each command and name, so
-      # that a mistake shows without a record for each run. The metric
-      # tessere.traced.failures counts every failure.
-      traced.failed:
+      # A Telemetry value that fails is told once for each command and name,
+      # so that a mistake shows without a record for each run. The metric
+      # tessere.telemetry.failures counts every failure.
+      telemetry.failed:
         level: warn
-        message: A traced value failed
+        message: A Telemetry value failed
         description: >-
-          An expression of a command's `traced` failed, so the span of its run doesn't hold the value. It is written the
+          An expression of a command's `Telemetry` failed, so the span of its run doesn't hold the value. It is written the
           first time that command's value fails, and not again. The run isn't affected.
         data:
           type: object
           properties:
             block: { type: string, description: 'The command, as its span is named, such as `Command(quote)`' }
-            name: { type: string, description: The name of the value in its `traced` }
+            name: { type: string, description: The name of the value in its `Telemetry` }
             location: { type: string, description: 'Where the expression is in the script: file:line:column' }
             error:
               type: object
@@ -221,6 +221,19 @@ types:
           A command of the app, such as `quote` in `teashop quote --country NL`: its arguments and options, and the
           workflow or agent it runs.
         id: required
+        # Its Telemetry is evaluated once the run is done, while its span
+        # records (OBS-013, CORE-056). A command has no headers. The result it
+        # reads has the shape of the Result of what it calls, whose sensitive
+        # values the span masks (DSL-140).
+        span:
+          scope: [command, session, workflow, agent, error]
+          schemas:
+            workflow: { child: Workflow, of: Result }
+            agent: { child: Agent, of: Result }
+          description: >-
+            They read `command`, `session`, `workflow` or `agent`, and `error`, once the run is done, also when it
+            failed, such as `country = {{ command.arguments.country }}`. Name what a trace is found by, or what explains
+            it, never personal data. A value never reads `vars`.
         schema:
           type: object
           properties:
@@ -249,30 +262,6 @@ types:
                 undefined is left out. While telemetry is on, every span of the command's run holds them too, each as
                 `tessere.session.<name>`, so keep credentials out of them.
               x-tessere: { expression: runtime, scope: [command], reservedKeys: [id] }
-            # A list of the session values that also go on spans (LSN-011), or
-            # a map of values, which the app evaluates once the run is done,
-            # while its span records (OBS-013). A command has no headers. The
-            # result it reads has the shape of the Result of what it calls,
-            # whose sensitive values the span masks (DSL-140).
-            traced:
-              type: [array, object]
-              items: { type: string, minLength: 1 }
-              additionalProperties: { x-tessere: { expression: runtime } }
-              description: >-
-                What also goes on the span of the command's run, while telemetry is on: a list of names of `Session`
-                values, each as `tessere.session.<name>` beside `tessere.session.id`, such as
-                `traced = ["correlationId"]`; or a map of values, each an expression, as `tessere.traced.<name>`, such
-                as `country = {{ command.arguments.country }}`, which reads `command`, `session`, `workflow` or
-                `agent`, and `error`, once the run is done, also when it failed. Name what a trace is found by, or what
-                explains it, never personal data. A value never reads `vars`. Give a name the same type everywhere,
-                and no dot. An expression that fails records nothing, and is reported once, as a warning; a name the
-                `Session` doesn't give adds nothing.
-              x-tessere:
-                traced: true
-                scope: [command, session, workflow, agent, error]
-                schemas:
-                  workflow: { child: Workflow, of: Result }
-                  agent: { child: Agent, of: Result }
             Workflow:
               description: The workflow the command runs. A command has exactly one of `Workflow` and `Agent`.
               x-tessere: { component: { type: Workflow }, scope: [command, session] }
@@ -306,7 +295,7 @@ types:
                 arguments: Arguments,
                 options: Options,
                 session: Session,
-                traced,
+                traced: Telemetry,
                 workflow: Workflow,
                 agent: Agent,
                 outputs: Outputs,

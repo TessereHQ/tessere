@@ -19,7 +19,6 @@ AmqpListener(fulfilment)
 
   Session
     correlationId = {{ message.correlationId }}
-  traced = ["correlationId"]
 
   Routes
     Route(placed)
@@ -45,39 +44,39 @@ An address is the broker's: on RabbitMQ 4, `/queues/<queue>`; on ActiveMQ Classi
 
 ## The listener
 
-| Entry                 | Default                                  | Meaning                                                                                                                                                                                                                                |
-| --------------------- | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `description`         |                                          | A description                                                                                                                                                                                                                          |
-| `enabled`             | `true`                                   | Whether it consumes anything. Evaluated when the service starts                                                                                                                                                                        |
-| `Config.brokers`      |                                          | Required: the brokers, as `host:port`, a list, or a text with commas between them, tried in turn                                                                                                                                       |
-| `Config.ssl`          | `disable`                                | `require`, to encrypt; `verify`, to encrypt and check the broker's certificate, against `sslCa` or those Node.js trusts                                                                                                                |
-| `Config.sslCa`        |                                          | The certificate of the authority to trust, in PEM, for `verify`                                                                                                                                                                        |
-| `Config.sslCert`      |                                          | The client's certificate, in PEM, with `sslKey`, its key, for brokers that know their clients by certificate                                                                                                                           |
-| `Config.sasl`         | `plain` with `user`, `anonymous` without | How it signs in: with `Config.user` and `Config.password`; as nobody; or `external`, by its certificate                                                                                                                                |
-| `Config.vhost`        |                                          | RabbitMQ's virtual host                                                                                                                                                                                                                |
-| `Config.prefetch`     | `10`                                     | How many messages of each address the broker may send ahead of their settlement                                                                                                                                                        |
-| `Config.concurrency`  | `10`                                     | How many messages it handles at the same time                                                                                                                                                                                          |
-| `Config.drainTimeout` | `10000`                                  | Milliseconds that runs in progress get to finish when the service stops                                                                                                                                                                |
-| `Session`             |                                          | Attributes of each message's session, from `message`                                                                                                                                                                                   |
-| `traced`              |                                          | Names of `Session` values that also go on the span of each message, as `tessere.session.<name>`, while telemetry is on; or a map of values for it, as `tessere.traced.<name>`, which read `message` and `session`. Never personal data |
-| `Routes`              |                                          | Required: one or more `Route` blocks                                                                                                                                                                                                   |
+| Entry                 | Default                                  | Meaning                                                                                                                                                              |
+| --------------------- | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `description`         |                                          | A description                                                                                                                                                        |
+| `enabled`             | `true`                                   | Whether it consumes anything. Evaluated when the service starts                                                                                                      |
+| `Config.brokers`      |                                          | Required: the brokers, as `host:port`, a list, or a text with commas between them, tried in turn                                                                     |
+| `Config.ssl`          | `disable`                                | `require`, to encrypt; `verify`, to encrypt and check the broker's certificate, against `sslCa` or those Node.js trusts                                              |
+| `Config.sslCa`        |                                          | The certificate of the authority to trust, in PEM, for `verify`                                                                                                      |
+| `Config.sslCert`      |                                          | The client's certificate, in PEM, with `sslKey`, its key, for brokers that know their clients by certificate                                                         |
+| `Config.sasl`         | `plain` with `user`, `anonymous` without | How it signs in: with `Config.user` and `Config.password`; as nobody; or `external`, by its certificate                                                              |
+| `Config.vhost`        |                                          | RabbitMQ's virtual host                                                                                                                                              |
+| `Config.prefetch`     | `10`                                     | How many messages of each address the broker may send ahead of their settlement                                                                                      |
+| `Config.concurrency`  | `10`                                     | How many messages it handles at the same time                                                                                                                        |
+| `Config.drainTimeout` | `10000`                                  | Milliseconds that runs in progress get to finish when the service stops                                                                                              |
+| `Session`             |                                          | Attributes of each message's session, from `message`. While telemetry is on, every span of its run holds them too, as `tessere.session.<name>`: keep credentials out |
+| `Telemetry`           |                                          | Values for the span of each message, as `tessere.telemetry.<name>`, which read `message` and `session`. Never personal data                                          |
+| `Routes`              |                                          | Required: one or more `Route` blocks                                                                                                                                 |
 
 ## A route
 
-| Entry                           | Default | Meaning                                                                                                                                                  |
-| ------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `description`                   |         | A description                                                                                                                                            |
-| `address`                       |         | Required: the address it reads. Evaluated when the service starts                                                                                        |
-| `condition`                     |         | Whether it takes a message. Without it, it takes every message that no route before it took                                                              |
-| `format`                        | `json`  | How the address's bodies are read: `json`, `text` or `base64`. The routes of an address read it alike                                                    |
-| `onFailure`                     | `retry` | `retry`, `requeue`, `reject` or `skip`: what happens to a message whose run fails                                                                        |
-| `retryDelay`                    | `1000`  | Milliseconds before the first retry, doubled for each retry after it. `requeue` ignores it                                                               |
-| `maxRetryDelay`                 | `60000` | The most milliseconds between two attempts. `requeue` ignores it                                                                                         |
-| `retryCount`                    | `3`     | Retries before `reject` or `skip` give a message up. Only with those                                                                                     |
-| `Workflow(@id)` or `Agent(@id)` |         | Required, exactly one: what it runs, with `params`                                                                                                       |
-| `traced`                        |         | A map of values for the route's span, as `tessere.traced.<name>`, which read `message`, `session` and `workflow` or `agent`, once the message is handled |
+| Entry                           | Default | Meaning                                                                                                                                            |
+| ------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `description`                   |         | A description                                                                                                                                      |
+| `address`                       |         | Required: the address it reads. Evaluated when the service starts                                                                                  |
+| `condition`                     |         | Whether it takes a message. Without it, it takes every message that no route before it took                                                        |
+| `format`                        | `json`  | How the address's bodies are read: `json`, `text` or `base64`. The routes of an address read it alike                                              |
+| `onFailure`                     | `retry` | `retry`, `requeue`, `reject` or `skip`: what happens to a message whose run fails                                                                  |
+| `retryDelay`                    | `1000`  | Milliseconds before the first retry, doubled for each retry after it. `requeue` ignores it                                                         |
+| `maxRetryDelay`                 | `60000` | The most milliseconds between two attempts. `requeue` ignores it                                                                                   |
+| `retryCount`                    | `3`     | Retries before `reject` or `skip` give a message up. Only with those                                                                               |
+| `Workflow(@id)` or `Agent(@id)` |         | Required, exactly one: what it runs, with `params`                                                                                                 |
+| `Telemetry`                     |         | Values for the route's span, as `tessere.telemetry.<name>`, which read `message`, `session` and `workflow` or `agent`, once the message is handled |
 
-A route's `condition` and its call's `params` read `config`, `message` and `session`. `Session` reads `config` and `message`. No `traced` value reads a application property that holds credentials, such as `authorization`, nor all of `message.properties`: `tessere validate` refuses it.
+A route's `condition` and its call's `params` read `config`, `message` and `session`. `Session` reads `config` and `message`. No `Telemetry` value reads an application property that holds credentials, such as `authorization`, nor all of `message.properties`: `tessere validate` refuses it.
 
 ### What a run reads
 

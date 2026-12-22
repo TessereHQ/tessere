@@ -16,7 +16,7 @@ export type StepOptions = {
    */
   condition?: IResolver | undefined;
   /**
-   * The step's `traced` map: values, by name, that its span records once
+   * The step's `Telemetry`: values, by name, that its span records once
    * the step is done (OBS-013), which the runner evaluates. Undefined for
    * none.
    */

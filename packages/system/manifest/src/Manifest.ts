@@ -90,7 +90,7 @@ export type SchemaOptions = {
    * holds a value for each block with an id that the collection holds, at
    * any depth, by its id, with the shape of that block's `child`, such as
    * `state` from `{ child: Result, each: Steps }`, which only the checks of
-   * `traced` maps read (DSL-140). `copies` says that the name's values may
+   * `Telemetry` read (DSL-140). `copies` says that the name's values may
    * be copies of other values, such as a step's value or a for-each's item,
    * so that a part whose schema doesn't say what it holds may hold a
    * sensitive one (DSL-140).
@@ -223,26 +223,27 @@ export type SchemaOptions = {
    */
   deterministic?: boolean;
   /**
-   * On an object's schema: the object is a block's `traced` map, whose
-   * entries name values that the block's span records (OBS-013). The DSL
-   * refuses a key with a dot, and an expression in it that reads `vars`, or
-   * a header of OBS-012 at one of `headers`, or a query parameter of
+   * On an object's schema: the object is a block's `Telemetry`, whose
+   * entries name values that the block's span records (OBS-013). Only the
+   * manifest's reader writes it, on the `Telemetry` it gives a type marked
+   * `span` (CORE-056), and it refuses a manifest that writes it itself. The
+   * DSL refuses a key with a dot, and an expression in it that reads `vars`,
+   * or a header of OBS-012 at one of `headers`, or a query parameter of
    * OBS-012 at one of `query`, or a value at one of `credentials`, or, where
-   * any of them names a path, what its
-   * engine can't tell all it reads of, and
-   * warns of one that reads a value that a schema marks `sensitive`, and of
-   * a key that two expressions give different types (DSL-140).
+   * any of them names a path, what its engine can't tell all it reads of,
+   * and warns of one that reads a value that a schema marks `sensitive`, and
+   * of a key that two expressions give different types (DSL-140).
    */
-  traced?: boolean;
+  telemetry?: boolean;
   /**
-   * On a `traced` map's schema: the paths of its scope that hold an event's
+   * On a `Telemetry`'s schema: the paths of its scope that hold an event's
    * headers by name, such as `request.headers`, so that the DSL refuses an
    * expression in it that reads a header that holds credentials or a
    * client's address, or all of them (OBS-012, DSL-140).
    */
   headers?: string[];
   /**
-   * On a `traced` map's schema: the paths of its scope that hold an event's
+   * On a `Telemetry`'s schema: the paths of its scope that hold an event's
    * query parameters by name, such as `request.query`, so that the DSL
    * refuses an expression in it that reads a parameter that holds
    * credentials or a signature, such as `token`, or all of them (OBS-012,
@@ -250,7 +251,7 @@ export type SchemaOptions = {
    */
   query?: string[];
   /**
-   * On a `traced` map's schema: the paths of its scope whose every value
+   * On a `Telemetry`'s schema: the paths of its scope whose every value
    * holds credentials, such as an OpenAPI request's parsed `request.cookies`,
    * so that the DSL refuses an expression in it that reads one, all of them,
    * or what holds them (OBS-012, DSL-140).
@@ -382,11 +383,28 @@ export type ManifestType = {
    * a directory (`one`). A listener type that doesn't say runs in one.
    */
   workers?: 'all' | 'one';
+  /**
+   * Its blocks have a span of their own and take `Telemetry`, whose values
+   * go on it (OBS-013, CORE-056): `true`, or what differs by type. The
+   * manifest's reader gives the type's schema the property `Telemetry`
+   * (`completeManifest`); a manifest never declares it itself.
+   */
+  span?: true | ManifestSpan;
   construct?: ManifestConstruct;
   /** The events its instances emit, by name (CORE-039). */
   events?: Record<string, ManifestEvent>;
   types?: Record<string, ManifestType>;
 };
+
+/**
+ * What a type marked `span` says of its blocks' `Telemetry` (CORE-056): the
+ * part of its description that differs by type, what its values read and
+ * when, and the options of `x-tessere` that its schema gets (CORE-018).
+ */
+export type ManifestSpan = {
+  /** What its values read, and when they are evaluated, after Tessere's own description. */
+  description?: string;
+} & Pick<SchemaOptions, 'scope' | 'schemas' | 'headers' | 'query' | 'credentials'>;
 
 /**
  * A format that a component package adds to the schema language (SCH-021):
@@ -436,7 +454,14 @@ export type Manifest = {
 
 const REF_PREFIX = '#/$defs/';
 
-function target(schema: ManifestSchema, defs: Readonly<Record<string, ManifestSchema>>): ManifestSchema {
+/**
+ * The schema that `schema` stands for: itself, or the definition its `$ref`
+ * names, merged shallowly with what is written beside the `$ref`. Not a
+ * copy: a definition without siblings is given as it is.
+ *
+ * @internal
+ */
+export function target(schema: ManifestSchema, defs: Readonly<Record<string, ManifestSchema>>): ManifestSchema {
   const { $ref: ref, ...siblings } = schema;
   if (ref === undefined) {
     return schema;

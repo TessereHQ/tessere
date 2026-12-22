@@ -81,13 +81,12 @@ export type HttpListenerOptions = {
    */
   session?: IResolver | undefined;
   /**
-   * What also goes on the span of each request (LSN-011, OBS-013): a list of
-   * the names of the session's values, each as `tessere.session.<name>`,
-   * beside its id; or a map of values, by name, each as
-   * `tessere.traced.<name>`, resolved once the request is answered, from the
-   * request as it came in, `request`, and `session`. Undefined for none.
+   * The listener's `Telemetry` (LSN-011, OBS-013): values, by name, that the
+   * span of each request records as `tessere.telemetry.<name>`, resolved once
+   * the request is answered, from the request as it came in, `request`, and
+   * `session`. Undefined for none.
    */
-  traced?: readonly string[] | Readonly<Record<string, IResolver>> | undefined;
+  traced?: Readonly<Record<string, IResolver>> | undefined;
   /**
    * The listener's `$telemetry`: a span for each request, which continues
    * its caller's trace, and the durations of requests (OBS-003, OBS-004).
@@ -161,7 +160,7 @@ export type HttpListenerEvent =
   | 'request.cancelled'
   | 'response.invalid'
   | 'stream.event.failed'
-  | 'traced.failed';
+  | 'telemetry.failed';
 
 // How a request ended: the event that says so, what it adds to the fields
 // every outcome has, and the response, with where it came from when a route's
@@ -196,15 +195,15 @@ type Exchange = { sent?: Answer | undefined };
 type Answer = { readonly response: HttpResponse; readonly stream?: EventStream | undefined };
 
 // Where a request's headers and its query are, for its expressions, whose
-// headers and query parameters of OBS-012 no traced value records; and its
-// cookies, which an OpenAPI route's request holds parsed, by name, none of
-// which a traced value records.
+// headers and query parameters of OBS-012 no Telemetry value records; and
+// its cookies, which an OpenAPI route's request holds parsed, by name, none of
+// which a Telemetry value records.
 const HEADERS = ['request.headers'];
 const QUERY = ['request.query'];
 const CREDENTIALS = ['request.cookies'];
 const headerMasked = headerMask(HEADERS, QUERY, CREDENTIALS);
 
-// What each route's handlers call, by the name its traced map reads the
+// What each route's handlers call, by the name its Telemetry reads the
 // result as, whose Results mask what it reads of them (OBS-013).
 const called = new WeakMap<Route, Callees>();
 
@@ -320,12 +319,6 @@ function queryOf(request: FastifyRequest): string | undefined {
 function headerValue(value: unknown): string | undefined {
   const first: unknown = Array.isArray(value) ? (value as unknown[])[0] : value;
   return typeof first === 'string' ? first : undefined;
-}
-
-// Whether a listener's `traced` is a list of the session's names, rather
-// than a map of values.
-function isList(traced: HttpListenerOptions['traced']): traced is readonly string[] {
-  return Array.isArray(traced);
 }
 
 // The message of an error of Fastify's router, such as
@@ -471,10 +464,9 @@ function replyBody(body: string, contentType: string | string[] | undefined): un
 export class HttpListener implements IListener, IInjectable {
   private readonly description: string | undefined;
   private readonly sessionMapping: IResolver | undefined;
-  // What `traced` gives: the session's names, as a list, or values, as a map.
-  private readonly traced: readonly string[];
-  private readonly tracedMap: Readonly<Record<string, IResolver>> | undefined;
-  // Evaluates the traced maps of the listener and of its routes (OBS-013).
+  // The listener's Telemetry, values by name (OBS-013).
+  private readonly traced: Readonly<Record<string, IResolver>> | undefined;
+  // Evaluates the Telemetry of the listener and of its routes (OBS-013).
   private readonly tracedMaps: TracedMaps<TracedBlock & { readonly called?: Callees }>;
   private routes: readonly Route[] = [];
   // What any route's handlers call, by the name it is read as, whose
@@ -524,8 +516,7 @@ export class HttpListener implements IListener, IInjectable {
   ) {
     this.description = options.description;
     this.sessionMapping = options.session;
-    this.traced = isList(options.traced) ? options.traced : [];
-    this.tracedMap = isList(options.traced) ? undefined : options.traced;
+    this.traced = options.traced;
     this.name = extension.name ?? 'HTTP';
     this.builtInResponses = { ...BUILT_IN_RESPONSES, ...extension.builtInResponses };
     this.telemetry = options.telemetry ?? NOOP_TELEMETRY;
@@ -541,10 +532,10 @@ export class HttpListener implements IListener, IInjectable {
     });
     this.tracedMaps = new TracedMaps(this.telemetry, {
       failed: (data) => {
-        this.events.emit('traced.failed', data);
+        this.events.emit('telemetry.failed', data);
       },
       // A header or a query parameter of OBS-012, or what may read one, and,
-      // in a route's map, what the Result of a workflow or an agent that its
+      // in a route's Telemetry, what the Result of a workflow or an agent that its
       // handlers call marks sensitive.
       mask: (resolver, block) =>
         headerMasked(resolver) ?? (block.called === undefined ? undefined : calledMask(resolver, block.called)),
@@ -987,7 +978,7 @@ export class HttpListener implements IListener, IInjectable {
   // `HttpListener(api)` (OBS-011), and its attributes give the method and the
   // route, which OpenTelemetry's name for it, `GET /orders/{id}`, is made of.
   // Everything the execution does runs in it, its events included. Once the
-  // request is answered, it gets the values of the listener's traced map
+  // request is answered, it gets the values of the listener's Telemetry
   // (OBS-013), and what it captures of `requests` (OBS-014).
   private inExecution<T>(
     execute: ExecutionStarter,
@@ -1018,7 +1009,7 @@ export class HttpListener implements IListener, IInjectable {
           'url.path': path,
           'url.scheme': 'http',
           'server.port': localPort(raw),
-          ...sessionAttributes(execution.session, this.traced),
+          ...sessionAttributes(execution.session),
           'tessere.route.id': fields.route,
           'tessere.operation.id': fields.operation,
         },
@@ -1033,12 +1024,12 @@ export class HttpListener implements IListener, IInjectable {
           span.fail(error);
           throw error;
         } finally {
-          // The listener's map reads the request as it came in, as its
+          // The listener's Telemetry reads the request as it came in, as its
           // Session does, whatever route took it.
-          if (this.tracedMap !== undefined) {
+          if (this.traced !== undefined) {
             await this.tracedMaps.record(
               span,
-              { key: this, type, id: this.id, name: named.name, traced: this.tracedMap },
+              { key: this, type, id: this.id, name: named.name, traced: this.traced },
               { config: execution.values().config, session: execution.values().session, request },
             );
           }
@@ -1054,7 +1045,7 @@ export class HttpListener implements IListener, IInjectable {
   // takes runs in a debug frame of its own, at the route, on a thread named
   // after the request (DBG-011), and in the route's span, `Route(order)`, the
   // child of the request's (OBS-011), unless the route is no block of the
-  // script. The route's span gets the values of its traced map once the
+  // script. The route's span gets the values of its Telemetry once the
   // request is answered (OBS-013).
   private async inSpan<T>(
     execution: Execution,
@@ -1093,7 +1084,7 @@ export class HttpListener implements IListener, IInjectable {
     }
   }
 
-  // Gives a route's span the values of its traced map (OBS-013), once the
+  // Gives a route's span the values of its Telemetry (OBS-013), once the
   // request is answered, in the scope of its responders without what `vars`
   // holds: the request as its handlers read it, `session`, what was called,
   // and, for a listener built on this one that gives them, `errors`. `vars`
@@ -1183,7 +1174,7 @@ export class HttpListener implements IListener, IInjectable {
   // `tessere.condition.reads`, which it builds when it ends, if the operator
   // captures conditions and it qualifies (OBS-014), before the condition is
   // evaluated, so that one that fails is captured too. Masked as the
-  // listener's traced values are: a header, a query parameter or a cookie of
+  // listener's Telemetry values are: a header, a query parameter or a cookie of
   // OBS-012 as REDACTED, and what the Result of a workflow or an agent that
   // `called` names marks sensitive as ‹sensitive›: those that a route's
   // handlers call, or, for a listener-level responder, which may answer for

@@ -7,8 +7,8 @@ export type GrpcRouteOptions = {
   /** Where it is written, which the debug points of the calls it takes are at (`$source`). */
   readonly source?: SourceLocation | undefined;
   /**
-   * The route's `traced` map: values, by name, that the span of each call it
-   * takes records as `tessere.traced.<name>`, once the call is answered
+   * The route's `Telemetry`: values, by name, that the span of each call it
+   * takes records as `tessere.telemetry.<name>`, once the call is answered
    * (OBS-013). Undefined for none.
    */
   readonly traced?: Readonly<Record<string, IResolver>> | undefined;
@@ -55,7 +55,7 @@ export class GrpcRoute {
     return this.handlers;
   }
 
-  /** The route's `traced` map, if it has one (OBS-013). */
+  /** The route's `Telemetry`, if it has one (OBS-013). */
   getTraced(): Readonly<Record<string, IResolver>> | undefined {
     return this.options.traced;
   }

@@ -3930,13 +3930,13 @@ describe('detail in traces (OBS-013, OBS-014)', () => {
       );
       await order.run({ id: 3 }, {});
       expect(attributesOf(telemetry, 'Workflow(@order)')).toMatchObject({
-        'tessere.traced.order': 3,
-        'tessere.traced.status': 500,
+        'tessere.telemetry.order': 3,
+        'tessere.telemetry.status': 500,
       });
-      expect(attributesOf(telemetry, 'Workflow(@order)')).not.toHaveProperty('tessere.traced.none');
+      expect(attributesOf(telemetry, 'Workflow(@order)')).not.toHaveProperty('tessere.telemetry.none');
       expect(attributesOf(telemetry, 'DataStep(ask)')).toMatchObject({
-        'tessere.traced.status': 500,
-        'tessere.traced.fixed': 'yes',
+        'tessere.telemetry.status': 500,
+        'tessere.telemetry.fixed': 'yes',
       });
     });
 
@@ -3958,9 +3958,9 @@ describe('detail in traces (OBS-013, OBS-014)', () => {
       );
       await expect(order.run({ id: 3 }, {})).rejects.toThrow('refused');
       expect(own).toHaveBeenCalledTimes(1);
-      expect(attributesOf(telemetry, 'DataStep(ask)')).toMatchObject({ 'tessere.traced.id': 3 });
-      expect(attributesOf(telemetry, 'DataStep(ask)')).not.toHaveProperty('tessere.traced.status');
-      expect(attributesOf(telemetry, 'Workflow(@order)')).toMatchObject({ 'tessere.traced.order': 3 });
+      expect(attributesOf(telemetry, 'DataStep(ask)')).toMatchObject({ 'tessere.telemetry.id': 3 });
+      expect(attributesOf(telemetry, 'DataStep(ask)')).not.toHaveProperty('tessere.telemetry.status');
+      expect(attributesOf(telemetry, 'Workflow(@order)')).toMatchObject({ 'tessere.telemetry.order': 3 });
     });
 
     it('evaluates nothing for a step whose condition is false, a run whose parameters are refused, or while telemetry is off', async () => {
@@ -3977,7 +3977,7 @@ describe('detail in traces (OBS-013, OBS-014)', () => {
       expect(read).not.toHaveBeenCalled();
       await traced(telemetry, steps()).run({ id: 1 }, {});
       expect(read).not.toHaveBeenCalled();
-      expect(attributesOf(telemetry, 'DataStep(skipped)')).not.toHaveProperty('tessere.traced.one');
+      expect(attributesOf(telemetry, 'DataStep(skipped)')).not.toHaveProperty('tessere.telemetry.one');
 
       const off = new RecordingTelemetry(false);
       await traced(off, steps(), { traced: { one: reading([], read) } }).run({ id: 1 }, {});
@@ -4029,19 +4029,19 @@ describe('detail in traces (OBS-013, OBS-014)', () => {
       );
       await order.run({ id: 3, card: '4111' }, {});
       expect(attributesOf(telemetry, 'Workflow(@order)')).toMatchObject({
-        'tessere.traced.card': SENSITIVE_MASK,
-        'tessere.traced.id': 3,
-        'tessere.traced.password': SENSITIVE_MASK,
-        'tessere.traced.user': 'ada',
-        'tessere.traced.login': SENSITIVE_MASK,
+        'tessere.telemetry.card': SENSITIVE_MASK,
+        'tessere.telemetry.id': 3,
+        'tessere.telemetry.password': SENSITIVE_MASK,
+        'tessere.telemetry.user': 'ada',
+        'tessere.telemetry.login': SENSITIVE_MASK,
         // Whose reads aren't known may read what is sensitive.
-        'tessere.traced.unknown': SENSITIVE_MASK,
-        'tessere.traced.code': SENSITIVE_MASK,
+        'tessere.telemetry.unknown': SENSITIVE_MASK,
+        'tessere.telemetry.code': SENSITIVE_MASK,
       });
-      expect(attributesOf(telemetry, 'Workflow(@order)')).not.toHaveProperty('tessere.traced.nothing');
+      expect(attributesOf(telemetry, 'Workflow(@order)')).not.toHaveProperty('tessere.telemetry.nothing');
       expect(attributesOf(telemetry, 'DataStep')).toMatchObject({
-        'tessere.traced.number': SENSITIVE_MASK,
-        'tessere.traced.index': 0,
+        'tessere.telemetry.number': SENSITIVE_MASK,
+        'tessere.telemetry.index': 0,
       });
     });
 
@@ -4055,9 +4055,9 @@ describe('detail in traces (OBS-013, OBS-014)', () => {
         },
       }).run({ id: 3, card: '4111' }, {});
       expect(attributesOf(telemetry, 'Workflow(@order)')).toMatchObject({
-        'tessere.traced.stage': 'checkout',
-        'tessere.traced.label': 'order 3',
-        'tessere.traced.card': SENSITIVE_MASK,
+        'tessere.telemetry.stage': 'checkout',
+        'tessere.telemetry.label': 'order 3',
+        'tessere.telemetry.card': SENSITIVE_MASK,
       });
     });
 
@@ -4102,15 +4102,15 @@ describe('detail in traces (OBS-013, OBS-014)', () => {
       );
       await order.run({ id: 3, card: '4111' }, {});
       expect(attributesOf(telemetry, 'Workflow(@order)')).toMatchObject({
-        'tessere.traced.copied': SENSITIVE_MASK,
+        'tessere.telemetry.copied': SENSITIVE_MASK,
         // Its Result says what it holds: nothing sensitive.
-        'tessere.traced.described': '4111',
-        'tessere.traced.anything': SENSITIVE_MASK,
-        'tessere.traced.details': SENSITIVE_MASK,
-        'tessere.traced.detailId': 3,
-        'tessere.traced.all': SENSITIVE_MASK,
+        'tessere.telemetry.described': '4111',
+        'tessere.telemetry.anything': SENSITIVE_MASK,
+        'tessere.telemetry.details': SENSITIVE_MASK,
+        'tessere.telemetry.detailId': 3,
+        'tessere.telemetry.all': SENSITIVE_MASK,
       });
-      expect(attributesOf(telemetry, 'DataStep')).toMatchObject({ 'tessere.traced.item': SENSITIVE_MASK });
+      expect(attributesOf(telemetry, 'DataStep')).toMatchObject({ 'tessere.telemetry.item': SENSITIVE_MASK });
 
       // Where no schema marks anything sensitive, nothing is masked.
       const plain = new RecordingTelemetry();
@@ -4124,7 +4124,7 @@ describe('detail in traces (OBS-013, OBS-014)', () => {
         traced: { a: reading(['state.a'], ({ state }) => (state as { a: string }).a) },
         telemetry: plain.handle('Workflow', 'plain'),
       }).run({}, {});
-      expect(attributesOf(plain, 'Workflow(@plain)')).toMatchObject({ 'tessere.traced.a': 'shown' });
+      expect(attributesOf(plain, 'Workflow(@plain)')).toMatchObject({ 'tessere.telemetry.a': 'shown' });
     });
 
     it('masks what a sub-workflow gives where one it calls, at any depth, holds anything sensitive, and says so to its callers', async () => {
@@ -4157,7 +4157,7 @@ describe('detail in traces (OBS-013, OBS-014)', () => {
       expect(b.getSignature().holdsSensitive).toBe(true);
       expect(a.getSignature().holdsSensitive).toBe(true);
       await a.run({}, {});
-      expect(attributesOf(telemetry, 'Workflow(@a)')).toMatchObject({ 'tessere.traced.data': SENSITIVE_MASK });
+      expect(attributesOf(telemetry, 'Workflow(@a)')).toMatchObject({ 'tessere.telemetry.data': SENSITIVE_MASK });
       // So a route that calls A masks what it reads of A's data.
       expect(
         calledMask(
@@ -4179,7 +4179,7 @@ describe('detail in traces (OBS-013, OBS-014)', () => {
         traced: { all: resolver(() => 'shown') },
         telemetry: telemetry.handle('Workflow', 'plain'),
       }).run({}, {});
-      expect(attributesOf(telemetry, 'Workflow(@plain)')).toMatchObject({ 'tessere.traced.all': 'shown' });
+      expect(attributesOf(telemetry, 'Workflow(@plain)')).toMatchObject({ 'tessere.telemetry.all': 'shown' });
     });
 
     it('records nothing for a value that fails, warns once for each block and name, and counts every failure', async () => {
@@ -4206,11 +4206,11 @@ describe('detail in traces (OBS-013, OBS-014)', () => {
       await expect(order.run({ id: 3 }, {})).resolves.toBe(2);
       await expect(order.run({ id: 4 }, {})).resolves.toBe(2);
 
-      expect(telemetry.named('DataStep(stock)').map(({ attributes }) => attributes['tessere.traced.count'])).toEqual([
-        2, 2,
-      ]);
-      expect(telemetry.spans.some(({ attributes }) => 'tessere.traced.item' in attributes)).toBe(false);
-      const warnings = events.emitted.filter(({ name }) => name === 'traced.failed');
+      expect(telemetry.named('DataStep(stock)').map(({ attributes }) => attributes['tessere.telemetry.count'])).toEqual(
+        [2, 2],
+      );
+      expect(telemetry.spans.some(({ attributes }) => 'tessere.telemetry.item' in attributes)).toBe(false);
+      const warnings = events.emitted.filter(({ name }) => name === 'telemetry.failed');
       expect(warnings.map(({ data }) => data)).toEqual([
         {
           block: 'DataStep(stock)',
@@ -4225,12 +4225,12 @@ describe('detail in traces (OBS-013, OBS-014)', () => {
           error: { message: "Cannot read properties of null (reading 'item')" },
         },
       ]);
-      const failures = telemetry.values('tessere.traced.failures');
+      const failures = telemetry.values('tessere.telemetry.failures');
       expect(failures.map(({ value, attributes }) => [value, attributes])).toEqual([
-        [1, { 'tessere.block.type': 'DataStep', 'tessere.block.id': 'stock', 'tessere.traced.name': 'item' }],
-        [1, { 'tessere.block.type': 'Workflow', 'tessere.block.id': 'order', 'tessere.traced.name': 'item' }],
-        [1, { 'tessere.block.type': 'DataStep', 'tessere.block.id': 'stock', 'tessere.traced.name': 'item' }],
-        [1, { 'tessere.block.type': 'Workflow', 'tessere.block.id': 'order', 'tessere.traced.name': 'item' }],
+        [1, { 'tessere.block.type': 'DataStep', 'tessere.block.id': 'stock', 'tessere.telemetry_name': 'item' }],
+        [1, { 'tessere.block.type': 'Workflow', 'tessere.block.id': 'order', 'tessere.telemetry_name': 'item' }],
+        [1, { 'tessere.block.type': 'DataStep', 'tessere.block.id': 'stock', 'tessere.telemetry_name': 'item' }],
+        [1, { 'tessere.block.type': 'Workflow', 'tessere.block.id': 'order', 'tessere.telemetry_name': 'item' }],
       ]);
     });
 
@@ -4259,8 +4259,8 @@ describe('detail in traces (OBS-013, OBS-014)', () => {
           },
         ),
       ]).run({ id: 1 }, {});
-      expect(attributesOf(telemetry, 'SwitchStep(price)')).toMatchObject({ 'tessere.traced.price': 12 });
-      expect(attributesOf(telemetry, 'DataStep')).toMatchObject({ 'tessere.traced.tier': 'gold' });
+      expect(attributesOf(telemetry, 'SwitchStep(price)')).toMatchObject({ 'tessere.telemetry.price': 12 });
+      expect(attributesOf(telemetry, 'DataStep')).toMatchObject({ 'tessere.telemetry.tier': 'gold' });
     });
   });
 

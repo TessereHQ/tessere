@@ -61,8 +61,8 @@ Service
       skus?: [string]
       discount?: number
       total?: number
-    // Values for the span of each run, as tessere.traced.<name>. Evaluated once the steps have run.
-    traced
+    // Values for the span of each run, as tessere.telemetry.<name>. Evaluated once the steps have run.
+    Telemetry
       country = {{ params.country }}
       lines = {{ params.lines.length }}
     Steps
@@ -107,7 +107,7 @@ Service
         condition = {{ state.order.member }}
         resolver = {{ state.goods * 0.1 }}
         // On the step's span, if it ran. A step reads its own value under its id.
-        traced
+        Telemetry
           discount = {{ state.discount }}
 
       SwitchStep(freight)

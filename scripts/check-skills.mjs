@@ -41,6 +41,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
+import { completeManifest } from '@tessere/manifest';
 import { parse } from 'yaml';
 import { packages, root } from './workspace.mjs';
 
@@ -610,11 +611,13 @@ const distributions = workspace
     return { ...distribution, components: JSON.parse(stdout).components };
   });
 
-// The blocks of each package, the packages that have each block, and the names of all types.
+// The blocks of each package, the packages that have each block, and the names of all types. Each
+// manifest is completed as a distribution reads it, so that its types marked `span` take `Telemetry`
+// (CORE-056).
 const manifests = new Map(
   workspace
     .filter(({ path }) => existsSync(join(root, path, 'manifest.yaml')))
-    .map(({ name, path }) => [name, parse(read(join(root, path, 'manifest.yaml')))]),
+    .map(({ name, path }) => [name, completeManifest(parse(read(join(root, path, 'manifest.yaml'))), name)]),
 );
 const blocks = new Map([...manifests].map(([name, manifest]) => [name, blocksOf(manifest)]));
 const owners = new Map();

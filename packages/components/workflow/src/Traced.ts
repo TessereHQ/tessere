@@ -14,7 +14,7 @@ import type { WorkflowEvent } from './Runner';
 import { ForEachStep } from './Step/ForEachStep';
 
 /**
- * A block whose `traced` map its span records (OBS-013): the workflow, or one
+ * A block whose `Telemetry` its span records (OBS-013): the workflow, or one
  * of its steps.
  */
 export type TracedBlock = CoreTracedBlock & {
@@ -23,7 +23,7 @@ export type TracedBlock = CoreTracedBlock & {
 };
 
 /**
- * The values that the `traced` maps of a workflow and of its steps name for
+ * The values that the `Telemetry` of a workflow and of its steps names for
  * their spans (OBS-013), evaluated once a block's work is done, only while
  * its span is recording, so that nothing is evaluated while telemetry is off
  * or the trace isn't sampled (OBS-006).
@@ -46,8 +46,8 @@ export type TracedBlock = CoreTracedBlock & {
  * worked out once for each value.
  *
  * An expression that fails gives nothing, never fails the block, and is
- * reported as `traced.failed` the first time it fails in its block, and
- * counted in `tessere.traced.failures` every time.
+ * reported as `telemetry.failed` the first time it fails in its block, and
+ * counted in `tessere.telemetry.failures` every time.
  */
 export class TracedValues {
   // Each step's value by its id, at any depth, whose Results mask what its
@@ -83,7 +83,7 @@ export class TracedValues {
   ) {
     this.maps = new TracedMaps<TracedBlock>(telemetry, {
       failed: (data) => {
-        events.emit('traced.failed', data);
+        events.emit('telemetry.failed', data);
       },
       mask: (resolver, block) => (this.isMasked(resolver, block) ? SENSITIVE_MASK : undefined),
     });
@@ -103,7 +103,7 @@ export class TracedValues {
    * The mask of what a step's condition read, and of the value a switch
    * switched on, as its span captures them under `conditions` (OBS-014):
    * `‹sensitive›` for an expression that reads, or may read, what a schema
-   * marks sensitive, as a `traced` value of the step is masked.
+   * marks sensitive, as a `Telemetry` value of the step is masked.
    */
   readsMask(step: IStep): ReadsMask {
     const item = this.items.get(step);
@@ -165,7 +165,7 @@ export class TracedValues {
    * depth, marks anything `sensitive`: what a value that no schema describes
    * may hold, and what an expression that reads all its scope may read. Its
    * signature says so to its callers, such as a listener's route, whose
-   * `traced` map reads its result (OBS-013).
+   * `Telemetry` reads its result (OBS-013).
    */
   holdsSensitive(): boolean {
     if (this.holds !== undefined) {

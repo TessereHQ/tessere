@@ -32,7 +32,8 @@ Metrics are exported every 5 seconds instead of every 60, so the dashboard moves
 Add --watch after run to restart it each time you save a file it reads.
 
 The API's route, the workflows and two of their steps name values for their
-spans, in a traced block, such as tessere.traced.order. To capture what the workflows were given,
+spans, in a Telemetry block, such as tessere.telemetry.order. Every span of a
+run carries its session's values, such as tessere.session.requestId. To capture what the workflows were given,
 what their steps produced, what the calls sent and got back, and what the API
 received and answered, on the spans that failed, add
 TESSERE_TELEMETRY_CAPTURE=all TESSERE_TELEMETRY_CAPTURE_WHEN=failed to the
@@ -102,17 +103,17 @@ Service
   HttpListener(api)
     Config
       port = {{ config.port }}
-    // The request id of each request, on its records and on its server span.
+    // The request id of each request, on its records and on every span of its
+    // run.
     Session
       requestId = {{ request.headers["x-request-id"] }}
-    traced = ["requestId"]
     Routes
       Route(order)
         method = "GET"
         path = "/orders/{id}"
         // On the route's span: which order was asked for, and what the
         // workflow found. A request that it didn't answer has no outcome.
-        traced
+        Telemetry
           order = {{ Number(request.params.id) }}
           outcome = {{ workflow?.outcome }}
         Handlers
@@ -137,11 +138,10 @@ Service
 
   // Every 5 seconds, a run that calls the API.
   ScheduleListener(jobs)
-    // The run's own records and its ScheduleListener(jobs) span carry the
-    // request id of the request it sends.
+    // The run's own records and every span of its run carry the request id of
+    // the request it sends.
     Session
       requestId = "clock-{{ schedule.time }}"
-    traced = ["requestId"]
     Schedules
       Schedule(clock)
         cron = "*/5 * * * * *"
@@ -168,7 +168,7 @@ Service
           headers
             x-request-id = "clock-{{ params.time }}"
         // The status of the answer. A step that failed has no value, hence the ?.
-        traced
+        Telemetry
           status = {{ state.ask?.status }}
       LogStep(answered)
         level = "info"
@@ -186,7 +186,7 @@ Service
       outcome: "found" | "unknown"
       order?: any
     // On the span of each run: which order, and what stage it was at.
-    traced
+    Telemetry
       order = {{ params.id }}
       stage = {{ state.order?.status }}
     Steps
@@ -203,7 +203,7 @@ Service
           method = "GET"
           path = "/stock/{{ state.order.id }}"
         // Which item the warehouse was asked for.
-        traced
+        Telemetry
           item = {{ state.order.item }}
       DataStep(result)
         resolver

@@ -111,67 +111,12 @@ describe('NOOP_TELEMETRY', () => {
 });
 
 describe('sessionAttributes', () => {
-  it('gives only the id, unless traced names values', () => {
-    expect(sessionAttributes({ id: 's-1', customer: 'Ada' })).toEqual({ 'tessere.session.id': 's-1' });
+  it("gives only the id, never the session's values, which the provider gives every span (OBS-017)", () => {
+    expect(sessionAttributes({ id: 's-1', customer: 'Ada', tenant: 7 })).toEqual({ 'tessere.session.id': 's-1' });
   });
 
   it('gives nothing without a session', () => {
-    expect(sessionAttributes(undefined, ['correlationId'])).toEqual({});
-  });
-
-  it('gives each value traced names, under its own name, and only those', () => {
-    const session = { id: 's-1', correlationId: 'c-1', tenant: 7, beta: true, customer: 'Ada' };
-    expect(sessionAttributes(session, ['correlationId', 'tenant', 'beta'])).toEqual({
-      'tessere.session.id': 's-1',
-      'tessere.session.correlationId': 'c-1',
-      'tessere.session.tenant': 7,
-      'tessere.session.beta': true,
-    });
-  });
-
-  it.each([
-    ['a BigInt as its digits', 12345678901234567890n, '12345678901234567890'],
-    ['a date as its ISO text', new Date('2026-12-19T10:00:00.000Z'), '2026-12-19T10:00:00.000Z'],
-    ['a list of strings as a list', ['a', 'b'], ['a', 'b']],
-    ['a list of numbers as a list', [1, 2], [1, 2]],
-    ['a list of booleans as a list', [true, false], [true, false]],
-    ['an empty list as a list', [], []],
-    ['a list of BigInts as a list of their digits', [1n, 2n], ['1', '2']],
-    ['a list that mixes types as its JSON text', ['a', 1], '["a",1]'],
-    ['a list with null as its JSON text', ['a', null], '["a",null]'],
-    ['an object as its JSON text', { region: 'eu', depth: { a: 1 } }, '{"region":"eu","depth":{"a":1}}'],
-  ])('gives %s', (_what, value, expected) => {
-    expect(sessionAttributes({ id: 's-1', value }, ['value'])).toEqual({
-      'tessere.session.id': 's-1',
-      'tessere.session.value': expected,
-    });
-  });
-
-  it.each([
-    ['null', null],
-    ['NaN', Number.NaN],
-    ['Infinity', Number.POSITIVE_INFINITY],
-    ['a function', () => 'x'],
-    ['a symbol', Symbol('x')],
-    ['undefined', undefined],
-  ])('leaves %s out', (_what, value) => {
-    expect(sessionAttributes({ id: 's-1', value }, ['value'])).toEqual({ 'tessere.session.id': 's-1' });
-  });
-
-  it('leaves out a value that holds itself', () => {
-    const value: Record<string, unknown> = { name: 'loop' };
-    value.self = value;
-    expect(sessionAttributes({ id: 's-1', value }, ['value'])).toEqual({ 'tessere.session.id': 's-1' });
-  });
-
-  it('adds nothing for a name the session lacks, nor for one it only inherits', () => {
-    expect(sessionAttributes({ id: 's-1' }, ['correlationId', '__proto__', 'toString'])).toEqual({
-      'tessere.session.id': 's-1',
-    });
-  });
-
-  it('keeps the id the runtime gave, even when traced names it', () => {
-    expect(sessionAttributes({ id: 's-1' }, ['id'])).toEqual({ 'tessere.session.id': 's-1' });
+    expect(sessionAttributes(undefined)).toEqual({});
   });
 });
 

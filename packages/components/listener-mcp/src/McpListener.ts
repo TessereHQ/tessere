@@ -93,14 +93,12 @@ export type McpListenerOptions = {
   /** The `Session` block: the session's attributes, from `request` (EXC-004). Undefined for none. */
   session?: IResolver | undefined;
   /**
-   * What also goes on the span of each MCP request (LSN-011, OBS-013): a
-   * list of the names of the session's values, each as
-   * `tessere.session.<name>`, beside its id; or a map of values, by name,
-   * each as `tessere.traced.<name>`, resolved once the request is answered,
-   * from the request as it came in, `request`, `session` and `config`.
-   * Undefined for none.
+   * The listener's `Telemetry` (LSN-011, OBS-013): values, by name, that the
+   * span of each MCP request records as `tessere.telemetry.<name>`, resolved
+   * once the request is answered, from the request as it came in, `request`,
+   * `session` and `config`. Undefined for none.
    */
-  traced?: readonly string[] | Readonly<Record<string, IResolver>> | undefined;
+  traced?: Readonly<Record<string, IResolver>> | undefined;
   /**
    * The listener's `$telemetry`: a server span for each MCP request, which
    * continues the trace its client sent, and the durations of requests
@@ -151,20 +149,14 @@ export type McpListenerEvent =
   | 'tool.rejected'
   | 'tool.failed'
   | 'progress.event.failed'
-  | 'traced.failed';
+  | 'telemetry.failed';
 
 /** What a client gives to ask for progress on a call: a token, a string or a number. */
 type ProgressToken = string | number;
 
 // Where an MCP request's headers are, for its expressions, whose headers of
-// OBS-012 no traced value records.
+// OBS-012 no Telemetry value records.
 const HEADERS = ['request.headers'];
-
-// Whether a listener's `traced` is a list of the session's names, rather
-// than a map of values.
-function isList(traced: McpListenerOptions['traced']): traced is readonly string[] {
-  return Array.isArray(traced);
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -300,10 +292,9 @@ export class McpListener implements IListener, IInjectable {
   private readonly allowedOrigins: readonly string[];
   private readonly description: string | undefined;
   private readonly session: IResolver | undefined;
-  // What `traced` gives: the session's names, as a list, or values, as a map.
-  private readonly traced: readonly string[];
-  private readonly tracedMap: Readonly<Record<string, IResolver>> | undefined;
-  // Evaluates the traced maps of the listener and of its tools (OBS-013).
+  // The listener's Telemetry, values by name (OBS-013).
+  private readonly traced: Readonly<Record<string, IResolver>> | undefined;
+  // Evaluates the Telemetry of the listener and of its tools (OBS-013).
   private readonly tracedMaps: TracedMaps;
   // The query of each HTTP request whose spans capture `requests`, which
   // `request` doesn't hold: kept only while the listener captures them.
@@ -332,12 +323,11 @@ export class McpListener implements IListener, IInjectable {
   ) {
     this.description = options.description;
     this.session = options.session;
-    this.traced = isList(options.traced) ? options.traced : [];
-    this.tracedMap = isList(options.traced) ? undefined : options.traced;
+    this.traced = options.traced;
     this.telemetry = options.telemetry ?? NOOP_TELEMETRY;
     this.tracedMaps = new TracedMaps(this.telemetry, {
       failed: (data) => {
-        this.events.emit('traced.failed', data);
+        this.events.emit('telemetry.failed', data);
       },
       mask: headerMask(HEADERS),
     });
@@ -646,7 +636,7 @@ export class McpListener implements IListener, IInjectable {
   // A request that fails, or a tool whose workflow fails, fails the span; a
   // client's arguments that are refused don't, since the fault is the
   // client's, but refuse it (OBS-014). Once the request is answered, the span
-  // gets the values of the listener's traced map, and of the tool's, which
+  // gets the values of the listener's Telemetry, and of the tool's, which
   // has no span of its own (OBS-013), and what it captures of `requests`.
   private async inSpan<T>(
     method: 'tools/call' | 'tools/list',
@@ -671,12 +661,12 @@ export class McpListener implements IListener, IInjectable {
     try {
       return await this.telemetry.span(
         named.name,
-        // The session's values go on the span only, never on the duration
+        // The session's id goes on the span only, never on the duration
         // (OBS-009).
         {
           kind: 'server',
           parent,
-          attributes: { ...named.attributes, ...attributes, ...sessionAttributes(execution?.session, this.traced) },
+          attributes: { ...named.attributes, ...attributes, ...sessionAttributes(execution?.session) },
         },
         async (span) => {
           this.capturing(span, execution);
@@ -724,9 +714,9 @@ export class McpListener implements IListener, IInjectable {
     }
   }
 
-  // Gives a request's span the values of the listener's traced map, from the
+  // Gives a request's span the values of the listener's Telemetry, from the
   // request as it came in, as its Session reads it, and `session`; then
-  // those of the tool's map, if it was called, which has no span of its own,
+  // those of the tool's, if it was called, which has no span of its own,
   // in the scope of its `params`, without what `vars` would hold, so that
   // the tool's values win where both name one (OBS-013).
   private async trace(span: ISpan, execution: Execution | undefined, tool: McpTool | undefined): Promise<void> {
@@ -734,11 +724,11 @@ export class McpListener implements IListener, IInjectable {
       return;
     }
     const values = execution?.values() ?? {};
-    if (this.tracedMap !== undefined) {
+    if (this.traced !== undefined) {
       const named = (this.named ??= blockSpan(this.getType(), this.id, { source: this.source }));
       await this.tracedMaps.record(
         span,
-        { key: this, type: this.getType(), id: this.id, name: named.name, traced: this.tracedMap },
+        { key: this, type: this.getType(), id: this.id, name: named.name, traced: this.traced },
         { config: values.config, session: values.session, request: values.request },
       );
     }
