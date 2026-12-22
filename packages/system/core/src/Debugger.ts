@@ -210,7 +210,8 @@ export const SENSITIVE_MASK = '‹sensitive›';
 
 /**
  * What a debug session shows in place of the value of a secret, wherever it
- * appears in what it sends (NFR-002, DBG-014).
+ * appears in what it sends (NFR-002, DBG-014), and what the telemetry engine
+ * records in its place on a span (NFR-002).
  */
 export const SECRET_MASK = '‹secret›';
 

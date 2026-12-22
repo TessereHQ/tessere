@@ -12,6 +12,7 @@ import type {
   Invocation,
   IService,
   ITelemetryProvider,
+  TelemetryService,
   IWorkflow,
   LogInput,
   ServiceModelNode,
@@ -330,6 +331,10 @@ export class Runtime {
   // The build of the test that runs, whose config and secrets a debug
   // session of tests is given.
   private testBuild: IBuildSession | undefined;
+  // The build of the service or the app that runs, whose secrets the
+  // telemetry provider masks (NFR-002). The provider starts before it, so it
+  // reads them through a getter, as they are read.
+  private build: IBuildSession | undefined;
   // Whether a debugger ended a run of tests, whose tests don't run from then.
   private testsEnded = false;
   // Whether an app runs, until its run ends.
@@ -489,6 +494,7 @@ export class Runtime {
     // session, so that the listeners' instances can be told by their blocks.
     const builder = new Builder(this.serviceLocator, this.env, this.read, rootOf(script, options));
     const session = await builder.session(model);
+    this.build = session;
     let service: unknown;
     try {
       service = await session.instance(model);
@@ -593,6 +599,7 @@ export class Runtime {
         }
         throw error;
       }
+      this.build = session;
       let app: unknown;
       try {
         app = await session.instance(model);
@@ -655,6 +662,7 @@ export class Runtime {
     } catch {
       throw failure;
     }
+    this.build = session;
     try {
       const app = await session.instance(lean);
       if (!isApp(app)) {
@@ -1041,7 +1049,9 @@ export class Runtime {
    * Starts the distribution's telemetry provider, if it has one, for the
    * service of a validated script (FW-017): with its name and version, from
    * the `name` and `version` of its root block if they are given as text,
-   * the distribution, and the process it runs in. `start` calls it for the
+   * the distribution, the process it runs in, and the values of the
+   * script's secrets, read as the build reads them, which the provider masks
+   * in what it records on a span (NFR-002). `start` calls it for the
    * worker it runs in. The primary of a service on several workers calls it
    * for its own records, since it builds nothing. `close` flushes it.
    *
@@ -1053,16 +1063,19 @@ export class Runtime {
       return;
     }
     const { name, version } = this.distribution;
-    const service = {
+    // The secrets of the build, read when the provider records, since the
+    // build starts after the provider, and reads them as it goes (NFR-002).
+    const build = () => this.build;
+    const service: TelemetryService = {
       name: textOf(model, 'name'),
       version: textOf(model, 'version'),
       distribution: { name, version },
+      get secrets() {
+        return build()?.secrets ?? [];
+      },
+      ...('worker' in process ? { worker: process.worker } : { primary: true }),
     };
-    if ('worker' in process) {
-      await telemetry.start({ ...service, worker: process.worker }, withWorker(this.log, process.worker));
-    } else {
-      await telemetry.start({ ...service, primary: true }, this.log);
-    }
+    await telemetry.start(service, 'worker' in process ? withWorker(this.log, process.worker) : this.log);
   }
 
   // Whether a listener runs in every worker, as its type declares, or in one.

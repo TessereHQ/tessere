@@ -21,3 +21,4 @@ export * from './Telemetry';
 export * from './RecordingTelemetry';
 export * from './Debugger';
 export * from './RecordingDebugger';
+export * from './Secrets';

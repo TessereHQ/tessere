@@ -1,10 +1,12 @@
-import { SECRET_MASK } from '@tessere/core';
+import { SECRET_MASK } from './Debugger';
 
 /**
- * The values of a script's secrets, which the session replaces with
- * `‹secret›` wherever they appear in what it sends (NFR-002, DBG-014), as CI
- * systems mask secrets in their logs. A value derived from a secret, such as
- * a part of it, isn't caught.
+ * The values of a script's secrets, which are replaced with `‹secret›`
+ * wherever they appear, as CI systems mask secrets in their logs (NFR-002):
+ * by the debug session, in what it sends (DBG-014), and by the telemetry
+ * engine, in what it records on a span. A secret is masked whatever its
+ * length. A value derived from a secret, such as a part of it, or the secret
+ * written another way, such as escaped inside JSON, isn't caught.
  */
 export class Secrets {
   private readonly values: readonly string[];

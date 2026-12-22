@@ -1834,7 +1834,7 @@ describe('a log step', () => {
       step: 'counted',
       error: {
         code: 'WORKFLOW_INVALID_LOG_MESSAGE',
-        message: "The message of step 'counted' must give text that isn't empty, not 4",
+        message: "The message of step 'counted' must give text that isn't empty, not a number",
       },
     });
   });

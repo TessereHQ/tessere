@@ -869,15 +869,17 @@ describe('condition', () => {
     },
   );
 
-  it('names the step and the value in its error', async () => {
+  it('names the step in its error, and the kind of value it gave, never the value', async () => {
     const message = (given: unknown) =>
       workflow([value('a', () => 1, when(given))])
         .run({}, {})
         .catch((error: unknown) => (error as Error).message);
-    await expect(message('yes')).resolves.toBe("The condition of step 'a' must give true or false, not 'yes'");
+    await expect(message('hunter2')).resolves.toBe("The condition of step 'a' must give true or false, not text");
+    await expect(message('')).resolves.toMatch(/not empty text$/);
+    await expect(message(4111)).resolves.toMatch(/not a number$/);
     await expect(message([1])).resolves.toMatch(/not an array$/);
     await expect(message({ a: 1 })).resolves.toMatch(/not an object$/);
-    await expect(message(0)).resolves.toMatch(/not 0$/);
+    await expect(message(null)).resolves.toMatch(/not null$/);
   });
 
   it('fails the step for a condition that cannot be evaluated', async () => {
@@ -1234,8 +1236,9 @@ describe('LogStep', () => {
   });
 
   it.each<[unknown, string]>([
-    ['', "''"],
-    [42, '42'],
+    ['', 'empty text'],
+    [42, 'a number'],
+    [true, 'a boolean'],
     [undefined, 'undefined'],
     [null, 'null'],
     [{ sku: 'A-1' }, 'an object'],
@@ -3091,7 +3094,7 @@ describe('SwitchStep', () => {
         [new SwitchCase(undefined, [gives(1, { condition: resolver(() => 'yes') })], { equals: 'a' })],
       ),
     ]).run({}, {});
-    await expect(condition).rejects.toThrow("The condition of step 'pick' must give true or false, not 'yes'");
+    await expect(condition).rejects.toThrow("The condition of step 'pick' must give true or false, not text");
   });
 
   it("says which case runs in its step.started, and runs the case's step in its own scope, without events of its own", async () => {

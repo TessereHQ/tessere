@@ -27,6 +27,7 @@ import {
   errorType,
   NOOP_SPAN,
   NOOP_TELEMETRY,
+  Secrets,
   type ICounter,
   type IHistogram,
   type ILogger,
@@ -112,12 +113,13 @@ function performanceNow(): number {
 }
 
 // The attributes that have a value: undefined ones are left out, as the
-// contract says.
-function attributesOf(attributes: TelemetryAttributes | undefined): Attributes {
+// contract says. On a span, each string, a list's items included, is given
+// with the script's secrets masked (NFR-002).
+function attributesOf(attributes: TelemetryAttributes | undefined, secrets?: Secrets): Attributes {
   const kept: Attributes = {};
   for (const [name, value] of Object.entries(attributes ?? {})) {
     if (value !== undefined) {
-      kept[name] = value;
+      kept[name] = secrets === undefined ? value : secrets.deep(value);
     }
   }
   return kept;
@@ -171,6 +173,9 @@ function switchOf(value: unknown): boolean | Error {
     `'${typeof value === 'string' ? value : JSON.stringify(value)}' is not a telemetry switch: use true or false, as in TESSERE_TELEMETRY=true`,
   );
 }
+
+// The masks of a service without secrets, which leave every value as it is.
+const NO_SECRETS = new Secrets([]);
 
 type Scope = { readonly name: string; readonly version: string | undefined; readonly key: string };
 
@@ -236,6 +241,29 @@ class Engine {
   private readonly tracers = new Map<string, Tracer>();
   private readonly meters = new Map<string, Meter>();
   private readonly observers: Observer[] = [];
+  // The values of the script's secrets, as the service gives them, and the
+  // masks made of them when they were last read.
+  private secretsOf: () => readonly string[] = () => [];
+  private masks: { readonly from: readonly string[]; readonly count: number; readonly secrets: Secrets } | undefined;
+
+  /** Reads the script's secrets from the service, when a span records. */
+  maskSecretsOf(service: TelemetryService): void {
+    this.secretsOf = () => service.secrets ?? [];
+  }
+
+  // The masks of the script's secrets, read live, since the runtime starts
+  // the engine before the build reads them, and more are read as more is
+  // built.
+  secrets(): Secrets {
+    const from = this.secretsOf();
+    if (from.length === 0) {
+      return NO_SECRETS;
+    }
+    if (this.masks?.from !== from || this.masks.count !== from.length) {
+      this.masks = { from, count: from.length, secrets: new Secrets(from) };
+    }
+    return this.masks.secrets;
+  }
 
   start(backend: Backend): void {
     this.backend = backend;
@@ -329,11 +357,14 @@ class Engine {
 }
 
 // One span, on an OpenTelemetry span, which does nothing once it has ended,
-// as the contract says, rather than have the SDK warn about it.
+// as the contract says, rather than have the SDK warn about it. What it
+// records after it started, it records only while it is recording, with the
+// script's secrets masked in each string (NFR-002).
 class Span implements ISpan {
   private ended = false;
 
   constructor(
+    private readonly engine: Engine,
     private readonly span: OtelSpan,
     // The context the span is current in, for `run`.
     private readonly current: Context,
@@ -344,8 +375,8 @@ class Span implements ISpan {
   ) {}
 
   setAttributes(attributes: TelemetryAttributes): void {
-    if (!this.ended) {
-      this.span.setAttributes(attributesOf(attributes));
+    if (this.isRecording()) {
+      this.span.setAttributes(attributesOf(attributes, this.engine.secrets()));
     }
   }
 
@@ -356,11 +387,15 @@ class Span implements ISpan {
   }
 
   fail(error: unknown): void {
-    if (this.ended) {
+    if (!this.isRecording()) {
       return;
     }
-    this.span.setAttribute('error.type', errorType(error));
-    const message = messageOf(error);
+    // Only the error's type and message, never its cause, nor anything else
+    // it holds.
+    const secrets = this.engine.secrets();
+    this.span.setAttribute('error.type', secrets.mask(errorType(error)));
+    const text = messageOf(error);
+    const message = text === undefined ? undefined : secrets.mask(text);
     this.span.setStatus(
       message === undefined ? { code: SpanStatusCode.ERROR } : { code: SpanStatusCode.ERROR, message },
     );
@@ -391,7 +426,7 @@ class Handle implements ITelemetry {
     private readonly scope: Scope,
     // `tessere.component.type`, and `tessere.component.id` if it has one,
     // which every span it starts carries.
-    private readonly component: Attributes,
+    private readonly component: TelemetryAttributes,
   ) {}
 
   get enabled(): boolean {
@@ -447,14 +482,15 @@ class Handle implements ITelemetry {
       name,
       {
         kind: KINDS[options.kind ?? 'internal'],
-        attributes: { ...this.component, ...attributesOf(options.attributes) },
+        // Masked before the span starts, since a sampler reads them.
+        attributes: attributesOf({ ...this.component, ...options.attributes }, this.engine.secrets()),
         ...(links.length === 0 ? {} : { links }),
         ...(options.root === true ? { root: true } : {}),
         startTime: startedAt + offset,
       },
       base,
     );
-    return new Span(span, trace.setSpan(base, span).setValue(OFFSET, offset), startedAt, offset);
+    return new Span(this.engine, span, trace.setSpan(base, span).setValue(OFFSET, offset), startedAt, offset);
   }
 
   extract(carrier: TraceCarrier): TraceParent | undefined {
@@ -589,6 +625,7 @@ export class OpenTelemetry implements ITelemetryProvider {
       log.debug('Telemetry is off');
       return;
     }
+    this.engine.maskSecretsOf(service);
     if (!this.register) {
       this.engine.start(applicationBackend());
       this.state = 'started';
