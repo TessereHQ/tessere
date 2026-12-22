@@ -34,6 +34,12 @@ export type AmqpRouteOptions = {
   readonly agent?: AgentCall | undefined;
   /** Where it is written, which the debug points of the messages it takes are at (`$source`). */
   readonly source?: SourceLocation | undefined;
+  /**
+   * Values, by name, that the route's span records as
+   * `tessere.traced.<name>`, once a message it takes is handled (OBS-013).
+   * Undefined for none.
+   */
+  readonly traced?: Readonly<Record<string, IResolver>> | undefined;
 };
 
 const ON_FAILURE: readonly string[] = ['retry', 'requeue', 'reject', 'skip'];
@@ -116,6 +122,11 @@ export class AmqpRoute {
 
   getCall(): WorkflowCall {
     return this.call;
+  }
+
+  /** Its `traced` map, if it has one (OBS-013). */
+  getTraced(): Readonly<Record<string, IResolver>> | undefined {
+    return this.options.traced;
   }
 
   /** Whether it has a condition: one without takes every message of its address. */

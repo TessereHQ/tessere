@@ -5,12 +5,5 @@
     "outDir": "dist"
   },
   "include": ["src"],
-  "references": [
-    {
-      "path": "../../system/core"
-    },
-    {
-      "path": "../amqp"
-    }
-  ]
+  "references": [{ "path": "../../system/core" }, { "path": "../amqp" }, { "path": "../../system/schema" }]
 }

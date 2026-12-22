@@ -1,4 +1,6 @@
 export type { Problem, Schema, SchemaFormat, SchemaFormats, SchemaProperty, SchemaType } from '@tessere/core';
+export { calledMask, callees, holdsSensitive } from './Called';
+export type { CalleeCall, Callees } from './Called';
 export { canonical, checkValue, hasDefault, isObject, itemPath, keyPath, typeNoun } from './Check';
 export type { CheckOptions, SchemaCheck } from './Check';
 export { toData } from './Data';

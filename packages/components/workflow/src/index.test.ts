@@ -24,6 +24,7 @@ import {
   WorkflowParamsError,
 } from '@tessere/core';
 import type { RecordedSpan, Schema } from '@tessere/core';
+import { calledMask } from '@tessere/schema';
 import type {
   ForEachStepOptions,
   IStep,
@@ -1624,6 +1625,18 @@ describe('WorkflowStep', () => {
     };
     const step = new WorkflowStep('call', login);
     expect(step.getCalledResult()).toBe(login.getSignature().result);
+    // Its signature says that it holds a sensitive value, and so does that
+    // of a workflow whose step calls it, though its own schemas mark none.
+    expect(login.getSignature().holdsSensitive).toBe(true);
+    expect(workflow([step]).getSignature().holdsSensitive).toBe(true);
+    expect(
+      workflow([
+        new DataStep(
+          'plain',
+          resolver(() => 1),
+        ),
+      ]).getSignature().holdsSensitive,
+    ).toBe(false);
     expect(await completed(step)).toEqual({ output: { user: 'ada', plan: 'gold' }, duration: expect.any(Number) });
     // A Result of the step's own is checked, and what it marks is left out too.
     const own = { schema: object({ ...properties, plan: { type: 'string', sensitive: true } }) };
@@ -4112,6 +4125,46 @@ describe('detail in traces (OBS-013, OBS-014)', () => {
         telemetry: plain.handle('Workflow', 'plain'),
       }).run({}, {});
       expect(attributesOf(plain, 'Workflow(@plain)')).toMatchObject({ 'tessere.traced.a': 'shown' });
+    });
+
+    it('masks what a sub-workflow gives where one it calls, at any depth, holds anything sensitive, and says so to its callers', async () => {
+      const telemetry = new RecordingTelemetry();
+      const copy = (id: string) => ({
+        schema: object({ data: { type: 'any' } }),
+        resolver: resolver(({ state }) => ({ data: (state as Record<string, unknown>)[id] })),
+      });
+      // C marks the card sensitive; B returns a copy of it as data, which its
+      // Result doesn't describe; A returns B's data in the same way.
+      const c = new Workflow('c', store, new Events(store), {
+        result: { schema: object({ card: { type: 'string', sensitive: true } }) },
+        steps: [
+          new DataStep(
+            'card',
+            resolver(() => ({ card: '4111' })),
+          ),
+        ],
+      });
+      const b = new Workflow('b', store, new Events(store), {
+        result: copy('callC'),
+        steps: [new WorkflowStep('callC', c)],
+      });
+      const a = new Workflow('a', store, new Events(store), {
+        result: copy('callB'),
+        steps: [new WorkflowStep('callB', b)],
+        traced: { data: reading(['state.callB.data'], () => '4111') },
+        telemetry: telemetry.handle('Workflow', 'a'),
+      });
+      expect(b.getSignature().holdsSensitive).toBe(true);
+      expect(a.getSignature().holdsSensitive).toBe(true);
+      await a.run({}, {});
+      expect(attributesOf(telemetry, 'Workflow(@a)')).toMatchObject({ 'tessere.traced.data': SENSITIVE_MASK });
+      // So a route that calls A masks what it reads of A's data.
+      expect(
+        calledMask(
+          reading(['workflow.data'], () => '4111'),
+          { workflow: [a.getSignature()] },
+        ),
+      ).toBe(SENSITIVE_MASK);
     });
 
     it('shows a value whose reads are unknown where nothing in its scope is sensitive', async () => {

@@ -71,7 +71,7 @@ export type OpenTelemetryOptions = {
    * The kinds of values that spans capture (OBS-014): their names, separated
    * by commas, as `%env(TESSERE_TELEMETRY_CAPTURE)%` gives them, or a list,
    * in any case, with `all` for every kind the engine implements: `params`,
-   * `results`, `outputs` and `calls`. None by default. A kind the engine
+   * `results`, `outputs`, `calls` and `requests`. None by default. A kind the engine
    * doesn't implement fails the start.
    */
   readonly capture?: string | readonly string[] | undefined;
@@ -82,9 +82,10 @@ export type OpenTelemetryOptions = {
    */
   readonly captureWhen?: string | undefined;
   /**
-   * The headers that `calls` captures, of a call and its response, by name,
-   * separated by commas, as `%env(TESSERE_TELEMETRY_CAPTURE_HEADERS)%` gives
-   * them, or a list, in any case. None by default. Those that hold
+   * The headers that `calls` and `requests` capture, of a call or a request
+   * and its response, by name, separated by commas, as
+   * `%env(TESSERE_TELEMETRY_CAPTURE_HEADERS)%` gives them, or a list, in any
+   * case. None by default. Those that hold
    * credentials or a client's address, such as `authorization`, are never
    * captured (OBS-012).
    */
@@ -210,7 +211,7 @@ const NO_SECRETS = new Secrets([]);
 // The kinds of values the engine captures, which `all` means: those whose
 // components capture them. A kind is added once components capture it, so
 // that one that captures nothing yet is refused, not silently empty.
-const CAPTURED_KINDS: readonly CaptureKind[] = ['params', 'results', 'outputs', 'calls'];
+const CAPTURED_KINDS: readonly CaptureKind[] = ['params', 'results', 'outputs', 'calls', 'requests'];
 
 // The most attributes a span keeps, unless OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT
 // or OTEL_ATTRIBUTE_COUNT_LIMIT says otherwise: the SDK's default.
@@ -481,10 +482,14 @@ class Engine {
 // records after it started, it records only while it is recording, with the
 // script's secrets masked in each string (NFR-002). What it is given to
 // capture, it keeps until it ends, and builds then only if it qualifies
-// (OBS-014).
+// (OBS-014): under `failed`, if it failed or its protocol refused it.
 class Span implements ISpan {
   private ended = false;
   private failed = false;
+  // Whether its protocol refused it, such as a request answered with a 4xx,
+  // which keeps its status, as the conventions say, but captures as a
+  // failure does.
+  private refused = false;
   // How many attributes it has, at most: those it started with, and each set
   // after, counted again if set again, so that captures leave room within the
   // SDK's limit.
@@ -575,15 +580,22 @@ class Span implements ISpan {
     }
   }
 
+  refuse(): void {
+    if (this.isRecording()) {
+      this.refused = true;
+    }
+  }
+
   // Builds, masks, cuts and records what the span was given to capture, if
-  // it qualifies: under `failed`, only if it failed. Each function is called
+  // it qualifies: under `failed`, only if it failed or was refused. Each
+  // function is called
   // now, and none otherwise. Within the budget, and room within the SDK's
   // limit on attributes for what the span has, and for
   // `tessere.capture.dropped`. A function that throws adds nothing, since
   // telemetry never fails the work it describes.
   private recordCaptures(captures: readonly { readonly values: () => CapturedValues }[]): void {
     const { capture, limits } = this.engine;
-    if (!this.span.isRecording() || (capture.when === 'failed' && !this.failed)) {
+    if (!this.span.isRecording() || (capture.when === 'failed' && !this.failed && !this.refused)) {
       return;
     }
     const entries: [string, unknown][] = [];

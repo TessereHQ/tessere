@@ -15,18 +15,25 @@ import type {
   IWorkflow,
   ListenerContext,
   SourceLocation,
+  TracedBlock,
   WorkflowRequest,
   WorkflowResult,
 } from '@tessere/core';
 import {
   blockSpan,
+  capture,
+  captures,
   debugName,
   NOOP_DEBUGGER,
   NOOP_SPAN,
   NOOP_TELEMETRY,
+  refuse,
   sessionAttributes,
+  TracedMaps,
   WorkflowParamsError,
 } from '@tessere/core';
+import { calledMask, callees } from '@tessere/schema';
+import type { Callees } from '@tessere/schema';
 import { runProgram, standardOptions } from '@tessere/cli';
 import type { CommandLine, Parameters, Program } from '@tessere/cli';
 import { Console } from '@tessere/console';
@@ -60,7 +67,12 @@ export type AppAttributes = {
 
 /** The events an app emits (APP-015). */
 export type AppEvent =
-  'session.unmapped' | 'command.started' | 'command.completed' | 'command.rejected' | 'command.failed';
+  | 'session.unmapped'
+  | 'command.started'
+  | 'command.completed'
+  | 'command.rejected'
+  | 'command.failed'
+  | 'traced.failed';
 
 /** A run's command, as expressions read it, as `command` (APP-008). */
 export type CommandValue = {
@@ -127,6 +139,13 @@ function pick(parameters: Parameters, names: readonly string[]): Record<string, 
  * written.
  */
 class Writer {
+  /**
+   * What the run wrote, its stdout left out under `--quiet`, while the span
+   * of its run captures `results` (OBS-014): undefined otherwise, so that
+   * nothing is kept for it.
+   */
+  kept: { written?: Written } | undefined;
+
   constructor(
     private readonly console: Console,
     private readonly invocation: Invocation,
@@ -138,6 +157,9 @@ class Writer {
   write(written: Written): void {
     const stdout = this.quiet ? undefined : this.render(written.stdout);
     const stderr = this.render(written.stderr);
+    if (this.kept !== undefined) {
+      this.kept.written = this.quiet ? { ...written, stdout: undefined } : written;
+    }
     if (stdout !== undefined) {
       if (stdout.text) {
         this.console.write(stdout.value);
@@ -181,6 +203,8 @@ export class App implements IApp {
   private readonly authors: readonly AppAuthor[] | undefined;
   private readonly license: string | undefined;
   private readonly durations: IHistogram;
+  // Evaluates the traced maps of its commands (OBS-013).
+  private readonly tracedMaps: TracedMaps<TracedBlock & { readonly called?: Callees }>;
   private logger: unknown;
   private models: readonly unknown[] = [];
   private connectors: readonly IConnector[] = [];
@@ -221,6 +245,15 @@ export class App implements IApp {
     this.durations = telemetry.histogram('tessere.command.duration', {
       description: 'How long the commands of an app take',
       duration: true,
+    });
+    // A command has no headers: its map masks what the Result of the
+    // workflow or agent it calls marks sensitive, and the engine the
+    // script's secrets.
+    this.tracedMaps = new TracedMaps(telemetry, {
+      failed: (data) => {
+        this.events.emit('traced.failed', data);
+      },
+      mask: (resolver, block) => (block.called === undefined ? undefined : calledMask(resolver, block.called)),
     });
   }
 
@@ -462,6 +495,7 @@ export class App implements IApp {
           ...sessionAttributes(execution.session, command.getTraced()),
         },
       });
+      this.capturing(span, value, writer);
     }
     const start = performance.now();
     // A run is a debug frame of its own, at the command, the first of its
@@ -492,8 +526,64 @@ export class App implements IApp {
       span.setAttributes({ 'tessere.outcome': outcome.outcome, 'tessere.exit_code': outcome.exitCode });
       this.durations.record(since(start), { 'tessere.command.id': name, 'tessere.outcome': outcome.outcome });
     }
+    await this.traceRun(command, span, execution);
     span.end();
     return outcome.exitCode;
+  }
+
+  // Gives the span of a command's run the values of its traced map
+  // (OBS-013), once the run is done, also when it failed, in the scope of
+  // its outputs: `command`, `session`, `workflow` or `agent`, `error`, and
+  // `config`. `vars` is there, undefined, as no scope of `traced` has it.
+  private async traceRun(command: Command, span: ISpan, execution: Execution): Promise<void> {
+    const map = command.getTracedMap();
+    if (map === undefined || !span.isRecording()) {
+      return;
+    }
+    const name = command.getName();
+    const named = this.spanOf(command, () => blockSpan('Command', name, { source: command.getSource() }));
+    await this.tracedMaps.record(
+      span,
+      { key: command, type: 'Command', id: name, name: named.name, traced: map, called: callees([command.getCall()]) },
+      { ...execution.values(), vars: undefined },
+    );
+  }
+
+  // Gives the span of a command's run what it captures when it ends, if it
+  // qualifies (OBS-014): under `params`, what the line gave, its arguments
+  // and options, as `tessere.params`, which are a command's parameters, also
+  // those that what it calls refused; under `results`, what the run wrote,
+  // its stdout, its stderr and its exit code, as `tessere.result`. Neither
+  // has a schema, so nothing is masked as ‹sensitive›: the engine masks the
+  // script's secrets. A command has no request of its own, so it captures
+  // nothing under `requests`. Nothing is kept, nor any function made, for a
+  // kind the span doesn't capture.
+  private capturing(span: ISpan, value: CommandValue, writer: Writer): void {
+    if (!span.isRecording()) {
+      return;
+    }
+    if (captures(this.telemetry, 'params')) {
+      capture(span, 'params', () => ({
+        'tessere.params': { arguments: value.arguments, options: value.options },
+      }));
+    }
+    if (captures(this.telemetry, 'results')) {
+      const kept: { written?: Written } = {};
+      writer.kept = kept;
+      capture(span, 'results', () => {
+        const { written } = kept;
+        return {
+          'tessere.result':
+            written === undefined
+              ? undefined
+              : Object.fromEntries(
+                  Object.entries({ stdout: written.stdout, stderr: written.stderr, exitCode: written.exitCode }).filter(
+                    ([, part]) => part !== undefined && part !== null,
+                  ),
+                ),
+        };
+      });
+    }
   }
 
   // Runs the command's call: maps its parameters, starts its workflow or
@@ -538,8 +628,11 @@ export class App implements IApp {
     } catch (error) {
       span.fail(error);
       // Parameters that are refused came from the command line, so the
-      // output says what is wrong with them, for the user to correct it.
+      // output says what is wrong with them, for the user to correct it. The
+      // command refuses its arguments, which its span captures as a failure
+      // (OBS-014).
       if (error instanceof WorkflowParamsError) {
+        refuse(span);
         await this.failurePoint(call.getSource(), execution, error, { params });
         const failure = { message: error.message, code: error.code, problems: error.problems };
         const exitCode = await this.fail(command, execution, writer, failure, error.message);

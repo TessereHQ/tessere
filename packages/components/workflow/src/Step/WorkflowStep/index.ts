@@ -1,4 +1,4 @@
-import type { IResolver, IWorkflow, ParamsProblem, Schema, WorkflowRequest } from '@tessere/core';
+import type { IResolver, IWorkflow, ParamsProblem, Schema, WorkflowRequest, WorkflowSignature } from '@tessere/core';
 import { DomainError, WorkflowParamsError } from '@tessere/core';
 import type { StepContext, StepOutcome } from '../../Context';
 import { AbstractStep } from '../AbstractStep';
@@ -56,6 +56,11 @@ export class WorkflowStep extends AbstractStep {
   /** The other workflow's `Result`, which says what of the step's value is sensitive. */
   getCalledResult(): Schema | undefined {
     return this.workflow.getSignature().result;
+  }
+
+  /** The other workflow's signature, which says whether it holds anything sensitive. */
+  getCalledSignature(): WorkflowSignature {
+    return this.workflow.getSignature();
   }
 
   /** @throws WorkflowStepParamsError if the other workflow rejects its parameters. */

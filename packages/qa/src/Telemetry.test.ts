@@ -488,6 +488,59 @@ const DETAILED = `Service
         message = "Every order asked for exists"
 `;
 
+// A listener whose traced is a map, and a route whose traced is one too
+// (OBS-013), which refuses an order that isn't there with a 404, and a
+// request that no route takes.
+const LISTENING = `Service
+  name = "listening"
+
+  Config
+    port = %env(PORT, "8080")%
+
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+    Session
+      requestId = {{ request.headers["x-request-id"] }}
+    traced
+      requestId = {{ session.requestId }}
+      client = {{ request.headers["x-client"] }}
+
+    Routes
+      Route(order)
+        method = "GET"
+        path = "/orders/{id}"
+        traced
+          order = {{ Number(request.params.id) }}
+          status = {{ workflow.status }}
+
+        Handlers
+          Handler
+            Workflow(@order)
+              params
+                id = {{ Number(request.params.id) }}
+
+            Responders
+              Responder(missing)
+                condition = {{ workflow.status === "missing" }}
+                statusCode = 404
+                body
+                  message = "No such order"
+              Responder
+                body = {{ workflow }}
+
+  Workflow(order)
+    Params
+      id: integer
+    Result
+      status: string
+      resolver
+        status = {{ state.status }}
+    Steps
+      DataStep(status)
+        resolver = {{ params.id === 1 ? "open" : "missing" }}
+`;
+
 const INCOMING = { traceId: '4bf92f3577b34da6a3ce929d0e0e4736', spanId: '00f067aa0ba902b7' };
 
 const closing: (() => Promise<void>)[] = [];
@@ -910,6 +963,87 @@ describe('telemetry', () => {
     expect(JSON.stringify(spans)).not.toContain('4111-1111');
   });
 
+  it('puts the values a listener and its route name in traced on their spans, and captures what a refused request received and answered', async () => {
+    const collector = await serve(() => ({ status: 200, type: 'application/json', body: '{}' }));
+    closing.push(
+      () =>
+        new Promise((resolve) =>
+          collector.server.close(() => {
+            resolve();
+          }),
+        ),
+    );
+    const dir = await mkdtemp(join(tmpdir(), 'tessere-telemetry-'));
+    closing.push(() => rm(dir, { recursive: true, force: true }));
+    const script = join(dir, 'index.tess');
+    await writeFile(script, LISTENING);
+
+    for (const name of Object.keys(saved)) {
+      Reflect.deleteProperty(process.env, name);
+    }
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = collector.url;
+    process.env.OTEL_EXPORTER_OTLP_PROTOCOL = 'http/json';
+    const [port, runtime] = await onFreePort(async (port) => {
+      const runtime = await Runtime.create(distribution, {
+        env: {
+          LOG_LEVEL: 'fatal',
+          TESSERE_TELEMETRY: 'true',
+          TESSERE_TELEMETRY_CAPTURE: 'requests',
+          TESSERE_TELEMETRY_CAPTURE_HEADERS: 'x-client,authorization',
+          PORT: String(port),
+        },
+      });
+      try {
+        expect((await runtime.start(script)).diagnostics).toEqual([]);
+        return runtime;
+      } catch (error) {
+        await runtime.close();
+        throw error;
+      }
+    });
+
+    const headers = { 'x-request-id': 'r-1', 'x-client': 'shop', authorization: 'Bearer s3cret' };
+    try {
+      expect((await fetch(`http://127.0.0.1:${port}/orders/1`, { headers })).status).toBe(200);
+      expect((await fetch(`http://127.0.0.1:${port}/orders/9?token=t`, { headers })).status).toBe(404);
+      expect((await fetch(`http://127.0.0.1:${port}/nowhere`, { headers })).status).toBe(404);
+    } finally {
+      await runtime.close();
+    }
+
+    type Traces = { resourceSpans: { scopeSpans: { spans: OtlpSpan[] }[] }[] };
+    const spans = collector.requests
+      .filter(({ path }) => path === '/v1/traces')
+      .flatMap(({ body }) =>
+        (JSON.parse(body) as Traces).resourceSpans.flatMap(({ scopeSpans }) =>
+          scopeSpans.flatMap(({ spans: own }) => own),
+        ),
+      );
+    const requests = spans
+      .filter(({ name }) => name === 'HttpListener(api)')
+      .map(({ attributes }) => attributesOf(attributes));
+    const routes = spans
+      .filter(({ name }) => name === 'Route(order)')
+      .map(({ attributes }) => attributesOf(attributes));
+    const [found, missing, unmatched] = requests;
+    for (const request of requests) {
+      expect(request).toMatchObject({ 'tessere.traced.requestId': 'r-1', 'tessere.traced.client': 'shop' });
+    }
+    expect(routes).toEqual([
+      expect.objectContaining({ 'tessere.traced.order': 1, 'tessere.traced.status': 'open' }),
+      expect.objectContaining({ 'tessere.traced.order': 9, 'tessere.traced.status': 'missing' }),
+    ]);
+    // Under failed, only the request that its route refused captures what it
+    // received and answered; the one that no route takes doesn't.
+    expect(found).not.toHaveProperty('http.response.body.content');
+    expect(missing).toMatchObject({
+      'url.query': 'token=REDACTED',
+      'http.response.body.content': '{"message":"No such order"}',
+    });
+    expect(unmatched).not.toHaveProperty('http.response.body.content');
+    expect(JSON.stringify(spans)).not.toContain('s3cret');
+  });
+
   it("makes an agent's tools the spans of the run and the calls they start, with the tool call's attributes on them", async () => {
     const collector = await serve(() => ({ status: 200, type: 'application/json', body: '{}' }));
     closing.push(
@@ -1106,5 +1240,47 @@ describe('telemetry', () => {
       'delivery-time': traceparentOf('McpConnector(@shipping)'),
       'track-parcel': traceparentOf('McpConnector(@carrier)'),
     });
+  });
+
+  it("refuses a listener's traced value that reads a query parameter of OBS-012, or whose Mustache section hides what it reads", async () => {
+    const traced = `    traced
+      requestId = {{ session.requestId }}
+      client = {{ request.headers["x-client"] }}
+`;
+    if (!LISTENING.includes(traced)) {
+      throw new Error("The script's traced map changed");
+    }
+    const dir = await mkdtemp(join(tmpdir(), 'tessere-telemetry-'));
+    closing.push(() => rm(dir, { recursive: true, force: true }));
+    const script = join(dir, 'index.tess');
+    await writeFile(
+      script,
+      LISTENING.replace(
+        traced,
+        `    traced
+      token = {{ request.query.Access_Token }}
+      auth = (mus){{ {{#config}}{{request.headers.authorization}}{{/config}} }}
+      page = {{ request.query.page }}
+`,
+      ),
+    );
+    const runtime = await Runtime.create(distribution, { env: { LOG_LEVEL: 'fatal', PORT: '8080' } });
+    try {
+      const { diagnostics } = await runtime.validate(script);
+      expect(diagnostics.map(({ code, message }) => ({ code, message }))).toEqual([
+        {
+          code: 'DSL_NOT_ALLOWED',
+          message:
+            'This expression reads request.query.Access_Token, which is or holds a query parameter that holds credentials or a signature, such as token: a traced value never reads one, nor all of request.query, so name another parameter, such as page',
+        },
+        {
+          code: 'DSL_NOT_ALLOWED',
+          message:
+            "What this expression reads can't be told, as inside a template's section, so it may read what holds credentials at request.headers, request.query, and its span would record it as REDACTED: read each value where it can be told, such as outside a section",
+        },
+      ]);
+    } finally {
+      await runtime.close();
+    }
   });
 });

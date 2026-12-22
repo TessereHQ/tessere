@@ -1,4 +1,4 @@
-import type { SourceLocation } from '@tessere/core';
+import type { IResolver, SourceLocation } from '@tessere/core';
 import { Timetable } from './Timetable';
 import type { WorkflowCall } from './WorkflowCall';
 
@@ -30,6 +30,9 @@ export class Schedule {
    * @param agent The call of an agent, if it calls one.
    * @param source Where the schedule is written, which the debug points of
    *   the times it runs are at (`$source`).
+   * @param traced Values, by name, that the schedule's span records as
+   *   `tessere.traced.<name>`, once a run has ended (OBS-013). Undefined for
+   *   none.
    * @throws Error unless exactly one of `workflow` and `agent` is given, or
    *   if the cron expression or the time zone is not valid.
    */
@@ -43,6 +46,7 @@ export class Schedule {
     workflow: WorkflowCall | undefined,
     agent: WorkflowCall | undefined,
     private readonly source?: SourceLocation,
+    private readonly traced?: Readonly<Record<string, IResolver>>,
   ) {
     const call = workflow ?? agent;
     if (call === undefined || (workflow !== undefined && agent !== undefined)) {
@@ -68,6 +72,11 @@ export class Schedule {
 
   getCron(): string {
     return this.cron;
+  }
+
+  /** Its `traced` map, if it has one (OBS-013). */
+  getTraced(): Readonly<Record<string, IResolver>> | undefined {
+    return this.traced;
   }
 
   /** The call of the workflow or agent the schedule runs. */

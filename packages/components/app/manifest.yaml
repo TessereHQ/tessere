@@ -170,6 +170,25 @@ types:
             error: { type: string, description: 'For the reasons mapping and output, the error' }
             problems: { type: array, description: 'For the reason parameters, what the workflow or agent found wrong' }
             duration: { type: number, description: 'Milliseconds, for the reasons workflow and agent' }
+      # A traced value that fails is told once for each command and name, so
+      # that a mistake shows without a record for each run. The metric
+      # tessere.traced.failures counts every failure.
+      traced.failed:
+        level: warn
+        message: A traced value failed
+        description: >-
+          An expression of a command's `traced` failed, so the span of its run doesn't hold the value. It is written the
+          first time that command's value fails, and not again. The run isn't affected.
+        data:
+          type: object
+          properties:
+            block: { type: string, description: 'The command, as its span is named, such as `Command(quote)`' }
+            name: { type: string, description: The name of the value in its `traced` }
+            location: { type: string, description: 'Where the expression is in the script: file:line:column' }
+            error:
+              type: object
+              properties:
+                message: { type: string }
     construct:
       # The attributes as one object, as the class takes them, then the
       # config, the system log and the handles.
@@ -229,15 +248,30 @@ types:
                 the `id`, which only the runtime sets: `tessere validate` refuses one named `id`, and one that is
                 undefined is left out.
               x-tessere: { expression: runtime, scope: [command], reservedKeys: [id] }
-            # The names of the session values that also go on spans (LSN-011).
+            # A list of the session values that also go on spans (LSN-011), or
+            # a map of values, which the app evaluates once the run is done,
+            # while its span records (OBS-013). A command has no headers. The
+            # result it reads has the shape of the Result of what it calls,
+            # whose sensitive values the span masks (DSL-140).
             traced:
-              type: array
+              type: [array, object]
               items: { type: string, minLength: 1 }
+              additionalProperties: { x-tessere: { expression: runtime } }
               description: >-
-                Names of `Session` values that also go on the span of the command's run, as `tessere.session.<name>`
-                beside `tessere.session.id`, while telemetry is on, such as `traced = ["correlationId"]`, so that a
-                trace can be found by them. Name only what a trace is found by, never personal data. A name the
+                What also goes on the span of the command's run, while telemetry is on: a list of names of `Session`
+                values, each as `tessere.session.<name>` beside `tessere.session.id`, such as
+                `traced = ["correlationId"]`; or a map of values, each an expression, as `tessere.traced.<name>`, such
+                as `country = {{ command.arguments.country }}`, which reads `command`, `session`, `workflow` or
+                `agent`, and `error`, once the run is done, also when it failed. Name what a trace is found by, or what
+                explains it, never personal data. A value never reads `vars`. Give a name the same type everywhere,
+                and no dot. An expression that fails records nothing, and is reported once, as a warning; a name the
                 `Session` doesn't give adds nothing.
+              x-tessere:
+                traced: true
+                scope: [command, session, workflow, agent, error]
+                schemas:
+                  workflow: { child: Workflow, of: Result }
+                  agent: { child: Agent, of: Result }
             Workflow:
               description: The workflow the command runs. A command has exactly one of `Workflow` and `Agent`.
               x-tessere: { component: { type: Workflow }, scope: [command, session] }
@@ -317,7 +351,7 @@ types:
                     keysOf: { reference: $id, schema: Params }
               additionalProperties: false
             construct:
-              args: [$id, params, $source]
+              args: [$id, params, $source, $target]
           # Its result is kept as agent.
           Agent:
             kind: call
@@ -337,7 +371,7 @@ types:
                     keysOf: { reference: $id, schema: Params }
               additionalProperties: false
             construct:
-              args: [$id, params, $source]
+              args: [$id, params, $source, $target]
 
       Argument:
         kind: parameter

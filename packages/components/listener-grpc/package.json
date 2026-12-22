@@ -48,6 +48,7 @@
   },
   "dependencies": {
     "@tessere/core": "^0",
-    "@tessere/grpc": "^0"
+    "@tessere/grpc": "^0",
+    "@tessere/schema": "^0"
   }
 }

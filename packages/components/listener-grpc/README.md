@@ -54,24 +54,24 @@ A message is written and read by the JSON names of its fields, such as `customer
 
 ## The listener
 
-| Entry                      | Default   | Meaning                                                                                                                                                          |
-| -------------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `description`              |           | A description                                                                                                                                                    |
-| `Session`                  |           | Values of the session of each call, from `request` and `metadata`                                                                                                |
-| `traced`                   |           | Names of `Session` values that also go on the span of each call, as `tessere.session.<name>`, while telemetry is on. Never personal data                         |
-| `Config.port`              |           | Required: the port to listen on                                                                                                                                  |
-| `Config.host`              | `0.0.0.0` | The address to listen on                                                                                                                                         |
-| `Config.proto`             |           | Required: the `.proto` file, `%file("orders.proto")%`, or a list of them, for a file that imports others                                                         |
-| `Config.drainTimeout`      | `10000`   | Milliseconds the calls in progress get to finish when the service stops                                                                                          |
-| `Config.maxMessageSize`    | 4 MiB     | The largest request message it takes, in bytes                                                                                                                   |
-| `Config.health`            | `true`    | Whether it serves gRPC's health service, `grpc.health.v1.Health`, which Kubernetes' gRPC probes ask                                                              |
-| `Config.reflection`        | `false`   | Whether it serves server reflection, with which tools such as `grpcurl` call it without the `.proto`                                                             |
-| `Config.tlsCert`           |           | Its certificate chain, in PEM, with `tlsKey`, its key, to serve TLS                                                                                              |
-| `Config.tlsCa`             |           | The authority whose client certificates it takes, in PEM                                                                                                         |
-| `Config.requireClientCert` | `false`   | Whether a client must show a certificate that `tlsCa` signed: mutual TLS                                                                                         |
-| `Handlers`                 |           | Reusable handlers, which run where a route refers to one, as `Handler(@my-handler)`                                                                              |
-| `Responders`               |           | Responders that replace its own answers, `invalid-argument`, `unimplemented` and `internal`, by their ids, or that handlers reuse, as `Responder(@my-responder)` |
-| `Routes`                   |           | Required: the methods it serves, each as `<package>.<Service>/<Method>`, with its `Handlers`                                                                     |
+| Entry                      | Default   | Meaning                                                                                                                                                                                                                              |
+| -------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `description`              |           | A description                                                                                                                                                                                                                        |
+| `Session`                  |           | Values of the session of each call, from `request` and `metadata`                                                                                                                                                                    |
+| `traced`                   |           | Names of `Session` values that also go on the span of each call, as `tessere.session.<name>`, while telemetry is on, or a map of values of your own for it, as `tessere.traced.<name>`; a route takes a map too. Never personal data |
+| `Config.port`              |           | Required: the port to listen on                                                                                                                                                                                                      |
+| `Config.host`              | `0.0.0.0` | The address to listen on                                                                                                                                                                                                             |
+| `Config.proto`             |           | Required: the `.proto` file, `%file("orders.proto")%`, or a list of them, for a file that imports others                                                                                                                             |
+| `Config.drainTimeout`      | `10000`   | Milliseconds the calls in progress get to finish when the service stops                                                                                                                                                              |
+| `Config.maxMessageSize`    | 4 MiB     | The largest request message it takes, in bytes                                                                                                                                                                                       |
+| `Config.health`            | `true`    | Whether it serves gRPC's health service, `grpc.health.v1.Health`, which Kubernetes' gRPC probes ask                                                                                                                                  |
+| `Config.reflection`        | `false`   | Whether it serves server reflection, with which tools such as `grpcurl` call it without the `.proto`                                                                                                                                 |
+| `Config.tlsCert`           |           | Its certificate chain, in PEM, with `tlsKey`, its key, to serve TLS                                                                                                                                                                  |
+| `Config.tlsCa`             |           | The authority whose client certificates it takes, in PEM                                                                                                                                                                             |
+| `Config.requireClientCert` | `false`   | Whether a client must show a certificate that `tlsCa` signed: mutual TLS                                                                                                                                                             |
+| `Handlers`                 |           | Reusable handlers, which run where a route refers to one, as `Handler(@my-handler)`                                                                                                                                                  |
+| `Responders`               |           | Responders that replace its own answers, `invalid-argument`, `unimplemented` and `internal`, by their ids, or that handlers reuse, as `Responder(@my-responder)`                                                                     |
+| `Routes`                   |           | Required: the methods it serves, each as `<package>.<Service>/<Method>`, with its `Handlers`                                                                                                                                         |
 
 ## How calls are answered
 
@@ -83,17 +83,18 @@ When the service stops, the listener takes no more calls, and lets those in prog
 
 ## Events
 
-| Event               | Level | When                                                                 |
-| ------------------- | ----- | -------------------------------------------------------------------- |
-| `session.unmapped`  | warn  | The `Session` failed for a call                                      |
-| `request.received`  | debug | A route took a call                                                  |
-| `request.completed` | info  | A handler's responder answered, with any status                      |
-| `request.unmatched` | info  | No route serves the method: answered `UNIMPLEMENTED`                 |
-| `request.rejected`  | info  | The request message can't be read: answered `INVALID_ARGUMENT`       |
-| `request.failed`    | error | Answered `INTERNAL`                                                  |
-| `request.cancelled` | info  | The client went away, or the deadline passed, before it was answered |
+| Event               | Level | When                                                                    |
+| ------------------- | ----- | ----------------------------------------------------------------------- |
+| `session.unmapped`  | warn  | The `Session` failed for a call                                         |
+| `request.received`  | debug | A route took a call                                                     |
+| `request.completed` | info  | A handler's responder answered, with any status                         |
+| `request.unmatched` | info  | No route serves the method: answered `UNIMPLEMENTED`                    |
+| `request.rejected`  | info  | The request message can't be read: answered `INVALID_ARGUMENT`          |
+| `request.failed`    | error | Answered `INTERNAL`                                                     |
+| `request.cancelled` | info  | The client went away, or the deadline passed, before it was answered    |
+| `traced.failed`     | warn  | A value of a `traced` map failed, the first time for its block and name |
 
-None holds a message or metadata. The [Reference](../../../docs/reference.md#grpclistener-events) lists their data.
+None holds a message or metadata. While the operator captures `requests`, a call answered with a status that is the client's, such as `NOT_FOUND`, or one that failed, carries the metadata the operator names and the messages of the call and the answer on its span. The [Reference](../../../docs/reference.md#grpclistener-events) lists their data.
 
 ## Installation
 

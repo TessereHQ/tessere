@@ -1,5 +1,11 @@
 import { dirname, isAbsolute, normalize, resolve, sep } from 'node:path';
-import { matchesEvent, SERVICE_MODEL_VALUE_KEY } from '@tessere/core';
+import {
+  matchesEvent,
+  readsCredentialHeader,
+  readsCredentials,
+  readsRedactedQueryParameter,
+  SERVICE_MODEL_VALUE_KEY,
+} from '@tessere/core';
 import type { ExpressionEngines, Schema, SchemaFormats } from '@tessere/core';
 import { checkValue, hasDefault, hasSensitive, keyPath, readsSensitive, typeNoun } from '@tessere/schema';
 import {
@@ -2103,7 +2109,7 @@ class Validation {
       }
     }
     if (!place.unresolved && place.traced === true) {
-      this.checkTracedReads(names, reads, readsComplete, place, location);
+      this.checkTracedReads(names, reads, readsComplete, errors.length > 0, place, location);
     }
     if (!place.unresolved) {
       this.checkNamesInScope(names, place, location);
@@ -2119,13 +2125,19 @@ class Validation {
   // What an expression of a traced map reads (DSL-140): never `vars`,
   // which holds what a script keeps from an event, such as a token, and
   // which no scope of `traced` has, refused once, here, rather than as a
-  // name out of scope; and a warning where it reads, or may read, a value
+  // name out of scope; never a header of OBS-012, nor all of an event's
+  // headers, where the map's `headers` say they are, nor a query parameter
+  // of OBS-012, nor all of the query, where its `query` says it is, nor
+  // a value where its `credentials` say every value holds credentials;
+  // never what its engine can't tell all it reads of, where any says, since
+  // its span records it as `REDACTED`; and a warning where it reads, or may read, a value
   // that a schema marks `sensitive`, which the span records as
   // ‹sensitive›, so that the author sees that it is there and masked.
   private checkTracedReads(
     names: Set<string>,
     reads: readonly string[],
     readsComplete: boolean,
+    invalid: boolean,
     place: Place,
     location: SourceLocation | null,
   ): void {
@@ -2133,6 +2145,45 @@ class Validation {
       this.report(
         'DSL_NOT_ALLOWED',
         'A traced value never reads vars, which holds what a script keeps of an event, such as a token: name what identifies the work instead',
+        location,
+      );
+    }
+    const headers = place.tracedHeaders ?? [];
+    const credentials = reads.filter((read) => readsCredentialHeader(read, headers));
+    if (credentials.length > 0) {
+      this.report(
+        'DSL_NOT_ALLOWED',
+        `This expression reads ${listOf(credentials)}, which is or holds a header that holds credentials or a client's address, such as authorization: a traced value never reads one, nor all of ${listOf(headers)}, so name another header, such as x-request-id`,
+        location,
+      );
+    }
+    const query = place.tracedQuery ?? [];
+    const parameters = reads.filter((read) => !credentials.includes(read) && readsRedactedQueryParameter(read, query));
+    if (parameters.length > 0) {
+      this.report(
+        'DSL_NOT_ALLOWED',
+        `This expression reads ${listOf(parameters)}, which is or holds a query parameter that holds credentials or a signature, such as token: a traced value never reads one, nor all of ${listOf(query)}, so name another parameter, such as page`,
+        location,
+      );
+    }
+    const credentialPaths = place.tracedCredentials ?? [];
+    const credentialReads = reads.filter(
+      (read) => !credentials.includes(read) && !parameters.includes(read) && readsCredentials(read, credentialPaths),
+    );
+    if (credentialReads.length > 0) {
+      this.report(
+        'DSL_NOT_ALLOWED',
+        `This expression reads ${listOf(credentialReads)}, which is or holds a value that holds credentials, such as a cookie: a traced value never reads one at ${listOf(credentialPaths)}, nor all of them`,
+        location,
+      );
+    }
+    const held = [...headers, ...query, ...credentialPaths];
+    // An invalid expression, whose reads aren't told either, is reported
+    // for its errors alone.
+    if (!readsComplete && !invalid && held.length > 0) {
+      this.report(
+        'DSL_NOT_ALLOWED',
+        `What this expression reads can't be told, as inside a template's section, so it may read what holds credentials at ${listOf(held)}, and its span would record it as REDACTED: read each value where it can be told, such as outside a section`,
         location,
       );
     }

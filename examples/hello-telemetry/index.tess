@@ -31,10 +31,10 @@ Metrics are exported every 5 seconds instead of every 60, so the dashboard moves
 
 Add --watch after run to restart it each time you save a file it reads.
 
-The workflows and two of their steps name values for their spans, in a traced
-block, such as tessere.traced.order. To capture what the workflows were given,
-what their steps produced, and what the calls sent and got back, on the spans
-that failed, add
+The API's route, the workflows and two of their steps name values for their
+spans, in a traced block, such as tessere.traced.order. To capture what the workflows were given,
+what their steps produced, what the calls sent and got back, and what the API
+received and answered, on the spans that failed, add
 TESSERE_TELEMETRY_CAPTURE=all TESSERE_TELEMETRY_CAPTURE_WHEN=failed to the
 command above. README.md says what a trace then holds.
 
@@ -112,6 +112,11 @@ Service
       Route(order)
         method = "GET"
         path = "/orders/{id}"
+        // On the route's span: which order was asked for, and what the
+        // workflow found. A request that it didn't answer has no outcome.
+        traced
+          order = {{ Number(request.params.id) }}
+          outcome = {{ workflow?.outcome }}
         Handlers
           Handler
             Validators

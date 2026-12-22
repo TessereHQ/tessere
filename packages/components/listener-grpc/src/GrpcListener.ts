@@ -13,18 +13,28 @@ import type {
   ITelemetry,
   ListenerContext,
   SourceLocation,
+  TracedBlock,
   WorkflowRequest,
   WorkflowResult,
 } from '@tessere/core';
 import {
   blockSpan,
+  capture,
+  capturedBody,
+  captures,
   debugName,
+  headerAttributes,
+  headerMask,
   NOOP_DEBUGGER,
   NOOP_SPAN,
   NOOP_TELEMETRY,
+  refuse,
   sessionAttributes,
+  TracedMaps,
   WorkflowParamsError,
 } from '@tessere/core';
+import { calledMask, callees } from '@tessere/schema';
+import type { Callees } from '@tessere/schema';
 import type {
   GrpcMethod,
   MetadataValues,
@@ -74,11 +84,14 @@ export type GrpcListenerOptions = {
   /** The session mapping (EXC-004), from `request` and `metadata`. Undefined for none. */
   readonly session?: IResolver | undefined;
   /**
-   * The names of the session's values that also go on the span of each
-   * call, as `tessere.session.<name>`, beside its id (LSN-011). Undefined
+   * What also goes on the span of each call (LSN-011, OBS-013): a list of
+   * the names of the session's values, each as `tessere.session.<name>`,
+   * beside its id; or a map of values, by name, each as
+   * `tessere.traced.<name>`, resolved once the call is answered, from the
+   * call as it came in, `request` and `metadata`, and `session`. Undefined
    * for none.
    */
-  readonly traced?: readonly string[] | undefined;
+  readonly traced?: readonly string[] | Readonly<Record<string, IResolver>> | undefined;
   /** A server span for each call, and its duration (OBS-003, OBS-004). Undefined to record nothing. */
   readonly telemetry?: ITelemetry | undefined;
   /**
@@ -104,7 +117,8 @@ export type GrpcListenerEvent =
   | 'request.unmatched'
   | 'request.rejected'
   | 'request.failed'
-  | 'request.cancelled';
+  | 'request.cancelled'
+  | 'traced.failed';
 
 /** What `inject` gives: the answer the call got. */
 export type GrpcReply = {
@@ -136,6 +150,11 @@ const MESSAGES: Readonly<Partial<Record<StatusName, string>>> = {
 };
 
 const TYPE = 'GrpcListener';
+
+// Where a call's metadata is, for its expressions, whose headers of OBS-012
+// no traced value records.
+const HEADERS = ['metadata'];
+const headerMasked = headerMask(HEADERS);
 const DEFAULT_HOST = '0.0.0.0';
 const DEFAULT_DRAIN_TIMEOUT = 10_000;
 
@@ -157,6 +176,24 @@ type Outcome = {
 
 // A responder's answer, and as the reply's debug point shows it.
 type Answered = { readonly answer: ServerAnswer; readonly response: Readonly<Record<string, unknown>> };
+
+// What a call was answered with, which its span captures when it ends, if it
+// captures `requests` and qualifies (OBS-014): the answer as the reply's
+// debug point shows it, unless none was sent, as to a client that went away.
+type Exchange = { sent?: Readonly<Record<string, unknown>> | undefined };
+
+// Whether a listener's `traced` is a list of the session's names, rather
+// than a map of values.
+function isList(traced: GrpcListenerOptions['traced']): traced is readonly string[] {
+  return Array.isArray(traced);
+}
+
+// Whether a call that a route took was refused by gRPC's standards: answered
+// with a status other than OK that is the client's to handle, such as
+// INVALID_ARGUMENT or NOT_FOUND, rather than the server's fault (OBS-014).
+function isRefusal(status: StatusName): boolean {
+  return status !== 'OK' && !isServerFault(status);
+}
 
 // What the debug points of a call expose of its execution (EXC-002): its
 // values, without the service's config, which the debugger shows beside them.
@@ -219,6 +256,11 @@ export class GrpcListener implements IListener, IInjectable {
   private named: BlockSpan | undefined;
   private readonly blocks = new WeakMap<object, BlockSpan>();
   private readonly aliases = new WeakMap<object, BlockSpan>();
+  // What `traced` gives: the session's names, as a list, or values, as a map.
+  private readonly traced: readonly string[];
+  private readonly tracedMap: Readonly<Record<string, IResolver>> | undefined;
+  // Evaluates the traced maps of the listener and of its routes (OBS-013).
+  private readonly tracedMaps: TracedMaps<TracedBlock & { readonly called?: Callees }>;
 
   /**
    * @param logger The system log, for starting and stopping, and faults the script did not cause.
@@ -251,6 +293,18 @@ export class GrpcListener implements IListener, IInjectable {
     this.durations = this.telemetry.histogram('rpc.server.call.duration', {
       description: 'How long answering a gRPC call takes',
       duration: true,
+    });
+    this.traced = isList(options.traced) ? options.traced : [];
+    this.tracedMap = isList(options.traced) ? undefined : options.traced;
+    this.tracedMaps = new TracedMaps(this.telemetry, {
+      failed: (data) => {
+        this.events.emit('traced.failed', data);
+      },
+      // What reads a header of OBS-012, and, in a map that reads what a
+      // call gave back, what the Result of its workflow or agent marks
+      // sensitive.
+      mask: (resolver, block) =>
+        headerMasked(resolver) ?? (block.called === undefined ? undefined : calledMask(resolver, block.called)),
     });
   }
 
@@ -468,7 +522,9 @@ export class GrpcListener implements IListener, IInjectable {
   // listener, as the script writes it, `GrpcListener(api)` (OBS-011), and its
   // attributes give the service and the method, which OpenTelemetry's name
   // for it, `shop.v1.Orders/PlaceOrder`, is made of. Everything the execution
-  // does runs in it, the listener's own events included.
+  // does runs in it, the listener's own events included. Once the call is
+  // answered, it gets the values of the listener's traced map (OBS-013), and
+  // what it captures of `requests` (OBS-014).
   private async handle(context: ListenerContext, call: ServerCall): Promise<ServerAnswer> {
     const { method, metadata, signal, arrivedAt } = call;
     const route = this.byMethod.get(method.fullName);
@@ -485,8 +541,8 @@ export class GrpcListener implements IListener, IInjectable {
       // While telemetry is off, nothing is built for it (OBS-006).
       const on = this.telemetry.enabled;
       let span: ISpan = NOOP_SPAN;
-      if (on) {
-        const named = (this.named ??= blockSpan(TYPE, this.id, { source: this.options.source }));
+      const named = on ? (this.named ??= blockSpan(TYPE, this.id, { source: this.options.source })) : undefined;
+      if (named !== undefined) {
         span = this.telemetry.startSpan(named.name, {
           kind: 'server',
           parent: this.telemetry.extract(metadata),
@@ -497,11 +553,12 @@ export class GrpcListener implements IListener, IInjectable {
             'rpc.service': method.service,
             'rpc.method': method.name,
             'server.port': this.port,
-            ...sessionAttributes(execution.session, this.options.traced),
+            ...sessionAttributes(execution.session, this.traced),
             'tessere.route.id': route?.getId(),
           },
         });
       }
+      const exchange = this.capturing(span, call, request, problems);
       return span.run(async () => {
         try {
           const fields = { ...(route === undefined ? {} : { route: route.getId() }), method: method.fullName };
@@ -515,7 +572,7 @@ export class GrpcListener implements IListener, IInjectable {
                 )
               : // A call that a route takes is a debug frame of its own, at
                 // the route, on a thread named after its method (DBG-011).
-                await this.inRoute(route, () =>
+                await this.inRoute(route, execution, () =>
                   this.debug.frame(
                     { name: debugName('Route', route.getId()), thread: method.fullName, source: route.getSource() },
                     async () => {
@@ -539,7 +596,10 @@ export class GrpcListener implements IListener, IInjectable {
                   ),
                 );
           if (on) {
-            this.answered(span, outcome);
+            this.answered(span, outcome, route !== undefined);
+          }
+          if (exchange !== undefined && !signal.aborted) {
+            exchange.sent = outcome.response;
           }
           if (signal.aborted) {
             // The client went away, or its deadline passed: nothing is sent.
@@ -572,30 +632,106 @@ export class GrpcListener implements IListener, IInjectable {
           span.fail(error);
           throw error;
         } finally {
+          // The listener's map reads the call as it came in, as its Session
+          // does, whatever route took it.
+          if (named !== undefined && this.tracedMap !== undefined) {
+            const { config, session } = execution.values();
+            await this.tracedMaps.record(
+              span,
+              { key: this, type: TYPE, id: this.id, name: named.name, traced: this.tracedMap },
+              { config, session, request, metadata },
+            );
+          }
           span.end();
         }
       });
     });
   }
 
+  // Keeps what the call's span captures of `requests` (OBS-014), which it
+  // builds when it ends, if it qualifies: the metadata the operator names,
+  // never a header of OBS-012, and the request message, as the listener read
+  // it, or the size of one it couldn't read; and, once it is answered, the
+  // answer's metadata, its status's message and its response message, as
+  // they were sent. Nothing is kept, nor any closure made, unless the span
+  // captures `requests`.
+  private capturing(
+    span: ISpan,
+    call: ServerCall,
+    request: unknown,
+    problems: readonly string[] | undefined,
+  ): Exchange | undefined {
+    if (!captures(this.telemetry, 'requests') || !span.isRecording()) {
+      return undefined;
+    }
+    const exchange: Exchange = {};
+    capture(span, 'requests', () => {
+      const { sent } = exchange;
+      const { message, body, metadata } = sent ?? {};
+      return {
+        ...headerAttributes(this.telemetry, 'rpc.grpc.request.metadata.', call.metadata),
+        'tessere.rpc.request.body': problems === undefined ? capturedBody(request) : capturedBody(call.bytes),
+        ...headerAttributes(
+          this.telemetry,
+          'rpc.grpc.response.metadata.',
+          metadata as Readonly<Record<string, unknown>> | undefined,
+        ),
+        'tessere.rpc.status_message': typeof message === 'string' && message !== '' ? message : undefined,
+        'tessere.rpc.response.body': capturedBody(body),
+      };
+    });
+    return exchange;
+  }
+
   // Runs a call that a route takes in the route's span, `Route(id)`, the
   // child of the call's (OBS-011), until the call is answered. It mirrors the
   // call's outcome: a status that is the server's fault fails it, with the
-  // status's name, as it fails the call's span.
-  private async inRoute(route: GrpcRoute, fn: () => Promise<Outcome>): Promise<Outcome> {
+  // status's name, as it fails the call's span, and one that is the client's
+  // refuses it (OBS-014). Once the call is answered, it gets the values of
+  // the route's traced map (OBS-013).
+  private async inRoute(route: GrpcRoute, execution: Execution, fn: () => Promise<Outcome>): Promise<Outcome> {
     const span = this.startBlock(route, 'Route', route.getId(), route.getSource(), false);
     try {
       const outcome = await span.run(fn);
       if (isServerFault(outcome.answer.status)) {
         span.fail(outcome.answer.status);
+      } else if (isRefusal(outcome.answer.status)) {
+        refuse(span);
       }
       return outcome;
     } catch (error) {
       span.fail(error);
       throw error;
     } finally {
+      await this.traceRoute(route, span, execution);
       span.end();
     }
+  }
+
+  // Gives a route's span the values of its traced map (OBS-013), once the
+  // call is answered, in the scope of its responders without what `vars`
+  // holds: `request`, `metadata`, `session`, and what the handler that
+  // answered called. `vars` is there, undefined, since its expressions are
+  // compiled in the scope of the route's blocks, which `tessere validate`
+  // keeps them from reading.
+  private async traceRoute(route: GrpcRoute, span: ISpan, execution: Execution): Promise<void> {
+    const map = route.getTraced();
+    if (map === undefined || !span.isRecording()) {
+      return;
+    }
+    const named = this.blocks.get(route) ?? blockSpan('Route', route.getId());
+    await this.tracedMaps.record(
+      span,
+      {
+        key: route,
+        type: 'Route',
+        id: route.getId(),
+        name: named.name,
+        traced: map,
+        called: callees(route.getHandlers().map((handler) => handler.getCall())),
+      },
+      { ...execution.values(), vars: undefined },
+    );
   }
 
   // Starts the span of a block of the script that the listener tries, the
@@ -970,8 +1106,11 @@ export class GrpcListener implements IListener, IInjectable {
 
   // What a call's span says once it is answered: its status, and the handler
   // that answered, if it has an id, failing it for a fault of the server, as
-  // OpenTelemetry's conventions for RPC say.
-  private answered(span: ISpan, outcome: Outcome): void {
+  // OpenTelemetry's conventions for RPC say. A status that is the client's,
+  // to a call that a route took, refuses it, which the span captures as a
+  // failure (OBS-014). A call that no route takes, which anyone can send, is
+  // never refused.
+  private answered(span: ISpan, outcome: Outcome, routed: boolean): void {
     const { status } = outcome.answer;
     span.setAttributes({
       'rpc.grpc.status_code': statusCode(status),
@@ -979,6 +1118,8 @@ export class GrpcListener implements IListener, IInjectable {
     });
     if (isServerFault(status)) {
       span.fail(status);
+    } else if (routed && isRefusal(status)) {
+      refuse(span);
     }
   }
 

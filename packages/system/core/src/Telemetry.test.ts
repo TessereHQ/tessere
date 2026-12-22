@@ -12,6 +12,7 @@ import {
   isTelemetryProvider,
   NOOP_SPAN,
   NOOP_TELEMETRY,
+  refuse,
   sessionAttributes,
   TOOL_CALL,
   traced,
@@ -257,7 +258,7 @@ describe('TOOL_CALL', () => {
   });
 });
 
-describe('captures, capture and traced', () => {
+describe('captures, capture, traced and refuse', () => {
   // A span of a provider that has none of the optional members, as a
   // distribution's own provider written before them, which records what it
   // is given.
@@ -285,6 +286,7 @@ describe('captures, capture and traced', () => {
       return { 'tessere.params': { id: 3 } };
     });
     traced(span, { order: 3 });
+    refuse(span);
     span.end();
 
     expect(built).toBe(0);
@@ -308,9 +310,11 @@ describe('captures, capture and traced', () => {
       ...plainSpan(false),
       capture: (kind) => given.push(kind),
       traced: () => given.push('traced'),
+      refuse: () => given.push('refuse'),
     };
     capture(span, 'params', () => ({}));
     traced(span, { order: 3 });
+    refuse(span);
     expect(given).toEqual([]);
   });
 
@@ -321,15 +325,18 @@ describe('captures, capture and traced', () => {
       ...plainSpan(),
       capture: (kind, build) => given.push([kind, build]),
       traced: (named) => given.push(named),
+      refuse: () => given.push('refused'),
     };
     capture(span, 'params', values);
     traced(span, { order: 3 });
-    expect(given).toEqual([['params', values], { order: 3 }]);
+    refuse(span);
+    expect(given).toEqual([['params', values], { order: 3 }, 'refused']);
   });
 
   it('are left out of NOOP_TELEMETRY and NOOP_SPAN, which capture nothing', () => {
     expect(captures(NOOP_TELEMETRY, 'params')).toBe(false);
     expect('capture' in NOOP_SPAN).toBe(false);
     expect('traced' in NOOP_SPAN).toBe(false);
+    expect('refuse' in NOOP_SPAN).toBe(false);
   });
 });

@@ -1,4 +1,12 @@
-import type { IResolver, IWorkflow, LogLevelName, Schema, SourceLocation, WorkflowRequest } from '@tessere/core';
+import type {
+  IResolver,
+  IWorkflow,
+  LogLevelName,
+  Schema,
+  SourceLocation,
+  WorkflowRequest,
+  WorkflowSignature,
+} from '@tessere/core';
 import { WorkflowParamsError } from '@tessere/core';
 import { AbstractStep, WorkflowStepParamsError } from '@tessere/workflow';
 import type { StepContext, StepOutcome, StepResultSpec } from '@tessere/workflow';
@@ -24,6 +32,11 @@ export class AgentStep extends AbstractStep {
   /** The agent's `Result`, which says what of the step's value is sensitive. */
   getCalledResult(): Schema | undefined {
     return this.agent.getSignature().result;
+  }
+
+  /** The agent's signature, which says whether it holds anything sensitive. */
+  getCalledSignature(): WorkflowSignature {
+    return this.agent.getSignature();
   }
 
   /**

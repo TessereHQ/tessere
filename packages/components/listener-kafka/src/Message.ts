@@ -16,17 +16,23 @@ export type MessageValue = {
   readonly timestamp: string;
 };
 
+/** A message read in its topic's formats, as `readMessage` gives it. */
+export type ReadMessage = {
+  readonly value: MessageValue;
+  /** Why it can't be read, if it can't. */
+  readonly problem?: string;
+  /** What of it can't be read, if anything. */
+  readonly unread?: readonly ('key' | 'value')[];
+};
+
 /**
  * A message read in its topic's formats: as expressions read it, and why it
  * can't be read, if it can't. A key or a value that can't be read is `null`.
  */
-export function readMessage(
-  message: ConsumedMessage,
-  format: KafkaFormat,
-  keyFormat: KafkaFormat,
-): { value: MessageValue; problem?: string } {
+export function readMessage(message: ConsumedMessage, format: KafkaFormat, keyFormat: KafkaFormat): ReadMessage {
   const problems: string[] = [];
-  const read = (bytes: Uint8Array | null, as: KafkaFormat, what: string): unknown => {
+  const unread: ('key' | 'value')[] = [];
+  const read = (bytes: Uint8Array | null, as: KafkaFormat, what: 'key' | 'value'): unknown => {
     try {
       return readBytes(bytes, as);
     } catch (error) {
@@ -34,6 +40,7 @@ export function readMessage(
         throw error;
       }
       problems.push(`its ${what} can't be read as ${as}: ${error.message}`);
+      unread.push(what);
       return null;
     }
   };
@@ -46,7 +53,7 @@ export function readMessage(
     headers: message.headers,
     timestamp: new Date(message.timestamp).toISOString(),
   };
-  return problems.length === 0 ? { value } : { value, problem: problems.join('; ') };
+  return problems.length === 0 ? { value } : { value, problem: problems.join('; '), unread };
 }
 
 const encoder = new TextEncoder();

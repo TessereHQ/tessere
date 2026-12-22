@@ -1,5 +1,5 @@
 import { matchesGlob } from 'node:path';
-import type { SourceLocation } from '@tessere/core';
+import type { IResolver, SourceLocation } from '@tessere/core';
 import { Sandbox, SandboxError } from '@tessere/connector-filesystem';
 import type { WorkflowCall } from './WorkflowCall';
 
@@ -81,6 +81,9 @@ export class Watcher {
    * @param agent The call of an agent, if it calls one.
    * @param source Where the watcher is written, which the debug points of the
    *   changes it handles are at (`$source`).
+   * @param traced Values, by name, that the watcher's span records as
+   *   `tessere.traced.<name>`, once a change it handles is handled (OBS-013).
+   *   Undefined for none.
    * @throws Error unless exactly one of `workflow` and `agent` is given, or
    *   if a pattern is not one, or a kind of change is not one.
    */
@@ -95,6 +98,7 @@ export class Watcher {
     workflow: WorkflowCall | undefined,
     agent: WorkflowCall | undefined,
     private readonly source?: SourceLocation,
+    private readonly traced?: Readonly<Record<string, IResolver>>,
   ) {
     const call = workflow ?? agent;
     if (call === undefined || (workflow !== undefined && agent !== undefined)) {
@@ -141,6 +145,11 @@ export class Watcher {
   /** The call of the workflow or agent the watcher runs. */
   getCall(): WorkflowCall {
     return this.call;
+  }
+
+  /** Its `traced` map, if it has one (OBS-013). */
+  getTraced(): Readonly<Record<string, IResolver>> | undefined {
+    return this.traced;
   }
 
   takesExisting(): boolean {

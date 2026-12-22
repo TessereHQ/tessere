@@ -46,6 +46,11 @@ export type RecordedSpan = {
   /** How it failed: its `error.type`, and the error's message. Undefined for a span that hasn't failed. */
   readonly failure: { readonly type: string; readonly message?: string } | undefined;
   /**
+   * Whether its protocol refused it (`ISpan.refuse`), such as a request
+   * answered with a 4xx, which captures as a failure does, without a status.
+   */
+  readonly refused: boolean;
+  /**
    * The values it captured when it ended, of each kind, as the component's
    * functions gave them, before they were written as attributes, in the order
    * they were given. Empty unless it qualified.
@@ -126,7 +131,8 @@ function messageOf(error: unknown): string | undefined {
  * across `await`, as the real engine's does. A component under test is given
  * `handle(type, id)`, or a provider's handle for each component, which share
  * one trace. With the kinds to capture, its handles capture them, and its
- * spans record them when they end, as the engine does, and what it records of
+ * spans record them when they end, if they failed or were refused under
+ * `failed`, as the engine does, and what it records of
  * `traced` and of captures is written with Core's helpers, without secrets.
  */
 export class RecordingTelemetry implements ITelemetryProvider {
@@ -324,6 +330,7 @@ export class RecordingTelemetry implements ITelemetryProvider {
       startTime: options.startTime ?? performance.timeOrigin + performance.now(),
       endTime: undefined,
       failure: undefined,
+      refused: false,
       captured: [],
     };
     this.spans.push(record);
@@ -350,7 +357,7 @@ export class RecordingTelemetry implements ITelemetryProvider {
       },
       end: (time) => {
         if (!ended()) {
-          if (pending.length > 0 && (this.when === 'always' || record.failure !== undefined)) {
+          if (pending.length > 0 && (this.when === 'always' || record.failure !== undefined || record.refused)) {
             this.recordCaptures(record, pending);
           }
           // As @tessere/telemetry-otel ends a span: on the performance
@@ -371,6 +378,11 @@ export class RecordingTelemetry implements ITelemetryProvider {
       traced: (values) => {
         if (!ended()) {
           Object.assign(record.attributes, tracedAttributes(values));
+        }
+      },
+      refuse: () => {
+        if (!ended()) {
+          record.refused = true;
         }
       },
     };

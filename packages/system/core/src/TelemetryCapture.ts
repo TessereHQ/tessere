@@ -61,6 +61,75 @@ export function isCredentialHeader(name: string): boolean {
   return CREDENTIAL_HEADERS.has(name.toLowerCase());
 }
 
+/** Whether a query parameter's value is never recorded (OBS-012), whatever its case. */
+export function isRedactedQueryParameter(name: string): boolean {
+  return REDACTED_QUERY_PARAMETERS.has(name.toLowerCase());
+}
+
+/**
+ * Whether a path that an expression reads, as an expression engine's `check`
+ * gives it, such as `request.headers.authorization`, reads the value of a
+ * header of OBS-012, in any case, or all of an event's headers, or what holds
+ * them, such as `request.headers` or `request`, which hold those too. A path
+ * stops at the first part known only at run time, so `request.headers[name]`
+ * reads `request.headers`. `tessere validate` refuses a `traced` expression
+ * that reads one (DSL-140), and a listener records its value as `REDACTED`.
+ *
+ * @param headers The paths that hold an event's headers by name, such as
+ *   `request.headers`, as a manifest's `x-tessere.headers` names them.
+ */
+export function readsCredentialHeader(read: string, headers: readonly string[]): boolean {
+  return readsNamed(read, headers, isCredentialHeader);
+}
+
+/**
+ * Whether a path that an expression reads, such as
+ * `request.query.access_token`, reads the value of a query parameter of
+ * OBS-012, which `REDACTED_QUERY_PARAMETERS` lists, in any case, or all of an
+ * event's query, or what holds it, such as `request.query` or `request`,
+ * which hold those too. A path stops at the first part known only at run
+ * time, so `request.query[name]` reads `request.query`. `tessere validate`
+ * refuses a `traced` expression that reads one (DSL-140), and a listener
+ * records its value as `REDACTED`.
+ *
+ * @param query The paths that hold an event's query parameters by name, such
+ *   as `request.query`, as a manifest's `x-tessere.query` names them.
+ */
+export function readsRedactedQueryParameter(read: string, query: readonly string[]): boolean {
+  return readsNamed(read, query, isRedactedQueryParameter);
+}
+
+/**
+ * Whether a path that an expression reads, such as `request.cookies.session`,
+ * reads a value at one of `credentials`, paths whose every value holds
+ * credentials, such as an OpenAPI request's parsed `request.cookies`, or
+ * all of them, or what holds them, such as `request`. A method of such a
+ * value, such as `request.cookies.session.trim`, reads it too. `tessere
+ * validate` refuses a `traced` expression that reads one (DSL-140), and a
+ * listener records its value as `REDACTED`.
+ *
+ * @param credentials The paths whose every value holds credentials, as a
+ *   manifest's `x-tessere.credentials` names them.
+ */
+export function readsCredentials(read: string, credentials: readonly string[]): boolean {
+  return readsNamed(read, credentials, () => true);
+}
+
+// Whether a path reads, at one of `paths`, which hold values by name, a
+// value whose name `banned` tells, or all of them, or what holds them.
+function readsNamed(read: string, paths: readonly string[], banned: (name: string) => boolean): boolean {
+  return paths.some((path) => {
+    if (read === path || path.startsWith(`${read}.`)) {
+      return true;
+    }
+    if (!read.startsWith(`${path}.`)) {
+      return false;
+    }
+    const [name = ''] = read.slice(path.length + 1).split('.', 1);
+    return banned(name);
+  });
+}
+
 /**
  * The headers of a call or a request, or a message's, as a component holds
  * them: an object of names and values, such as Node's or a Kafka message's,
@@ -178,7 +247,7 @@ export function redactedQuery(query: string): string {
         return part;
       }
       const key = part.slice(0, equals);
-      return REDACTED_QUERY_PARAMETERS.has(decodedKey(key).toLowerCase()) ? `${key}=${REDACTED}` : part;
+      return isRedactedQueryParameter(decodedKey(key)) ? `${key}=${REDACTED}` : part;
     })
     .join('&');
 }

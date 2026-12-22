@@ -5,12 +5,5 @@
     "outDir": "dist"
   },
   "include": ["src"],
-  "references": [
-    {
-      "path": "../../system/core"
-    },
-    {
-      "path": "../soap"
-    }
-  ]
+  "references": [{ "path": "../../system/core" }, { "path": "../soap" }, { "path": "../../system/schema" }]
 }

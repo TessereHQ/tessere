@@ -13,19 +13,30 @@ import type {
   ITelemetry,
   ListenerContext,
   SourceLocation,
+  TracedBlock,
   WorkflowRequest,
   WorkflowResult,
 } from '@tessere/core';
 import {
   blockSpan,
+  capture,
+  capturedBody,
+  captures,
   debugName,
+  headerAttributes,
+  headerMask,
   NOOP_DEBUGGER,
   NOOP_SPAN,
   NOOP_TELEMETRY,
+  REDACTED,
+  refuse,
   SENSITIVE_MASK,
   sessionAttributes,
+  TracedMaps,
   WorkflowParamsError,
 } from '@tessere/core';
+import { calledMask, callees } from '@tessere/schema';
+import type { Callees } from '@tessere/schema';
 import type {
   ClientSecurity,
   Contract,
@@ -83,11 +94,14 @@ export type SoapListenerOptions = {
    */
   readonly session?: IResolver | undefined;
   /**
-   * The names of the session's values that also go on the span of each
-   * call, as `tessere.session.<name>`, beside its id (LSN-011). Undefined
-   * for none.
+   * What also goes on the span of each call (LSN-011, OBS-013): a list of
+   * the names of the session's values, each as `tessere.session.<name>`,
+   * beside its id; or a map of values, by name, each as
+   * `tessere.traced.<name>`, resolved once the call is answered, from the
+   * call as it came in, as the session mapping reads it, and `session`.
+   * Undefined for none.
    */
-  readonly traced?: readonly string[] | undefined;
+  readonly traced?: readonly string[] | Readonly<Record<string, IResolver>> | undefined;
   /** A server span for each call, and its duration (OBS-003, OBS-004). Undefined to record nothing. */
   readonly telemetry?: ITelemetry | undefined;
   /**
@@ -115,7 +129,8 @@ export type SoapListenerEvent =
   | 'request.failed'
   | 'request.cancelled'
   | 'operation.unimplemented'
-  | 'wsdl.served';
+  | 'wsdl.served'
+  | 'traced.failed';
 
 /** What `inject` gives: the answer the call got, as a connector's step stores it. */
 export type SoapListenerReply = {
@@ -158,6 +173,16 @@ const CALL_VALUES = ['request', 'headers', 'httpHeaders', 'soap', 'security', 'a
 // What an event names of what answered a call, of those it has.
 const ANSWERED_BY = ['route', 'endpoint', 'operation', 'version', 'handler', 'workflow', 'agent'] as const;
 
+// Where a call's HTTP headers are, for its expressions, whose headers of
+// OBS-012 no traced value records.
+const HEADERS = ['httpHeaders'];
+// The username token's password, which no traced value records either.
+const PASSWORD = 'security.usernameToken.password';
+// The faults that are the client's: a call a route took that is answered
+// with one of them is refused (OBS-014). A Receiver fault is the server's,
+// and one of a code of the service's own is neither.
+const CLIENT_FAULTS: ReadonlySet<string> = new Set(['Sender', 'MustUnderstand', 'VersionMismatch']);
+
 // What a call or a refused one ends with.
 type Outcome = {
   readonly event: 'request.completed' | 'request.unmatched' | 'request.rejected' | 'request.failed';
@@ -187,7 +212,18 @@ type Run = {
   readonly execution: Execution;
   readonly fields: Readonly<Record<string, unknown>>;
   readonly span: ISpan;
+  /** What the call's span captures of `requests`, while it does. */
+  readonly exchange: Exchange | undefined;
 };
+
+// What a call was answered with, which its span captures when it ends, if
+// it captures `requests` and qualifies (OBS-014): undefined until it is
+// sent, and for one that isn't, such as one whose client went away.
+type Exchange = { sent?: Outcome | undefined };
+
+// What a call is, as it came in: its values, which the session mapping and
+// the listener's traced map read.
+type CallValues = Readonly<Record<string, unknown>>;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -200,6 +236,32 @@ function messageOf(error: unknown): string {
 // Milliseconds since `start`, a time on the performance clock, to a tenth.
 function since(start: number): number {
   return Math.round((performance.timeOrigin + performance.now() - start) * 10) / 10;
+}
+
+// Whether a listener's `traced` is a list of the session's names, rather
+// than a map of values.
+function isList(traced: SoapListenerOptions['traced']): traced is readonly string[] {
+  return Array.isArray(traced);
+}
+
+// The mask of the traced maps (OBS-012): `REDACTED` for an expression that
+// reads an HTTP header of OBS-012, all of them, or the username token's
+// password, what holds it, or what is below it, such as its `trim` in
+// `password.trim()`, which no span holds, and for one whose engine
+// can't tell all it reads, or that doesn't say, which may read either.
+const readsHeader = headerMask(HEADERS);
+function tracedMask(resolver: IResolver): string | undefined {
+  const { reads } = resolver;
+  const readsPassword =
+    reads === undefined ||
+    resolver.readsComplete === false ||
+    reads.some((read) => read === PASSWORD || read.startsWith(`${PASSWORD}.`) || PASSWORD.startsWith(`${read}.`));
+  return readsHeader(resolver) ?? (readsPassword ? REDACTED : undefined);
+}
+
+// Header blocks as a span captures them: none for none.
+function blocksOf(headers: Readonly<Record<string, unknown>> | null | undefined): unknown {
+  return headers === null || headers === undefined || Object.keys(headers).length === 0 ? undefined : headers;
 }
 
 function pick(data: Readonly<Record<string, unknown>>, names: readonly string[]): Record<string, unknown> {
@@ -254,6 +316,11 @@ export class SoapListener implements IListener, IInjectable {
   private readonly telemetry: ITelemetry;
   private readonly debug: IDebugger;
   private readonly durations: IHistogram;
+  // What `traced` gives: the session's names, as a list, or values, as a map.
+  private readonly tracedList: readonly string[];
+  private readonly tracedMap: Readonly<Record<string, IResolver>> | undefined;
+  // Evaluates the traced maps of the listener and of its routes (OBS-013).
+  private readonly tracedMaps: TracedMaps<TracedBlock & { readonly called?: Callees }>;
   private routes: readonly SoapRoute[] = [];
   // The route of each operation it serves, by `<endpoint>/<operation>`.
   private readonly byOperation = new Map<string, SoapRoute>();
@@ -335,6 +402,18 @@ export class SoapListener implements IListener, IInjectable {
     this.durations = this.telemetry.histogram('rpc.server.call.duration', {
       description: 'How long answering a SOAP call takes',
       duration: true,
+    });
+    this.tracedList = isList(options.traced) ? options.traced : [];
+    this.tracedMap = isList(options.traced) ? undefined : options.traced;
+    this.tracedMaps = new TracedMaps(this.telemetry, {
+      failed: (data) => {
+        this.events.emit('traced.failed', data);
+      },
+      // What reads a header of OBS-012, and, in a map that reads what a
+      // call gave back, what the Result of its workflow or agent marks
+      // sensitive.
+      mask: (resolver, block) =>
+        tracedMask(resolver) ?? (block.called === undefined ? undefined : calledMask(resolver, block.called)),
     });
   }
 
@@ -623,7 +702,7 @@ export class SoapListener implements IListener, IInjectable {
       client: call.client,
     };
     return context.execute({ values, session: this.options.session }, (execution) =>
-      this.traced(execution, route, call.version, operation.name, call.httpHeaders, call.arrivedAt, async (span) => {
+      this.inSpan(execution, route, call, values, operation.name, async (span, exchange) => {
         const fields = {
           ...(route === undefined ? {} : { route: route.getId() }),
           endpoint: endpoint.name,
@@ -631,7 +710,7 @@ export class SoapListener implements IListener, IInjectable {
           version: call.version,
         };
         this.sessionUnmapped(execution, fields);
-        const run: Run = { context, server, target: call, execution, fields, span };
+        const run: Run = { context, server, target: call, execution, fields, span, exchange };
         const outcome =
           route === undefined
             ? await this.outcome(run, () => this.builtIn(run, 'not-implemented', 'request.unmatched', fields))
@@ -673,28 +752,20 @@ export class SoapListener implements IListener, IInjectable {
       problems: rejection.problems,
     };
     return context.execute({ values, session: this.options.session }, (execution) =>
-      this.traced(
-        execution,
-        route,
-        rejection.version,
-        operation?.name,
-        rejection.httpHeaders,
-        rejection.arrivedAt,
-        async (span) => {
-          const fields = {
-            ...(route === undefined ? {} : { route: route.getId() }),
-            ...(operation === undefined ? {} : { operation: operation.name }),
-          };
-          this.sessionUnmapped(execution, fields);
-          const run: Run = { context, server, target: rejection, execution, fields, span };
-          const decide = (): Promise<Outcome> => this.outcome(run, () => this.refused(run, rejection));
-          const outcome =
-            route === undefined ? await decide() : await this.inRoute(run, route, new AbortController().signal, decide);
-          this.finish(span, run, outcome, rejection.arrivedAt, false);
-          this.reported.add(rejection);
-          return outcome.reply;
-        },
-      ),
+      this.inSpan(execution, route, rejection, values, operation?.name, async (span, exchange) => {
+        const fields = {
+          ...(route === undefined ? {} : { route: route.getId() }),
+          ...(operation === undefined ? {} : { operation: operation.name }),
+        };
+        this.sessionUnmapped(execution, fields);
+        const run: Run = { context, server, target: rejection, execution, fields, span, exchange };
+        const decide = (): Promise<Outcome> => this.outcome(run, () => this.refused(run, rejection));
+        const outcome =
+          route === undefined ? await decide() : await this.inRoute(run, route, new AbortController().signal, decide);
+        this.finish(span, run, outcome, rejection.arrivedAt, false);
+        this.reported.add(rejection);
+        return outcome.reply;
+      }),
     );
   }
 
@@ -703,68 +774,147 @@ export class SoapListener implements IListener, IInjectable {
   // writes it, `SoapListener(shop)` (OBS-011), and its attributes give the
   // service and the operation, if it is known, which OpenTelemetry's name for
   // it, `OrderService/PlaceOrder`, is made of. Everything the execution does
-  // runs in it, the listener's own events included.
-  private traced<T>(
+  // runs in it, the listener's own events included. Once the call is
+  // answered, it gets the values of the listener's traced map (OBS-013),
+  // which read the call as it came in, `values`, and what it captures of
+  // `requests` (OBS-014).
+  private inSpan<T>(
     execution: Execution,
     route: SoapRoute | undefined,
-    version: string,
+    target: SoapCall | SoapRejection,
+    values: CallValues,
     operation: string | undefined,
-    httpHeaders: Readonly<Record<string, string | readonly string[]>>,
-    arrivedAt: number,
-    fn: (span: ISpan) => Promise<T>,
+    fn: (span: ISpan, exchange: Exchange | undefined) => Promise<T>,
   ): Promise<T> {
     // While telemetry is off, nothing is built for it (OBS-006).
     let span: ISpan = NOOP_SPAN;
+    let named: BlockSpan | undefined;
     if (this.telemetry.enabled) {
-      const named = (this.named ??= blockSpan(TYPE, this.id, { source: this.options.source }));
+      named = this.named ??= blockSpan(TYPE, this.id, { source: this.options.source });
       span = this.telemetry.startSpan(named.name, {
         kind: 'server',
-        parent: this.telemetry.extract(httpHeaders),
-        startTime: arrivedAt,
+        parent: this.telemetry.extract(target.httpHeaders),
+        startTime: target.arrivedAt,
         attributes: {
           ...named.attributes,
           'rpc.system': 'soap',
           'rpc.service': this.contract.service.name.local,
           'rpc.method': operation,
           'server.port': this.server?.port,
-          'tessere.soap.version': version,
-          ...sessionAttributes(execution.session, this.options.traced),
+          'tessere.soap.version': target.version,
+          ...sessionAttributes(execution.session, this.tracedList),
           'tessere.route.id': route?.getId(),
         },
       });
     }
+    const exchange = this.capturing(span, target);
     return span.run(async () => {
       try {
-        return await fn(span);
+        return await fn(span, exchange);
       } catch (error) {
         // An error that escapes, such as one of a debug point, fails the
         // call's span as it fails the route's.
         span.fail(error);
         throw error;
       } finally {
+        // The listener's map reads the call as it came in, as its Session
+        // does, whatever route took it.
+        if (this.tracedMap !== undefined && named !== undefined) {
+          const { config, session } = execution.values();
+          await this.tracedMaps.record(
+            span,
+            { key: this, type: TYPE, id: this.id, name: named.name, traced: this.tracedMap },
+            { config, session, ...values },
+          );
+        }
         span.end();
       }
     });
   }
 
+  // Keeps what the call's span captures of `requests` (OBS-014), which it
+  // builds when it ends, if it qualifies: the HTTP headers the operator
+  // names, never those of OBS-012, and the envelope's content as the server
+  // read it, its SOAP header blocks, but WS-Security's and WS-Addressing's,
+  // and its message, none for a call refused before its message was read;
+  // and, once it is answered, the HTTP headers its answer gave, and its
+  // header blocks and its message or its fault, as the script gave them, or
+  // the listener's own fault. Never the envelope's text, which the server
+  // doesn't keep, and which holds WS-Security's token. Nothing is kept, nor
+  // any closure made, unless the span captures `requests`.
+  private capturing(span: ISpan, target: SoapCall | SoapRejection): Exchange | undefined {
+    if (!captures(this.telemetry, 'requests') || !span.isRecording()) {
+      return undefined;
+    }
+    const exchange: Exchange = {};
+    capture(span, 'requests', () => {
+      const call = 'signal' in target ? target : undefined;
+      const { sent } = exchange;
+      const reply = sent?.reply;
+      return {
+        ...headerAttributes(this.telemetry, 'http.request.header.', target.httpHeaders),
+        'tessere.soap.request.headers': blocksOf(call?.headers),
+        'tessere.rpc.request.body': capturedBody(call?.request),
+        ...headerAttributes(this.telemetry, 'http.response.header.', reply?.httpHeaders),
+        'tessere.soap.response.headers': blocksOf(reply?.headers),
+        'tessere.rpc.response.body':
+          sent === undefined
+            ? undefined
+            : capturedBody(reply === undefined ? (sent.own ?? OWN_FAULTS.receiver) : (reply.fault ?? reply.body)),
+      };
+    });
+    return exchange;
+  }
+
   // Runs a call that a route takes, or a refused one, in the route's span,
   // `Route(id)`, the child of the call's (OBS-011), until it is answered. It
   // mirrors the call's outcome: a `Receiver` fault fails it, as it fails the
-  // call's span.
+  // call's span, and a fault of the client's refuses it (OBS-014). It gets
+  // the values of the route's traced map once the call is answered
+  // (OBS-013).
   private async inRoute(run: Run, route: SoapRoute, signal: AbortSignal, fn: () => Promise<Outcome>): Promise<Outcome> {
     const span = this.startBlock(route, 'Route', route.getId(), route.getSource(), false);
     try {
       const outcome = await span.run(() => this.inFrame(run, route, signal, fn));
       if (outcome.written.fault === 'Receiver') {
         span.fail('Receiver');
+      } else if (outcome.written.fault !== undefined && CLIENT_FAULTS.has(outcome.written.fault)) {
+        refuse(span);
       }
       return outcome;
     } catch (error) {
       span.fail(error);
       throw error;
     } finally {
+      await this.traceRoute(route, span, run.execution);
       span.end();
     }
+  }
+
+  // Gives a route's span the values of its traced map (OBS-013), once the
+  // call is answered, in the scope of its responders without what `vars`
+  // holds: the call, `session`, what was called, and, for a refused call,
+  // `problems`. `vars` is there, undefined, since its expressions are
+  // compiled in the scope of the route's blocks, which `tessere validate`
+  // keeps them from reading.
+  private async traceRoute(route: SoapRoute, span: ISpan, execution: Execution): Promise<void> {
+    const map = route.getTraced();
+    if (map === undefined || !span.isRecording()) {
+      return;
+    }
+    const named = this.blocks.get(route) ?? blockSpan('Route', route.getId());
+    await this.tracedMaps.record(
+      span,
+      {
+        key: route,
+        type: 'Route',
+        id: route.getId(),
+        name: named.name,
+        traced: map,
+        called: callees(route.getHandlers().map((handler) => handler.getCall())),
+      },
+      { ...execution.values(), vars: undefined },
+    );
   }
 
   // Starts the span of a block of the script that the listener tries, the
@@ -839,10 +989,16 @@ export class SoapListener implements IListener, IInjectable {
   }
 
   // Ends a call, or a refused one: its span says how it was answered, its
-  // event is emitted, and its duration recorded.
+  // event is emitted, and its duration recorded. A call that a route took,
+  // answered with a fault of the client's, is refused (OBS-014); one that no
+  // route takes, which anyone can send, never is, so that it is captured
+  // only under `always`, unless it failed.
   private finish(span: ISpan, run: Run, outcome: Outcome, arrivedAt: number, cancelled: boolean): void {
     const { status, fault } = outcome.written;
     const on = this.telemetry.enabled;
+    if (run.exchange !== undefined && !cancelled) {
+      run.exchange.sent = outcome;
+    }
     if (on) {
       span.setAttributes({
         'http.response.status_code': status,
@@ -852,6 +1008,8 @@ export class SoapListener implements IListener, IInjectable {
       // A Receiver fault is the server's; a Sender fault the client's to handle.
       if (fault === 'Receiver') {
         span.fail(fault);
+      } else if (fault !== undefined && CLIENT_FAULTS.has(fault) && run.fields.route !== undefined) {
+        refuse(span);
       }
     }
     if (cancelled) {

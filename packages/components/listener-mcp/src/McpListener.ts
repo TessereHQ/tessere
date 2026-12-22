@@ -26,14 +26,22 @@ import type {
 } from '@tessere/core';
 import {
   blockSpan,
+  capture,
+  captures,
   debugName,
   errorType,
+  headerAttributes,
+  headerMask,
   NOOP_DEBUGGER,
   NOOP_SPAN,
   NOOP_TELEMETRY,
   PROGRESS,
   ProgressChannel,
+  redactedQuery,
+  refuse,
   sessionAttributes,
+  traced,
+  TracedMaps,
   WorkflowParamsError,
 } from '@tessere/core';
 import { createMcpHandler, ProtocolError, ProtocolErrorCode, Server } from '@modelcontextprotocol/server';
@@ -85,11 +93,14 @@ export type McpListenerOptions = {
   /** The `Session` block: the session's attributes, from `request` (EXC-004). Undefined for none. */
   session?: IResolver | undefined;
   /**
-   * The names of the session's values that also go on the span of each
-   * request, as `tessere.session.<name>`, beside its id (LSN-011). Undefined
-   * for none.
+   * What also goes on the span of each MCP request (LSN-011, OBS-013): a
+   * list of the names of the session's values, each as
+   * `tessere.session.<name>`, beside its id; or a map of values, by name,
+   * each as `tessere.traced.<name>`, resolved once the request is answered,
+   * from the request as it came in, `request`, `session` and `config`.
+   * Undefined for none.
    */
-  traced?: readonly string[] | undefined;
+  traced?: readonly string[] | Readonly<Record<string, IResolver>> | undefined;
   /**
    * The listener's `$telemetry`: a server span for each MCP request, which
    * continues the trace its client sent, and the durations of requests
@@ -139,10 +150,21 @@ export type McpListenerEvent =
   | 'tool.completed'
   | 'tool.rejected'
   | 'tool.failed'
-  | 'progress.event.failed';
+  | 'progress.event.failed'
+  | 'traced.failed';
 
 /** What a client gives to ask for progress on a call: a token, a string or a number. */
 type ProgressToken = string | number;
+
+// Where an MCP request's headers are, for its expressions, whose headers of
+// OBS-012 no traced value records.
+const HEADERS = ['request.headers'];
+
+// Whether a listener's `traced` is a list of the session's names, rather
+// than a map of values.
+function isList(traced: McpListenerOptions['traced']): traced is readonly string[] {
+  return Array.isArray(traced);
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -278,7 +300,14 @@ export class McpListener implements IListener, IInjectable {
   private readonly allowedOrigins: readonly string[];
   private readonly description: string | undefined;
   private readonly session: IResolver | undefined;
+  // What `traced` gives: the session's names, as a list, or values, as a map.
   private readonly traced: readonly string[];
+  private readonly tracedMap: Readonly<Record<string, IResolver>> | undefined;
+  // Evaluates the traced maps of the listener and of its tools (OBS-013).
+  private readonly tracedMaps: TracedMaps;
+  // The query of each HTTP request whose spans capture `requests`, which
+  // `request` doesn't hold: kept only while the listener captures them.
+  private readonly queries = new WeakMap<Execution, string>();
   private readonly telemetry: ITelemetry;
   private readonly debug: IDebugger;
   private readonly source: SourceLocation | undefined;
@@ -303,8 +332,15 @@ export class McpListener implements IListener, IInjectable {
   ) {
     this.description = options.description;
     this.session = options.session;
-    this.traced = options.traced ?? [];
+    this.traced = isList(options.traced) ? options.traced : [];
+    this.tracedMap = isList(options.traced) ? undefined : options.traced;
     this.telemetry = options.telemetry ?? NOOP_TELEMETRY;
+    this.tracedMaps = new TracedMaps(this.telemetry, {
+      failed: (data) => {
+        this.events.emit('traced.failed', data);
+      },
+      mask: headerMask(HEADERS),
+    });
     this.debug = options.debug ?? NOOP_DEBUGGER;
     this.source = options.source;
     this.durations = this.telemetry.histogram('mcp.server.operation.duration', {
@@ -371,6 +407,10 @@ export class McpListener implements IListener, IInjectable {
         .execute({ values: { request }, session: this.session }, (execution) => {
           if (execution.sessionError !== undefined) {
             this.events.emit('session.unmapped', { error: execution.sessionError });
+          }
+          // Its query, which its spans capture with `requests` (OBS-014).
+          if (url.search.length > 1 && captures(this.telemetry, 'requests')) {
+            this.queries.set(execution, url.search.slice(1));
           }
           // A request a web page could send through DNS rebinding is refused,
           // as MCP asks, before its body is read (LMCP-009).
@@ -536,6 +576,7 @@ export class McpListener implements IListener, IInjectable {
           'tools/call',
           name as string,
           undefined,
+          tool,
           (span) => {
             // In the listener's span, as the call is: it is the call's event.
             if (execution.sessionError !== undefined) {
@@ -564,7 +605,7 @@ export class McpListener implements IListener, IInjectable {
     const byName = new Map(this.tools.map((tool) => [tool.getId(), tool]));
 
     server.setRequestHandler('tools/list', (request) =>
-      this.inSpan('tools/list', undefined, request.params?._meta, async () => {
+      this.inSpan('tools/list', undefined, request.params?._meta, undefined, async () => {
         const values = this.current.getStore()?.values() ?? { config: context.config };
         const tools = [];
         for (const tool of this.tools) {
@@ -576,8 +617,8 @@ export class McpListener implements IListener, IInjectable {
 
     server.setRequestHandler('tools/call', (request, ctx) => {
       const { name, arguments: args = {}, _meta: meta } = request.params;
-      return this.inSpan('tools/call', name, meta, (span) => {
-        const tool = byName.get(name);
+      const tool = byName.get(name);
+      return this.inSpan('tools/call', name, meta, tool, (span) => {
         if (tool === undefined) {
           this.events.emit('tool.rejected', { tool: name, reason: 'unknown' });
           throw new ProtocolError(ProtocolErrorCode.InvalidParams, `There is no tool '${name}'`);
@@ -604,11 +645,14 @@ export class McpListener implements IListener, IInjectable {
   // request's `_meta` (SEP-414), or else in the headers of the HTTP request.
   // A request that fails, or a tool whose workflow fails, fails the span; a
   // client's arguments that are refused don't, since the fault is the
-  // client's.
+  // client's, but refuse it (OBS-014). Once the request is answered, the span
+  // gets the values of the listener's traced map, and of the tool's, which
+  // has no span of its own (OBS-013), and what it captures of `requests`.
   private async inSpan<T>(
     method: 'tools/call' | 'tools/list',
     tool: string | undefined,
     meta: Readonly<Record<string, unknown>> | undefined,
+    called: McpTool | undefined,
     fn: (span: ISpan) => Promise<T>,
   ): Promise<T> {
     // While telemetry is off, nothing is built for it (OBS-006).
@@ -635,6 +679,7 @@ export class McpListener implements IListener, IInjectable {
           attributes: { ...named.attributes, ...attributes, ...sessionAttributes(execution?.session, this.traced) },
         },
         async (span) => {
+          this.capturing(span, execution);
           const tracked: ISpan = {
             setAttributes: (given) => {
               span.setAttributes(given);
@@ -651,12 +696,23 @@ export class McpListener implements IListener, IInjectable {
             },
             run: (run) => span.run(run),
             isRecording: () => span.isRecording(),
+            capture: (kind, values) => {
+              capture(span, kind, values);
+            },
+            traced: (values) => {
+              traced(span, values);
+            },
+            refuse: () => {
+              refuse(span);
+            },
           };
           try {
             return await fn(tracked);
           } catch (error) {
             failure = error;
             throw error;
+          } finally {
+            await this.trace(span, execution, called);
           }
         },
       );
@@ -666,6 +722,55 @@ export class McpListener implements IListener, IInjectable {
         'error.type': failure === undefined ? undefined : errorType(failure),
       });
     }
+  }
+
+  // Gives a request's span the values of the listener's traced map, from the
+  // request as it came in, as its Session reads it, and `session`; then
+  // those of the tool's map, if it was called, which has no span of its own,
+  // in the scope of its `params`, without what `vars` would hold, so that
+  // the tool's values win where both name one (OBS-013).
+  private async trace(span: ISpan, execution: Execution | undefined, tool: McpTool | undefined): Promise<void> {
+    if (!span.isRecording()) {
+      return;
+    }
+    const values = execution?.values() ?? {};
+    if (this.tracedMap !== undefined) {
+      const named = (this.named ??= blockSpan(this.getType(), this.id, { source: this.source }));
+      await this.tracedMaps.record(
+        span,
+        { key: this, type: this.getType(), id: this.id, name: named.name, traced: this.tracedMap },
+        { config: values.config, session: values.session, request: values.request },
+      );
+    }
+    const map = tool?.getTraced();
+    if (tool !== undefined && map !== undefined) {
+      const type = tool.getDebugType();
+      await this.tracedMaps.record(
+        span,
+        { key: tool, type, id: tool.getId(), name: debugName(type, tool.getId(), { reference: true }), traced: map },
+        { ...values, vars: undefined },
+      );
+    }
+  }
+
+  // Keeps what a request's span captures of `requests` (OBS-014), which it
+  // builds when it ends, if it qualifies: the HTTP request's query, with
+  // what holds credentials redacted, and its headers that the operator
+  // names, never those of OBS-012. Nothing else: the SDK's transport writes
+  // the response after the span ends, so the listener holds neither its
+  // headers nor its body, and a tool call's arguments and result, and the
+  // tools a listing gives, aren't `requests`'. Nothing is kept, nor any
+  // closure made, unless the span captures `requests`.
+  private capturing(span: ISpan, execution: Execution | undefined): void {
+    if (!captures(this.telemetry, 'requests') || !span.isRecording()) {
+      return;
+    }
+    const query = execution === undefined ? undefined : this.queries.get(execution);
+    const headers = (execution?.values().request as McpRequest | undefined)?.headers;
+    capture(span, 'requests', () => ({
+      'url.query': query === undefined ? undefined : redactedQuery(query),
+      ...headerAttributes(this.telemetry, 'http.request.header.', headers),
+    }));
   }
 
   // Calls one tool: its workflow or agent, through the runtime, with the
@@ -735,6 +840,9 @@ export class McpListener implements IListener, IInjectable {
       if (span.isRecording()) {
         span.setAttributes({ 'tessere.outcome': 'rejected' });
       }
+      // A result with isError that is the client's fault refuses the span,
+      // which captures as one that failed (OBS-014).
+      refuse(span);
       return failed(errorOf('The arguments could not be mapped'));
     }
     // The call's point, which is its event's too: the call takes the event
@@ -782,6 +890,7 @@ export class McpListener implements IListener, IInjectable {
         if (span.isRecording()) {
           span.setAttributes({ 'tessere.outcome': 'rejected' });
         }
+        refuse(span);
         return failed(errorOf('The arguments are not valid', error.problems));
       }
       this.events.emit('tool.failed', { tool: name, error: messageOf(error), duration: since(start) });

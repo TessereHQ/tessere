@@ -107,8 +107,8 @@ export interface ISpan {
    * Values of a kind, by the name of their attribute, which the span builds,
    * with the script's secrets masked, writes, cuts and records when it ends,
    * if the operator captures the kind, the span is recording, and it
-   * qualifies: it failed, under `failed`; always, under `always` (OBS-014 to
-   * OBS-016). Otherwise `values` is never called. Optional, for a provider
+   * qualifies: it failed or was refused (`refuse`), under `failed`; always,
+   * under `always` (OBS-014 to OBS-016). Otherwise `values` is never called. Optional, for a provider
    * that captures nothing: components call it through Core's `capture`.
    */
   capture?(kind: CaptureKind, values: () => CapturedValues): void;
@@ -120,6 +120,16 @@ export interface ISpan {
    * call it through Core's `traced`.
    */
   traced?(values: Readonly<Record<string, unknown>>): void;
+  /**
+   * Marks the span refused by its protocol, such as a request answered with
+   * a 4xx, or a message that a route rejects, as each listener's SPEC names
+   * its refusals (OBS-014). Its status doesn't change, since the fault is the
+   * client's, as OpenTelemetry's conventions say, but what it captures is
+   * recorded under `failed` as for a span that failed. Optional, for a
+   * provider that captures nothing: components call it through Core's
+   * `refuse`.
+   */
+  refuse?(): void;
 }
 
 /** How an instrument records its measurements. */
@@ -234,6 +244,16 @@ export function capture(span: ISpan, kind: CaptureKind, values: () => CapturedVa
 export function traced(span: ISpan, values: Readonly<Record<string, unknown>>): void {
   if (span.traced !== undefined && span.isRecording()) {
     span.traced(values);
+  }
+}
+
+/**
+ * Marks a span refused by its protocol (OBS-014): see `ISpan.refuse`. Nothing
+ * for a span that isn't recording, or whose provider captures nothing.
+ */
+export function refuse(span: ISpan): void {
+  if (span.refuse !== undefined && span.isRecording()) {
+    span.refuse();
   }
 }
 

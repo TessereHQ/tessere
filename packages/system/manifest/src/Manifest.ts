@@ -225,11 +225,37 @@ export type SchemaOptions = {
   /**
    * On an object's schema: the object is a block's `traced` map, whose
    * entries name values that the block's span records (OBS-013). The DSL
-   * refuses a key with a dot, and an expression in it that reads `vars`, and
+   * refuses a key with a dot, and an expression in it that reads `vars`, or
+   * a header of OBS-012 at one of `headers`, or a query parameter of
+   * OBS-012 at one of `query`, or a value at one of `credentials`, or, where
+   * any of them names a path, what its
+   * engine can't tell all it reads of, and
    * warns of one that reads a value that a schema marks `sensitive`, and of
    * a key that two expressions give different types (DSL-140).
    */
   traced?: boolean;
+  /**
+   * On a `traced` map's schema: the paths of its scope that hold an event's
+   * headers by name, such as `request.headers`, so that the DSL refuses an
+   * expression in it that reads a header that holds credentials or a
+   * client's address, or all of them (OBS-012, DSL-140).
+   */
+  headers?: string[];
+  /**
+   * On a `traced` map's schema: the paths of its scope that hold an event's
+   * query parameters by name, such as `request.query`, so that the DSL
+   * refuses an expression in it that reads a parameter that holds
+   * credentials or a signature, such as `token`, or all of them (OBS-012,
+   * DSL-140).
+   */
+  query?: string[];
+  /**
+   * On a `traced` map's schema: the paths of its scope whose every value
+   * holds credentials, such as an OpenAPI request's parsed `request.cookies`,
+   * so that the DSL refuses an expression in it that reads one, all of them,
+   * or what holds them (OBS-012, DSL-140).
+   */
+  credentials?: string[];
 };
 
 /** The parts of a manifest's JSON Schema that Tessere reads (CORE-029). */

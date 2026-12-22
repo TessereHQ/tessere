@@ -9,6 +9,10 @@ import {
   errorCauses,
   headerAttributes,
   isCredentialHeader,
+  isRedactedQueryParameter,
+  readsCredentialHeader,
+  readsCredentials,
+  readsRedactedQueryParameter,
   redactedQuery,
   redactedUrl,
 } from './TelemetryCapture';
@@ -38,6 +42,92 @@ describe('capturedHeaders', () => {
       capturedHeaders(new RecordingTelemetry(false, { headers: ['x-request-id'] }).handle('HttpConnector', 'shop')),
     ).toEqual([]);
     expect(capturedHeaders(new RecordingTelemetry().handle('HttpConnector', 'shop'))).toEqual([]);
+  });
+});
+
+describe('readsCredentialHeader', () => {
+  const HEADERS = ['request.headers'];
+
+  it.each([
+    'request.headers.authorization',
+    'request.headers.Authorization',
+    'request.headers.X-Api-Key',
+    'request.headers.cookie.value',
+    // A method of its value, as authorization.trim() reads it.
+    'request.headers.authorization.trim',
+    // All of them, or what holds them.
+    'request.headers',
+    'request',
+  ])('tells that %s reads a header of OBS-012', (read) => {
+    expect(readsCredentialHeader(read, HEADERS)).toBe(true);
+  });
+
+  it.each(['request.headers.x-request-id', 'request.body.authorization', 'request.params.id', 'session.token'])(
+    "tells that %s doesn't",
+    (read) => {
+      expect(readsCredentialHeader(read, HEADERS)).toBe(false);
+    },
+  );
+
+  it('reads nothing of headers that no path holds', () => {
+    expect(readsCredentialHeader('request.headers.authorization', [])).toBe(false);
+    expect(readsCredentialHeader('message.headers.cookie', ['message.headers'])).toBe(true);
+  });
+});
+
+describe('readsCredentials', () => {
+  const COOKIES = ['request.cookies'];
+
+  it.each([
+    'request.cookies.session',
+    'request.cookies.anything',
+    'request.cookies.session.trim',
+    'request.cookies',
+    'request',
+  ])('tells that %s reads a value where every value holds credentials', (read) => {
+    expect(readsCredentials(read, COOKIES)).toBe(true);
+  });
+
+  it.each(['request.headers.x-request-id', 'request.params.id', 'session.cookies'])("tells that %s doesn't", (read) => {
+    expect(readsCredentials(read, COOKIES)).toBe(false);
+  });
+
+  it('reads nothing where no path holds credentials', () => {
+    expect(readsCredentials('request.cookies.session', [])).toBe(false);
+  });
+});
+
+describe('readsRedactedQueryParameter', () => {
+  const QUERY = ['request.query'];
+
+  it.each([
+    'request.query.token',
+    'request.query.access_token',
+    'request.query.Access_Token',
+    'request.query.X-Amz-Signature',
+    'request.query.key.length',
+    'request.query.token.slice',
+    // All of it, or what holds it.
+    'request.query',
+    'request',
+  ])('tells that %s reads a query parameter of OBS-012', (read) => {
+    expect(readsRedactedQueryParameter(read, QUERY)).toBe(true);
+  });
+
+  it.each(['request.query.page', 'request.body.token', 'request.headers.token', 'session.token'])(
+    "tells that %s doesn't",
+    (read) => {
+      expect(readsRedactedQueryParameter(read, QUERY)).toBe(false);
+    },
+  );
+
+  it('reads nothing of a query that no path holds', () => {
+    expect(readsRedactedQueryParameter('request.query.token', [])).toBe(false);
+  });
+
+  it('tells a parameter of OBS-012 in any case', () => {
+    expect(isRedactedQueryParameter('Client_Secret')).toBe(true);
+    expect(isRedactedQueryParameter('page')).toBe(false);
   });
 });
 

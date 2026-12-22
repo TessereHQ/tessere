@@ -48,7 +48,7 @@ ScheduleListener(jobs)
 - **`time`:** when the run was due, ISO 8601 in UTC with milliseconds, as `2026-12-15T07:00:00.000Z`, also when it starts late. Nothing else gives the time, so pass it to the workflow.
 - **`date`:** that day in the schedule's time zone, `2026-12-15`. `schedule.time.slice(0, 10)` is the day in UTC, which in Amsterdam is the day before until 01:00, or 02:00 in summer.
 
-A value of the listener's `Session`, such as `day = {{ schedule.date }}`, is in each log record of the run, and on its span only if `traced` names it, as `traced = ["day"]`, while telemetry is on.
+A value of the listener's `Session`, such as `day = {{ schedule.date }}`, is in each log record of the run, and on its span only if `traced` names it, as `traced = ["day"]`, while telemetry is on. Written as a map, `traced` puts values of your own on the run's span, as `tessere.traced.<name>`, such as `cron = {{ schedule.cron }}`, and a `Schedule` takes one for its own span, which also reads the run's result, such as `reminded = {{ workflow.reminded }}`. Both are evaluated once the run has ended. Neither reads `vars`.
 
 `validate` doesn't check the keys of `schedule`: `schedule.tiem` is `undefined`, which the workflow's `Params` refuse when the run starts, or take as left out if the parameter is optional.
 

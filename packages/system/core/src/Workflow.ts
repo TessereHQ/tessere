@@ -28,6 +28,14 @@ export type WorkflowSignature = {
    * (SCH-040). Undefined for the built-in formats only.
    */
   readonly formats?: SchemaFormats | undefined;
+  /**
+   * Whether a schema of the workflow marks a value `sensitive`: its
+   * `Params`, its `Result`, or one of the values it holds while it runs,
+   * such as a step's, which a part of its result that `result` doesn't
+   * describe, of type `any`, may hold a copy of (OBS-013). Undefined where
+   * only `params` and `result` say, as for an agent.
+   */
+  readonly holdsSensitive?: boolean | undefined;
 };
 
 /**

@@ -49,6 +49,7 @@
   "dependencies": {
     "@tessere/cli": "^0",
     "@tessere/console": "^0",
-    "@tessere/core": "^0"
+    "@tessere/core": "^0",
+    "@tessere/schema": "^0"
   }
 }

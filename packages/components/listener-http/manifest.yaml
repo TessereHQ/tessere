@@ -22,15 +22,25 @@ types:
             `session`, beside the `id`, which only the runtime sets: `tessere validate` refuses one named `id`, and one
             that is undefined is left out. They read the request as it came in, before anything else runs.
           x-tessere: { expression: runtime, scope: [request], reservedKeys: [id] }
-        # The names of the session values that also go on spans (LSN-011).
+        # A list of the session values that also go on spans (LSN-011), or a
+        # map of values, which the listener evaluates once each request is
+        # answered, while its span records (OBS-013). `headers` and `query` say
+        # where the headers and the query are, whose credentials no value may
+        # read (OBS-012).
         traced:
-          type: array
+          type: [array, object]
           items: { type: string, minLength: 1 }
+          additionalProperties: { x-tessere: { expression: runtime } }
           description: >-
-            Names of `Session` values that also go on the span of each request, as `tessere.session.<name>` beside
-            `tessere.session.id`, while telemetry is on, such as `traced = ["correlationId"]`, so that a trace can be
-            found by them. Name only what a trace is found by, never personal data. A name the `Session` doesn't give
-            adds nothing.
+            What also goes on the span of each request, while telemetry is on: a list of names of `Session` values, each
+            as `tessere.session.<name>` beside `tessere.session.id`, such as `traced = ["requestId"]`; or a map of
+            values, each an expression, as `tessere.traced.<name>`, such as `client = {{ request.headers["x-client"]
+            }}`, which reads the request as it came in, and `session`, once the request is answered. Name what a trace
+            is found by, or what explains it. A value never reads `vars`, nor a header or a query parameter that holds
+            credentials, such as `authorization` or `token`, and isn't a template with a section, whose reads can't be
+            told. Give a name the same type everywhere, and no dot. An expression that fails records nothing, and is
+            reported once, as a warning; a name the `Session` doesn't give adds nothing.
+          x-tessere: { traced: true, scope: [request, session], headers: [request.headers], query: [request.query] }
         Config:
           type: object
           description: How the listener is configured.
@@ -238,6 +248,25 @@ types:
             form: { type: string, description: The id of the Event block }
             event: { type: string }
             error: { type: string }
+      # A traced value that fails is told once for each block and name, so
+      # that a mistake shows without a record for each request. The metric
+      # tessere.traced.failures counts every failure.
+      traced.failed:
+        level: warn
+        message: A traced value failed
+        description: >-
+          An expression of the listener's or a route's `traced` failed, so its span doesn't hold the value. It is
+          written the first time that block's value fails, and not again. The request isn't affected.
+        data:
+          type: object
+          properties:
+            block: { type: string, description: 'The block, as its span is named, such as `Route(order)`' }
+            name: { type: string, description: The name of the value in its `traced` }
+            location: { type: string, description: 'Where the expression is in the script: file:line:column' }
+            error:
+              type: object
+              properties:
+                message: { type: string }
     # What a test sends the listener, which handles it as a request on a
     # socket without listening (IInjectable), and what it replies.
     inject:
@@ -319,10 +348,25 @@ types:
                 as a check of a header, with or without a workflow, goes before the one that answers the others. When
                 none answers, the request is answered with 500.
               items: { x-tessere: { component: { type: Handler } } }
+            # Evaluated once the request is answered, while the route's span
+            # records (OBS-013).
+            traced:
+              type: object
+              additionalProperties: { x-tessere: { expression: runtime } }
+              description: >-
+                Values that identify or explain the request, each an expression, which go on the route's span in a trace
+                as `tessere.traced.<name>`, such as `order = {{ Number(request.params.id) }}`. They read what the
+                route's responders read, but `vars`: the request as its handlers read it, `session`, and `workflow` or
+                `agent`, once the request is answered, while telemetry is on and the trace is sampled. A value never
+                reads a header or a query parameter that holds credentials, such as `authorization` or `token`, and
+                isn't a template with a section, whose reads can't be told. Give a name the same type everywhere, so
+                that a trace view finds it, and no dot. An expression that fails records nothing, and is reported once,
+                as a warning.
+              x-tessere: { traced: true, headers: [request.headers], query: [request.query] }
           required: [method, path, Handlers]
           additionalProperties: false
         construct:
-          args: [$id, method, path, Handlers, { source: $source }]
+          args: [$id, method, path, Handlers, { source: $source, traced }]
 
       # How a handler runs is LHTTP-012's.
       Handler:
@@ -418,7 +462,7 @@ types:
                   x-tessere: { component: { type: Stream } }
               additionalProperties: false
             construct:
-              args: [$id, { params, stream: Stream, source: $source }]
+              args: [$id, { params, stream: Stream, source: $source, target: $target }]
           Agent:
             kind: call
             export: AgentCall
@@ -442,7 +486,7 @@ types:
                   x-tessere: { component: { type: Stream } }
               additionalProperties: false
             construct:
-              args: [$id, { params, stream: Stream, source: $source }]
+              args: [$id, { params, stream: Stream, source: $source, target: $target }]
 
       Validator:
         kind: validator

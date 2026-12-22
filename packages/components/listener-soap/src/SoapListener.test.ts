@@ -324,7 +324,7 @@ type ListenerOptions = {
   responders?: SoapResponder[];
   handlers?: SoapHandler[];
   session?: IResolver;
-  traced?: readonly string[];
+  traced?: readonly string[] | Readonly<Record<string, IResolver>>;
   debug?: RecordingDebugger;
   source?: SourceLocation;
 };
@@ -1778,6 +1778,280 @@ describe('spans that mirror the script (OBS-011)', () => {
     const broken = contextOf(resolverOf(() => Promise.resolve({ orderId: '1' })).resolve, true);
     expect(await listener.inject(broken, PLACING)).toMatchObject({ fault: { code: 'Receiver' } });
     expect(logged).toEqual([telemetry.named('SoapListener(orders)')[0]?.spanId]);
+  });
+});
+
+// A resolver that says what it reads, as the builder's do, for a traced map
+// whose masks depend on it.
+const reading = (reads: readonly string[], fn: (values: Record<string, unknown>) => unknown): IResolver => ({
+  ...expr(fn),
+  reads,
+  readsComplete: true,
+});
+
+describe('detail in traces (OBS-012 to OBS-014)', () => {
+  // What a call carries that its span may capture: a header the operator
+  // names, and one that holds credentials.
+  const HTTP_HEADERS = { 'x-request-id': 'r-1', authorization: 'Basic czNjcmV0' };
+
+  // A route that refuses every call with a Sender fault, whose answer has
+  // HTTP headers, one of them a cookie.
+  const refusing = (): SoapRoute =>
+    new SoapRoute('place', 'PlaceOrder', [
+      new SoapHandler({
+        responders: [
+          new SoapResponder({
+            id: 'refused',
+            fault: expr(() => ({ code: 'Sender', reason: 'No such customer' })),
+            httpHeaders: expr(() => ({ 'x-served-by': 'orders-1', 'set-cookie': 'session=1' })),
+          }),
+        ],
+      }),
+    ]);
+
+  it("captures what a call that its route answers with a Sender fault received and answered, under 'failed', on its span, which it refuses and doesn't fail", async () => {
+    telemetry = new RecordingTelemetry(true, {
+      capture: ['requests'],
+      headers: ['X-Request-Id', 'authorization', 'x-served-by', 'set-cookie'],
+    });
+    const reply = await listenerOf({}, [refusing()]).inject(answering({}), {
+      ...PLACING,
+      httpHeaders: HTTP_HEADERS,
+    });
+    expect(reply.fault).toMatchObject({ code: 'Sender' });
+
+    const [call] = telemetry.named('SoapListener(orders)');
+    expect(call?.failure).toBeUndefined();
+    expect(call?.refused).toBe(true);
+    expect(telemetry.named('Route(place)')[0]?.refused).toBe(true);
+    expect(call?.attributes).toMatchObject({
+      'http.request.header.x-request-id': ['r-1'],
+      'tessere.soap.request.headers': '{"Correlation":"c-1"}',
+      'tessere.rpc.request.body': '{"sku":"A","quantity":2}',
+      'http.response.header.x-served-by': ['orders-1'],
+      'tessere.rpc.response.body': '{"code":"Sender","reason":"No such customer"}',
+    });
+    expect(call?.attributes).not.toHaveProperty(['tessere.soap.response.headers']);
+    // Credentials never, even when the operator names them (OBS-012).
+    expect(JSON.stringify(call?.attributes)).not.toMatch(/czNjcmV0|session=1|authorization|set-cookie/);
+    // The route's span captures nothing of its own.
+    expect(telemetry.named('Route(place)')[0]?.captured).toEqual([]);
+  });
+
+  it("refuses a call of a route's operation whose message doesn't fit, and captures the listener's fault, without a message it couldn't read", async () => {
+    telemetry = new RecordingTelemetry(true, { capture: ['requests'], headers: ['x-request-id'] });
+    const port = await startOf(listenerOf(), answering({}));
+    await post(port, envelope('1.1', '<PlaceOrder xmlns="urn:orders"><sku>A</sku></PlaceOrder>'), {
+      headers: { 'x-request-id': 'r-2' },
+    });
+
+    const [call] = telemetry.named('SoapListener(orders)');
+    expect(call?.refused).toBe(true);
+    expect(telemetry.named('Route(place)')[0]?.refused).toBe(true);
+    expect(call?.attributes).toMatchObject({
+      'http.request.header.x-request-id': ['r-2'],
+      'tessere.rpc.response.body': expect.stringContaining('"code":"Sender"') as unknown,
+    });
+    expect(call?.attributes).not.toHaveProperty(['tessere.rpc.request.body']);
+  });
+
+  it("captures nothing of a call answered with its message under 'failed', and builds nothing for it", async () => {
+    telemetry = new RecordingTelemetry(true, { capture: 'all' });
+    expect(await listenerOf().inject(answering({ orderId: '1' }), PLACING)).toMatchObject({ status: 200 });
+
+    expect(telemetry.spans[0]?.refused).toBe(false);
+    expect(telemetry.captureCalls).toBe(1);
+    expect(telemetry.capturesBuilt).toBe(0);
+  });
+
+  it("captures a call answered with its message under 'always', with the header blocks and HTTP headers of its answer", async () => {
+    telemetry = new RecordingTelemetry(true, { capture: ['requests'], when: 'always', headers: ['x-served-by'] });
+    await listenerOf().inject(answering({ orderId: '7' }), PLACING);
+
+    expect(telemetry.spans[0]?.attributes).toMatchObject({
+      'tessere.rpc.request.body': '{"sku":"A","quantity":2}',
+      'http.response.header.x-served-by': ['orders-1'],
+      'tessere.soap.response.headers': '{"Correlation":"c-7"}',
+      'tessere.rpc.response.body': '{"orderId":"7"}',
+    });
+  });
+
+  it("captures a call that no route takes only under 'always', since anyone can send one, but one that fails as not implemented as a failure", async () => {
+    for (const when of ['failed', 'always'] as const) {
+      telemetry = new RecordingTelemetry(true, { capture: ['requests'], when });
+      const port = await startOf(listenerOf(), answering({}));
+      await post(port, '<x', { headers: { 'x-request-id': 'r-3' } });
+
+      const [unread] = telemetry.spans;
+      expect(unread?.refused).toBe(false);
+      if (when === 'failed') {
+        expect(telemetry.capturesBuilt).toBe(0);
+      } else {
+        expect(unread?.attributes['tessere.rpc.response.body']).toEqual(expect.stringContaining('"code":"Sender"'));
+      }
+    }
+    // A call of an operation that no route serves is answered with a
+    // Receiver fault, the server's, which fails its span.
+    telemetry = new RecordingTelemetry(true, { capture: ['requests'] });
+    await listenerOf().inject(answering({}), { operation: 'Notify', body: { message: 'hi' } });
+    expect(telemetry.spans[0]).toMatchObject({ refused: false, failure: { type: 'Receiver' } });
+    expect(telemetry.spans[0]?.attributes).toMatchObject({
+      'tessere.rpc.request.body': '{"message":"hi"}',
+      'tessere.rpc.response.body': '{"code":"Receiver","reason":"Not implemented"}',
+    });
+  });
+
+  it("keeps nothing, and makes no closure, while it doesn't capture requests, or telemetry is off", async () => {
+    for (const recording of [
+      new RecordingTelemetry(true, { capture: ['params', 'calls'] }),
+      new RecordingTelemetry(false, { capture: 'all' }),
+    ]) {
+      telemetry = recording;
+      await listenerOf({}, [refusing()]).inject(answering({}), PLACING);
+      expect(recording.captureCalls).toBe(0);
+    }
+  });
+
+  it('keeps putting the session values that a list names on the span, as tessere.session.<name> (LSN-011)', async () => {
+    const session = expr(() => ({ correlationId: 'c-1' }));
+    await listenerOf({}, [placeRoute()], { session, traced: ['correlationId'] }).inject(
+      answering({ orderId: '1' }),
+      PLACING,
+    );
+
+    expect(telemetry.spans[0]?.attributes).toMatchObject({ 'tessere.session.correlationId': 'c-1' });
+    expect(Object.keys(telemetry.spans[0]?.attributes ?? {}).some((name) => name.startsWith('tessere.traced.'))).toBe(
+      false,
+    );
+  });
+
+  it("puts the values of the listener's map on its span, from the call as it came in and the session, and of a route's on the route's span", async () => {
+    const route = new SoapRoute(
+      'place',
+      'PlaceOrder',
+      [new SoapHandler({ workflow: placeOrder(), responders: [placed()] })],
+      {
+        traced: {
+          sku: reading(['request.sku'], (values) => (values as Values).request?.sku),
+          order: reading(['workflow.orderId'], (values) => Number((values as Values).workflow?.orderId)),
+          keys: reading(['config', 'session', 'vars', 'workflow'], (values) => Object.keys(values).sort().join(',')),
+          vars: reading(['vars'], (values) => values.vars === undefined),
+        },
+      },
+    );
+    const port = await startOf(
+      listenerOf({}, [route], {
+        session: expr((values) => ({ correlationId: (values as Values).headers?.Correlation })),
+        traced: {
+          client: reading(['httpHeaders.x-client'], (values) => (values as Values).httpHeaders?.['x-client']),
+          correlation: reading(['session.correlationId'], (values) => (values as Values).session?.correlationId),
+          operation: reading(['soap.operation'], (values) => (values as Values).soap?.operation ?? 'unknown'),
+        },
+      }),
+      answering({ orderId: '3' }),
+    );
+    await clientOf(port).call({ ...PLACING, httpHeaders: { 'x-client': 'shop' } });
+    await post(port, '<x');
+
+    const [call, unread] = telemetry.named('SoapListener(orders)');
+    expect(call?.attributes).toMatchObject({
+      'tessere.traced.client': 'shop',
+      'tessere.traced.correlation': 'c-1',
+      'tessere.traced.operation': 'PlaceOrder',
+    });
+    // No list, so no session values but its id.
+    expect(call?.attributes).not.toHaveProperty(['tessere.session.correlationId']);
+    expect(telemetry.named('Route(place)')[0]?.attributes).toMatchObject({
+      'tessere.traced.sku': 'A',
+      'tessere.traced.order': 3,
+      // What a route's responders read, without what vars holds.
+      'tessere.traced.keys': 'addressing,client,config,headers,httpHeaders,request,security,session,soap,vars,workflow',
+      'tessere.traced.vars': true,
+    });
+    // A call that no route takes has the listener's values too.
+    expect(unread?.attributes['tessere.traced.operation']).toBe('unknown');
+    expect(events.names()).not.toContain('traced.failed');
+  });
+
+  it("records an HTTP header that holds credentials, all of them, the username token's password, or what may read one, that a value reads, as REDACTED", async () => {
+    await listenerOf({}, [placeRoute()], {
+      traced: {
+        auth: reading(['httpHeaders.Authorization'], (values) => (values as Values).httpHeaders?.authorization),
+        all: reading(['httpHeaders'], (values) => values.httpHeaders),
+        password: reading(['security.usernameToken.password'], () => 's3cret'),
+        // As password.trim() reads it.
+        trimmed: reading(['security.usernameToken.password.trim'], () => 's3cret'),
+        security: reading(['security'], (values) => values.security),
+        user: reading(['security.usernameToken.username'], () => 'ada'),
+        client: reading(['httpHeaders.x-client'], (values) => (values as Values).httpHeaders?.['x-client']),
+        // As Mustache's {{#soap}}{{security.usernameToken.password}}{{/soap}}.
+        section: { ...reading(['soap'], () => 's3cret'), readsComplete: false },
+        code: expr(() => 's3cret'),
+      },
+    }).inject(answering({ orderId: '1' }), {
+      ...PLACING,
+      httpHeaders: { authorization: 'Basic czNjcmV0', 'x-client': 'shop' },
+    });
+
+    expect(telemetry.spans[0]?.attributes).toMatchObject({
+      'tessere.traced.auth': 'REDACTED',
+      'tessere.traced.all': 'REDACTED',
+      'tessere.traced.password': 'REDACTED',
+      'tessere.traced.trimmed': 'REDACTED',
+      'tessere.traced.security': 'REDACTED',
+      'tessere.traced.section': 'REDACTED',
+      'tessere.traced.code': 'REDACTED',
+      'tessere.traced.user': 'ada',
+      'tessere.traced.client': 'shop',
+    });
+  });
+
+  it('records nothing for a value that fails, fails nothing, and reports it once for each block and name, counting each', async () => {
+    const route = new SoapRoute(
+      'place',
+      'PlaceOrder',
+      [new SoapHandler({ workflow: placeOrder(), responders: [placed()] })],
+      {
+        traced: { order: failing('no such value') },
+      },
+    );
+    const listener = listenerOf({}, [route], { traced: { client: failing('no such value') } });
+    for (let count = 0; count < 2; count += 1) {
+      expect(await listener.inject(answering({ orderId: '1' }), PLACING)).toMatchObject({ status: 200 });
+    }
+
+    // Its data is built only if the event is written.
+    expect(events.data('traced.failed').map((data) => (data as unknown as () => unknown)())).toEqual([
+      { block: 'Route(place)', name: 'order', error: { message: 'no such value' } },
+      { block: 'SoapListener(orders)', name: 'client', error: { message: 'no such value' } },
+    ]);
+    expect(telemetry.values('tessere.traced.failures').map(({ attributes }) => attributes)).toEqual([
+      { 'tessere.block.type': 'Route', 'tessere.block.id': 'place', 'tessere.traced.name': 'order' },
+      { 'tessere.block.type': 'SoapListener', 'tessere.block.id': 'orders', 'tessere.traced.name': 'client' },
+      { 'tessere.block.type': 'Route', 'tessere.block.id': 'place', 'tessere.traced.name': 'order' },
+      { 'tessere.block.type': 'SoapListener', 'tessere.block.id': 'orders', 'tessere.traced.name': 'client' },
+    ]);
+    expect(telemetry.spans.every(({ failure }) => failure === undefined)).toBe(true);
+  });
+
+  it('evaluates no map while telemetry is off (OBS-006)', async () => {
+    telemetry = new RecordingTelemetry(false);
+    let evaluated = 0;
+    const counting = expr(() => {
+      evaluated += 1;
+      return 1;
+    });
+    const route = new SoapRoute(
+      'place',
+      'PlaceOrder',
+      [new SoapHandler({ workflow: placeOrder(), responders: [placed()] })],
+      {
+        traced: { order: counting },
+      },
+    );
+    await listenerOf({}, [route], { traced: { client: counting } }).inject(answering({ orderId: '1' }), PLACING);
+    expect(evaluated).toBe(0);
+    expect(telemetry.spans).toEqual([]);
   });
 });
 

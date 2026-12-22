@@ -1,4 +1,11 @@
-import type { ExpressionContext, IResolver, ProgressOptions, SourceLocation, WorkflowRequest } from '@tessere/core';
+import type {
+  ExpressionContext,
+  IResolver,
+  IWorkflow,
+  ProgressOptions,
+  SourceLocation,
+  WorkflowRequest,
+} from '@tessere/core';
 
 /** What a call may take besides the id of the workflow or agent it calls. */
 export type WorkflowCallOptions = {
@@ -11,6 +18,12 @@ export type WorkflowCallOptions = {
   stream?: ProgressOptions | undefined;
   /** Where the call is written, `$source`, at which its debug point is (DBG-011). Undefined for one written in code. */
   source?: SourceLocation | undefined;
+  /**
+   * What it calls, `$target`, whose `Result` says what of its result a
+   * route's `traced` map masks (OBS-013). Undefined for a call written in
+   * code without it, whose result nothing masks.
+   */
+  target?: IWorkflow | undefined;
 };
 
 /**
@@ -25,6 +38,7 @@ export class WorkflowCall {
   private readonly params: IResolver | undefined;
   private readonly stream: ProgressOptions | undefined;
   private readonly source: SourceLocation | undefined;
+  private readonly target: IWorkflow | undefined;
 
   /** @param workflowId The id of the workflow it calls, from `Workflow(@id)`. */
   constructor(
@@ -34,6 +48,12 @@ export class WorkflowCall {
     this.params = options.params;
     this.stream = options.stream;
     this.source = options.source;
+    this.target = options.target;
+  }
+
+  /** What it calls. Undefined for a call written in code without it. */
+  getTarget(): IWorkflow | undefined {
+    return this.target;
   }
 
   /** Where the call is written. Undefined for one written in code. */

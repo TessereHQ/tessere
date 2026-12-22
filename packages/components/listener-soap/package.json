@@ -49,6 +49,7 @@
   },
   "dependencies": {
     "@tessere/core": "^0",
+    "@tessere/schema": "^0",
     "@tessere/soap": "^0"
   }
 }

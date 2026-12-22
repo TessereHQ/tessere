@@ -1,4 +1,4 @@
-import type { ExpressionContext, IResolver, SourceLocation, WorkflowRequest } from '@tessere/core';
+import type { ExpressionContext, IResolver, IWorkflow, SourceLocation, WorkflowRequest } from '@tessere/core';
 
 /**
  * The call of a workflow by a resolver or a handler, with the parameters to
@@ -16,12 +16,21 @@ export class WorkflowCall {
    *   `config`, `request`, `session`, and the field's `args`, `parent` and `vars`. Undefined for none.
    * @param source Where the call is written, which its debug point is at
    *   (`$source`).
+   * @param target What it calls, `$target`, whose `Result` says what of its
+   *   result a `traced` map masks (OBS-013). Undefined for a call written in
+   *   code without it, whose result nothing masks.
    */
   constructor(
     private readonly workflowId: string,
     private readonly params: IResolver | undefined,
     private readonly source?: SourceLocation,
+    private readonly target?: IWorkflow,
   ) {}
+
+  /** What it calls. Undefined for a call written in code without it. */
+  getTarget(): IWorkflow | undefined {
+    return this.target;
+  }
 
   getWorkflowId(): string {
     return this.workflowId;

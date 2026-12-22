@@ -8,14 +8,16 @@ import type {
   IEventEmitter,
   ILogger,
   IResolver,
+  IWorkflow,
   ListenerContext,
   RecordedSpan,
+  Schema,
   Session,
   SourceLocation,
   WorkflowRequest,
   WorkflowResolver,
 } from '@tessere/core';
-import { RecordingDebugger, RecordingTelemetry, WorkflowParamsError } from '@tessere/core';
+import { RecordingDebugger, RecordingTelemetry, SENSITIVE_MASK, WorkflowParamsError } from '@tessere/core';
 import { GraphqlError } from '@tessere/graphql';
 import { acceptsHtml, graphiqlPage } from './Graphiql';
 import type { GraphqlErrorFormOptions } from './GraphqlErrorForm';
@@ -217,7 +219,7 @@ type Given = {
   handlers?: GraphqlHandler[];
   errors?: GraphqlErrorForm[];
   session?: IResolver;
-  traced?: readonly string[];
+  traced?: readonly string[] | Readonly<Record<string, IResolver>>;
   source?: SourceLocation;
 };
 
@@ -2681,5 +2683,372 @@ describe('debug points (DBG-011)', () => {
       variables: { id: 'o-17' },
     });
     expect(off.points).toEqual([]);
+  });
+});
+
+// A resolver that says what it reads, as the builder's do, for a traced map
+// whose masks depend on it.
+const reading = (reads: readonly string[], fn: (values: Record<string, unknown>) => unknown): IResolver => ({
+  ...expr(fn),
+  reads,
+  readsComplete: true,
+});
+
+describe('detail in traces (OBS-012 to OBS-014)', () => {
+  // What a request carries that its span may capture: a header the operator
+  // names, and one that holds credentials.
+  const HEADERS = { 'x-request-id': 'r-1', authorization: 'Bearer s3cret' };
+
+  function postTo(url: string, body: unknown, target = '/graphql'): Promise<Response> {
+    return fetch(`${url}${target}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: CLIENT_ACCEPT, ...HEADERS },
+      body: typeof body === 'string' ? body : JSON.stringify(body),
+    });
+  }
+
+  it("captures what a request that the script's error refuses received and answered, under 'failed', and refuses its spans, which it doesn't fail", async () => {
+    telemetry = new RecordingTelemetry(true, {
+      capture: ['requests'],
+      headers: ['X-Request-Id', 'authorization', 'content-type'],
+    });
+    const url = await startedOf(listenerOf(), contextOf(shop().resolve));
+
+    const response = await postTo(url, { query: ORDER_QUERY, variables: { id: 'o-9' } }, '/graphql?token=abc&page=2');
+    expect(response.status).toBe(294);
+
+    const [request] = telemetry.named('GraphqlListener(api)');
+    expect(request?.failure).toBeUndefined();
+    expect(request?.refused).toBe(true);
+    expect(telemetry.named('Query(order)')[0]?.refused).toBe(true);
+    expect(telemetry.named('Query(order)')[0]?.failure).toBeUndefined();
+    expect(request?.attributes).toMatchObject({
+      'url.query': 'token=REDACTED&page=2',
+      'http.request.header.x-request-id': ['r-1'],
+      'http.request.header.content-type': ['application/json'],
+      'graphql.document': ORDER_QUERY,
+      'tessere.graphql.variables': '{"id":"o-9"}',
+      'http.response.header.content-type': ['application/graphql-response+json; charset=utf-8'],
+      'http.response.body.content': expect.stringContaining('No order o-9') as unknown,
+    });
+    // The document and its variables, not the body again.
+    expect(request?.attributes).not.toHaveProperty(['http.request.body.content']);
+    // Credentials never, even when the operator names them (OBS-012).
+    expect(JSON.stringify(request?.attributes)).not.toMatch(/s3cret|authorization/);
+    // The field's span captures nothing of its own.
+    expect(telemetry.named('Query(order)')[0]?.captured).toEqual([]);
+  });
+
+  it("refuses the span of a handler whose error answers the field, and a request whose variables don't fit, but not one that fails", async () => {
+    telemetry = new RecordingTelemetry(true, { capture: ['requests'] });
+    const check = new GraphqlHandler({
+      id: 'check',
+      errors: [new GraphqlErrorForm({ message: expr(() => 'No token'), code: 'UNAUTHENTICATED' })],
+    });
+    const guarded = new GraphqlResolver('order', { handlers: [check], value: expr(() => ORDER) });
+    await listenerOf({}, { queries: [guarded] }).inject(contextOf(shop().resolve), {
+      query: '{ order(id: 1) { id } }',
+    });
+    await listenerOf().inject(contextOf(shop().resolve), { query: ORDER_QUERY, variables: { id: 3.5 } });
+    await listenerOf({}, { queries: [new GraphqlResolver('order', { value: failing('x') })] }).inject(
+      contextOf(shop().resolve),
+      { query: '{ order(id: 1) { id } }' },
+    );
+
+    const [denied, variables, failed] = telemetry.named('GraphqlListener(api)');
+    expect(telemetry.named('Handler(check)')[0]?.refused).toBe(true);
+    expect(denied?.refused).toBe(true);
+    expect(variables?.refused).toBe(true);
+    expect(variables?.attributes['http.response.status_code']).toBe(422);
+    expect(variables?.attributes['tessere.graphql.variables']).toBe('{"id":3.5}');
+    // A field that failed fails its span, which captures as a failure.
+    expect(failed?.refused).toBe(false);
+    expect(failed?.failure).toBeDefined();
+    expect(failed?.attributes['graphql.document']).toBe('{ order(id: 1) { id } }');
+  });
+
+  it("captures nothing of a request answered without errors under 'failed', and builds nothing for it", async () => {
+    telemetry = new RecordingTelemetry(true, { capture: 'all' });
+    const url = await startedOf(listenerOf(), contextOf(shop().resolve));
+    expect((await postTo(url, { query: ORDER_QUERY, variables: { id: 'o-17' } })).status).toBe(200);
+
+    expect(telemetry.spans[0]?.refused).toBe(false);
+    expect(telemetry.captureCalls).toBe(1);
+    expect(telemetry.capturesBuilt).toBe(0);
+  });
+
+  it("captures a request answered without errors under 'always', with the response as it was sent", async () => {
+    telemetry = new RecordingTelemetry(true, { capture: ['requests'], when: 'always' });
+    const url = await startedOf(listenerOf(), contextOf(shop().resolve));
+    await postTo(url, { query: ORDER_QUERY, variables: { id: 'o-17' } });
+
+    expect(telemetry.spans[0]?.attributes).toMatchObject({
+      'graphql.document': ORDER_QUERY,
+      'http.response.body.content': '{"data":{"order":{"id":"o-17","status":"PLACED","customer":{"name":"Ada"}}}}',
+    });
+    expect(telemetry.spans[0]?.attributes).not.toHaveProperty(['url.query']);
+  });
+
+  it("captures a request that no operation of the schema takes only under 'always', since anyone can send one", async () => {
+    for (const when of ['failed', 'always'] as const) {
+      telemetry = new RecordingTelemetry(true, { capture: ['requests'], when });
+      const url = await startedOf(listenerOf(), contextOf(shop().resolve));
+      expect((await fetch(`${url}/other?key=k`)).status).toBe(404);
+      expect((await postTo(url, { query: '{ nothing }' })).status).toBe(422);
+      expect((await postTo(url, '{')).status).toBe(400);
+
+      const [other, invalid, malformed] = telemetry.spans;
+      expect([other, invalid, malformed].map((span) => span?.refused)).toEqual([false, false, false]);
+      if (when === 'failed') {
+        expect(telemetry.capturesBuilt).toBe(0);
+      } else {
+        expect(other?.attributes).toMatchObject({
+          'url.query': 'key=REDACTED',
+          'http.response.body.content': '{"errors":[{"message":"Not found"}]}',
+        });
+        expect(invalid?.attributes).toMatchObject({ 'graphql.document': '{ nothing }' });
+        // A body that isn't JSON, by its type and size.
+        expect(malformed?.attributes).toMatchObject({
+          'http.request.body.content': '‹binary application/json, 1 byte›',
+        });
+      }
+    }
+  });
+
+  it("keeps nothing, and makes no closure, while it doesn't capture requests, or telemetry is off", async () => {
+    for (const recording of [
+      new RecordingTelemetry(true, { capture: ['params', 'calls'] }),
+      new RecordingTelemetry(false, { capture: 'all' }),
+    ]) {
+      telemetry = recording;
+      const url = await startedOf(listenerOf(), contextOf(shop().resolve));
+      await postTo(url, { query: ORDER_QUERY, variables: { id: 'o-9' } });
+      expect(recording.captureCalls).toBe(0);
+    }
+  });
+
+  it("puts the values of the listener's map on its span, from the request as it came in and the session, and of a resolver's on its field's span, once", async () => {
+    let evaluated = 0;
+    const orders = new GraphqlResolver('orders', {
+      value: expr(() => [ORDER, { ...ORDER, id: 'o-18', customerId: 'c-2' }]),
+      traced: { first: reading(['args.first'], (values) => (values as Values).args?.first) },
+    });
+    const customer = new GraphqlResolver('customer', {
+      value: expr(() => ({ id: 'c-1', name: 'Ada' })),
+      traced: {
+        customer: reading(['parent.customerId'], (values) => {
+          evaluated += 1;
+          return (values as Values).parent?.customerId;
+        }),
+        keys: reading(['args', 'config', 'parent', 'session', 'vars'], (values) =>
+          Object.keys(values).sort().join(','),
+        ),
+        vars: reading(['vars'], (values) => values.vars === undefined),
+      },
+    });
+    const url = await startedOf(
+      listenerOf(
+        {},
+        {
+          queries: [orders],
+          types: [new GraphqlType('Order', [customer])],
+          session: expr(() => ({ requestId: 'r-1' })),
+          traced: {
+            requestId: reading(['session.requestId'], (values) => (values.session as Session).requestId),
+            client: reading(
+              ['request.headers.x-client'],
+              (values) => (values.request as { headers: Record<string, string> }).headers['x-client'],
+            ),
+            operation: reading(
+              ['request.operation'],
+              (values) => (values.request as { operation?: string }).operation ?? 'none',
+            ),
+          },
+        },
+      ),
+      contextOf(shop().resolve),
+    );
+    await post(url, { query: '{ orders(first: 2) { customer { name } } }' }, { 'x-client': 'shop' });
+    await fetch(`${url}/other`);
+
+    const [request, other] = telemetry.named('GraphqlListener(api)');
+    expect(request?.attributes).toMatchObject({
+      'tessere.traced.requestId': 'r-1',
+      'tessere.traced.client': 'shop',
+      // The request as it came in, before its operation was known.
+      'tessere.traced.operation': 'none',
+    });
+    expect(request?.attributes).not.toHaveProperty(['tessere.session.requestId']);
+    expect(telemetry.named('Query(orders)')[0]?.attributes).toMatchObject({ 'tessere.traced.first': 2 });
+    expect(telemetry.named('Field(Order.customer)')[0]?.attributes).toMatchObject({
+      'tessere.traced.customer': 'c-1',
+      // What its errors and its value read, without what vars holds.
+      'tessere.traced.keys': 'agent,args,config,parent,request,session,vars,workflow',
+      'tessere.traced.vars': true,
+    });
+    // Once for the field's span, which its two values share.
+    expect(evaluated).toBe(1);
+    // A request off the listener's path has the listener's values too.
+    expect(other?.attributes['tessere.traced.requestId']).toBe('r-1');
+    expect(events.names()).not.toContain('traced.failed');
+  });
+
+  describe("masks what a field's map reads of its parent that the Result of the call that gave it marks sensitive (OBS-013)", () => {
+    // get-order's result, the order, whose total is sensitive.
+    const ORDER_RESULT: Schema = {
+      type: 'object',
+      properties: [
+        { name: 'id', schema: { type: 'string' } },
+        { name: 'total', schema: { type: 'number', sensitive: true } },
+        { name: 'customerId', schema: { type: 'string' } },
+      ],
+    };
+    const target = (result: Schema | undefined, holdsSensitive?: boolean): IWorkflow => ({
+      getId: () => 'get-order',
+      getDescription: () => undefined,
+      getSignature: () => ({ id: 'get-order', result, holdsSensitive }),
+      run: () => Promise.resolve({}),
+    });
+    // The parent's values that Order.customer's map reads.
+    const parent = (field: string) => reading([`parent.${field}`], (values) => (values as Values).parent?.[field]);
+
+    async function traced(order: GraphqlResolver, query = '{ order(id: 1) { customer { name } } }') {
+      const customer = new GraphqlResolver('customer', {
+        value: expr(() => ({ id: 'c-1', name: 'Ada' })),
+        traced: { id: parent('id'), total: parent('total'), all: reading(['parent'], () => 'the order') },
+      });
+      const url = await startedOf(
+        listenerOf({}, { queries: [order], types: [new GraphqlType('Order', [customer])] }),
+        contextOf(resolverOf(() => Promise.resolve(ORDER)).resolve),
+      );
+      await post(url, { query });
+      return telemetry.named('Field(Order.customer)')[0]?.attributes ?? {};
+    }
+
+    it("by the Result, where the parent's resolver gives its call's result", async () => {
+      const order = new GraphqlResolver('order', {
+        workflow: new WorkflowCall('get-order', undefined, undefined, target(ORDER_RESULT)),
+      });
+      expect(await traced(order)).toMatchObject({
+        'tessere.traced.id': 'o-17',
+        'tessere.traced.total': SENSITIVE_MASK,
+        'tessere.traced.all': SENSITIVE_MASK,
+      });
+    });
+
+    it('by an item of the Result, for a list', async () => {
+      const orders = new GraphqlResolver('orders', {
+        workflow: new WorkflowCall('get-order', undefined, undefined, target({ type: 'array', items: ORDER_RESULT })),
+      });
+      // The stand-in gives one order, as a list.
+      const url = await startedOf(
+        listenerOf(
+          {},
+          {
+            queries: [orders],
+            types: [
+              new GraphqlType('Order', [
+                new GraphqlResolver('customer', {
+                  value: expr(() => ({ id: 'c-1', name: 'Ada' })),
+                  traced: { id: parent('id'), total: parent('total') },
+                }),
+              ]),
+            ],
+          },
+        ),
+        contextOf(resolverOf(() => Promise.resolve([ORDER])).resolve),
+      );
+      await post(url, { query: '{ orders { customer { name } } }' });
+      expect(telemetry.named('Field(Order.customer)')[0]?.attributes).toMatchObject({
+        'tessere.traced.id': 'o-17',
+        'tessere.traced.total': SENSITIVE_MASK,
+      });
+    });
+
+    it("whole, where the parent's resolver gives a value of its own, which may copy what its call holds", async () => {
+      const order = new GraphqlResolver('order', {
+        workflow: new WorkflowCall('get-order', undefined, undefined, target(ORDER_RESULT)),
+        value: expr((values) => (values as Values).workflow),
+      });
+      expect(await traced(order)).toMatchObject({
+        'tessere.traced.id': SENSITIVE_MASK,
+        'tessere.traced.total': SENSITIVE_MASK,
+      });
+    });
+
+    it('nothing where what was called holds nothing sensitive', async () => {
+      const order = new GraphqlResolver('order', {
+        workflow: new WorkflowCall('get-order', undefined, undefined, target(undefined, false)),
+        value: expr((values) => (values as Values).workflow),
+      });
+      expect(await traced(order)).toMatchObject({ 'tessere.traced.id': 'o-17', 'tessere.traced.total': 12.5 });
+    });
+  });
+
+  it('records a header that holds credentials, or all of them, that a value of a map reads as REDACTED', async () => {
+    const header = (name: string) => (values: Record<string, unknown>) =>
+      (values.request as { headers: Record<string, string> }).headers[name];
+    const order = new GraphqlResolver('order', {
+      value: expr(() => ORDER),
+      traced: { auth: reading(['request.headers.authorization'], header('authorization')) },
+    });
+    const url = await startedOf(
+      listenerOf(
+        {},
+        {
+          queries: [order],
+          traced: {
+            auth: reading(['request.headers.Authorization'], header('authorization')),
+            all: reading(['request.headers'], (values) => (values.request as { headers: unknown }).headers),
+            client: reading(['request.headers.x-client'], header('x-client')),
+          },
+        },
+      ),
+      contextOf(shop().resolve),
+    );
+    await post(url, { query: '{ order(id: 1) { id } }' }, { authorization: 'Bearer s3cret', 'x-client': 'shop' });
+
+    expect(telemetry.spans[0]?.attributes).toMatchObject({
+      'tessere.traced.auth': 'REDACTED',
+      'tessere.traced.all': 'REDACTED',
+      'tessere.traced.client': 'shop',
+    });
+    expect(telemetry.named('Query(order)')[0]?.attributes['tessere.traced.auth']).toBe('REDACTED');
+    expect(JSON.stringify(telemetry.spans)).not.toContain('s3cret');
+  });
+
+  it('records nothing for a value that fails, fails nothing, and reports it once for each block and name, counting each', async () => {
+    const order = new GraphqlResolver('order', { value: expr(() => ORDER), traced: { order: failing('no such') } });
+    const listener = listenerOf({}, { queries: [order], traced: { client: failing('no such') } });
+    for (let count = 0; count < 2; count += 1) {
+      await listener.inject(contextOf(shop().resolve), { query: '{ order(id: 1) { id } }' });
+    }
+
+    expect(events.data('traced.failed').map((data) => (data as unknown as () => unknown)())).toEqual([
+      { block: 'Query(order)', name: 'order', error: { message: 'no such' } },
+      { block: 'GraphqlListener(api)', name: 'client', error: { message: 'no such' } },
+    ]);
+    expect(telemetry.values('tessere.traced.failures').map(({ attributes }) => attributes)).toEqual([
+      { 'tessere.block.type': 'Query', 'tessere.block.id': 'order', 'tessere.traced.name': 'order' },
+      { 'tessere.block.type': 'GraphqlListener', 'tessere.block.id': 'api', 'tessere.traced.name': 'client' },
+      { 'tessere.block.type': 'Query', 'tessere.block.id': 'order', 'tessere.traced.name': 'order' },
+      { 'tessere.block.type': 'GraphqlListener', 'tessere.block.id': 'api', 'tessere.traced.name': 'client' },
+    ]);
+    expect(telemetry.spans.every(({ failure }) => failure === undefined)).toBe(true);
+  });
+
+  it('evaluates no map while telemetry is off (OBS-006)', async () => {
+    telemetry = new RecordingTelemetry(false);
+    let evaluated = 0;
+    const counting = expr(() => {
+      evaluated += 1;
+      return 1;
+    });
+    const order = new GraphqlResolver('order', { value: expr(() => ORDER), traced: { order: counting } });
+    await listenerOf({}, { queries: [order], traced: { client: counting } }).inject(contextOf(shop().resolve), {
+      query: '{ order(id: 1) { id } }',
+    });
+    expect(evaluated).toBe(0);
+    expect(telemetry.spans).toEqual([]);
   });
 });

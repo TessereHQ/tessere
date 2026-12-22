@@ -135,7 +135,8 @@ function contextOf(resolve: WorkflowResolver, options: { fail?: boolean; refuse?
     return fn({
       session: session as Session,
       ...(sessionError === undefined ? {} : { sessionError }),
-      values: () => run.values,
+      // What the run sets is read back, as the runtime's executions give it.
+      values: () => ({ ...run.values, ...run.set }),
       set: (name, value) => {
         if (options.fail === true) {
           throw new Error('The store is gone');
@@ -191,6 +192,7 @@ function watcherOf(
     params?: IResolver;
     agent?: boolean;
     source?: SourceLocation;
+    traced?: Readonly<Record<string, IResolver>>;
   } = {},
 ): Watcher {
   const params = options.params ?? fromFile;
@@ -207,6 +209,7 @@ function watcherOf(
     workflow,
     agent,
     options.source,
+    options.traced,
   );
 }
 
@@ -231,7 +234,7 @@ function listenerOf(
     enabled?: boolean;
     config?: Partial<FilesystemListenerConfig>;
     session?: IResolver;
-    traced?: readonly string[];
+    traced?: readonly string[] | Readonly<Record<string, IResolver>>;
     telemetry?: ITelemetry;
     debug?: IDebugger;
     source?: SourceLocation;
@@ -1058,5 +1061,182 @@ describe('debug points (DBG-011)', () => {
     const recording = new RecordingDebugger(false);
     await debugged(recording).inject(contextOf(resolverOf().resolve).context, change);
     expect(recording.points).toEqual([]);
+  });
+});
+
+// A resolver of a traced map.
+function tracing(read: (context: ExecutionValues) => unknown): IResolver {
+  return { resolve: (context) => Promise.resolve(read(context)) };
+}
+
+describe('detail in traces (OBS-013, OBS-014)', () => {
+  const change = {
+    event: 'created',
+    path: 'inbox/order-7.json',
+    size: 12,
+    modified: '2026-11-24T10:00:00.000Z',
+    time: '2026-11-24T10:00:01.000Z',
+  };
+  const told = {
+    watcher: 'orders',
+    event: 'created',
+    path: 'inbox/order-7.json',
+    name: 'order-7.json',
+    dir: 'inbox',
+    ext: '.json',
+    size: 12,
+    modified: '2026-11-24T10:00:00.000Z',
+    time: '2026-11-24T10:00:01.000Z',
+  };
+  const failing = () => resolverOf(() => Promise.reject(new Error('the workflow failed')));
+
+  it("captures the change it was told about, with its path, on the listener's span of a run that failed, under 'failed'", async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['requests'] });
+    const { listener } = listenerOf([watcherOf('orders', ['inbox/*.json'])], {
+      telemetry: telemetry.handle('FilesystemListener', 'inbox'),
+    });
+    expect((await listener.inject(contextOf(failing().resolve).context, change)).outcome).toBe('failed');
+
+    const [span, watcher] = telemetry.spans;
+    expect(span?.captured).toEqual([{ kind: 'requests', values: { 'tessere.file.change': told } }]);
+    // Nothing is refused: a run that fails, fails.
+    expect(span?.refused).toBe(false);
+    expect(span?.failure).toBeDefined();
+    // The watcher's span captures nothing of its own.
+    expect(watcher?.captured).toEqual([]);
+  });
+
+  it("captures nothing of a run that completes under 'failed', and builds nothing for it, but does under 'always'", async () => {
+    for (const when of ['failed', 'always'] as const) {
+      const telemetry = new RecordingTelemetry(true, { capture: 'all', when });
+      const { listener } = listenerOf([watcherOf('orders', ['inbox/*.json'])], {
+        telemetry: telemetry.handle('FilesystemListener', 'inbox'),
+      });
+      await listener.inject(contextOf(resolverOf().resolve).context, change);
+
+      expect(telemetry.captureCalls).toBe(1);
+      if (when === 'failed') {
+        expect(telemetry.capturesBuilt).toBe(0);
+        expect(telemetry.spans[0]?.attributes).not.toHaveProperty(['tessere.file.change']);
+      } else {
+        expect(telemetry.spans[0]?.captured).toEqual([{ kind: 'requests', values: { 'tessere.file.change': told } }]);
+      }
+    }
+  });
+
+  it('has no span, so captures nothing, for a change that no watcher takes, under either', async () => {
+    for (const when of ['failed', 'always'] as const) {
+      const telemetry = new RecordingTelemetry(true, { capture: ['requests'], when });
+      const { listener } = listenerOf([watcherOf('sheets', ['inbox/*.csv'])], {
+        telemetry: telemetry.handle('FilesystemListener', 'inbox'),
+      });
+      expect(await listener.inject(contextOf(resolverOf().resolve).context, change)).toEqual({});
+      expect(telemetry.spans).toEqual([]);
+      expect(telemetry.captureCalls).toBe(0);
+    }
+  });
+
+  it("keeps nothing, and makes no function, while it doesn't capture requests, or telemetry is off", async () => {
+    for (const telemetry of [
+      new RecordingTelemetry(true, { capture: ['params', 'calls'] }),
+      new RecordingTelemetry(false, { capture: 'all' }),
+    ]) {
+      const { listener } = listenerOf([watcherOf('orders', ['inbox/*.json'])], {
+        telemetry: telemetry.handle('FilesystemListener', 'inbox'),
+      });
+      await listener.inject(contextOf(failing().resolve).context, change);
+      expect(telemetry.captureCalls).toBe(0);
+    }
+  });
+
+  it("puts the values of the listener's map on its span, from the change and the session, and of a watcher's on the watcher's span", async () => {
+    const telemetry = new RecordingTelemetry();
+    const { listener, events } = listenerOf(
+      [
+        watcherOf('orders', ['inbox/*.json'], {
+          traced: {
+            order: tracing(({ workflow }) => (workflow as { orderId: number }).orderId),
+            keys: tracing((context) => Object.keys(context).sort().join(',')),
+          },
+        }),
+      ],
+      {
+        session: { resolve: () => Promise.resolve({ batch: 'b-1' }) },
+        traced: {
+          kind: tracing(({ file }) => (file as FileValue).ext),
+          batch: tracing(({ session }) => (session as { batch: string }).batch),
+          keys: tracing((context) => Object.keys(context).sort().join(',')),
+        },
+        telemetry: telemetry.handle('FilesystemListener', 'inbox'),
+      },
+    );
+    await listener.inject(contextOf(resolverOf(() => Promise.resolve({ orderId: 7 })).resolve).context, change);
+
+    const [span, watcher] = telemetry.spans;
+    expect(span?.attributes).toMatchObject({
+      'tessere.traced.kind': '.json',
+      'tessere.traced.batch': 'b-1',
+      'tessere.traced.keys': 'config,file,session',
+    });
+    // No list, so no session values but its id.
+    expect(span?.attributes).not.toHaveProperty(['tessere.session.batch']);
+    expect(watcher?.attributes).toMatchObject({
+      'tessere.traced.order': 7,
+      'tessere.traced.keys': 'config,file,session,vars,workflow',
+    });
+    expect(events.names()).not.toContain('traced.failed');
+  });
+
+  it('keeps putting the session values that a list names on the span, as tessere.session.<name> (LSN-011)', async () => {
+    const telemetry = new RecordingTelemetry();
+    const { listener } = listenerOf([watcherOf('orders', ['inbox/*.json'])], {
+      session: { resolve: () => Promise.resolve({ batch: 'b-1' }) },
+      traced: ['batch'],
+      telemetry: telemetry.handle('FilesystemListener', 'inbox'),
+    });
+    await listener.inject(contextOf(resolverOf().resolve).context, change);
+
+    expect(telemetry.spans[0]?.attributes).toMatchObject({ 'tessere.session.batch': 'b-1' });
+    expect(Object.keys(telemetry.spans[0]?.attributes ?? {}).some((name) => name.startsWith('tessere.traced.'))).toBe(
+      false,
+    );
+  });
+
+  it('records nothing for a value that fails, fails nothing, and reports it once for each block and name', async () => {
+    const telemetry = new RecordingTelemetry();
+    const broken = tracing(() => {
+      throw new Error('no such value');
+    });
+    const { listener, events } = listenerOf([watcherOf('orders', ['inbox/*.json'], { traced: { order: broken } })], {
+      traced: { kind: broken },
+      telemetry: telemetry.handle('FilesystemListener', 'inbox'),
+    });
+    for (let count = 0; count < 2; count += 1) {
+      expect((await listener.inject(contextOf(resolverOf().resolve).context, change)).outcome).toBe('completed');
+    }
+
+    // Its data is built only if the event is written.
+    expect(events.data('traced.failed').map((data) => (data as unknown as () => unknown)())).toEqual([
+      { block: 'Watcher(orders)', name: 'order', error: { message: 'no such value' } },
+      { block: 'FilesystemListener(inbox)', name: 'kind', error: { message: 'no such value' } },
+    ]);
+    expect(telemetry.values('tessere.traced.failures')).toHaveLength(4);
+    expect(telemetry.spans.every(({ failure }) => failure === undefined)).toBe(true);
+  });
+
+  it('evaluates no map while telemetry is off (OBS-006)', async () => {
+    const telemetry = new RecordingTelemetry(false);
+    let evaluated = 0;
+    const counting = tracing(() => {
+      evaluated += 1;
+      return 1;
+    });
+    const { listener } = listenerOf([watcherOf('orders', ['inbox/*.json'], { traced: { order: counting } })], {
+      traced: { kind: counting },
+      telemetry: telemetry.handle('FilesystemListener', 'inbox'),
+    });
+    await listener.inject(contextOf(resolverOf().resolve).context, change);
+    expect(evaluated).toBe(0);
+    expect(telemetry.spans).toEqual([]);
   });
 });

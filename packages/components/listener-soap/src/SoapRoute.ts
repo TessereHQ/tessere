@@ -1,4 +1,4 @@
-import type { SourceLocation } from '@tessere/core';
+import type { IResolver, SourceLocation } from '@tessere/core';
 import type { SoapHandler } from './SoapHandler';
 
 /** What a `SoapRoute` may be made without. */
@@ -6,6 +6,12 @@ export type SoapRouteOptions = {
   readonly description?: string | undefined;
   /** Where it is written, which the debug points of the calls it takes are at (`$source`). */
   readonly source?: SourceLocation | undefined;
+  /**
+   * The route's `traced` map: values, by name, that its span records as
+   * `tessere.traced.<name>`, once the call is answered (OBS-013). Undefined
+   * for none.
+   */
+  readonly traced?: Readonly<Record<string, IResolver>> | undefined;
 };
 
 /**
@@ -48,5 +54,10 @@ export class SoapRoute {
 
   getHandlers(): readonly SoapHandler[] {
     return this.handlers;
+  }
+
+  /** The route's `traced` map, if it has one (OBS-013). */
+  getTraced(): Readonly<Record<string, IResolver>> | undefined {
+    return this.options.traced;
   }
 }

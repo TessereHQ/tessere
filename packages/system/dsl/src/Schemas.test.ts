@@ -54,6 +54,59 @@ const manifest: Manifest = {
           Schemas: { type: 'array', items: { 'x-tessere': { schema: true, id: 'required' } } },
           Workflows: { type: 'array', items: { 'x-tessere': { component: { kind: 'workflow' } } } },
           Handlers: { type: 'array', items: { 'x-tessere': { component: { kind: 'handler' } } } },
+          Listeners: { type: 'array', items: { 'x-tessere': { component: { kind: 'listener' } } } },
+        },
+      },
+    },
+    // A listener whose traced is a list of the session's names or a map of
+    // values (OBS-013), as the HTTP listener's, with a route whose traced is
+    // a map.
+    Listener: {
+      kind: 'listener',
+      id: 'required',
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          traced: {
+            type: ['array', 'object'],
+            items: { type: 'string', minLength: 1 },
+            additionalProperties: { 'x-tessere': { expression: 'runtime' } },
+            'x-tessere': {
+              traced: true,
+              scope: ['request', 'session'],
+              headers: ['request.headers'],
+              query: ['request.query'],
+            },
+          },
+          Routes: {
+            type: 'array',
+            items: { 'x-tessere': { component: { type: 'Route' } } },
+            'x-tessere': { scope: ['request', 'session', 'vars'] },
+          },
+        },
+      },
+      types: {
+        Route: {
+          kind: 'route',
+          id: 'required',
+          schema: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              traced: {
+                type: 'object',
+                additionalProperties: { 'x-tessere': { expression: 'runtime' } },
+                // As an OpenAPI route's, whose request holds its cookies, parsed.
+                'x-tessere': {
+                  traced: true,
+                  headers: ['request.headers'],
+                  query: ['request.query'],
+                  credentials: ['request.cookies'],
+                },
+              },
+            },
+          },
         },
       },
     },
@@ -133,6 +186,17 @@ const manifest: Manifest = {
             type: 'array',
             items: { 'x-tessere': { component: { type: 'Responder' } } },
             'x-tessere': { scope: ['workflow'], schemas: { workflow: { child: 'Workflow', of: 'Result' } } },
+          },
+          // A traced map that reads the result of what the block calls, as an
+          // app's command's does.
+          traced: {
+            type: 'object',
+            additionalProperties: { 'x-tessere': { expression: 'runtime' } },
+            'x-tessere': {
+              traced: true,
+              scope: ['workflow'],
+              schemas: { workflow: { child: 'Workflow', of: 'Result' } },
+            },
           },
         },
       },
@@ -777,6 +841,31 @@ Step(plain)`;
     expect(read('state.plain.x')).toEqual([]);
   });
 
+  it('warns of an expression that reads what the Result of the workflow a block calls marks sensitive', () => {
+    const read = (expression: string) =>
+      diagnostics(`Service
+  Workflows
+    Workflow(w)
+      Result
+        id: integer
+        card: string
+          sensitive = true
+        resolver = {{ config }}
+  Handlers
+    Handler(h)
+      Workflow(@w)
+      traced
+        v = {{ ${expression} }}
+      Responders
+        Responder
+          body = {{ workflow.id }}`);
+    expect(read('workflow.card')).toEqual([
+      'DSL_EXPRESSION_WARNING: This expression reads workflow.card, which is or holds a value marked sensitive, so its span records it as ‹sensitive›',
+    ]);
+    expect(read('workflow')).toHaveLength(1);
+    expect(read('workflow.id')).toEqual([]);
+  });
+
   it("warns of an expression whose reads can't be told where a workflow's Result marks a value sensitive", () => {
     expect(
       diagnostics(
@@ -797,6 +886,91 @@ Step(plain)`;
       ),
     ).toEqual([
       "DSL_EXPRESSION_WARNING: The traced value 'order' gives text here, and a number at <script>:14:9: a trace view finds a name by its type, so give it one type everywhere",
+    ]);
+  });
+});
+
+describe("listeners' traced (DSL-140)", () => {
+  // A service with a listener, whose traced and whose route's are these.
+  const listener = (traced: string, route = '') =>
+    diagnostics(`Service
+  Listeners
+    Listener(api)
+${indent(traced, 6)}
+      Routes
+        Route(order)
+${route === '' ? '          traced\n            id = {{ request.params.id }}' : indent(route, 10)}`);
+
+  it('takes a list of names of the session, or a map of values that read the request and the session', () => {
+    expect(listener('traced = ["requestId", "tenant"]')).toEqual([]);
+    expect(listener('traced\n  client = {{ request.headers.x-client }}\n  rid = {{ session.requestId }}')).toEqual([]);
+  });
+
+  it('refuses a value that reads a header that holds credentials, in any case, or all of them', () => {
+    const refused = (reads: string) =>
+      `DSL_NOT_ALLOWED: This expression reads ${reads}, which is or holds a header that holds credentials or a client's address, such as authorization: a traced value never reads one, nor all of request.headers, so name another header, such as x-request-id`;
+    expect(listener('traced\n  auth = {{ request.headers.Authorization }}')).toEqual([
+      refused('request.headers.Authorization'),
+    ]);
+    expect(listener('traced\n  all = {{ request.headers }}\n  whole = {{ request }}')).toEqual([
+      refused('request.headers'),
+      refused('request'),
+    ]);
+    expect(listener('traced = ["requestId"]', 'traced\n  key = {{ request.headers.X-API-KEY }}')).toEqual([
+      refused('request.headers.X-API-KEY'),
+    ]);
+    // A method of its value, as authorization.trim() reads it.
+    expect(listener('traced\n  auth = {{ request.headers.authorization.trim }}')).toEqual([
+      refused('request.headers.authorization.trim'),
+    ]);
+  });
+
+  it('refuses a value that reads a query parameter that holds credentials, in any case, or all of them', () => {
+    const refused = (reads: string) =>
+      `DSL_NOT_ALLOWED: This expression reads ${reads}, which is or holds a query parameter that holds credentials or a signature, such as token: a traced value never reads one, nor all of request.query, so name another parameter, such as page`;
+    expect(listener('traced\n  token = {{ request.query.token }}')).toEqual([refused('request.query.token')]);
+    expect(listener('traced = ["requestId"]', 'traced\n  at = {{ request.query.Access_Token }}')).toEqual([
+      refused('request.query.Access_Token'),
+    ]);
+    expect(listener('traced\n  all = {{ request.query }}')).toEqual([refused('request.query')]);
+    // A method of its value, as token.slice(0, 4) reads it.
+    expect(listener('traced\n  start = {{ request.query.token.slice }}')).toEqual([
+      refused('request.query.token.slice'),
+    ]);
+    // What holds the headers and the query is refused once, for its headers.
+    expect(listener('traced\n  whole = {{ request }}')).toHaveLength(1);
+    expect(listener('traced\n  page = {{ request.query.page }}')).toEqual([]);
+  });
+
+  it("refuses a value whose reads can't be told, which may read a header or a query parameter", () => {
+    const refused = (paths: string) =>
+      `DSL_NOT_ALLOWED: What this expression reads can't be told, as inside a template's section, so it may read what holds credentials at ${paths}, and its span would record it as REDACTED: read each value where it can be told, such as outside a section`;
+    expect(listener('traced\n  id = {{ request.params.id partial }}')).toEqual([
+      refused('request.headers, request.query'),
+    ]);
+    expect(listener('traced = ["requestId"]', 'traced\n  id = {{ request.params.id partial }}')).toEqual([
+      refused('request.headers, request.query, request.cookies'),
+    ]);
+  });
+
+  it('refuses a value that reads where every value holds credentials, such as a cookie, or all of them', () => {
+    const refused = (reads: string) =>
+      `DSL_NOT_ALLOWED: This expression reads ${reads}, which is or holds a value that holds credentials, such as a cookie: a traced value never reads one at request.cookies, nor all of them`;
+    const route = (read: string) => listener('traced = ["requestId"]', `traced\n  v = {{ ${read} }}`);
+    expect(route('request.cookies.session')).toEqual([refused('request.cookies.session')]);
+    expect(route('request.cookies.session.trim')).toEqual([refused('request.cookies.session.trim')]);
+    expect(route('request.cookies')).toEqual([refused('request.cookies')]);
+    // What holds them is refused once, for its headers.
+    expect(route('request')).toHaveLength(1);
+    expect(route('request.params.id')).toEqual([]);
+  });
+
+  it("refuses what it refuses of a workflow's map on a listener's and a route's: vars, out of scope or not, and a name with a dot", () => {
+    expect(listener('traced = ["requestId"]', 'traced\n  token = {{ vars.token }}')).toEqual([
+      'DSL_NOT_ALLOWED: A traced value never reads vars, which holds what a script keeps of an event, such as a token: name what identifies the work instead',
+    ]);
+    expect(listener('traced\n  "a.b" = {{ request.path }}')).toEqual([
+      "DSL_INVALID_VALUE: The traced name 'a.b' has a dot: each name is one part of tessere.traced.<name>, such as 'orderId'",
     ]);
   });
 });

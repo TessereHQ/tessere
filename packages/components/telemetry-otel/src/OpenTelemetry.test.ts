@@ -11,6 +11,7 @@ import {
   errorCauses,
   headerAttributes,
   NOOP_TELEMETRY,
+  refuse,
   SECRET_MASK,
   SENSITIVE_MASK,
   traced,
@@ -1089,7 +1090,7 @@ describe('OpenTelemetry', () => {
     it.each([
       ['params, RESULTS', 'params, results'],
       [['outputs', 'params'], 'outputs, params'],
-      ['all', 'params, results, outputs, calls'],
+      ['all', 'params, results, outputs, calls, requests'],
       ['', 'none'],
     ])('names the kinds of %p in the record of its start, and when', async (capture, named) => {
       const { log, written } = systemLog();
@@ -1101,13 +1102,13 @@ describe('OpenTelemetry', () => {
       });
     });
 
-    it.each([['param'], ['params,requests'], ['conditions'], [['prompts']]])(
+    it.each([['param'], ['params,conditions'], ['conditions'], [['prompts']]])(
       'fails the start, not the construction, on a kind it does not capture: %p',
       async (capture) => {
         engine = new OpenTelemetry('true', { capture });
 
         await expect(engine.start(SERVICE, systemLog().log)).rejects.toThrow(
-          /^'\w+' is not a kind of value to capture: use params, results, outputs, calls or all, as in TESSERE_TELEMETRY_CAPTURE=params,results$/,
+          /^'\w+' is not a kind of value to capture: use params, results, outputs, calls, requests or all, as in TESSERE_TELEMETRY_CAPTURE=params,results$/,
         );
       },
     );
@@ -1232,8 +1233,8 @@ describe('OpenTelemetry', () => {
           });
           capture(span, 'results', () => ({ 'tessere.result': null }));
           // A kind that the engine doesn't capture keeps nothing.
-          capture(span, 'requests', () => {
-            built.push('requests');
+          capture(span, 'conditions', () => {
+            built.push('conditions');
             return { 'http.request.body.content': 'x' };
           });
           throw new Error('refused');
@@ -1247,6 +1248,38 @@ describe('OpenTelemetry', () => {
         'tessere.params': `{"id":3,"card":"${SENSITIVE_MASK}"}`,
         'tessere.result': 'null',
       });
+    });
+
+    it("records what a span that its protocol refused captured, under 'failed', and keeps its status unset", async () => {
+      const telemetry = await started(SERVICE, systemLog().log, { capture: 'requests' });
+      const handle = telemetry.forComponent({ type: 'HttpListener', id: 'api' });
+      const built: string[] = [];
+
+      for (const name of ['refused', 'answered']) {
+        const span = handle.startSpan(name, { kind: 'server' });
+        capture(span, 'requests', () => {
+          built.push(name);
+          return { 'http.response.body.content': { message: 'No such order' } };
+        });
+        if (name === 'refused') {
+          refuse(span);
+        }
+        span.end();
+      }
+      // Refusing a span that has ended changes nothing.
+      const ended = handle.startSpan('ended');
+      ended.end();
+      refuse(ended);
+      await telemetry.flush();
+
+      expect(built).toEqual(['refused']);
+      const refused = receiver.span('refused');
+      expect(refused.status?.code ?? 0).toBe(0);
+      expect(attributesOf(refused.attributes)).toMatchObject({
+        'http.response.body.content': '{"message":"No such order"}',
+      });
+      expect(attributesOf(refused.attributes)).not.toHaveProperty(['error.type']);
+      expect(attributesOf(receiver.span('answered').attributes)).not.toHaveProperty(['http.response.body.content']);
     });
 
     it("records what every span captured, under 'always'", async () => {

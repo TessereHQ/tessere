@@ -7,25 +7,31 @@ import type {
   IEventEmitter,
   IHistogram,
   IInjectable,
-  ILogger,
   IListener,
+  ILogger,
   IResolver,
   ISpan,
   ITelemetry,
   ListenerContext,
   SourceLocation,
+  TracedBlock,
   WorkflowRequest,
   WorkflowResult,
 } from '@tessere/core';
 import {
   blockSpan,
+  capture,
+  captures,
   debugName,
   NOOP_DEBUGGER,
   NOOP_SPAN,
   NOOP_TELEMETRY,
   sessionAttributes,
+  TracedMaps,
   WorkflowParamsError,
 } from '@tessere/core';
+import { calledMask, callees } from '@tessere/schema';
+import type { Callees } from '@tessere/schema';
 import { Sandbox, SandboxError } from '@tessere/connector-filesystem';
 import { Queue } from './Queue';
 import type { ChangeKind, Watcher } from './Watcher';
@@ -67,11 +73,13 @@ export type FilesystemListenerOptions = {
   /** The `Session` block: the session's attributes, from `file` (EXC-004). Undefined for none. */
   session?: IResolver | undefined;
   /**
-   * The names of the session's values that also go on the span of each
-   * change, as `tessere.session.<name>`, beside its id (LSN-011). Undefined
-   * for none.
+   * What also goes on the span of each change (LSN-011, OBS-013): a list of
+   * the names of the session's values, each as `tessere.session.<name>`,
+   * beside its id; or a map of values, by name, each as
+   * `tessere.traced.<name>`, resolved once the change is handled, from `file`
+   * and `session`. Undefined for none.
    */
-  traced?: readonly string[] | undefined;
+  traced?: readonly string[] | Readonly<Record<string, IResolver>> | undefined;
   /**
    * The listener's `$telemetry`: for each change it handles, a span of the
    * listener's that starts a trace, with its watcher's inside it, and the
@@ -118,7 +126,8 @@ export type FileValue = {
 };
 
 /** The events a filesystem listener emits. */
-export type FilesystemListenerEvent = 'session.unmapped' | 'run.started' | 'run.completed' | 'run.failed';
+export type FilesystemListenerEvent =
+  'session.unmapped' | 'run.started' | 'run.completed' | 'run.failed' | 'traced.failed';
 
 const DEFAULT_SETTLE = 2000;
 const DEFAULT_CONCURRENCY = 4;
@@ -153,6 +162,12 @@ function messageOf(error: unknown): string {
 // values, without the service's config, which the debugger shows beside them.
 function executionValues(execution: Execution): Record<string, unknown> {
   return Object.fromEntries(Object.entries(execution.values()).filter(([name]) => name !== 'config'));
+}
+
+// Whether a listener's `traced` is a list of the session's names, rather
+// than a map of values.
+function isList(traced: FilesystemListenerOptions['traced']): traced is readonly string[] {
+  return Array.isArray(traced);
 }
 
 function since(start: number): number {
@@ -202,7 +217,11 @@ export class FilesystemListener implements IListener, IInjectable {
   private queue: Queue<Task> | undefined;
   private readonly description: string | undefined;
   private readonly session: IResolver | undefined;
+  // What `traced` gives: the session's names, as a list, or values, as a map.
   private readonly traced: readonly string[];
+  private readonly tracedMap: Readonly<Record<string, IResolver>> | undefined;
+  // Evaluates the traced maps of the listener and of its watchers (OBS-013).
+  private readonly tracedMaps: TracedMaps<TracedBlock & { readonly called?: Callees }>;
   private readonly telemetry: ITelemetry;
   private readonly debug: IDebugger;
   private readonly fileWatcherFactory: FileWatcherFactory;
@@ -227,8 +246,18 @@ export class FilesystemListener implements IListener, IInjectable {
   ) {
     this.description = options.description;
     this.session = options.session;
-    this.traced = options.traced ?? [];
+    this.traced = isList(options.traced) ? options.traced : [];
+    this.tracedMap = isList(options.traced) ? undefined : options.traced;
     this.telemetry = options.telemetry ?? NOOP_TELEMETRY;
+    // No schema describes a change, nor does it have headers, so nothing of
+    // it is masked; a watcher's map masks what the Result of the workflow or
+    // agent it calls marks sensitive.
+    this.tracedMaps = new TracedMaps(this.telemetry, {
+      failed: (data) => {
+        this.events.emit('traced.failed', data);
+      },
+      mask: (resolver, block) => (block.called === undefined ? undefined : calledMask(resolver, block.called)),
+    });
     this.debug = options.debug ?? NOOP_DEBUGGER;
     this.fileWatcherFactory = options.fileWatcherFactory ?? watchFiles;
     this.source = options.source;
@@ -480,7 +509,10 @@ export class FilesystemListener implements IListener, IInjectable {
   // since nothing calls it (OBS-003), and in which the listener emits its
   // events; and in its watcher's inside it, which holds the mapping of its
   // call's parameters and the span of the run of what it calls (OBS-011).
-  // The file's path isn't on them: a name can be personal data.
+  // The file's path isn't on them, a name can be personal data, unless the
+  // listener's span captures `requests` and qualifies (OBS-014). Once the
+  // change is handled, the spans get the values of the listener's and the
+  // watcher's traced maps (OBS-013).
   private async handle(context: ListenerContext, { watcher, file }: Task): Promise<FilesystemOutcome> {
     try {
       return await context.execute({ values: { file }, session: this.session }, async (execution) => {
@@ -499,6 +531,7 @@ export class FilesystemListener implements IListener, IInjectable {
               ...sessionAttributes(execution.session, this.traced),
             },
           });
+          this.capturing(span, file);
           const named = this.watcherSpan(watcher);
           watching = span.run(() => this.telemetry.startSpan(named.name, { attributes: named.attributes }));
         }
@@ -551,6 +584,7 @@ export class FilesystemListener implements IListener, IInjectable {
             'tessere.outcome': outcome.outcome,
           });
         }
+        await this.trace(watcher, execution, file, span, watching);
         watching.end();
         span.end();
         return outcome;
@@ -560,6 +594,56 @@ export class FilesystemListener implements IListener, IInjectable {
       this.failedUnexpectedly(file, error);
       return { outcome: 'failed' };
     }
+  }
+
+  // Gives the listener's span the values of its traced map, from `file`, as
+  // it was told, and `session`, and the watcher's span those of its own, in
+  // the scope of its call, with `workflow` or `agent`, once there is one;
+  // `vars` is there, undefined, as no scope of `traced` has it (OBS-013).
+  // Neither is evaluated for a span that isn't recording.
+  private async trace(
+    watcher: Watcher,
+    execution: Execution,
+    file: FileValue,
+    span: ISpan,
+    watching: ISpan,
+  ): Promise<void> {
+    const map = watcher.getTraced();
+    if (map !== undefined && watching.isRecording()) {
+      await this.tracedMaps.record(
+        watching,
+        {
+          key: watcher,
+          type: 'Watcher',
+          id: watcher.getId(),
+          name: this.watcherSpan(watcher).name,
+          traced: map,
+          called: callees([watcher.getCall()]),
+        },
+        { ...execution.values(), vars: undefined },
+      );
+    }
+    if (this.tracedMap !== undefined && span.isRecording()) {
+      const named = this.named ?? blockSpan(this.getType(), this.id);
+      const { config, session } = execution.values();
+      await this.tracedMaps.record(
+        span,
+        { key: this, type: this.getType(), id: this.id, name: named.name, traced: this.tracedMap },
+        { config, session, file },
+      );
+    }
+  }
+
+  // Gives the listener's span the change it was told about, which it
+  // captures when it ends, if it qualifies (OBS-014): `file`, as the
+  // watcher's expressions read it, its path among them. The file is never
+  // read for it. Nothing is made, not even the function, unless the span
+  // captures `requests`.
+  private capturing(span: ISpan, file: FileValue): void {
+    if (!captures(this.telemetry, 'requests') || !span.isRecording()) {
+      return;
+    }
+    capture(span, 'requests', () => ({ 'tessere.file.change': file }));
   }
 
   // The name and attributes of a watcher's span, built once.

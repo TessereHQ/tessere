@@ -22,7 +22,16 @@ export type { ValuePath, ValueProblem, VariableRules } from './Values';
 
 // What the components use of graphql-js beyond the above, so that they load
 // it only through this package, as one copy, whose classes they share.
-export { GraphQLError, execute, responsePathAsArray } from 'graphql';
+export {
+  GraphQLError,
+  execute,
+  getNamedType,
+  getNullableType,
+  isAbstractType,
+  isListType,
+  isObjectType,
+  responsePathAsArray,
+} from 'graphql';
 export type {
   DocumentNode,
   ExecutionResult,
