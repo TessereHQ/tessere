@@ -132,9 +132,9 @@ Notes on it:
 
 "Hello, Telemetry" in front of every row is the service's name, `service.name`, which a trace view shows for each span. It isn't a span: `Service` has none.
 
-The run and the request are two sessions in one trace. A listener's span is where a session starts: `ScheduleListener(jobs)` and `HttpListener(api)` each carry their own `tessere.session.id`, which differ. The `tessere.session.requestId` is the same on both. To tell them apart in a trace view, look at the listener spans, or at `tessere.session.id`. The rows below `ScheduleListener(jobs)` down to `HttpConnector(@shop)` are the schedule's session, and those below `HttpListener(api)` are the API's.
+The run and the request are two sessions in one trace. A listener's span is where a session starts, and every span of its run carries the session's `tessere.session.id` and its values. `ScheduleListener(jobs)` and `HttpListener(api)` each have their own `tessere.session.id`, which differ. The `tessere.session.requestId` is the same on both. To tell them apart in a trace view, look at `tessere.session.id`. The rows from `ScheduleListener(jobs)` down to `HttpConnector(@shop)` carry the schedule's session, and those below `HttpListener(api)` the API's.
 
-The schedule listener's `Session` and the API's `Session` both set `requestId`, and the listeners' `traced` puts it on their spans as `tessere.session.requestId`. The schedule listener's is `clock-` followed by the run's time, and the workflow sends it as the `x-request-id` header, so the server span has the same one.
+The schedule listener's `Session` and the API's `Session` both set `requestId`, and every span of each run carries it as `tessere.session.requestId`, without the script naming it. The schedule listener's is `clock-` followed by the run's time, and the workflow sends it as the `x-request-id` header, so the server span has the same one.
 
 ### Jaeger's Monitor tab
 

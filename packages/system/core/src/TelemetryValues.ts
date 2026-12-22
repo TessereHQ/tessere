@@ -1,3 +1,4 @@
+import type { Session } from './ExecutionContext';
 import type { Secrets } from './Secrets';
 import type { TelemetryValue } from './Telemetry';
 
@@ -379,4 +380,62 @@ export function capturedAttributes(
     attributes['tessere.capture.dropped'] = dropped;
   }
   return attributes;
+}
+
+/**
+ * What a span takes of its session at most (OBS-017), beside its id: 16 of
+ * its values, and 4 KiB of their text, so that a session of many values
+ * leaves room for what the span records after them.
+ */
+export const SESSION_BUDGET: Readonly<{ values: number; size: number }> = Object.freeze({
+  values: 16,
+  size: 4 * 1024,
+});
+
+/** The attributes of a session for a span, as `sessionTelemetry` gives them. */
+export type SessionTelemetry = {
+  /**
+   * `tessere.session.id`, and `tessere.session.<name>` for each value kept,
+   * in the order the session gives them.
+   */
+  readonly attributes: Readonly<Record<string, TelemetryValue>>;
+  /** The names of the attributes of the values left out, `tessere.session.<name>`, in the session's order. */
+  readonly dropped: readonly string[];
+};
+
+/**
+ * The attributes of a session that a span carries (OBS-017): its id, as
+ * `tessere.session.id`, and each of its values, as `tessere.session.<name>`,
+ * written by `tracedValue`, with the script's secrets masked, and cut. Within
+ * `SESSION_BUDGET`: at most 16 values, and 4 KiB of their text, a value that
+ * isn't a string counting as many characters as its JSON text, the first in
+ * the session's order kept first; what doesn't fit is left out, and named in
+ * `dropped`, so that the provider gives their number as
+ * `tessere.session_dropped`. A value that writes nothing adds nothing, and
+ * isn't counted. `id`, the runtime's, is never taken as a value. What it
+ * gives is frozen, so that a provider keeps it for each session.
+ */
+export function sessionTelemetry(session: Session, options: TelemetryValueOptions = {}): SessionTelemetry {
+  const attributes: Record<string, TelemetryValue> = { 'tessere.session.id': session.id };
+  const dropped: string[] = [];
+  let kept = 0;
+  let used = 0;
+  for (const [name, value] of Object.entries(session)) {
+    if (name === 'id') {
+      continue;
+    }
+    const written = tracedValue(value, options);
+    if (written === undefined) {
+      continue;
+    }
+    const characters = typeof written === 'string' ? written.length : JSON.stringify(written).length;
+    if (kept >= SESSION_BUDGET.values || used + characters > SESSION_BUDGET.size) {
+      dropped.push(`tessere.session.${name}`);
+      continue;
+    }
+    attributes[`tessere.session.${name}`] = written;
+    kept += 1;
+    used += characters;
+  }
+  return Object.freeze({ attributes: Object.freeze(attributes), dropped: Object.freeze(dropped) });
 }

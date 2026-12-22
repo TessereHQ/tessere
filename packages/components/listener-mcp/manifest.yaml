@@ -53,7 +53,8 @@ types:
           description: >-
             Attributes of each request's session, from `request`: its `method`, `path` and `headers`. Every record of
             the request holds them, and the tools' `params` and `Event` blocks read them as `session`.
-            `tessere validate` refuses one named `id`, which only the runtime sets.
+            `tessere validate` refuses one named `id`, which only the runtime sets. While telemetry is on, every span of
+            the request's run holds them too, each as `tessere.session.<name>`, so keep credentials out of them.
           x-tessere: { expression: runtime, scope: [request], reservedKeys: [id] }
         # A list of the session values that also go on spans (LSN-011), or a
         # map of values, which the listener evaluates once each MCP request is

@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 import { DomainError } from './Error';
+import type { Session } from './ExecutionContext';
 import { RecordingTelemetry } from './RecordingTelemetry';
 
 const TRACE_ID = '4bf92f3577b34da6a3ce929d0e0e4736';
@@ -365,5 +366,20 @@ describe('RecordingTelemetry', () => {
       });
       expect(recording.spans[0]?.attributes).not.toHaveProperty(['tessere.traced.none']);
     });
+  });
+
+  it('records the session each span starts in, from the service it starts for', async () => {
+    const recording = new RecordingTelemetry();
+    const telemetry = recording.handle('Workflow', 'order');
+    const running: { session?: Session } = {};
+    telemetry.startSpan('before start').end();
+    await recording.start({ session: () => running.session });
+    telemetry.startSpan('outside').end();
+    running.session = Object.freeze({ id: 'f3c1', requestId: 'r-1' });
+    await telemetry.span('inside', {}, () => undefined);
+    expect(recording.named('before start')[0]?.session).toBeUndefined();
+    expect(recording.named('outside')[0]?.session).toBeUndefined();
+    expect(recording.named('inside')[0]?.session).toEqual({ id: 'f3c1', requestId: 'r-1' });
+    expect(recording.named('inside')[0]?.attributes).not.toHaveProperty(['tessere.session.requestId']);
   });
 });

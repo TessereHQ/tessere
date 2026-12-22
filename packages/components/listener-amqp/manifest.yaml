@@ -30,7 +30,8 @@ types:
             Values of your own for the session each message is handled in, such as
             `correlationId = {{ message.correlationId }}`. Every record of the message's run holds them in its
             `session`, beside the `id`, which only the runtime sets: `tessere validate` refuses one named `id`, and one
-            that is undefined is left out.
+            that is undefined is left out. While telemetry is on, every span of the message's run holds them too, each
+            as `tessere.session.<name>`, so keep credentials out of them.
           x-tessere: { expression: runtime, scope: [message], reservedKeys: [id] }
         # A list of the session values that also go on spans (LSN-011), or a
         # map of values, which the listener evaluates once each message is

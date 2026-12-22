@@ -173,9 +173,11 @@ const ORDERS = `Service
 `;
 
 // A service whose requests carry a correlation id, which its Session takes
-// from a header. `traced` puts it on the span of each request, and the
-// layout on each log record, under the same name; the customer, which
-// neither names, stays in the process (LSN-011, SOTEL-008).
+// from a header. Every span of a request carries each value of its session,
+// the customer too (OBS-017), and `traced` names the correlation id, which
+// the request's span also starts with (LSN-011). The layout puts the
+// correlation id on each log record, under the same name; the customer,
+// which it doesn't name, stays off the records (SOTEL-008).
 const CORRELATED = `Service
   name = "Orders"
 
@@ -541,6 +543,59 @@ const LISTENING = `Service
         resolver = {{ params.id === 1 ? "open" : "missing" }}
 `;
 
+// A service whose Session takes a request id from a header, and a tenant,
+// and names neither in a list: every span of a request carries them, down
+// to the step and the connector's call to the shop, another service of the
+// test's own (OBS-017).
+const SESSIONED = `Service
+  name = "Orders"
+
+  Config
+    port = %env(PORT, "8080")%
+    shop_url = %env(SHOP_URL)%
+
+  HttpConnector(shop)
+    Config
+      baseUrl = {{ config.shop_url }}
+
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+    Session
+      requestId = {{ request.headers["x-request-id"] }}
+      tenant = "acme"
+
+    Routes
+      Route(get-order)
+        method = "GET"
+        path = "/orders/{id}"
+
+        Handlers
+          Handler
+            Workflow(@lookup)
+              params
+                id = {{ request.params.id }}
+
+            Responders
+              Responder
+                body = {{ workflow }}
+
+  Workflow(lookup)
+    Params
+      id: string
+
+    Result
+      item: string
+      resolver = {{ ({ item: state.order.data.item }) }}
+
+    Steps
+      ConnectorStep(order)
+        connector = @shop
+        options
+          method = "GET"
+          path = "/orders/{{ params.id }}"
+`;
+
 const INCOMING = { traceId: '4bf92f3577b34da6a3ce929d0e0e4736', spanId: '00f067aa0ba902b7' };
 
 const closing: (() => Promise<void>)[] = [];
@@ -800,7 +855,7 @@ describe('telemetry', () => {
     ).toEqual(written);
   });
 
-  it("puts the Session values a script chooses on a request's span, through traced, and on its log records, through the layout", async () => {
+  it("puts every Session value on a request's span, and those its layout chooses on its log records", async () => {
     const collector = await serve(() => ({ status: 200, type: 'application/json', body: '{}' }));
     closing.push(
       () =>
@@ -857,9 +912,8 @@ describe('telemetry', () => {
       'tessere.session.correlationId': 'c-1',
     });
     expect(onSpan['tessere.session.id']).toEqual(expect.any(String));
-    expect(Object.keys(onSpan).filter((name) => name.startsWith('tessere.session.'))).toEqual(
-      expect.not.arrayContaining(['tessere.session.customer']),
-    );
+    // The customer, which the list doesn't name, goes on the span too (OBS-017).
+    expect(onSpan['tessere.session.customer']).toBe('Ada');
 
     type Logs = { resourceLogs: { scopeLogs: { logRecords: OtlpLogRecord[] }[] }[] };
     const logs = collector.requests
@@ -878,6 +932,99 @@ describe('telemetry', () => {
     });
     expect(Object.values(onRecord)).not.toContain('Ada');
     expect(completed).toMatchObject({ traceId: server?.traceId, spanId: server?.spanId });
+  });
+
+  it("puts the session's values on every span of a request's run, the step's and the connector's call's among them", async () => {
+    const collector = await serve(() => ({ status: 200, type: 'application/json', body: '{}' }));
+    closing.push(
+      () =>
+        new Promise((resolve) =>
+          collector.server.close(() => {
+            resolve();
+          }),
+        ),
+    );
+    const shop = await serve(() => ({ status: 200, type: 'application/json', body: '{"item":"tea"}' }));
+    closing.push(
+      () =>
+        new Promise((resolve) =>
+          shop.server.close(() => {
+            resolve();
+          }),
+        ),
+    );
+    const dir = await mkdtemp(join(tmpdir(), 'tessere-telemetry-'));
+    closing.push(() => rm(dir, { recursive: true, force: true }));
+    const script = join(dir, 'index.tess');
+    await writeFile(script, SESSIONED);
+
+    for (const name of Object.keys(saved)) {
+      Reflect.deleteProperty(process.env, name);
+    }
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = collector.url;
+    process.env.OTEL_EXPORTER_OTLP_PROTOCOL = 'http/json';
+    const [port, runtime] = await onFreePort(async (port) => {
+      const runtime = await Runtime.create(distribution, {
+        env: { LOG_LEVEL: 'fatal', TESSERE_TELEMETRY: 'true', PORT: String(port), SHOP_URL: shop.url },
+      });
+      try {
+        expect((await runtime.start(script)).diagnostics).toEqual([]);
+        return runtime;
+      } catch (error) {
+        await runtime.close();
+        throw error;
+      }
+    });
+
+    try {
+      for (const requestId of ['r-1', 'r-2']) {
+        const response = await fetch(`http://127.0.0.1:${port}/orders/42`, { headers: { 'x-request-id': requestId } });
+        expect(await response.json()).toEqual({ item: 'tea' });
+      }
+    } finally {
+      await runtime.close();
+    }
+
+    type Traces = { resourceSpans: { scopeSpans: { spans: OtlpSpan[] }[] }[] };
+    const spans = collector.requests
+      .filter(({ path }) => path === '/v1/traces')
+      .flatMap(({ body }) =>
+        (JSON.parse(body) as Traces).resourceSpans.flatMap(({ scopeSpans }) =>
+          scopeSpans.flatMap(({ spans: own }) => own),
+        ),
+      );
+    const servers = spans.filter(({ name }) => name === 'HttpListener(api)');
+    expect(servers).toHaveLength(2);
+    for (const server of servers) {
+      const session = attributesOf(server.attributes);
+      const requestId = session['tessere.session.requestId'];
+      expect(requestId).toMatch(/^r-[12]$/);
+      // Every span of the request's trace, each step and the client span of
+      // the connector's call among them, carries the request's session.
+      const inTrace = spans.filter(({ traceId }) => traceId === server.traceId);
+      expect(inTrace.map(({ name }) => name)).toEqual(
+        expect.arrayContaining([
+          'Route(get-order)',
+          'Workflow(@lookup)',
+          'ConnectorStep(order)',
+          'HttpConnector(@shop)',
+        ]),
+      );
+      for (const span of inTrace) {
+        expect([span.name, attributesOf(span.attributes)]).toEqual([
+          span.name,
+          expect.objectContaining({
+            'tessere.session.id': session['tessere.session.id'],
+            'tessere.session.requestId': requestId,
+            'tessere.session.tenant': 'acme',
+          }),
+        ]);
+      }
+      const call = inTrace.find(({ name }) => name === 'HttpConnector(@shop)');
+      expect(call?.kind).toBe(3);
+    }
+    // Each request is a session of its own.
+    expect(new Set(servers.map((server) => attributesOf(server.attributes)['tessere.session.id'])).size).toBe(2);
   });
 
   it('puts the values a workflow names in traced on its spans, and captures those of the spans that failed', async () => {
