@@ -51,6 +51,33 @@ export type ToolDefinition = {
   readonly inputSchema: JsonSchema;
 };
 
+/** A user's or an assistant's message, which holds text. */
+export type TextMessage = Extract<ModelMessage, { role: 'user' | 'assistant' }>;
+
+/**
+ * How a model's span shows the messages of a call, which it captures under
+ * `prompts` (OBS-014): with what the schemas of the agent or the prompt step
+ * that makes the call mark `sensitive` masked as `‹sensitive›` (OBS-015),
+ * since only they know them. What one of them doesn't show otherwise is shown
+ * as it is; the telemetry masks the script's secrets in everything.
+ */
+export type ShownMessages = {
+  /**
+   * The text of a message, as the span shows it: such as an agent's
+   * parameters as JSON, its prompt without one, masked by its `Params`, or
+   * an answer, masked by its `Result`.
+   */
+  readonly text?: ((message: TextMessage) => string) | undefined;
+  /** A tool call's arguments, as the span shows them: masked by its tool's `Params`. */
+  readonly arguments?: ((call: ToolCallPart) => unknown) | undefined;
+  /**
+   * A tool's result, as the span shows it, given the call it answers, if the
+   * conversation holds it: masked by its tool's `Result`. Without it, its
+   * output parsed as JSON, where it is JSON, else its text.
+   */
+  readonly result?: ((result: ToolResultPart, call: ToolCallPart | undefined) => unknown) | undefined;
+};
+
 /** One turn of a conversation, as an agent or a prompt step asks for it. */
 export type ModelRequest = {
   /** The system prompt: the same on every turn, so that it can be cached. */
@@ -68,6 +95,11 @@ export type ModelRequest = {
    * follows the run. Thinking and reasoning are not text.
    */
   readonly onText?: ((delta: string) => void) | undefined;
+  /**
+   * How the model's span shows the call's messages, while it captures
+   * `prompts`. Undefined to show them as they are.
+   */
+  readonly shown?: ShownMessages | undefined;
 };
 
 /**

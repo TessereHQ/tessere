@@ -229,7 +229,26 @@ function provided(tool: Tool): ProvidedTool {
 
 // A call to try: its operation, the tool it calls, and whether it may be
 // tried again when it gets no answer or an HTTP error status.
-type Call = { operation: McpConnectorOperation; tool?: string | undefined; repeatable: boolean };
+type Call = {
+  operation: McpConnectorOperation;
+  tool?: string | undefined;
+  repeatable: boolean;
+  // The arguments of a tool's call, which its spans capture under `prompts`.
+  args?: Readonly<Record<string, unknown>> | undefined;
+};
+
+// What the span of an attempt to call a tool captures under `prompts`
+// (OBS-014): the result the server gave for it, as OpenTelemetry's
+// conventions for generative AI give it, an object: its content, its
+// structured content, if it has any, and `isError`, when it reports a
+// failure. Nothing of its `_meta`.
+function capturedResult(result: CallToolResult): Record<string, unknown> {
+  return {
+    content: result.content,
+    ...(result.structuredContent === undefined ? {} : { structuredContent: result.structuredContent }),
+    ...(result.isError === true ? { isError: true } : {}),
+  };
+}
 
 // A connection to the server, which all calls share.
 type Connection = {
@@ -485,7 +504,7 @@ export class McpConnector implements IConnector<McpConnectorRequest, McpConnecto
     const repeatable = tool?.annotations?.readOnlyHint === true || tool?.annotations?.idempotentHint === true;
     const start = performance.now();
     const result = await this.attempt(
-      { operation: 'tools/call', tool: name, repeatable },
+      { operation: 'tools/call', tool: name, repeatable, args },
       signal,
       (client, options, meta) => client.callTool({ name, arguments: { ...args }, ...metaOf(meta) }, options),
     );
@@ -582,7 +601,8 @@ export class McpConnector implements IConnector<McpConnectorRequest, McpConnecto
   // agent gives it, under its own. An attempt that fails fails the span, and
   // so does a tool that reports a failure, as `tool_error`. While the
   // operator captures `calls`, the span captures what the attempt sent and
-  // what it failed with.
+  // what it failed with; while it captures `prompts`, a tool's arguments and
+  // the result the attempt got.
   private async traced<T>(call: Call, fn: (meta: Record<string, string>) => Promise<T>): Promise<T> {
     // While telemetry is off, nothing is built for it (OBS-006).
     if (!this.telemetry.enabled) {
@@ -609,6 +629,7 @@ export class McpConnector implements IConnector<McpConnectorRequest, McpConnecto
           const meta: Record<string, string> = {};
           this.telemetry.inject(meta);
           const exchange = this.capturing(span);
+          const answer = this.capturingTool(span, call);
           let result: T;
           try {
             result = await fn(meta);
@@ -617,6 +638,9 @@ export class McpConnector implements IConnector<McpConnectorRequest, McpConnecto
               exchange.error = error;
             }
             throw error;
+          }
+          if (answer !== undefined) {
+            answer.result = result as CallToolResult;
           }
           if ((result as { isError?: unknown } | null)?.isError === true) {
             failure = 'tool_error';
@@ -638,8 +662,8 @@ export class McpConnector implements IConnector<McpConnectorRequest, McpConnecto
   // redacted (OBS-012); the headers of the settings the operator names,
   // never a header of OBS-012, such as `authorization`; and the causes of
   // the error it failed with. A tool's arguments and result are not among
-  // them. Nothing is kept, nor any function made, unless the operator
-  // captures `calls` and the span is recording.
+  // them, but `prompts`' (`capturingTool`). Nothing is kept, nor any function
+  // made, unless the operator captures `calls` and the span is recording.
   private capturing(span: ISpan): { error?: unknown } | undefined {
     if (!captures(this.telemetry, 'calls') || !span.isRecording()) {
       return undefined;
@@ -651,6 +675,28 @@ export class McpConnector implements IConnector<McpConnectorRequest, McpConnecto
       ...headerAttributes(this.telemetry, 'http.request.header.', this.config.headers),
     }));
     return exchange;
+  }
+
+  // Gives the span of an attempt to call a tool what it captures of
+  // `prompts`, when it ends, if it qualifies (OBS-014): the arguments sent,
+  // as `gen_ai.tool.call.arguments`, and the result the server gave, as
+  // `gen_ai.tool.call.result`, as OpenTelemetry's conventions for generative
+  // AI name them, also one that reports a failure, which fails the span; an
+  // attempt that failed with an error has none. No schema describes them,
+  // so only the engine masks them, for the script's secrets (OBS-015).
+  // Nothing is kept, nor any function made, for a listing, or unless the
+  // operator captures `prompts` and the span is recording.
+  private capturingTool(span: ISpan, call: Call): { result?: CallToolResult } | undefined {
+    if (call.operation !== 'tools/call' || !captures(this.telemetry, 'prompts') || !span.isRecording()) {
+      return undefined;
+    }
+    const answer: { result?: CallToolResult } = {};
+    const args = call.args ?? {};
+    capture(span, 'prompts', () => ({
+      'gen_ai.tool.call.arguments': args,
+      'gen_ai.tool.call.result': answer.result === undefined ? undefined : capturedResult(answer.result),
+    }));
+    return answer;
   }
 
   // The connection to the server, opened the first time it is needed, for

@@ -310,17 +310,20 @@ export class Workflow implements IWorkflow {
         'tessere.session.id': this.context.session()?.id,
       },
     });
-    const run = () => span.run(() => this.runIn(span, true, request, config));
-    return tool === undefined || Object.keys(tool).length === 0 ? run() : this.context.withValue(TOOL_CALL, {}, run);
+    const asTool = tool !== undefined && Object.keys(tool).length > 0;
+    const run = () => span.run(() => this.runIn(span, true, request, config, asTool));
+    return asTool ? this.context.withValue(TOOL_CALL, {}, run) : run();
   }
 
   // Runs the workflow in its span, which it ends: checks its parameters, then
-  // runs it in its scope and its frame. `on` says whether telemetry is on.
+  // runs it in its scope and its frame. `on` says whether telemetry is on,
+  // and `tool` whether an agent runs it as its tool.
   private async runIn(
     span: ISpan,
     on: boolean,
     request: WorkflowRequest | undefined,
     config: Config,
+    tool = false,
   ): Promise<WorkflowRun> {
     // Check the parameters against `Params`, and its rules. The caller turns
     // the error into its own response, such as a 500 from an HTTP listener,
@@ -336,6 +339,21 @@ export class Workflow implements IWorkflow {
     if (on && captures(this.telemetry, 'params') && span.isRecording()) {
       capture(span, 'params', () => ({
         'tessere.params': redact(this.params.getSchema(), given.params, { mask: SENSITIVE_MASK, strict: true }),
+      }));
+    }
+    // A run that an agent started as its tool captures the tool call's
+    // arguments, as it was given them, and its result, once the run
+    // completed, if the operator captures prompts and it qualifies (OBS-014),
+    // masked by Params and Result as the parameters and the result are
+    // (OBS-015).
+    const answered: { result?: { value: unknown } } = {};
+    if (on && tool && captures(this.telemetry, 'prompts') && span.isRecording()) {
+      capture(span, 'prompts', () => ({
+        'gen_ai.tool.call.arguments': redact(this.params.getSchema(), request, { mask: SENSITIVE_MASK, strict: true }),
+        'gen_ai.tool.call.result':
+          answered.result === undefined
+            ? undefined
+            : redact(this.result, answered.result.value, { mask: SENSITIVE_MASK, strict: true }),
       }));
     }
     let params: WorkflowRequest;
@@ -361,13 +379,20 @@ export class Workflow implements IWorkflow {
     // (DBG-011), named as its span is.
     const frame = { name: debugName('Workflow', this.id, { reference: true }), source: this.source };
     return inScope(this.context, { workflowId: this.id, stepId: undefined, index: undefined }, this.logLevel, () =>
-      this.debug.frame(frame, () => this.runChecked(span, on, params, config)),
+      this.debug.frame(frame, () => this.runChecked(span, on, params, config, answered)),
     );
   }
 
   // Runs the workflow with parameters it has checked, in its span, which it
-  // ends, its scope and its frame.
-  private async runChecked(span: ISpan, on: boolean, params: WorkflowRequest, config: Config): Promise<WorkflowRun> {
+  // ends, its scope and its frame. `answered` gets its result, once it
+  // completed.
+  private async runChecked(
+    span: ISpan,
+    on: boolean,
+    params: WorkflowRequest,
+    config: Config,
+    answered: { result?: { value: unknown } } = {},
+  ): Promise<WorkflowRun> {
     const start = performance.now();
     // A client following the run sees it start once its parameters are
     // accepted, so that a rejected request is still answered as one.
@@ -380,6 +405,7 @@ export class Workflow implements IWorkflow {
     const state: { values: Readonly<Record<string, unknown>> } = { values: Object.freeze({}) };
     try {
       const result = await this.runSteps(params, config, state, span);
+      answered.result = { value: result };
       const duration = since(start);
       this.events.emit('workflow.completed', () => ({ result: redact(this.result, result), duration }));
       if (this.debug.enabled) {

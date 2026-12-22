@@ -128,6 +128,30 @@ export class ToolCall {
       : { args: shown, params: redact(schema, params.value, { mask: SENSITIVE_MASK }) };
   }
 
+  /**
+   * The model's arguments, as a span that captures `prompts` shows them
+   * (OBS-015): masked where the target's `Params` mark them `sensitive`,
+   * and a part of another shape than they expect masked whole where they
+   * mark a part of it `sensitive`, since the model chose them.
+   */
+  capturedArguments(args: unknown): unknown {
+    const schema = this.target.getSignature().params;
+    const options = { mask: SENSITIVE_MASK, strict: true };
+    return this.isWrapped() && isRecord(args)
+      ? { ...args, value: redact(schema, args.value, options) }
+      : redact(schema, args, options);
+  }
+
+  /**
+   * The target's result, as a span that captures `prompts` shows it
+   * (OBS-015): masked where its `Result` marks it `sensitive`, and a part of
+   * another shape than it expects masked whole where it marks a part of it
+   * `sensitive`.
+   */
+  capturedResult(result: unknown): unknown {
+    return redact(this.target.getSignature().result, result, { mask: SENSITIVE_MASK, strict: true });
+  }
+
   /** The target's result, as the tool's debug point shows it: masked where its `Result` marks it `sensitive`. */
   shownResult(result: unknown): unknown {
     return redact(this.target.getSignature().result, result, { mask: SENSITIVE_MASK });

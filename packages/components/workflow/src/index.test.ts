@@ -4324,6 +4324,40 @@ describe('detail in traces (OBS-013, OBS-014)', () => {
       expect(attributesOf(failing, 'DataStep(broken)')).not.toHaveProperty('tessere.output');
     });
 
+    it("captures a tool call's arguments and result, masked by Params and Result, when an agent runs it as its tool, with prompts", async () => {
+      const tool = { 'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': 'order' };
+      const telemetry = new RecordingTelemetry(true, { capture: ['prompts'], when: 'always' });
+      const order = traced(telemetry, steps(), {
+        result: { schema: login, resolver: resolver(({ state }) => (state as { login: unknown }).login) },
+      });
+      await store.withValue(TOOL_CALL, tool, () => order.run({ id: 3, card: '4111' }, {}));
+      expect(attributesOf(telemetry, 'Workflow(@order)')).toMatchObject({
+        'gen_ai.tool.call.arguments': '{"id":3,"card":"‹sensitive›"}',
+        'gen_ai.tool.call.result': '{"user":"ada","password":"‹sensitive›"}',
+      });
+
+      // A run that no agent started as its tool keeps nothing for prompts.
+      const alone = new RecordingTelemetry(true, { capture: ['prompts'], when: 'always' });
+      await traced(alone, steps()).run({ id: 3 }, {});
+      expect([alone.captureCalls, alone.capturesBuilt]).toEqual([0, 0]);
+    });
+
+    it("captures a tool call's arguments, strictly masked, and no result, when its parameters are refused under failed", async () => {
+      const tool = { 'gen_ai.tool.name': 'order' };
+      const telemetry = new RecordingTelemetry(true, { capture: ['prompts'] });
+      await store.withValue(TOOL_CALL, tool, () =>
+        traced(telemetry, steps()).runWithState({ id: 3, card: { number: '4111' } }, {}),
+      );
+      const attributes = attributesOf(telemetry, 'Workflow(@order)');
+      expect(attributes['gen_ai.tool.call.arguments']).toBe('{"id":3,"card":"‹sensitive›"}');
+      expect(attributes).not.toHaveProperty('gen_ai.tool.call.result');
+
+      // One that completed builds nothing under failed.
+      const completed = new RecordingTelemetry(true, { capture: ['prompts'] });
+      await store.withValue(TOOL_CALL, tool, () => traced(completed, steps()).run({ id: 3 }, {}));
+      expect([completed.captureCalls, completed.capturesBuilt]).toEqual([1, 0]);
+    });
+
     it('captures parameters that were refused, a result that Result refused, and an output that its Result refused', async () => {
       const refused = new RecordingTelemetry(true, { capture: 'all' });
       await traced(refused, steps()).runWithState({ id: 'three', card: '4111' }, {});

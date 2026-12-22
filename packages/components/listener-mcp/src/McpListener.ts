@@ -753,14 +753,39 @@ export class McpListener implements IListener, IInjectable {
     }
   }
 
+  // Gives a call's span what it captures of `prompts` (OBS-014), which it
+  // builds when it ends, if it qualifies: the client's arguments, as
+  // `gen_ai.tool.call.arguments`, and, once the call completed, its result,
+  // as `gen_ai.tool.call.result`, as OpenTelemetry's conventions for
+  // generative AI name them, masked by the target's `Params` and `Result`
+  // where they mark a value `sensitive`, a part of another shape whole
+  // (OBS-015). A call that is refused or fails has no result. Nothing is
+  // kept, nor any closure made, unless the span captures `prompts`.
+  private capturingCall(
+    span: ISpan,
+    tool: McpTool,
+    args: Readonly<Record<string, unknown>>,
+  ): { result?: { readonly value: unknown } } | undefined {
+    if (!captures(this.telemetry, 'prompts') || !span.isRecording()) {
+      return undefined;
+    }
+    const answer: { result?: { readonly value: unknown } } = {};
+    capture(span, 'prompts', () => ({
+      'gen_ai.tool.call.arguments': tool.capturedArguments(args),
+      'gen_ai.tool.call.result': answer.result === undefined ? undefined : tool.capturedResult(answer.result.value),
+    }));
+    return answer;
+  }
+
   // Keeps what a request's span captures of `requests` (OBS-014), which it
   // builds when it ends, if it qualifies: the HTTP request's query, with
   // what holds credentials redacted, and its headers that the operator
   // names, never those of OBS-012. Nothing else: the SDK's transport writes
   // the response after the span ends, so the listener holds neither its
-  // headers nor its body, and a tool call's arguments and result, and the
-  // tools a listing gives, aren't `requests`'. Nothing is kept, nor any
-  // closure made, unless the span captures `requests`.
+  // headers nor its body, and a tool call's arguments and result are
+  // `prompts`' (`capturingCall`), and the tools a listing gives nobody's.
+  // Nothing is kept, nor any closure made, unless the span captures
+  // `requests`.
   private capturing(span: ISpan, execution: Execution | undefined): void {
     if (!captures(this.telemetry, 'requests') || !span.isRecording()) {
       return;
@@ -821,6 +846,7 @@ export class McpListener implements IListener, IInjectable {
     const failed = (result: CallToolResult) => ({ result, shown: result });
     const start = performance.now();
     const name = tool.getId();
+    const answer = this.capturingCall(span, tool, args);
     const values = this.current.getStore()?.values() ?? { config: context.config };
     let params: unknown;
     try {
@@ -882,6 +908,9 @@ export class McpListener implements IListener, IInjectable {
         : executions.withValue(PROGRESS, channel, run));
       await channel?.drained();
       this.events.emit('tool.completed', { tool: name, duration: since(start) });
+      if (answer !== undefined) {
+        answer.result = { value: result };
+      }
       return { result: resultOf(result), shown: resultOf(this.debug.enabled ? tool.shownResult(result) : result) };
     } catch (error) {
       await channel?.drained();

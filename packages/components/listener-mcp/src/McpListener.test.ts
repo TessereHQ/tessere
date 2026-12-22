@@ -1241,7 +1241,8 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
     await rpc('tools/call', { name: 'find-orders', arguments: ORDERS }, HEADERS);
 
     expect(telemetry.spans[0]?.refused).toBe(false);
-    expect(telemetry.captureCalls).toBe(1);
+    // One for requests, one for prompts.
+    expect(telemetry.captureCalls).toBe(2);
     expect(telemetry.capturesBuilt).toBe(0);
     expect(telemetry.spans[0]?.attributes).not.toHaveProperty(['http.request.header.x-request-id']);
   });
@@ -1284,7 +1285,7 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
     }
   });
 
-  it("keeps nothing, and makes no closure, while it doesn't capture requests, or telemetry is off", async () => {
+  it("keeps nothing, and makes no closure, while it doesn't capture requests or prompts, or telemetry is off", async () => {
     for (const telemetry of [
       new RecordingTelemetry(true, { capture: ['params', 'calls'] }),
       new RecordingTelemetry(false, { capture: 'all' }),
@@ -1294,6 +1295,132 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
       await rpc('tools/list', {}, HEADERS);
       expect(telemetry.captureCalls).toBe(0);
     }
+  });
+
+  describe("a tool call's arguments and result, under prompts (OBS-014 to OBS-016)", () => {
+    // A tool whose Params and Result mark values sensitive, and which binds
+    // the tenant, which the client neither sees nor gives.
+    const payments = new McpTool(
+      'pay',
+      workflow(
+        'pay',
+        {
+          type: 'object',
+          properties: [
+            { name: 'order', schema: { type: 'string' }, required: true },
+            {
+              name: 'card',
+              schema: {
+                type: 'object',
+                properties: [
+                  { name: 'number', schema: { type: 'string', sensitive: true }, required: true },
+                  { name: 'holder', schema: { type: 'string' }, required: true },
+                ],
+              },
+              required: true,
+            },
+            { name: 'tenant', schema: { type: 'string' }, required: true },
+          ],
+        },
+        {
+          type: 'object',
+          properties: [
+            { name: 'receipt', schema: { type: 'string' }, required: true },
+            { name: 'token', schema: { type: 'string', sensitive: true }, required: true },
+          ],
+        },
+      ),
+      'Pays for an order',
+      value(() => ({ tenant: 'acme-bound' })),
+    );
+    const paid = () => Promise.resolve({ receipt: 'r-9', token: 'tok-secret' });
+    const json = (attribute: unknown): unknown => JSON.parse(attribute as string);
+
+    it("captures the client's arguments and the result under 'always', masked by Params and Result, without what the script binds", async () => {
+      const telemetry = new RecordingTelemetry(true, { capture: ['prompts'], when: 'always' });
+      const { rpc } = await serve([payments], paid, { telemetry: telemetry.handle('McpListener', 'order-tools') });
+      const reply = await rpc('tools/call', {
+        name: 'pay',
+        arguments: { order: 'o-7', card: { number: '4111 1111', holder: 'Ann' } },
+      });
+      expect(reply.result).toMatchObject({ structuredContent: { receipt: 'r-9' } });
+
+      const attributes = telemetry.spans[0]?.attributes ?? {};
+      expect(json(attributes['gen_ai.tool.call.arguments'])).toEqual({
+        order: 'o-7',
+        card: { number: SENSITIVE_MASK, holder: 'Ann' },
+      });
+      expect(json(attributes['gen_ai.tool.call.result'])).toEqual({ receipt: 'r-9', token: SENSITIVE_MASK });
+      expect(JSON.stringify(attributes)).not.toMatch(/4111|tok-secret|acme-bound/);
+    });
+
+    it('masks a part the client gave in another shape than Params expect whole, where it holds a sensitive value', async () => {
+      const telemetry = new RecordingTelemetry(true, { capture: ['prompts'], when: 'always' });
+      const { rpc } = await serve([payments], paid, { telemetry: telemetry.handle('McpListener', 'order-tools') });
+      await rpc('tools/call', { name: 'pay', arguments: { order: 'o-7', card: '4111 1111 Ann' } });
+
+      expect(json(telemetry.spans[0]?.attributes['gen_ai.tool.call.arguments'])).toEqual({
+        order: 'o-7',
+        card: SENSITIVE_MASK,
+      });
+    });
+
+    it("captures a refused call's arguments, and no result, under 'failed', and a failed one's too", async () => {
+      const telemetry = new RecordingTelemetry(true, { capture: ['prompts'] });
+      const { rpc } = await serve([plain], refusing, { telemetry: telemetry.handle('McpListener', 'order-tools') });
+      await rpc('tools/call', { name: 'find-orders', arguments: { customerId: 'c-42' } });
+      const [refused] = telemetry.spans;
+      expect(refused?.refused).toBe(true);
+      expect(json(refused?.attributes['gen_ai.tool.call.arguments'])).toEqual({ customerId: 'c-42' });
+      expect(refused?.attributes).not.toHaveProperty(['gen_ai.tool.call.result']);
+
+      const failing = new RecordingTelemetry(true, { capture: ['prompts'] });
+      const served = await serve([plain], () => Promise.reject(new Error('the database is down')), {
+        telemetry: failing.handle('McpListener', 'order-tools'),
+      });
+      await served.rpc('tools/call', { name: 'find-orders', arguments: ORDERS });
+      const [failed] = failing.spans;
+      expect(failed?.failure).toBeDefined();
+      expect(json(failed?.attributes['gen_ai.tool.call.arguments'])).toEqual(ORDERS);
+      expect(failed?.attributes).not.toHaveProperty(['gen_ai.tool.call.result']);
+    });
+
+    it("builds nothing for a call that completes under 'failed'", async () => {
+      const telemetry = new RecordingTelemetry(true, { capture: ['prompts'] });
+      const { rpc } = await serve([payments], paid, { telemetry: telemetry.handle('McpListener', 'order-tools') });
+      await rpc('tools/call', { name: 'pay', arguments: { order: 'o-7', card: { number: '4111', holder: 'Ann' } } });
+
+      expect(telemetry.captureCalls).toBe(1);
+      expect(telemetry.capturesBuilt).toBe(0);
+      expect(JSON.stringify(telemetry.spans[0]?.attributes)).not.toContain('gen_ai.tool.call');
+    });
+
+    it('cuts a long argument by its structure, so that what is recorded stays JSON', async () => {
+      const telemetry = new RecordingTelemetry(true, { capture: ['prompts'], when: 'always' });
+      const { rpc } = await serve([plain], refusing, { telemetry: telemetry.handle('McpListener', 'order-tools') });
+      await rpc('tools/call', { name: 'find-orders', arguments: { customerId: 'c'.repeat(10_000), status: 'open' } });
+
+      const recorded = telemetry.spans[0]?.attributes['gen_ai.tool.call.arguments'] as string;
+      expect(recorded.length).toBeLessThanOrEqual(4096);
+      const parsed = json(recorded) as Record<string, string>;
+      expect(parsed.customerId).toMatch(/^c+…$/);
+    });
+
+    it('captures nothing of a listing, and nothing while telemetry is off', async () => {
+      const telemetry = new RecordingTelemetry(true, { capture: ['prompts'], when: 'always' });
+      const { rpc } = await serve([plain], refusing, { telemetry: telemetry.handle('McpListener', 'order-tools') });
+      await rpc('tools/list');
+      expect(telemetry.captureCalls).toBe(0);
+
+      const off = new RecordingTelemetry(false, { capture: ['prompts'], when: 'always' });
+      const served = await serve([payments], paid, { telemetry: off.handle('McpListener', 'order-tools') });
+      await served.rpc('tools/call', {
+        name: 'pay',
+        arguments: { order: 'o-7', card: { number: '4111', holder: 'A' } },
+      });
+      expect(off.captureCalls).toBe(0);
+      expect(off.spans).toEqual([]);
+    });
   });
 
   it('keeps putting the session values that a list names on the span, as tessere.session.<name> (LSN-011)', async () => {

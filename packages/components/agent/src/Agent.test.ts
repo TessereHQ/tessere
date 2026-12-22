@@ -203,7 +203,7 @@ type Options = {
   tools?: AgentTool[];
   params?: AgentParams | undefined;
   result?: AgentResult | undefined;
-  prompt?: IResolver;
+  prompt?: IResolver | undefined;
   messages?: IResolver;
   maxTurns?: number;
   timeout?: number;
@@ -214,6 +214,7 @@ type Options = {
   telemetry?: RecordingTelemetry;
   debug?: RecordingDebugger;
   source?: { file: string; importChain: string[]; line: number; column: number };
+  traced?: Record<string, IResolver>;
 };
 
 function agent(model: IModel, options: Options = {}): Agent {
@@ -222,7 +223,7 @@ function agent(model: IModel, options: Options = {}): Agent {
     'Answers questions about shipping costs',
     model,
     'You answer questions about shipping costs.',
-    options.prompt ?? resolver(({ params }) => (params as { question: string }).question),
+    'prompt' in options ? options.prompt : resolver(({ params }) => (params as { question: string }).question),
     options.messages,
     'params' in options ? options.params : question,
     'result' in options ? options.result : answer,
@@ -238,6 +239,7 @@ function agent(model: IModel, options: Options = {}): Agent {
     options.telemetry?.handle('Agent', options.id ?? 'shipping-assistant'),
     options.source,
     options.debug?.handle('Agent', options.id ?? 'shipping-assistant'),
+    options.traced,
   );
 }
 
@@ -316,6 +318,7 @@ describe('Agent', () => {
       description: 'Answers questions about shipping costs',
       params: question.schema,
       result: answer.schema,
+      holdsSensitive: false,
     });
     expect(assistant.getTools()).toEqual([]);
   });
@@ -1736,5 +1739,301 @@ describe('debug points (DBG-011)', () => {
     const tools = new ConnectorTools('parcels', new Tracker(), undefined, 'parcels_', at(7));
     await agent(model, { tools: [tool, tools], debug: recording }).run(ask('?'), {});
     expect(recording.points).toEqual([]);
+  });
+});
+
+describe('capture and traced values (OBS-013 to OBS-016)', () => {
+  const card: Schema = { type: 'string', sensitive: true };
+  // An agent's parameters with a sensitive card, and an answer with a
+  // sensitive token.
+  const paying: AgentParams = { schema: object({ order: { type: 'string' }, card }) };
+  const paid: AgentResult = { schema: object({ answer: { type: 'string' }, token: { ...card } }) };
+  // A resolver that says what it reads, as the builder's do.
+  const reading = (reads: string[], read: (context: Record<string, unknown>) => unknown): IResolver => ({
+    resolve: (context) => Promise.resolve(read(context)),
+    reads,
+    readsComplete: true,
+  });
+  const json = (value: unknown) => JSON.parse(String(value)) as unknown;
+
+  // A workflow tool whose Params and Result mark a card sensitive.
+  function charging(telemetry: RecordingTelemetry): ToolCall {
+    const charge = new Workflow('charge', store, new Events(), {
+      params: { schema: object({ order: { type: 'string' }, card }) },
+      result: {
+        schema: object({ receipt: { type: 'string' }, card }),
+        resolver: resolver(({ params }) => ({ receipt: 'r-1', card: (params as { card: string }).card })),
+      },
+      telemetry: telemetry.handle('Workflow', 'charge'),
+    });
+    return new ToolCall('charge', charge, undefined, undefined);
+  }
+
+  it("captures a run's params and result, masked by its Params and Result, under always", async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['params', 'results'], when: 'always' });
+    const model = scripted({ text: '{"answer":"Paid","token":"t-9"}' });
+    await agent(model, { telemetry, params: paying, result: paid, prompt: resolver(() => 'Pay') }).run(
+      { order: 'o-1', card: '4111' },
+      {},
+    );
+
+    const [run] = telemetry.named('Agent(@shipping-assistant)');
+    expect(json(run?.attributes['tessere.params'])).toEqual({ order: 'o-1', card: SENSITIVE_MASK });
+    expect(json(run?.attributes['tessere.result'])).toEqual({ answer: 'Paid', token: SENSITIVE_MASK });
+  });
+
+  it('captures refused params whole where Params mark a part sensitive, and builds nothing for a run that completed under failed', async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['params', 'results'] });
+    const pay = agent(scripted({ text: '{"answer":"Paid","token":"t-9"}' }), {
+      telemetry,
+      params: paying,
+      result: paid,
+    });
+    await expect(pay.run({ order: 'o-1', card: { number: '4111' } }, {})).rejects.toBeInstanceOf(WorkflowParamsError);
+    const [refused] = telemetry.spans;
+    expect(json(refused?.attributes['tessere.params'])).toEqual({ order: 'o-1', card: SENSITIVE_MASK });
+
+    await pay.run({ order: 'o-1', card: '4111' }, {});
+    // Only the refused run's span built what it captures.
+    expect(telemetry.spans[1]?.captured).toEqual([]);
+    expect(telemetry.capturesBuilt).toBe(1);
+  });
+
+  it('captures an answer its Result refused, masked as it would be', async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['results'] });
+    const model = scripted({ text: '{"token":"t-9"}' }, { text: '{"token":"t-9"}' });
+    await expect(
+      agent(model, { telemetry, params: paying, result: paid }).run({ order: 'o-1', card: '4111' }, {}),
+    ).rejects.toBeInstanceOf(WorkflowResultError);
+    expect(json(telemetry.spans[0]?.attributes['tessere.result'])).toEqual({ token: SENSITIVE_MASK });
+  });
+
+  it('keeps nothing, nor builds anything, while no kind is captured or telemetry is off', async () => {
+    for (const telemetry of [
+      new RecordingTelemetry(true, { capture: [], when: 'always' }),
+      new RecordingTelemetry(false, { capture: 'all', when: 'always' }),
+    ]) {
+      const model = new Played(scripted({ text: '{"answer":"Paid","token":"t-9"}' }), telemetry.handle('M', 'm'));
+      await agent(model, { telemetry, params: paying, result: paid }).run({ order: 'o-1', card: '4111' }, {});
+      expect([telemetry.captureCalls, telemetry.capturesBuilt]).toEqual([0, 0]);
+    }
+  });
+
+  it('records its traced values once a run is done, reading params and result, masked where they read what is sensitive', async () => {
+    const telemetry = new RecordingTelemetry();
+    const traced = {
+      order: reading(['params.order'], ({ params }) => (params as { order: string }).order),
+      card: reading(['params.card'], ({ params }) => (params as { card: string }).card),
+      answer: reading(['result.answer'], ({ result }) => (result as { answer: string }).answer),
+      token: reading(['result.token'], ({ result }) => (result as { token: string }).token),
+    };
+    const model = scripted({ text: '{"answer":"Paid","token":"t-9"}' });
+    await agent(model, { telemetry, params: paying, result: paid, traced }).run({ order: 'o-1', card: '4111' }, {});
+
+    expect(telemetry.spans[0]?.attributes).toMatchObject({
+      'tessere.traced.order': 'o-1',
+      'tessere.traced.card': SENSITIVE_MASK,
+      'tessere.traced.answer': 'Paid',
+      'tessere.traced.token': SENSITIVE_MASK,
+    });
+  });
+
+  it('masks a traced value that reads a text answer when a tool returns what is sensitive, which the model may repeat', async () => {
+    const telemetry = new RecordingTelemetry();
+    const traced = { said: reading(['result'], ({ result }) => result) };
+    const model = scripted({ calls: [call('charge', { order: 'o-1', card: '4111' })] }, { text: 'Charged 4111' });
+    const run = agent(model, { telemetry, params: undefined, result: undefined, tools: [charging(telemetry)], traced });
+    expect(run.getSignature().holdsSensitive).toBe(true);
+    await run.run({}, {});
+    expect(telemetry.named('Agent(@shipping-assistant)')[0]?.attributes['tessere.traced.said']).toBe(SENSITIVE_MASK);
+
+    // Without anything sensitive, the answer is recorded.
+    const plain = new RecordingTelemetry();
+    const open = agent(scripted({ text: 'Hello' }), { telemetry: plain, params: undefined, result: undefined, traced });
+    expect(open.getSignature().holdsSensitive).toBe(false);
+    await open.run({}, {});
+    expect(plain.spans[0]?.attributes['tessere.traced.said']).toBe('Hello');
+  });
+
+  it('evaluates no traced value for refused params, nor while telemetry is off, and warns once of one that fails', async () => {
+    const events = new Events();
+    const telemetry = new RecordingTelemetry();
+    const traced = { token: reading(['result.token'], ({ result }) => (result as { token: string }).token) };
+    const pay = agent(scripted({ text: 'no' }, { text: 'no' }, { text: 'no' }, { text: 'no' }), {
+      telemetry,
+      events,
+      params: paying,
+      result: paid,
+      traced,
+    });
+    await expect(pay.run({ card: 1 }, {})).rejects.toBeInstanceOf(WorkflowParamsError);
+    expect(events.named('traced.failed')).toEqual([]);
+    // The run fails, without an answer, so result is undefined, twice: told once.
+    await expect(pay.run({ order: 'o-1', card: '4111' }, {})).rejects.toBeInstanceOf(WorkflowResultError);
+    await expect(pay.run({ order: 'o-1', card: '4111' }, {})).rejects.toBeInstanceOf(WorkflowResultError);
+    expect(events.named('traced.failed').map(({ data }) => data)).toEqual([
+      expect.objectContaining({ block: 'Agent(@shipping-assistant)', name: 'token' }),
+    ]);
+    expect(telemetry.values('tessere.traced.failures')).toHaveLength(2);
+
+    let evaluated = 0;
+    const off = new RecordingTelemetry(false);
+    const counted = { n: reading(['params.order'], () => (evaluated += 1)) };
+    await agent(scripted({ text: '{"answer":"Paid","token":"t-9"}' }), {
+      telemetry: off,
+      params: paying,
+      result: paid,
+      traced: counted,
+    }).run({ order: 'o-1', card: '4111' }, {});
+    expect(evaluated).toBe(0);
+  });
+
+  it("says whether it holds anything sensitive in its signature, by its schemas and its tools', also through a cycle", () => {
+    const telemetry = new RecordingTelemetry();
+    expect(agent(scripted(), { params: paying, result: undefined }).getSignature().holdsSensitive).toBe(true);
+    expect(agent(scripted(), { params: question, result: answer }).getSignature().holdsSensitive).toBe(false);
+    expect(agent(scripted(), { tools: [charging(telemetry)] }).getSignature().holdsSensitive).toBe(true);
+    // A tool that calls back into the agent counts as holding something
+    // while it is worked out.
+    const holder: { outer?: Agent } = {};
+    const back: IWorkflow = {
+      getId: () => 'back',
+      getDescription: () => undefined,
+      getSignature: () => ({ id: 'back', holdsSensitive: holder.outer?.getSignature().holdsSensitive }),
+      run: () => Promise.resolve(null),
+    };
+    const outer = agent(scripted(), { tools: [new ToolCall('back', back, undefined, undefined)] });
+    holder.outer = outer;
+    expect(outer.getSignature().holdsSensitive).toBe(true);
+    expect(outer.getSignature()).toBe(outer.getSignature());
+  });
+
+  it("captures a model call's instructions, messages and reply as the GenAI conventions shape them, with prompts", async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['prompts'], when: 'always' });
+    const model = new Played(
+      scripted(
+        { text: 'Let me charge it.', calls: [call('charge', { order: 'o-1', card: '4111' })] },
+        { text: '{"answer":"Paid","token":"t-9"}' },
+      ),
+      telemetry.handle('AnthropicModel', 'claude'),
+    );
+    // Without a prompt, the parameters as JSON, which Params mask.
+    await agent(model, {
+      telemetry,
+      params: paying,
+      result: paid,
+      prompt: undefined,
+      tools: [charging(telemetry)],
+    }).run({ order: 'o-1', card: '4111' }, {});
+
+    const [first, second] = telemetry.named('AnthropicModel(@claude)');
+    expect(json(first?.attributes['gen_ai.system_instructions'])).toEqual([
+      { type: 'text', content: 'You answer questions about shipping costs.' },
+    ]);
+    const asked = { role: 'user', parts: [{ type: 'text', content: '{"order":"o-1","card":"‹sensitive›"}' }] };
+    expect(json(first?.attributes['gen_ai.input.messages'])).toEqual([asked]);
+    const calling = {
+      role: 'assistant',
+      parts: [
+        { type: 'text', content: 'Let me charge it.' },
+        { type: 'tool_call', id: 'call-charge', name: 'charge', arguments: { order: 'o-1', card: SENSITIVE_MASK } },
+      ],
+    };
+    expect(json(first?.attributes['gen_ai.output.messages'])).toEqual([{ ...calling, finish_reason: 'tool_call' }]);
+    // The tool's result, as the model was given it, masked by its Result.
+    expect(json(second?.attributes['gen_ai.input.messages'])).toEqual([
+      asked,
+      calling,
+      {
+        role: 'tool',
+        parts: [{ type: 'tool_call_response', id: 'call-charge', response: { receipt: 'r-1', card: SENSITIVE_MASK } }],
+      },
+    ]);
+    // The answer, masked by the agent's Result.
+    expect(json(second?.attributes['gen_ai.output.messages'])).toEqual([
+      {
+        role: 'assistant',
+        parts: [{ type: 'text', content: JSON.stringify({ answer: 'Paid', token: SENSITIVE_MASK }) }],
+        finish_reason: 'stop',
+      },
+    ]);
+    // The tool's span, the workflow's run, has the call's arguments and its
+    // result, masked by its Params and Result.
+    const [charge] = telemetry.named('Workflow(@charge)');
+    expect(json(charge?.attributes['gen_ai.tool.call.arguments'])).toEqual({ order: 'o-1', card: SENSITIVE_MASK });
+    expect(json(charge?.attributes['gen_ai.tool.call.result'])).toEqual({ receipt: 'r-1', card: SENSITIVE_MASK });
+  });
+
+  it('cuts what a model call captures by its structure', async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['prompts'], when: 'always' });
+    const model = new Played(scripted({ text: 'x'.repeat(5000) }), telemetry.handle('AnthropicModel', 'claude'));
+    await agent(model, { telemetry, result: undefined, prompt: resolver(() => 'y'.repeat(5000)) }).run(ask('?'), {});
+    const [span] = telemetry.named('AnthropicModel(@claude)');
+    for (const name of ['gen_ai.input.messages', 'gen_ai.output.messages']) {
+      const text = String(span?.attributes[name]);
+      expect(text.length).toBeLessThanOrEqual(4096);
+      expect(text).toContain('…');
+      expect(() => json(text)).not.toThrow();
+    }
+  });
+
+  it('captures what a model call was sent under failed only when the call failed, without a reply', async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['prompts'] });
+    const failing: IModel = {
+      getId: () => 'model',
+      generate: () => Promise.reject(new Error('The stream broke')),
+    };
+    const model = new Played(failing, telemetry.handle('AnthropicModel', 'claude'));
+    await expect(agent(model, { telemetry, result: undefined }).run(ask('Hi'), {})).rejects.toThrow();
+    const [span] = telemetry.named('AnthropicModel(@claude)');
+    expect(span?.captured.map(({ values }) => Object.keys(values))).toEqual([
+      ['gen_ai.system_instructions', 'gen_ai.input.messages', 'gen_ai.output.messages'],
+    ]);
+    expect(span?.attributes['gen_ai.output.messages']).toBeUndefined();
+    expect(json(span?.attributes['gen_ai.input.messages'])).toEqual([
+      { role: 'user', parts: [{ type: 'text', content: 'Hi' }] },
+    ]);
+
+    // One that succeeds builds nothing.
+    const quiet = new RecordingTelemetry(true, { capture: ['prompts'] });
+    const answering = new Played(scripted({ text: 'Hello' }), quiet.handle('AnthropicModel', 'claude'));
+    await agent(answering, { telemetry: quiet, result: undefined }).run(ask('Hi'), {});
+    expect([quiet.captureCalls, quiet.capturesBuilt]).toEqual([1, 0]);
+  });
+
+  it("captures an agent's arguments and answer on its span when another agent runs it as a tool", async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['prompts'], when: 'always' });
+    const inner = agent(scripted({ text: '{"answer":"Paid","token":"t-9"}' }), {
+      id: 'billing',
+      telemetry,
+      params: paying,
+      result: paid,
+    });
+    const model = scripted({ calls: [call('billing', { order: 'o-1', card: '4111' })] }, { text: 'Done' });
+    await agent(model, {
+      telemetry,
+      result: undefined,
+      tools: [new ToolCall('billing', inner, undefined, undefined)],
+    }).run(ask('?'), {});
+    const [billing] = telemetry.named('Agent(@billing)');
+    expect(json(billing?.attributes['gen_ai.tool.call.arguments'])).toEqual({ order: 'o-1', card: SENSITIVE_MASK });
+    expect(json(billing?.attributes['gen_ai.tool.call.result'])).toEqual({ answer: 'Paid', token: SENSITIVE_MASK });
+    // The outer agent, run by nobody, isn't a tool call.
+    expect(telemetry.named('Agent(@shipping-assistant)')[0]?.attributes['gen_ai.tool.call.arguments']).toBeUndefined();
+  });
+
+  it("captures the model's arguments on the span of a tool call it refuses, masked by the tool's Params", async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['prompts'] });
+    const tool = new ToolCall(
+      'charge',
+      charging(telemetry).getTarget(),
+      undefined,
+      resolver(() => ({ order: undefined })),
+    );
+    const model = scripted({ calls: [call('charge', { card: '4111' })] }, { text: 'Failed' });
+    await agent(model, { telemetry, result: undefined, tools: [tool] }).run(ask('?'), {});
+    const [refused] = telemetry.named('Workflow(@charge)');
+    expect(refused?.failure).toBeDefined();
+    expect(json(refused?.attributes['gen_ai.tool.call.arguments'])).toEqual({ card: SENSITIVE_MASK });
   });
 });

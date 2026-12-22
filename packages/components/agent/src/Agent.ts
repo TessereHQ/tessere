@@ -26,6 +26,8 @@ import type {
 import {
   APP_LOG_LEVEL,
   blockSpan,
+  capture,
+  captures,
   debugName,
   errorType,
   NOOP_DEBUGGER,
@@ -35,9 +37,10 @@ import {
   PROGRESS,
   SENSITIVE_MASK,
   TOOL_CALL,
+  TracedMaps,
   WorkflowParamsError,
 } from '@tessere/core';
-import { redact, toJsonSchema } from '@tessere/schema';
+import { hasSensitive, holdsSensitive, readsSensitive, redact, toJsonSchema } from '@tessere/schema';
 import type { JsonSchema } from '@tessere/schema';
 import { assertSchema, ParamsChecker, WorkflowResultError } from '@tessere/workflow';
 import type { WorkflowParams } from '@tessere/workflow';
@@ -49,11 +52,15 @@ import type {
   ModelMessage,
   ModelReply,
   ModelRequest,
+  ShownMessages,
+  TextMessage,
   ToolCallPart,
   ToolDefinition,
   ToolResultPart,
 } from './Model';
 import { parsePartial } from './Partial';
+import { outputValue } from './Prompts';
+import { parseJson } from './Schemas';
 import { ConnectorTools } from './ConnectorTools';
 import { RUN_SIGNAL, TOKEN_BUDGET, TokenBudget, tokensOf } from './Run';
 import type { ToolCall } from './ToolCall';
@@ -68,7 +75,8 @@ export type AgentEvent =
   | 'tool.started'
   | 'tool.completed'
   | 'tool.failed'
-  | 'message.generated';
+  | 'message.generated'
+  | 'traced.failed';
 
 /** An agent's `Params` block (WF-002, WF-045): what its parameters must match, and the rules they must meet. */
 export type AgentParams = WorkflowParams;
@@ -149,6 +157,12 @@ function toolCallAttributes(call: ToolCallPart, name: string): TelemetryAttribut
 // How far a run got, for its end's debug point: the turns it took.
 type RunCount = { turns: number };
 
+// What a run's span captures when it ends, if it qualifies (OBS-014): the
+// answer as the model last gave it, checked against the `Result` once it is
+// accepted, or as it was refused, and whether the run completed, so that a
+// tool call's result is the answer of one that did.
+type RunValues = { answer?: { value: unknown }; completed: boolean };
+
 /** One entry of an agent's `Tools`: `Workflow(@id)`, `Agent(@id)` or `Connector(@id)`. */
 export type AgentTool = ToolCall | ConnectorTools;
 
@@ -168,7 +182,27 @@ export class Agent implements IWorkflow {
   private readonly result: Schema | undefined;
   // The shape of the answer, as the model is asked for it (SCH-040).
   private readonly format: JsonSchema | undefined;
-  private readonly signature: WorkflowSignature;
+  // Built the first time it is asked for, once its tools, whose signatures
+  // say whether they hold anything sensitive, are all built.
+  private signature: WorkflowSignature | undefined;
+  // Whether its schemas, or what its tools call, mark anything sensitive,
+  // once known, and whether that is being worked out, so that a call back
+  // into this agent while it is, which a cycle of calls would make, counts
+  // as holding something.
+  private holds: boolean | undefined;
+  private working = false;
+  // The tools that call a workflow or an agent, by the name the model calls
+  // them by, whose schemas mask what a model's span shows of their calls.
+  private readonly toolCalls: ReadonlyMap<string, ToolCall>;
+  // How a model's span shows the messages of its runs (OBS-015), the same
+  // for every run.
+  private readonly shown: ShownMessages;
+  // The prompts that are a run's parameters as JSON, for an agent without a
+  // `prompt`, with those parameters, which its `Params` mask in what a
+  // model's span shows of them.
+  private readonly paramsPrompts = new WeakMap<ModelMessage, unknown>();
+  // Evaluates its traced map (OBS-013).
+  private readonly tracedMaps: TracedMaps;
   private readonly logLevel: LogLevel | undefined;
   private readonly tools: readonly AgentTool[];
   private readonly toolFrames: ReadonlyMap<AgentTool, ToolFrames>;
@@ -205,6 +239,9 @@ export class Agent implements IWorkflow {
    *   frame, with points at its start, each turn and reply, each tool and
    *   its end, and its end, and its timeout leaves out the time it spends
    *   paused (DBG-011, DBG-016).
+   * @param traced Values, by name, that the span of each run records once
+   *   it is done (OBS-013), resolved with `config`, `params` and `result`,
+   *   the answer, undefined for a run that failed. Undefined for none.
    * @throws Error if a schema is not valid, or `logLevel` is not a level.
    */
   constructor(
@@ -228,6 +265,7 @@ export class Agent implements IWorkflow {
     private readonly telemetry: ITelemetry = NOOP_TELEMETRY,
     private readonly source?: SourceLocation,
     private readonly debug: IDebugger = NOOP_DEBUGGER,
+    private readonly traced?: Readonly<Record<string, IResolver>>,
   ) {
     this.durations = telemetry.histogram('tessere.agent.duration', {
       description: 'How long the runs of an agent take',
@@ -239,8 +277,25 @@ export class Agent implements IWorkflow {
     }
     this.result = result?.schema;
     this.format = result?.schema === undefined ? undefined : toJsonSchema(result.schema, formats);
-    this.signature = Object.freeze({ id, description, params: params?.schema, result: result?.schema, formats });
     this.tools = tools ?? [];
+    this.toolCalls = new Map(
+      this.tools.flatMap((entry) => (entry instanceof ConnectorTools ? [] : [[entry.getId(), entry] as const])),
+    );
+    this.shown = {
+      text: (message) => this.shownText(message),
+      arguments: (call) => this.toolCalls.get(call.name)?.capturedArguments(call.input) ?? call.input,
+      result: (result, call) => {
+        const tool = call === undefined ? undefined : this.toolCalls.get(call.name);
+        const value = outputValue(result.output);
+        return tool === undefined || result.isError ? value : tool.capturedResult(value);
+      },
+    };
+    this.tracedMaps = new TracedMaps(telemetry, {
+      failed: (data) => {
+        events.emit('traced.failed', data);
+      },
+      mask: (resolver) => (this.isMasked(resolver) ? SENSITIVE_MASK : undefined),
+    });
     this.toolFrames = new Map(this.tools.map((entry) => [entry, this.framesOf(entry)]));
     this.logLevel = logLevel === undefined ? undefined : parseLogLevel(logLevel);
     // An agent is only ever reached through a reference, such as a handler's
@@ -257,7 +312,51 @@ export class Agent implements IWorkflow {
   }
 
   getSignature(): WorkflowSignature {
-    return this.signature;
+    if (this.signature !== undefined) {
+      return this.signature;
+    }
+    const signature: WorkflowSignature = Object.freeze({
+      id: this.id,
+      description: this.description,
+      params: this.params.getSchema(),
+      result: this.result,
+      formats: this.formats,
+      holdsSensitive: this.holdsSensitive(),
+    });
+    // One asked for while it is being worked out, through a cycle of calls,
+    // isn't kept.
+    if (!this.working) {
+      this.signature = signature;
+    }
+    return signature;
+  }
+
+  /**
+   * Whether the agent's `Params` or `Result`, or anything a workflow or an
+   * agent among its tools holds, as its signature says, at any depth, marks
+   * anything `sensitive`: what its answer may repeat, since the model reads
+   * its parameters and its tools' results, and what an expression that
+   * reads all its scope may read. Its signature says so to its callers,
+   * such as a listener's route or a workflow's step, whose `traced` maps
+   * read its answer (OBS-013). The tools of a connector say nothing of what
+   * they give, so they count as holding nothing.
+   */
+  holdsSensitive(): boolean {
+    if (this.holds !== undefined) {
+      return this.holds;
+    }
+    if (this.working) {
+      return true;
+    }
+    this.working = true;
+    try {
+      this.holds =
+        [this.params.getSchema(), this.result].some((schema) => schema !== undefined && hasSensitive(schema)) ||
+        [...this.toolCalls.values()].some((tool) => holdsSensitive(tool.getTarget().getSignature()));
+    } finally {
+      this.working = false;
+    }
+    return this.holds;
   }
 
   getTools(): readonly AgentTool[] {
@@ -281,7 +380,7 @@ export class Agent implements IWorkflow {
     const span = this.telemetry.startSpan(this.named.name, {
       attributes: { ...toolCall, ...this.named.attributes, 'tessere.session.id': this.context.session()?.id },
     });
-    const traced = () => span.run(() => this.start(request, config, span, true));
+    const traced = () => span.run(() => this.start(request, config, span, true, toolCall !== undefined));
     return toolCall === undefined ? traced() : this.context.withValue(TOOL_CALL, {}, traced);
   }
 
@@ -300,19 +399,46 @@ export class Agent implements IWorkflow {
   }
 
   // Checks the parameters, in the run's span, and runs the agent with them.
+  // `tool` says whether an agent runs it as its tool.
   private async start(
     request: WorkflowRequest | undefined,
     config: Config,
     span: ISpan,
     on: boolean,
+    tool = false,
   ): Promise<WorkflowResult> {
+    // What the span captures when it ends, if the operator captures it and
+    // it qualifies (OBS-014): the parameters, as the run was given them,
+    // until they are accepted, then as checked, also those that were
+    // refused, whose parts of another shape than Params expects are masked
+    // whole where it marks a part of them sensitive (OBS-015); and, for a
+    // run an agent started as its tool, the tool call's arguments, as given,
+    // and its result, the answer of a run that completed, as the workflow's
+    // run does.
+    const given: { params: unknown } = { params: request };
+    const values: RunValues = { completed: false };
+    if (on && captures(this.telemetry, 'params') && span.isRecording()) {
+      capture(span, 'params', () => ({
+        'tessere.params': redact(this.params.getSchema(), given.params, { mask: SENSITIVE_MASK, strict: true }),
+      }));
+    }
+    if (on && tool && captures(this.telemetry, 'prompts') && span.isRecording()) {
+      capture(span, 'prompts', () => ({
+        'gen_ai.tool.call.arguments': redact(this.params.getSchema(), request, { mask: SENSITIVE_MASK, strict: true }),
+        'gen_ai.tool.call.result':
+          values.completed && values.answer !== undefined
+            ? redact(this.result, values.answer.value, { mask: SENSITIVE_MASK, strict: true })
+            : undefined,
+      }));
+    }
     // Checked before the run starts, so that a listener reports parameters
     // that aren't valid as its script's mistake (LSN-009). The agent has not
     // started, so it emits nothing, and its span, which fails as a call that
-    // failed, holds nothing (OBS-011).
+    // failed, holds nothing but what it captures (OBS-011).
     let params: WorkflowRequest;
     try {
       params = await this.params.check(request, config);
+      given.params = params;
     } catch (error) {
       if (on) {
         span.fail(error);
@@ -326,15 +452,33 @@ export class Agent implements IWorkflow {
     // points (DBG-011).
     const scoped = () =>
       this.context.within({ workflowId: this.id, stepId: undefined, index: undefined }, () =>
-        this.debug.frame(this.frame, () => this.runChecked(params, config, span, on)),
+        this.debug.frame(this.frame, () => this.runChecked(params, config, span, on, values)),
       );
     return this.logLevel === undefined ? scoped() : this.context.withValue(APP_LOG_LEVEL, this.logLevel, scoped);
   }
 
   // Runs the agent with parameters it has checked, in its scope, its frame
   // and its span, which it ends.
-  private async runChecked(params: WorkflowRequest, config: Config, span: ISpan, on: boolean): Promise<WorkflowResult> {
+  private async runChecked(
+    params: WorkflowRequest,
+    config: Config,
+    span: ISpan,
+    on: boolean,
+    values: RunValues,
+  ): Promise<WorkflowResult> {
     const start = performance.now();
+    // The answer, as the model gave it, which the span captures when it
+    // ends, if the operator captures results and it qualifies (OBS-014):
+    // also one its Result refused, whose parts of another shape than it
+    // expects are masked whole (OBS-015).
+    if (on && captures(this.telemetry, 'results') && span.isRecording()) {
+      capture(span, 'results', () => ({
+        'tessere.result':
+          values.answer === undefined
+            ? undefined
+            : redact(this.result, values.answer.value, { mask: SENSITIVE_MASK, strict: true }),
+      }));
+    }
     // A client following the run sees it start once its parameters are
     // accepted, and gets its text through the channel.
     const progress = this.context.get(PROGRESS);
@@ -351,7 +495,8 @@ export class Agent implements IWorkflow {
     }
     const count: RunCount = { turns: 0 };
     try {
-      const result = await this.converse(params, config, progress, run, count);
+      const result = await this.converse(params, config, progress, run, count, values);
+      values.completed = true;
       const { turns } = count;
       const duration = since(start);
       this.events.emit('agent.completed', () => ({ result: redact(this.result, result), turns, duration }));
@@ -390,8 +535,67 @@ export class Agent implements IWorkflow {
       }
       throw error;
     } finally {
+      // The run's traced values, once it is done, also when it failed, with
+      // its answer if it has one (OBS-013).
+      if (on && this.traced !== undefined) {
+        this.named ??= this.spanOf();
+        await this.tracedMaps.record(
+          span,
+          { key: this, type: 'Agent', id: this.id, name: this.named.name, traced: this.traced },
+          { config, params, result: values.completed ? values.answer?.value : undefined },
+        );
+      }
       span.end();
     }
+  }
+
+  // Whether a value of the agent's traced map is recorded as ‹sensitive›:
+  // its expression reads a path of `params` that its `Params` mark
+  // sensitive, or of `result` that its `Result` marks sensitive, or, where
+  // the Result doesn't say what the answer holds, none at all or `any`,
+  // whenever the agent holds anything sensitive, which the model may repeat
+  // in it. An expression that can't tell all it reads counts as reading
+  // everything. Core's TracedMaps asks once for each expression.
+  private isMasked(resolver: IResolver): boolean {
+    const { reads } = resolver;
+    if (reads === undefined || resolver.readsComplete === false) {
+      return this.holdsSensitive();
+    }
+    return reads.some((read) => {
+      const [root = '', ...path] = read.split('.');
+      switch (root) {
+        case 'params':
+          return readsSensitive(this.params.getSchema(), path);
+        case 'result': {
+          const any = this.holdsSensitive();
+          return this.result === undefined ? any : readsSensitive(this.result, path, { any });
+        }
+        default:
+          return false;
+      }
+    });
+  }
+
+  // The text of a message, as a model's span shows it (OBS-015): a prompt
+  // that is a run's parameters as JSON, masked by `Params`, and an answer,
+  // the JSON an assistant's message holds, masked by `Result`, for an agent
+  // with one. Any other text, such as a prompt the script writes, which no
+  // schema describes, as it is.
+  private shownText(message: TextMessage): string {
+    if (message.role === 'user') {
+      return this.paramsPrompts.has(message)
+        ? JSON.stringify(
+            redact(this.params.getSchema(), this.paramsPrompts.get(message), { mask: SENSITIVE_MASK, strict: true }),
+          )
+        : message.text;
+    }
+    if (this.result === undefined) {
+      return message.text;
+    }
+    const answer = parseJson(message.text);
+    return answer === undefined
+      ? message.text
+      : JSON.stringify(redact(this.result, answer, { mask: SENSITIVE_MASK, strict: true }));
   }
 
   // The debug frames of the calls of one of the agent's tools.
@@ -410,6 +614,7 @@ export class Agent implements IWorkflow {
     progress: IProgress | undefined,
     run: ProgressRun | undefined,
     count: RunCount,
+    values: RunValues,
   ): Promise<unknown> {
     const who = `agent '${this.id}'`;
     const context = { config, params };
@@ -439,10 +644,11 @@ export class Agent implements IWorkflow {
     const tools = await this.toolsFor(context, signal, stopped);
     const byName = new Map(tools.map((tool) => [tool.definition.name, tool]));
     const prompt = this.prompt === undefined ? JSON.stringify(params) : String(await this.prompt.resolve(context));
-    const messages: ModelMessage[] = [
-      ...historyOf(await this.messages?.resolve(context), this.id),
-      { role: 'user', text: prompt },
-    ];
+    const asked: ModelMessage = { role: 'user', text: prompt };
+    if (this.prompt === undefined) {
+      this.paramsPrompts.set(asked, params);
+    }
+    const messages: ModelMessage[] = [...historyOf(await this.messages?.resolve(context), this.id), asked];
     const maxTurns = this.maxTurns ?? 10;
     let repaired = false;
 
@@ -460,6 +666,7 @@ export class Agent implements IWorkflow {
         parallelTools: this.parallelTools ?? true,
         signal,
         onText: text?.onText,
+        shown: this.shown,
       };
       if (this.debug.enabled) {
         await this.debug.point({ name: 'turn', values: { turn, request: requestValue(request) } });
@@ -487,6 +694,9 @@ export class Agent implements IWorkflow {
       }
 
       const answer = readAnswer(reply.message.text, this.result, this.formats);
+      values.answer = {
+        value: answer.ok ? answer.value : (parseJson(reply.message.text) ?? reply.message.text),
+      };
       if (answer.ok) {
         return answer.value;
       }
@@ -510,7 +720,7 @@ export class Agent implements IWorkflow {
     if (progress === undefined || run === undefined) {
       return undefined;
     }
-    if (this.signature.result === undefined) {
+    if (this.result === undefined) {
       return {
         onText: (delta) => {
           progress.text(run, delta);
@@ -834,8 +1044,9 @@ export class Agent implements IWorkflow {
   // block where it occurred (OBS-011): named as the tool's span is, such as
   // `Workflow(@find-order)` or `McpConnector(@github)`, internal, since no
   // call went out, at the entry in the agent's `Tools`, with the tool call's
-  // attributes, failed, and ended at once. While telemetry is off, nothing
-  // is recorded (OBS-006).
+  // attributes, failed, and ended at once, with the model's arguments, which
+  // it captures under `prompts`. While telemetry is off, nothing is recorded
+  // (OBS-006).
   private refused(entry: AgentTool, call: ToolCallPart, name: string, error: unknown): void {
     if (!this.telemetry.enabled) {
       return;
@@ -854,6 +1065,15 @@ export class Agent implements IWorkflow {
     const span = this.telemetry.startSpan(named.name, {
       attributes: { ...toolCallAttributes(call, name), ...named.attributes },
     });
+    // The model's arguments, which the span captures, since it fails, if the
+    // operator captures prompts (OBS-014): masked by the Params of what the
+    // tool calls; a connector's tools have none.
+    if (captures(this.telemetry, 'prompts') && span.isRecording()) {
+      capture(span, 'prompts', () => ({
+        'gen_ai.tool.call.arguments':
+          entry instanceof ConnectorTools ? call.input : entry.capturedArguments(call.input),
+      }));
+    }
     span.fail(error);
     span.end();
   }

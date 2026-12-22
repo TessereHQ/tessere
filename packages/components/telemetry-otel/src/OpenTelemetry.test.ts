@@ -1090,7 +1090,8 @@ describe('OpenTelemetry', () => {
     it.each([
       ['params, RESULTS', 'params, results'],
       [['outputs', 'params'], 'outputs, params'],
-      ['all', 'params, results, outputs, calls, requests'],
+      ['all', 'params, results, outputs, calls, requests, prompts'],
+      ['Prompts', 'prompts'],
       ['', 'none'],
     ])('names the kinds of %p in the record of its start, and when', async (capture, named) => {
       const { log, written } = systemLog();
@@ -1102,13 +1103,13 @@ describe('OpenTelemetry', () => {
       });
     });
 
-    it.each([['param'], ['params,conditions'], ['conditions'], [['prompts']]])(
+    it.each([['param'], ['params,conditions'], ['conditions'], [['prompt']]])(
       'fails the start, not the construction, on a kind it does not capture: %p',
       async (capture) => {
         engine = new OpenTelemetry('true', { capture });
 
         await expect(engine.start(SERVICE, systemLog().log)).rejects.toThrow(
-          /^'\w+' is not a kind of value to capture: use params, results, outputs, calls, requests or all, as in TESSERE_TELEMETRY_CAPTURE=params,results$/,
+          /^'\w+' is not a kind of value to capture: use params, results, outputs, calls, requests, prompts or all, as in TESSERE_TELEMETRY_CAPTURE=params,results$/,
         );
       },
     );
@@ -1119,6 +1120,42 @@ describe('OpenTelemetry', () => {
       await expect(engine.start(SERVICE, systemLog().log)).rejects.toThrow(
         "'sometimes' is not when to capture: use failed or always, as in TESSERE_TELEMETRY_CAPTURE_WHEN=failed",
       );
+    });
+
+    it.each([['OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT'], ['OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT']])(
+      'warns once, at its start, that it ignores %s, which prompts replaces',
+      async (name) => {
+        process.env[name] = 'true';
+        const { log, written } = systemLog();
+        const telemetry = await started(SERVICE, log, { capture: 'prompts' });
+        // A second start does nothing, and so warns no more.
+        await telemetry.start(SERVICE, log);
+
+        expect(written.filter(({ level }) => level === 'warn')).toEqual([
+          {
+            level: 'warn',
+            message: `Telemetry ignores ${name}: Tessere's spans capture a model's messages, and the arguments and results of tool calls, only when TESSERE_TELEMETRY_CAPTURE names prompts`,
+          },
+        ]);
+        expect(captures(telemetry.forComponent(WORKFLOW), 'prompts')).toBe(true);
+      },
+    );
+
+    it('warns that it ignores the variables of generative AI while telemetry is off too', async () => {
+      process.env.OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT = 'span_only';
+      process.env.OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT = 'true';
+      const { log, written } = systemLog();
+      engine = new OpenTelemetry('false');
+      await engine.start(SERVICE, log);
+
+      expect(written).toEqual([
+        {
+          level: 'warn',
+          message:
+            "Telemetry ignores OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT and OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT: Tessere's spans capture a model's messages, and the arguments and results of tool calls, only when TESSERE_TELEMETRY_CAPTURE names prompts",
+        },
+        { level: 'debug', message: 'Telemetry is off' },
+      ]);
     });
 
     it('warns that its settings capture nothing while telemetry is off', async () => {
