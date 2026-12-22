@@ -78,11 +78,9 @@ Service
         item = "Kettle"
         status = "awaiting stock"
 
+  // Every record over OTLP carries the session's values, as
+  // tessere.session.<name>, under the same names as the spans' attributes.
   Logger
-    layout
-      // Puts the request id on every record over OTLP, under the same name as
-      // the spans' attribute.
-      "tessere.session.requestId" = {{ session?.requestId }}
     Sinks
       ConsoleSink
         output = "stderr"

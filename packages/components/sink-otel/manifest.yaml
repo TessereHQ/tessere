@@ -5,8 +5,9 @@ types:
     export: OpenTelemetrySink
     description: >-
       Exports log records as OpenTelemetry log records, over OTLP, each with the trace and span of the code that wrote
-      it, and as attributes the fields its stream's layout gives. Of a session, only its id leaves the process, unless
-      the layout names more.
+      it, and as attributes its session's id and values, as tessere.session.<name>, as the spans of its run carry
+      them, and the fields its stream's layout gives. What a Session holds leaves the process on every record, so keep
+      credentials out of it.
     # Nothing refers to a sink, so it has no id.
     id: none
     schema:

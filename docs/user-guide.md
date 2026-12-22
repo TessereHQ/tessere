@@ -3538,9 +3538,9 @@ HttpListener(api)
   // ...
 ```
 
-Both `requestId` and `tenant` are then on every span of the request. Values are recorded as a [`traced`](#naming-values-traced) value is, and a value that is null adds nothing. A span takes at most 16 values and 4 KiB of their text, the first ones in the order the `Session` gives them. What doesn't fit is left out, and `tessere.session_dropped` counts it. A request that a workflow sends to the same service is a new run with its own session, so a span carries the session of the run it starts in. Metrics carry none of it.
+Both `requestId` and `tenant` are then on every span of the request. Values are recorded as a [`traced`](#naming-values-traced) value is, and a value that is null adds nothing. A span takes at most 16 values and 4 KiB of their text, the first ones in the order the `Session` gives them. What doesn't fit is left out, and `tessere.session_dropped` counts it. A request that a workflow sends to the same service is a new run with its own session, so a span carries the session of the run it starts in. Every record that an [`OpenTelemetrySink`](#logs-and-traces-together) exports carries the same attributes, so a backend finds a request's records and its trace by the same value. Metrics carry none of it.
 
-What you put in the session goes on every span, and a trace leaves the service. Keep credentials out of it, and personal data you don't want in traces. A listener's, or an app command's, `traced` list, which names session values for its own span, adds nothing more.
+What you put in the session goes on every span and every exported record, and both leave the service. Keep credentials out of it, and personal data you don't want in traces or in the log backend. A listener's, or an app command's, `traced` list, which names session values for its own span, adds nothing more.
 
 Every listener also takes `traced` as a map, of values of your own, each an expression, as a workflow's [`traced`](#naming-values-traced) does, and so does an app's `Command`. Their values go on the span of the request, the call, the message or the run as `tessere.traced.<name>`, and those of what is a route to the listener on its own span: a route's, a GraphQL `Query`'s, `Mutation`'s or `Field`'s, a `Schedule`'s or a `Watcher`'s. An MCP tool's map goes on the span of the request that called it, since a tool has no span of its own:
 
@@ -3636,7 +3636,7 @@ Logger
 
 A layout can't read the request itself: take what the log needs from it in the listener's `Session` block. A script can't change the system log's layout.
 
-Every sink of the app log gets what the layout gives. A `ConsoleSink` writes it in place of the record. An `OpenTelemetrySink` takes the timestamp, level, message and trace from the record itself, and exports each field of the layout as an attribute beside its own, so the layout also says what of a request leaves the service over OTLP ([Logs and traces together](#logs-and-traces-together)). Without a layout, it exports of a session only its `id`.
+Every sink of the app log gets what the layout gives. A `ConsoleSink` writes it in place of the record. An `OpenTelemetrySink` takes the timestamp, level, message and trace from the record itself, and exports each field of the layout as an attribute beside its own, so the layout also says what more of a request leaves the service over OTLP ([Logs and traces together](#logs-and-traces-together)). Whatever the layout, it exports the session's `id` and each of its values, as the spans carry them.
 
 ### When a sink fails
 
@@ -3892,22 +3892,20 @@ Logger
 
 A platform that also collects the service's stdout, as most container platforms do, then gets each record twice: keep one of the two.
 
-The sink ties each record to its trace and span itself, and exports the layout's fields as attributes beside its own, so over OTLP a field such as `trace_id` repeats what the record already has. What a layout adds is what a backend can't find otherwise, such as the id a request came in with. Name it as the listener's `traced` names it on the spans, and a backend finds a request's records and its trace by the same attribute:
+The sink ties each record to its trace and span itself, and exports the layout's fields as attributes beside its own, so over OTLP a field such as `trace_id` repeats what the record already has. It also gives each record the session's `id`, as `tessere.session.id`, and each of its values, as `tessere.session.<name>`, the names the spans give them ([Finding a request's records](#finding-a-requests-records)), so a backend finds a request's records and its trace by the same attribute, such as the id the request came in with, without a layout:
 
 ```text
 HttpListener(api)
   Session
     requestId = {{ request.headers["x-request-id"] }}
-  traced = ["requestId"]
   // ...
 
 Logger
-  layout
-    message = {{ log.message }}
-    "tessere.session.requestId" = {{ session?.requestId }}
   Sinks
     OpenTelemetrySink
 ```
+
+Each record of the request then has `tessere.session.requestId`. As on a span, a record takes at most 16 of the session's values and 4 KiB of their text, the first ones in the order the `Session` gives them, with the script's secrets masked, and `tessere.session_dropped` counts what was left out. These names are the sink's: a layout's field named `tessere.session.<name>` or `tessere.session_dropped` is left out, so a layout can't change or add a session's value. What a layout adds is what a backend can't find otherwise, under names of its own. What you put in the session leaves the service on every exported record, so keep credentials out of it.
 
 ### When something goes wrong
 

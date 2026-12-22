@@ -422,9 +422,13 @@ class Engine {
     } catch {
       return undefined;
     }
-    if (session === undefined) {
-      return undefined;
-    }
+    return session === undefined ? undefined : this.sessionTelemetry(session);
+  }
+
+  // The attributes of a session, for its spans and its records (OBS-017):
+  // made once for each session, with the script's secrets masked and each
+  // value cut, and shared by both.
+  sessionTelemetry(session: Session): SessionTelemetry {
     let made = this.sessions.get(session);
     if (made === undefined) {
       made = sessionTelemetry(session, { secrets: this.secrets(), length: this.limits.length });
@@ -1089,5 +1093,17 @@ export class OpenTelemetry implements ITelemetryProvider {
   exportLogs(records: readonly TelemetryLogRecord[], scope: LogScope): Promise<void> {
     const { backend } = this.engine;
     return backend?.logs === true ? backend.exportLogs(records, scope) : Promise.resolve();
+  }
+
+  /**
+   * The attributes of a session for the log records `sink-otel` exports
+   * (TOTEL-019, OBS-017), as a span of its run carries them (TOTEL-028): its
+   * id, as `tessere.session.id`, and its values, each as
+   * `tessere.session.<name>`, with the script's secrets masked, cut, and
+   * within `SESSION_BUDGET`, with the names of those left out. Written once
+   * for each session, and shared with its spans.
+   */
+  sessionTelemetry(session: Session): SessionTelemetry {
+    return this.engine.sessionTelemetry(session);
   }
 }

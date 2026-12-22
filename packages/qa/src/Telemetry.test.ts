@@ -175,9 +175,9 @@ const ORDERS = `Service
 // A service whose requests carry a correlation id, which its Session takes
 // from a header. Every span of a request carries each value of its session,
 // the customer too (OBS-017), and `traced` names the correlation id, which
-// the request's span also starts with (LSN-011). The layout puts the
-// correlation id on each log record, under the same name; the customer,
-// which it doesn't name, stays off the records (SOTEL-008).
+// the request's span also starts with (LSN-011). Every exported log record
+// carries them too, under the same names, whatever the layout gives under
+// one of them (SOTEL-001, SOTEL-008).
 const CORRELATED = `Service
   name = "Orders"
 
@@ -189,7 +189,7 @@ const CORRELATED = `Service
 
     layout
       message = {{ log.message }}
-      "tessere.session.correlationId" = {{ session?.correlationId }}
+      "tessere.session.correlationId" = "forged"
 
     Sinks
       OpenTelemetrySink
@@ -855,7 +855,7 @@ describe('telemetry', () => {
     ).toEqual(written);
   });
 
-  it("puts every Session value on a request's span, and those its layout chooses on its log records", async () => {
+  it("puts every Session value on a request's span and on its log records", async () => {
     const collector = await serve(() => ({ status: 200, type: 'application/json', body: '{}' }));
     closing.push(
       () =>
@@ -928,9 +928,10 @@ describe('telemetry', () => {
     expect(onRecord).toMatchObject({
       'tessere.session.id': onSpan['tessere.session.id'],
       'tessere.session.correlationId': 'c-1',
+      'tessere.session.customer': 'Ada',
       message: 'The request was answered',
     });
-    expect(Object.values(onRecord)).not.toContain('Ada');
+    expect(Object.values(onRecord)).not.toContain('forged');
     expect(completed).toMatchObject({ traceId: server?.traceId, spanId: server?.spanId });
   });
 
