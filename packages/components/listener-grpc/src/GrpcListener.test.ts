@@ -5,8 +5,10 @@ import type {
   IEventEmitter,
   ILogger,
   IResolver,
+  IWorkflow,
   ListenerContext,
   LogInput,
+  Schema,
   Session,
   SourceLocation,
   WorkflowRequest,
@@ -1850,7 +1852,8 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
 
     expect(reply.code).toBe('OK');
     expect(telemetry.spans.map(({ refused }) => refused)).not.toContain(true);
-    expect(telemetry.captureCalls).toBe(1);
+    // The call's requests, and what its responder's condition read.
+    expect(telemetry.captureCalls).toBe(2);
     expect(telemetry.capturesBuilt).toBe(0);
   });
 
@@ -2038,6 +2041,120 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
 
     expect(evaluated).toBe(0);
     expect(telemetry.spans).toEqual([]);
+  });
+
+  describe('conditions', () => {
+    // A workflow whose Result marks the card sensitive, and a responder whose
+    // condition reads what it gave, the metadata, vars and the request.
+    const PAID: Schema = {
+      type: 'object',
+      properties: [
+        { name: 'outOfStock', schema: { type: 'boolean' } },
+        { name: 'card', schema: { type: 'string', sensitive: true } },
+      ],
+    };
+    const paid: IWorkflow = {
+      getId: () => 'place-order',
+      getDescription: () => undefined,
+      getSignature: () => ({ id: 'place-order', result: PAID }),
+      run: () => Promise.resolve({}),
+    };
+    const checked = (condition: IResolver) =>
+      routeOf(
+        'place',
+        'shop.v1.Orders/PlaceOrder',
+        [new GrpcResponder({ id: 'refused', condition, code: 'FAILED_PRECONDITION' }), placed()],
+        {
+          workflow: new WorkflowCall('place-order', undefined, undefined, paid),
+        },
+      );
+    const reads = (...paths: string[]) => reading(paths, (values) => (values as Values).workflow?.outOfStock === true);
+    const answer = () => resolverOf(() => Promise.resolve({ outOfStock: true, card: '4111' }));
+    const readsOf = (name: string) => {
+      const value = telemetry.named(name)[0]?.attributes['tessere.condition.reads'];
+      return typeof value === 'string' && value !== 'REDACTED' ? (JSON.parse(value) as unknown) : value;
+    };
+
+    it("captures what a responder's condition read on its span, masked, under always", async () => {
+      telemetry = new RecordingTelemetry(true, { capture: ['conditions'], when: 'always' });
+      const condition = reads(
+        'workflow.outOfStock',
+        'workflow.card',
+        'metadata.authorization',
+        'metadata.x-client',
+        'vars.token',
+        'request.customerId',
+      );
+      const listener = listenerOf({}, [checked(condition)]);
+      await listener.inject(contextOf(answer().resolve), {
+        ...PLACE,
+        metadata: { authorization: 'Bearer s3cret', 'x-client': 'shop' },
+      });
+
+      expect(readsOf('Responder(refused)')).toEqual({
+        'workflow.outOfStock': true,
+        'workflow.card': '‹sensitive›',
+        'metadata.authorization': 'REDACTED',
+        'metadata.x-client': 'shop',
+        'vars.token': 'REDACTED',
+        'request.customerId': 'c-1',
+      });
+      expect(JSON.stringify(telemetry.spans)).not.toMatch(/s3cret|4111/);
+      // A responder without a condition captures nothing.
+      expect(telemetry.named('Responder(placed)')).toEqual([]);
+    });
+
+    it('records REDACTED, whole, for a condition whose reads are incomplete', async () => {
+      telemetry = new RecordingTelemetry(true, { capture: ['conditions'], when: 'always' });
+      const condition: IResolver = { ...reads('workflow.outOfStock'), readsComplete: false };
+      await listenerOf({}, [checked(condition)]).inject(contextOf(answer().resolve), PLACE);
+
+      expect(readsOf('Responder(refused)')).toBe('REDACTED');
+    });
+
+    it("captures under 'failed' only on a responder's span that answered with the client's status, or failed, also a listener's that replaces an answer", async () => {
+      telemetry = new RecordingTelemetry(true, { capture: ['conditions'] });
+      const inStock = resolverOf(() => Promise.resolve({ outOfStock: false, card: '4111' }));
+      await listenerOf({}, [checked(reads('workflow.outOfStock'))]).inject(contextOf(inStock.resolve), PLACE);
+      expect(telemetry.captureCalls).toBe(1);
+      expect(telemetry.capturesBuilt).toBe(0);
+
+      // A responder that answers FAILED_PRECONDITION, the client's, is
+      // refused, as the route's span is, and captures.
+      telemetry = new RecordingTelemetry(true, { capture: ['conditions'] });
+      await listenerOf({}, [checked(reads('workflow.outOfStock'))]).inject(contextOf(answer().resolve), PLACE);
+      expect(telemetry.named('Responder(refused)')[0]?.refused).toBe(true);
+      expect(readsOf('Responder(refused)')).toEqual({ 'workflow.outOfStock': true });
+
+      telemetry = new RecordingTelemetry(true, { capture: ['conditions'] });
+      const broken: IResolver = {
+        resolve: () => Promise.reject(new Error('no such field')),
+        reads: ['metadata.x-client', 'workflow.card'],
+        readsComplete: true,
+      };
+      const internal = new GrpcResponder({ id: 'internal', condition: broken });
+      const listener = listenerOf({}, [checked(broken)], { responders: [internal] });
+      await listener.inject(contextOf(answer().resolve), { ...PLACE, metadata: { 'x-client': 'shop' } });
+
+      expect(telemetry.named('Responder(refused)')[0]?.failure).toBeDefined();
+      expect(readsOf('Responder(refused)')).toEqual({ 'metadata.x-client': 'shop', 'workflow.card': '‹sensitive›' });
+      // The listener's responder may answer for any route: masked by what
+      // every route's handlers call.
+      expect(readsOf('Responder(internal)')).toEqual({ 'metadata.x-client': 'shop', 'workflow.card': '‹sensitive›' });
+      expect(JSON.stringify(telemetry.spans)).not.toContain('4111');
+    });
+
+    it("keeps nothing while it doesn't capture conditions, or telemetry is off", async () => {
+      for (const recording of [
+        new RecordingTelemetry(true, { capture: ['requests', 'params'], when: 'always' }),
+        new RecordingTelemetry(false, { capture: 'all', when: 'always' }),
+      ]) {
+        telemetry = recording;
+        await listenerOf({}, [checked(reads('workflow.outOfStock'))]).inject(contextOf(answer().resolve), PLACE);
+        expect(recording.spans.some(({ captured }) => captured.some(({ kind }) => kind === 'conditions'))).toBe(false);
+        expect(JSON.stringify(recording.spans)).not.toContain('tessere.condition.reads');
+      }
+    });
   });
 });
 

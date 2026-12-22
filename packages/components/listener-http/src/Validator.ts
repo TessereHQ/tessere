@@ -155,10 +155,17 @@ export class Validator {
    * parts leave it.
    *
    * @param context The execution's values.
+   * @param evaluating Called with the condition and what it reads, just
+   *   before it is evaluated, so that the validator's span can capture what
+   *   it read (OBS-014). Not called when the parts don't pass, nor for a
+   *   validator without a condition.
    * @throws Whatever the condition throws: a condition that can't be
    *   evaluated is a mistake in the script, not in the request.
    */
-  async check(context: ExpressionContext): Promise<ValidatorResult> {
+  async check(
+    context: ExpressionContext,
+    evaluating?: (condition: IResolver, scope: ExpressionContext) => void,
+  ): Promise<ValidatorResult> {
     let request = context.request as HttpRequest;
     const errors: CheckError[] = [];
     for (const { place, key, schema } of this.parts) {
@@ -172,8 +179,12 @@ export class Validator {
     if (errors.length > 0) {
       return { passed: false, errors };
     }
-    if (this.condition !== undefined && !(await this.condition.resolve({ ...context, request }))) {
-      return { passed: false, errors: undefined };
+    if (this.condition !== undefined) {
+      const scope = { ...context, request };
+      evaluating?.(this.condition, scope);
+      if (!(await this.condition.resolve(scope))) {
+        return { passed: false, errors: undefined };
+      }
     }
     return { passed: true, request };
   }

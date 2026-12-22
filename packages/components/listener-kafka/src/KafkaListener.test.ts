@@ -1830,7 +1830,8 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
     });
 
     expect(telemetry.spans[0]?.refused).toBe(false);
-    expect(telemetry.captureCalls).toBe(1);
+    // The message's request, and what its route's condition read.
+    expect(telemetry.captureCalls).toBe(2);
     expect(telemetry.capturesBuilt).toBe(0);
   });
 
@@ -1881,6 +1882,69 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
       });
       expect(recording.captureCalls).toBe(0);
     }
+  });
+
+  describe('conditions', () => {
+    // A condition of the message's type that reads what `reads` says.
+    const reading = (reads: string[], readsComplete = true): IResolver => ({
+      ...ofType('OrderPlaced'),
+      reads,
+      readsComplete,
+    });
+    const tried = async (condition: IResolver, value: unknown = { orderId: 7 }) => {
+      await listener({}, [route('placed', { condition })]).inject(contextOf(resolverOf().resolve), {
+        topic: 'shop.orders',
+        value,
+        headers: HEADERS,
+      });
+      return telemetry.named('Route(placed)')[0]?.attributes['tessere.condition.reads'];
+    };
+
+    it("captures what a route's condition read on its span, a header of OBS-012 and vars as REDACTED, under 'always'", async () => {
+      telemetry = new RecordingTelemetry(true, { capture: ['conditions'], when: 'always' });
+      const reads = await tried(
+        reading(['message.headers.type', 'message.headers.authorization', 'message.value.orderId', 'vars.token']),
+      );
+      expect(JSON.parse(String(reads))).toEqual({
+        'message.headers.type': 'OrderPlaced',
+        'message.headers.authorization': 'REDACTED',
+        'message.value.orderId': 7,
+        'vars.token': 'REDACTED',
+      });
+      expect(String(reads)).not.toContain('s3cret');
+    });
+
+    it('records REDACTED, whole, for a condition whose reads are incomplete', async () => {
+      telemetry = new RecordingTelemetry(true, { capture: ['conditions'], when: 'always' });
+      expect(await tried(reading(['message.value.orderId'], false))).toBe('REDACTED');
+    });
+
+    it("captures what the condition of a route that rejects its message read, under 'failed', and nothing of one that takes it", async () => {
+      telemetry = new RecordingTelemetry(true, { capture: ['conditions'] });
+      expect(await tried(reading(['message.value.orderId']))).toBeUndefined();
+      expect(telemetry.captureCalls).toBe(1);
+      expect(telemetry.capturesBuilt).toBe(0);
+
+      telemetry = new RecordingTelemetry(true, { capture: ['conditions'] });
+      await listener({}, [route('placed', { condition: reading(['message.value.orderId']) })]).inject(
+        contextOf(refusing().resolve),
+        { topic: 'shop.orders', value: { orderId: 7 }, headers: HEADERS },
+      );
+      expect(telemetry.named('Route(placed)')[0]?.attributes['tessere.condition.reads']).toBe(
+        '{"message.value.orderId":7}',
+      );
+    });
+
+    it("keeps nothing while it doesn't capture conditions, or telemetry is off", async () => {
+      for (const recording of [
+        new RecordingTelemetry(true, { capture: ['params', 'calls'], when: 'always' }),
+        new RecordingTelemetry(false, { capture: 'all', when: 'always' }),
+      ]) {
+        telemetry = recording;
+        await tried(reading(['message.value.orderId']));
+        expect(recording.captureCalls).toBe(0);
+      }
+    });
   });
 
   it("puts the values of the listener's map on its span, from the message and the session, and of a route's on the route's span", async () => {

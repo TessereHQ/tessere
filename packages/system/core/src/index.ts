@@ -21,6 +21,7 @@ export * from './Telemetry';
 export * from './TelemetryValues';
 export * from './TelemetryCapture';
 export * from './TracedMaps';
+export * from './TelemetryConditions';
 export * from './RecordingTelemetry';
 export * from './Debugger';
 export * from './RecordingDebugger';

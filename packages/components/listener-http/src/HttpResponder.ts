@@ -79,6 +79,10 @@ export class HttpResponder implements IHttpResponder {
     return this.condition !== undefined;
   }
 
+  getCondition(): IResolver | undefined {
+    return this.condition;
+  }
+
   async matches(context: ExpressionContext): Promise<boolean> {
     return this.condition === undefined ? true : Boolean(await this.condition.resolve(context));
   }

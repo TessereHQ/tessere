@@ -4472,4 +4472,159 @@ describe('detail in traces (OBS-013, OBS-014)', () => {
       expect(off.spans).toEqual([]);
     });
   });
+
+  describe('conditions', () => {
+    // A step whose condition reads the parameters and the login, with a
+    // sensitive password, and a switch on the order's tier.
+    const conditioned = (when: IResolver) => [
+      new DataStep(
+        'login',
+        resolver(() => ({ user: 'ada', password: 'hunter2' })),
+        { result: { schema: login } },
+      ),
+      new DataStep(
+        'checked',
+        resolver(() => 'checked'),
+        { condition: when },
+      ),
+      new SwitchStep(
+        'price',
+        reading(['params.id'], ({ params }) => ((params as { id: number }).id > 2 ? 'gold' : 'silver')),
+        [
+          new SwitchCase(
+            'premium',
+            [
+              new DataStep(
+                undefined as unknown as string,
+                resolver(() => 30),
+              ),
+            ],
+            { equals: 'gold' },
+          ),
+        ],
+      ),
+    ];
+    const reads = (...paths: string[]) =>
+      reading(paths, ({ params, state }) => {
+        const { id } = params as { id: number };
+        const { login: user } = state as { login: { user: string } };
+        return id > 0 && user.user !== '';
+      });
+
+    it("captures what a step's condition read and a switch's value, masked by the schemas, under always", async () => {
+      const telemetry = new RecordingTelemetry(true, { capture: ['conditions'], when: 'always' });
+      await traced(
+        telemetry,
+        conditioned(reads('params.id', 'params.card', 'state.login.user', 'state.login.password')),
+      ).run({ id: 3, card: '4111' }, {});
+      expect(JSON.parse(String(attributesOf(telemetry, 'DataStep(checked)')['tessere.condition.reads']))).toEqual({
+        'params.id': 3,
+        'params.card': '‹sensitive›',
+        'state.login.user': 'ada',
+        'state.login.password': '‹sensitive›',
+      });
+      expect(attributesOf(telemetry, 'SwitchStep(price)')).toMatchObject({ 'tessere.switch.value': 'gold' });
+      // Only the span holds the value, never the step's fields.
+      expect(attributesOf(telemetry, 'SwitchStep(price)')).toMatchObject({ 'tessere.step.case': 'premium' });
+      // A step without a condition captures none.
+      expect(attributesOf(telemetry, 'DataStep(login)')).not.toHaveProperty('tessere.condition.reads');
+      expect(JSON.stringify(telemetry.spans)).not.toContain('hunter2');
+      expect(JSON.stringify(telemetry.spans)).not.toContain('4111');
+    });
+
+    it("masks a switch's value that reads what a schema marks sensitive, and one whose reads are incomplete", async () => {
+      const telemetry = new RecordingTelemetry(true, { capture: ['conditions'], when: 'always' });
+      const switched = (value: IResolver, id: string) =>
+        new SwitchStep(id, value, [
+          new SwitchCase(
+            undefined,
+            [
+              new DataStep(
+                undefined as unknown as string,
+                resolver(() => 1),
+              ),
+            ],
+            { equals: 'x' },
+          ),
+        ]);
+      await traced(telemetry, [
+        switched(
+          reading(['params.card'], ({ params }) => (params as { card: string }).card),
+          'card',
+        ),
+        switched(
+          reading(['params.id'], () => 'x', { readsComplete: false }),
+          'unknown',
+        ),
+      ]).run({ id: 3, card: '4111' }, {});
+      expect(attributesOf(telemetry, 'SwitchStep(card)')).toMatchObject({ 'tessere.switch.value': '‹sensitive›' });
+      expect(attributesOf(telemetry, 'SwitchStep(unknown)')).toMatchObject({ 'tessere.switch.value': 'REDACTED' });
+    });
+
+    it("captures what an AssertStep's assertion read, on its span that fails", async () => {
+      const telemetry = new RecordingTelemetry(true, { capture: ['conditions'] });
+      await expect(
+        traced(telemetry, [
+          new AssertStep(
+            'positive',
+            reading(['params.id'], ({ params }) => (params as { id: number }).id > 5),
+            new Events(store),
+          ),
+        ]).run({ id: 3 }, {}),
+      ).rejects.toThrow(AssertStepError);
+      expect(attributesOf(telemetry, 'AssertStep(positive)')).toMatchObject({
+        'tessere.condition.reads': '{"params.id":3}',
+      });
+    });
+
+    it('records REDACTED, whole, for a condition whose reads are incomplete or unknown', async () => {
+      const telemetry = new RecordingTelemetry(true, { capture: ['conditions'], when: 'always' });
+      await traced(telemetry, [
+        new DataStep(
+          'incomplete',
+          resolver(() => 1),
+          { condition: reading(['params.id'], () => true, { readsComplete: false }) },
+        ),
+        new DataStep(
+          'unknown',
+          resolver(() => 1),
+          { condition: resolver(() => true) },
+        ),
+      ]).run({ id: 3, card: '4111' }, {});
+      expect(attributesOf(telemetry, 'DataStep(incomplete)')).toMatchObject({ 'tessere.condition.reads': 'REDACTED' });
+      expect(attributesOf(telemetry, 'DataStep(unknown)')).toMatchObject({ 'tessere.condition.reads': 'REDACTED' });
+    });
+
+    it('captures what a condition read only on the spans that failed under failed, also a condition that failed', async () => {
+      const telemetry = new RecordingTelemetry(true, { capture: ['conditions'] });
+      await traced(telemetry, conditioned(reads('params.id'))).run({ id: 3 }, {});
+      // The condition and the switch, kept, but built for neither.
+      expect(telemetry.captureCalls).toBe(2);
+      expect(telemetry.capturesBuilt).toBe(0);
+
+      const failing = new RecordingTelemetry(true, { capture: ['conditions'] });
+      await expect(
+        traced(failing, [
+          new DataStep(
+            'broken',
+            resolver(() => 1),
+            { condition: reading(['params.id'], () => 'yes') },
+          ),
+        ]).run({ id: 3 }, {}),
+      ).rejects.toThrow(StepConditionError);
+      expect(attributesOf(failing, 'DataStep(broken)')).toMatchObject({ 'tessere.condition.reads': '{"params.id":3}' });
+    });
+
+    it('keeps nothing while conditions are not captured, or telemetry is off', async () => {
+      const other = new RecordingTelemetry(true, { capture: ['params', 'outputs'], when: 'always' });
+      await traced(other, conditioned(reads('params.id'))).run({ id: 3 }, {});
+      expect(other.spans.some(({ captured }) => captured.some(({ kind }) => kind === 'conditions'))).toBe(false);
+      expect(JSON.stringify(other.spans)).not.toContain('tessere.condition.reads');
+      expect(JSON.stringify(other.spans)).not.toContain('tessere.switch.value');
+
+      const off = new RecordingTelemetry(false, { capture: 'all', when: 'always' });
+      await traced(off, conditioned(reads('params.id'))).run({ id: 3 }, {});
+      expect(off.captureCalls).toBe(0);
+    });
+  });
 });

@@ -20,6 +20,7 @@ import type {
 import {
   blockSpan,
   capture,
+  captureConditionReads,
   capturedBody,
   captures,
   debugName,
@@ -182,6 +183,16 @@ const PASSWORD = 'security.usernameToken.password';
 // with one of them is refused (OBS-014). A Receiver fault is the server's,
 // and one of a code of the service's own is neither.
 const CLIENT_FAULTS: ReadonlySet<string> = new Set(['Sender', 'MustUnderstand', 'VersionMismatch']);
+
+// Marks the span of the responder that answered a call that a route took
+// refused, when it answered with a fault of the client's, as the route's span
+// is (OBS-014): it fails nothing, but what it captures, such as what its
+// condition read, is recorded under `failed`.
+function refuseClientFault(span: ISpan, fault: string | undefined): void {
+  if (fault !== undefined && CLIENT_FAULTS.has(fault)) {
+    refuse(span);
+  }
+}
 
 // What a call or a refused one ends with.
 type Outcome = {
@@ -943,6 +954,43 @@ export class SoapListener implements IListener, IInjectable {
     return this.telemetry.startSpan(named.name, { attributes: named.attributes });
   }
 
+  // Gives a responder's span what its condition read, which it captures
+  // when it ends, if the operator captures conditions and it qualifies
+  // (OBS-014), before the condition is evaluated, so that one that fails is
+  // captured too: masked as a traced value is, REDACTED for what reads an
+  // HTTP header of OBS-012 or the username token's password and, for a
+  // handler's responder, ‹sensitive› for what the Result of what the handler
+  // called marks sensitive, and for a listener-level responder, what any
+  // route's handlers call. Nothing is kept while conditions aren't captured.
+  private captureReads(
+    span: ISpan,
+    responder: SoapResponder,
+    context: Readonly<Record<string, unknown>>,
+    handler?: SoapHandler,
+  ): void {
+    const condition = responder.getCondition();
+    if (condition === undefined || !captures(this.telemetry, 'conditions')) {
+      return;
+    }
+    // What a listener-level responder reads may come from any route, so it
+    // is masked by what every route's handlers call. Worked out only when
+    // the span records what it captured.
+    let called: Callees | undefined;
+    const calledNow = (): Callees =>
+      (called ??= callees(
+        handler === undefined
+          ? this.routes.flatMap((route) => route.getHandlers().map((each) => each.getCall()))
+          : [handler.getCall()],
+      ));
+    captureConditionReads(
+      this.telemetry,
+      span,
+      condition,
+      context,
+      (resolver) => tracedMask(resolver) ?? calledMask(resolver, calledNow()),
+    );
+  }
+
   // Gives the result of a responder's condition on its span, as
   // `tessere.condition`, if it has one (OBS-011).
   private conditionOf(span: ISpan, responder: SoapResponder, holds: boolean): void {
@@ -1139,13 +1187,16 @@ export class SoapListener implements IListener, IInjectable {
       );
       let answered: Pick<Outcome, 'reply' | 'written'>;
       try {
-        const holds = await span.run(() => responder.matches(execution.values()));
+        const values = execution.values();
+        this.captureReads(span, responder, values, handler);
+        const holds = await span.run(() => responder.matches(values));
         this.conditionOf(span, responder, holds);
         if (!holds) {
           span.end();
           continue;
         }
         answered = await span.run(() => this.answer(run, responder));
+        refuseClientFault(span, answered.written.fault);
         span.end();
       } catch (error) {
         span.fail(error);
@@ -1315,7 +1366,9 @@ export class SoapListener implements IListener, IInjectable {
   // call that none of its handlers answers, or a refused call of its
   // operation, or the call's, for a call that no route takes. It is named as
   // the responder, without `@`, with the result of its condition. A fault
-  // the listener gives itself, with no block, has none.
+  // the listener gives itself, with no block, has none. For a call that a
+  // route took, a replacement that answers with a fault of the client's has
+  // its span refused, as the route's is (OBS-014).
   private async replaced(
     run: Run,
     name: BuiltInFault,
@@ -1331,13 +1384,18 @@ export class SoapListener implements IListener, IInjectable {
     run.execution.set('problems', problems);
     const span = this.startBlock(override, 'Responder', responder, override.getSource(), false);
     try {
-      const holds = await span.run(() => override.matches(run.execution.values()));
+      const values = run.execution.values();
+      this.captureReads(span, override, values);
+      const holds = await span.run(() => override.matches(values));
       this.conditionOf(span, override, holds);
       if (!holds) {
         span.end();
         return own;
       }
       const answered = await span.run(() => this.answer(run, override, fault));
+      if (run.fields.route !== undefined) {
+        refuseClientFault(span, answered.written.fault);
+      }
       span.end();
       return { event: own.event, data: { ...own.data, responder }, ...answered, source: override.getSource() };
     } catch (error) {

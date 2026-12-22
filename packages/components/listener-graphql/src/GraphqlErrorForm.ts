@@ -71,6 +71,14 @@ export class GraphqlErrorForm {
     return this.options.source;
   }
 
+  /**
+   * Its condition, whose reads its span captures under `conditions`
+   * (OBS-014). Undefined for one without, which always answers.
+   */
+  getCondition(): IResolver | undefined {
+    return this.options.condition;
+  }
+
   /** Whether it answers whatever the field's values: it has no condition. */
   isUnconditional(): boolean {
     return this.options.condition === undefined;

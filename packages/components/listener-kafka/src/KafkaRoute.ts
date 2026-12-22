@@ -144,6 +144,15 @@ export class KafkaRoute {
     return this.options.traced;
   }
 
+  /**
+   * Its condition, whose reads its span captures under `conditions`
+   * (OBS-014). Undefined for one without, which takes every message of its
+   * topic.
+   */
+  getCondition(): IResolver | undefined {
+    return this.options.condition;
+  }
+
   /** Whether it has a condition: one without takes every message of its topic. */
   hasCondition(): boolean {
     return this.options.condition !== undefined;

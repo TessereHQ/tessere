@@ -2773,7 +2773,8 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
     expect((await postTo(url, { query: ORDER_QUERY, variables: { id: 'o-17' } })).status).toBe(200);
 
     expect(telemetry.spans[0]?.refused).toBe(false);
-    expect(telemetry.captureCalls).toBe(1);
+    // The request's, and what the condition of the error it tried read.
+    expect(telemetry.captureCalls).toBe(2);
     expect(telemetry.capturesBuilt).toBe(0);
   });
 
@@ -3035,6 +3036,162 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
       { 'tessere.block.type': 'GraphqlListener', 'tessere.block.id': 'api', 'tessere.traced.name': 'client' },
     ]);
     expect(telemetry.spans.every(({ failure }) => failure === undefined)).toBe(true);
+  });
+
+  describe("what an error's condition read (OBS-014)", () => {
+    // get-order's result, the order, whose total is sensitive.
+    const target: IWorkflow = {
+      getId: () => 'get-order',
+      getDescription: () => undefined,
+      getSignature: () => ({
+        id: 'get-order',
+        result: {
+          type: 'object',
+          properties: [
+            { name: 'id', schema: { type: 'string' } },
+            { name: 'total', schema: { type: 'number', sensitive: true } },
+          ],
+        },
+      }),
+      run: () => Promise.resolve({}),
+    };
+    // Query.order, which calls get-order and answers with the error `found`
+    // when its condition, which reads `reads`, gives true.
+    const answering = (condition: IResolver) =>
+      new GraphqlResolver('order', {
+        workflow: new WorkflowCall('get-order', undefined, undefined, target),
+        errors: [new GraphqlErrorForm({ id: 'found', condition, message: expr(() => 'Found'), code: 'FOUND' })],
+        value: expr(() => ORDER),
+      });
+    const order = () => contextOf(resolverOf(() => Promise.resolve(ORDER)).resolve);
+    const READS = [
+      'workflow.total',
+      'workflow.id',
+      'args.id',
+      'vars.token',
+      'request.headers.authorization',
+      'request.headers.x-client',
+    ];
+
+    it("captures it on the error's span, masked by the call's Result, vars and the headers of OBS-012, under 'always'", async () => {
+      telemetry = new RecordingTelemetry(true, { capture: ['conditions'], when: 'always' });
+      const url = await startedOf(
+        listenerOf(
+          {},
+          { queries: [answering(reading(READS, (values) => (values as Values).workflow?.id === 'o-17'))] },
+        ),
+        order(),
+      );
+      await post(url, { query: '{ order(id: 1) { id } }' }, { authorization: 'Bearer s3cret', 'x-client': 'shop' });
+
+      const [found] = telemetry.named('Error(found)');
+      expect(JSON.parse(String(found?.attributes['tessere.condition.reads']))).toEqual({
+        'workflow.total': SENSITIVE_MASK,
+        'workflow.id': 'o-17',
+        'args.id': '1',
+        'vars.token': 'REDACTED',
+        'request.headers.authorization': 'REDACTED',
+        'request.headers.x-client': 'shop',
+      });
+      expect(found?.captured.map(({ kind }) => kind)).toEqual(['conditions']);
+      expect(JSON.stringify(telemetry.spans)).not.toContain('s3cret');
+      expect(JSON.stringify(telemetry.spans)).not.toContain('12.5');
+    });
+
+    it('records REDACTED, whole, for a condition whose reads are incomplete', async () => {
+      telemetry = new RecordingTelemetry(true, { capture: ['conditions'], when: 'always' });
+      const incomplete: IResolver = { ...reading(['args.id'], () => true), readsComplete: false };
+      await listenerOf({}, { queries: [answering(incomplete)] }).inject(order(), { query: '{ order(id: 1) { id } }' });
+
+      expect(telemetry.named('Error(found)')[0]?.attributes['tessere.condition.reads']).toBe('REDACTED');
+    });
+
+    it("captures it once for the span that a field's items share, the first item's", async () => {
+      telemetry = new RecordingTelemetry(true, { capture: ['conditions'], when: 'always' });
+      const customer = new GraphqlResolver('customer', {
+        errors: [
+          new GraphqlErrorForm({
+            id: 'none',
+            condition: reading(['parent.id'], () => false),
+            message: expr(() => 'None'),
+          }),
+        ],
+        value: expr(() => ({ id: 'c-1', name: 'Ada' })),
+      });
+      const orders = valued('orders', () => [ORDER, { ...ORDER, id: 'o-18' }]);
+      await listenerOf({}, { queries: [orders], types: [new GraphqlType('Order', [customer])] }).inject(
+        contextOf(shop().resolve),
+        { query: '{ orders { customer { name } } }' },
+      );
+
+      const spans = telemetry.named('Error(none)');
+      expect(spans).toHaveLength(1);
+      expect(spans[0]?.attributes['tessere.condition.reads']).toBe('{"parent.id":"o-17"}');
+      expect(telemetry.captureCalls).toBe(1);
+    });
+
+    it("masks what an error of the listener's reads by what any call may give back", async () => {
+      telemetry = new RecordingTelemetry(true, { capture: ['conditions'], when: 'always' });
+      const broken = new GraphqlResolver('order', {
+        workflow: new WorkflowCall('get-order', undefined, undefined, target),
+        value: failing('x'),
+      });
+      const internal = new GraphqlErrorForm({
+        id: 'internal',
+        condition: reading(['workflow.total', 'workflow.id'], () => true),
+        code: 'BROKEN',
+      });
+      await listenerOf({}, { queries: [broken], errors: [internal] }).inject(order(), {
+        query: '{ order(id: 1) { id } }',
+      });
+
+      expect(telemetry.named('Error(internal)')[0]?.attributes['tessere.condition.reads']).toBe(
+        `{"workflow.total":"${SENSITIVE_MASK}","workflow.id":"o-17"}`,
+      );
+    });
+
+    it("captures it under 'failed' only on an error's span that answered the field, refused, or failed, such as one whose condition fails", async () => {
+      telemetry = new RecordingTelemetry(true, { capture: ['conditions'] });
+      await listenerOf({}, { queries: [answering(reading(['args.id'], () => false))] }).inject(order(), {
+        query: '{ order(id: 1) { id } }',
+      });
+      expect(telemetry.captureCalls).toBe(1);
+      expect(telemetry.capturesBuilt).toBe(0);
+
+      // An error that answers the field is the client's: its span is
+      // refused, as the field's is, and captures.
+      telemetry = new RecordingTelemetry(true, { capture: ['conditions'] });
+      await listenerOf({}, { queries: [answering(reading(['args.id'], () => true))] }).inject(order(), {
+        query: '{ order(id: 1) { id } }',
+      });
+      const [answered] = telemetry.named('Error(found)');
+      expect(answered?.refused).toBe(true);
+      expect(answered?.failure).toBeUndefined();
+      expect(answered?.attributes['tessere.condition.reads']).toBe('{"args.id":"1"}');
+
+      telemetry = new RecordingTelemetry(true, { capture: ['conditions'] });
+      const broken: IResolver = {
+        ...reading(['args.id'], () => true),
+        resolve: () => Promise.reject(new Error('broken')),
+      };
+      await listenerOf({}, { queries: [answering(broken)] }).inject(order(), { query: '{ order(id: 1) { id } }' });
+      const [found] = telemetry.named('Error(found)');
+      expect(found?.failure).toBeDefined();
+      expect(found?.attributes['tessere.condition.reads']).toBe('{"args.id":"1"}');
+    });
+
+    it("keeps nothing while it doesn't capture conditions, or telemetry is off", async () => {
+      for (const recording of [
+        new RecordingTelemetry(true, { capture: ['params', 'calls'], when: 'always' }),
+        new RecordingTelemetry(false, { capture: 'all', when: 'always' }),
+      ]) {
+        telemetry = recording;
+        await listenerOf({}, { queries: [answering(reading(['args.id'], () => true))] }).inject(order(), {
+          query: '{ order(id: 1) { id } }',
+        });
+        expect(recording.captureCalls).toBe(0);
+      }
+    });
   });
 
   it('evaluates no map while telemetry is off (OBS-006)', async () => {

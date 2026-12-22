@@ -71,7 +71,7 @@ export type OpenTelemetryOptions = {
    * The kinds of values that spans capture (OBS-014): their names, separated
    * by commas, as `%env(TESSERE_TELEMETRY_CAPTURE)%` gives them, or a list,
    * in any case, with `all` for every kind the engine implements: `params`,
-   * `results`, `outputs`, `calls`, `requests` and `prompts`, which is
+   * `results`, `outputs`, `calls`, `requests`, `conditions` and `prompts`, which is
    * experimental, as OpenTelemetry's conventions for generative AI are. None
    * by default. A kind the engine
    * doesn't implement fails the start.
@@ -213,7 +213,15 @@ const NO_SECRETS = new Secrets([]);
 // The kinds of values the engine captures, which `all` means: those whose
 // components capture them. A kind is added once components capture it, so
 // that one that captures nothing yet is refused, not silently empty.
-const CAPTURED_KINDS: readonly CaptureKind[] = ['params', 'results', 'outputs', 'calls', 'requests', 'prompts'];
+const CAPTURED_KINDS: readonly CaptureKind[] = [
+  'params',
+  'results',
+  'outputs',
+  'calls',
+  'requests',
+  'conditions',
+  'prompts',
+];
 
 // The variables by which OpenTelemetry's instrumentations for generative AI
 // capture a model's messages, which Tessere's spans don't read: they capture

@@ -7,6 +7,7 @@ import type {
   ISpan,
   ITelemetry,
   LogLevel,
+  ReadsMask,
   Problem,
   Schema,
   SchemaFormats,
@@ -16,6 +17,7 @@ import {
   APP_LOG_LEVEL,
   blockSpan,
   capture,
+  captureConditionReads,
   captures,
   DomainError,
   NOOP_DEBUGGER,
@@ -23,6 +25,8 @@ import {
   NOOP_TELEMETRY,
   ScopeKey,
   SENSITIVE_MASK,
+  SWITCH_VALUE,
+  readValue,
 } from '@tessere/core';
 import { checkValue, redact, toData } from '@tessere/schema';
 import type {
@@ -427,8 +431,15 @@ export class StepRunner implements IStepRunner {
   }
 
   // Whether a step is to run: it has no condition, or its condition gives
-  // `true`, which its span says (OBS-011). `id` names the step in the error.
+  // `true`, which its span says (OBS-011), and captures what it read, or
+  // what an assertion the step evaluates itself reads, when the span ends,
+  // if the operator captures conditions and the span qualifies (OBS-014):
+  // also when the condition fails. `id` names the step in the error.
   private async holds(step: IStep, context: StepContext, id: string, span: ISpan): Promise<boolean> {
+    const resolver = step.getCondition?.() ?? step.getAssertion?.();
+    if (resolver !== undefined && captures(this.telemetry, 'conditions')) {
+      captureConditionReads(this.telemetry, span, resolver, context, this.readsMask(step));
+    }
     const held = await condition(step, context, id);
     if (held === undefined) {
       return true;
@@ -447,6 +458,15 @@ export class StepRunner implements IStepRunner {
     if (begun.fields !== undefined && span.isRecording()) {
       span.setAttributes(chosen(begun.fields));
     }
+    // The value a switch switched on, which only its span captures, when it
+    // ends, if the operator captures conditions and it qualifies (OBS-014),
+    // masked by what its expression reads. Nothing is kept otherwise.
+    const { switched } = begun;
+    if (switched !== undefined && captures(this.telemetry, 'conditions') && span.isRecording()) {
+      capture(span, 'conditions', () => ({
+        [SWITCH_VALUE]: readValue(switched.by, switched.value, this.readsMask(step)),
+      }));
+    }
     if (this.debug.enabled) {
       await this.debug.point({
         name: 'step',
@@ -456,6 +476,14 @@ export class StepRunner implements IStepRunner {
       });
     }
     return begun;
+  }
+
+  // The mask of what a step's expressions read, as its span captures it
+  // under conditions: as its traced values are masked, ‹sensitive› where a
+  // schema marks what they read sensitive (OBS-015). None without the
+  // workflow's traced values, which know its schemas.
+  private readsMask(step: IStep): ReadsMask | undefined {
+    return this.traced?.readsMask(step);
   }
 
   // The span of a step, beneath the current one, named as the script writes

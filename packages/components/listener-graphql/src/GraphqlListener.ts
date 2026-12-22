@@ -26,6 +26,7 @@ import {
   blockSpan,
   capture,
   capturedBody,
+  captureConditionReads,
   captures,
   debugName,
   headerAttributes,
@@ -449,6 +450,9 @@ export class GraphqlListener implements IListener, IInjectable {
   // The spans of fields whose traced map a request has recorded: once, for
   // its first value, since its values share the span.
   private readonly tracedFields = new WeakSet<SharedSpan>();
+  // The spans of errors that the items of a field share, whose condition's
+  // reads one item has given to capture already (OBS-014).
+  private readonly conditionsCaptured = new WeakSet<SharedSpan>();
   private queries: readonly GraphqlResolver[] = [];
   private mutations: readonly GraphqlResolver[] = [];
   private types: readonly GraphqlType[] = [];
@@ -1561,21 +1565,86 @@ export class GraphqlListener implements IListener, IInjectable {
   // Tries an error for an item, in its span: whether its condition holds,
   // which the span gives as `tessere.condition` if it has one, and, if it
   // does, the answer it gives. One whose expressions fail fails its span.
+  // What its condition reads, `called` gives what its scope's `workflow`,
+  // `agent` and `parent` may hold, by which they are masked.
   private tryError(
     form: GraphqlErrorForm,
     tried: SharedSpan | undefined,
     state: RequestState,
     values: FieldValues,
+    called: () => Callees,
     replaced?: { readonly message: string; readonly code: string },
   ): Promise<GraphqlFieldAnswer | undefined> {
     return this.within(state, tried, async () => {
       const scope = this.scope(state, values);
+      this.captureReads(form, tried, scope, called);
       const holds = await form.matches(scope);
       if (!form.isUnconditional()) {
         tried?.holds(holds);
       }
       return holds ? await form.answer(scope, replaced) : undefined;
     });
+  }
+
+  // Gives an error's span what its condition read, as
+  // `tessere.condition.reads`, which it builds when it ends, if the operator
+  // captures conditions and it qualifies (OBS-014): once for the items of a
+  // field that share the span, the first item's, as its traced values are
+  // evaluated once. Masked as a field's traced values are: a header of
+  // OBS-012 as REDACTED, and what the Result of a workflow or an agent that
+  // its scope's `workflow`, `agent` or `parent` may hold, which `called`
+  // gives, marks sensitive as ‹sensitive›. Nothing is kept otherwise.
+  private captureReads(
+    form: GraphqlErrorForm,
+    tried: SharedSpan | undefined,
+    scope: Readonly<Record<string, unknown>>,
+    called: () => Callees,
+  ): void {
+    const condition = form.getCondition();
+    if (
+      condition === undefined ||
+      tried === undefined ||
+      this.conditionsCaptured.has(tried) ||
+      !captures(this.telemetry, 'conditions')
+    ) {
+      return;
+    }
+    this.conditionsCaptured.add(tried);
+    let known: Callees | undefined;
+    captureConditionReads(
+      this.telemetry,
+      tried.span,
+      condition,
+      scope,
+      (resolver) => headerMasked(resolver) ?? calledMask(resolver, (known ??= called())),
+    );
+  }
+
+  // What the scope of an error of a resolver or a handler may hold of what
+  // a call gave back: its call's result, as `workflow` or `agent`, and, for
+  // a field of an object type, `field` being its coordinate, such as
+  // `Order.customer`, what its parent may hold.
+  private calleesOf(call: WorkflowCall | undefined, field: string): Callees {
+    const [type = ''] = field.split('.', 1);
+    return { ...callees([call]), parent: this.parentsOf(type) };
+  }
+
+  // What the scope of an error of the listener's, which replaces its own
+  // and which any field may reach, may hold of what a call gave back: the
+  // results of every resolver's and handler's calls, and what the parent of
+  // any field may hold.
+  private anyCallees(): Callees {
+    this.parents ??= this.parentSignatures();
+    const resolvers = [...this.byField.values()];
+    return {
+      ...callees(
+        resolvers.flatMap((resolver) => [
+          resolver.getCall(),
+          ...resolver.getHandlers().map((handler) => handler.getCall()),
+        ]),
+      ),
+      parent: [...this.parents.values()].flat(),
+    };
   }
 
   // Emits one of the listener's own events in the request's span, whose
@@ -1654,7 +1723,9 @@ export class GraphqlListener implements IListener, IInjectable {
         result = await this.run(call, state, values, called, field);
         values[call.kind] = result;
       }
-      await this.tryErrors(resolver.getErrors(), state, values, called, field);
+      await this.tryErrors(resolver.getErrors(), state, values, called, field, () =>
+        this.calleesOf(resolver.getCall(), ids.field),
+      );
       let value: unknown;
       try {
         value = await resolver.getValue(this.scope(state, values), result);
@@ -1724,7 +1795,9 @@ export class GraphqlListener implements IListener, IInjectable {
       values.vars = { ...values.vars, ...Object.fromEntries(given) };
       own.vars = values.vars;
     }
-    await this.tryErrors(handler.getErrors(), state, own, ids, tried);
+    await this.tryErrors(handler.getErrors(), state, own, ids, tried, () =>
+      this.calleesOf(call, typeof fields.field === 'string' ? fields.field : ''),
+    );
   }
 
   // Runs the call of a resolver or a handler, with the parameters it maps
@@ -1786,13 +1859,14 @@ export class GraphqlListener implements IListener, IInjectable {
     values: FieldValues,
     ids: Readonly<Record<string, unknown>>,
     holder: SharedSpan | undefined,
+    called: () => Callees,
   ): Promise<void> {
     for (const form of errors) {
       const errorId = form.getId();
       const tried = this.tried(state, holder, form, 'Error', errorId, form.getSource(), this.errors.has(form));
       let answer: GraphqlFieldAnswer | undefined;
       try {
-        answer = await this.tryError(form, tried, state, values);
+        answer = await this.tryError(form, tried, state, values, called);
       } catch (error) {
         await this.failed(form.getSource(), state, values, error);
         throw await this.fail(
@@ -1804,6 +1878,12 @@ export class GraphqlListener implements IListener, IInjectable {
         );
       }
       if (answer !== undefined) {
+        // The error that answers the field is a refusal, the client's fault,
+        // as the field's span is (OBS-014): its span, which the field's items
+        // share, captures what its condition read under `failed`.
+        if (tried !== undefined && !state.signal.aborted) {
+          refuse(tried.span);
+        }
         throw new FieldAnswer(answer.message, answer.extensions, form.getSource(), undefined, true);
       }
     }
@@ -1899,7 +1979,7 @@ export class GraphqlListener implements IListener, IInjectable {
     }
     const tried = this.tried(state, holder, override, 'Error', id, override.getSource(), false);
     try {
-      const answer = await this.tryError(override, tried, state, values, plain);
+      const answer = await this.tryError(override, tried, state, values, () => this.anyCallees(), plain);
       if (answer === undefined) {
         return own;
       }

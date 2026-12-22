@@ -1102,6 +1102,143 @@ describe('detail in traces (OBS-013, OBS-014)', () => {
     });
   });
 
+  describe('conditions', () => {
+    // A command that calls a workflow whose Result marks `account`
+    // sensitive, with an output whose condition is `condition`.
+    const quoting = (condition: IResolver) => {
+      const quote: IWorkflow = {
+        getId: () => 'quote-shipping',
+        getDescription: () => undefined,
+        getSignature: () => ({
+          id: 'quote-shipping',
+          result: {
+            type: 'object',
+            properties: [
+              { name: 'cost', schema: { type: 'number' } },
+              { name: 'account', schema: { type: 'string', sensitive: true } },
+            ],
+          },
+        }),
+        run: () => Promise.resolve({}),
+      };
+      return new Command('quote', {
+        ...quoteOptions([new Output({ id: 'done', condition, stdout: expr(() => 'Done') })]),
+        workflow: new WorkflowCall('quote-shipping', undefined, undefined, quote),
+      });
+    };
+    const reading = (
+      reads: string[],
+      value: (context: Record<string, unknown>) => unknown = () => true,
+      readsComplete = true,
+    ) => ({
+      ...expr(value),
+      reads,
+      readsComplete,
+    });
+    const quoted = contextOf(resolverOf(() => Promise.resolve({ cost: 9.85, account: 'NL91' })).resolve);
+    const readsOf = (telemetry: RecordingTelemetry) =>
+      telemetry.named('Output(done)')[0]?.attributes['tessere.condition.reads'];
+
+    it("captures what an output's condition read on its span, masked by the Result of what the command calls, and vars as REDACTED", async () => {
+      const telemetry = new RecordingTelemetry(true, { capture: ['conditions'], when: 'always' });
+      const { app } = appOf(
+        [quoting(reading(['workflow.cost', 'workflow.account', 'command.arguments.country', 'vars.token']))],
+        {
+          telemetry,
+        },
+      );
+      await run(app, ['quote', '--country', 'NL'], quoted);
+      expect(JSON.parse(String(readsOf(telemetry)))).toEqual({
+        'workflow.cost': 9.85,
+        'workflow.account': '‹sensitive›',
+        'command.arguments.country': 'NL',
+        'vars.token': 'REDACTED',
+      });
+      expect(JSON.stringify(telemetry.spans)).not.toContain('NL91');
+    });
+
+    it('records REDACTED, whole, for a condition whose reads are incomplete', async () => {
+      const telemetry = new RecordingTelemetry(true, { capture: ['conditions'], when: 'always' });
+      const { app } = appOf([quoting(reading(['workflow.cost'], () => true, false))], { telemetry });
+      await run(app, ['quote', '--country', 'NL'], quoted);
+      expect(readsOf(telemetry)).toBe('REDACTED');
+    });
+
+    it("captures what a condition read only on an output that fails, under 'failed'", async () => {
+      const telemetry = new RecordingTelemetry(true, { capture: ['conditions'] });
+      const { app } = appOf([quoting(reading(['workflow.cost']))], { telemetry });
+      await run(app, ['quote', '--country', 'NL'], quoted);
+      expect(readsOf(telemetry)).toBeUndefined();
+      expect(telemetry.captureCalls).toBe(1);
+      expect(telemetry.capturesBuilt).toBe(0);
+
+      const failing = new RecordingTelemetry(true, { capture: ['conditions'] });
+      const broken = reading(['workflow.cost'], () => {
+        throw new Error('no such value');
+      });
+      const { app: other } = appOf([quoting(broken)], { telemetry: failing });
+      await run(other, ['quote', '--country', 'NL'], quoted);
+      expect(readsOf(failing)).toBe('{"workflow.cost":9.85}');
+    });
+
+    it("refuses the span of the failed output written for a command that refused its arguments, which captures what its condition read under 'failed'", async () => {
+      // An Output(failed) whose condition reads the error's code.
+      const failedOutput = () =>
+        new Output({
+          id: 'failed',
+          condition: reading(['error.code'], () => true),
+          stderr: expr(() => 'Refused'),
+          exitCode: 2,
+        });
+      const refused = new RecordingTelemetry(true, { capture: ['conditions'] });
+      const { app } = appOf([new Command('quote', quoteOptions([failedOutput()]))], { telemetry: refused });
+      const refusing = resolverOf(() =>
+        Promise.reject(new WorkflowParamsError('quote-shipping', [{ path: '/weight', message: 'must be a number' }])),
+      );
+      await run(app, ['quote', '--country', 'NL', '-w', 'heavy'], contextOf(refusing.resolve));
+      const [written] = refused.named('Output(failed)');
+      expect(written?.refused).toBe(true);
+      expect(written?.failure).toBeUndefined();
+      expect(written?.attributes['tessere.condition.reads']).toBe('{"error.code":"WORKFLOW_INVALID_PARAMS"}');
+
+      // A run that merely failed fails the command, not the output, which
+      // captures nothing under 'failed', as before.
+      const failed = new RecordingTelemetry(true, { capture: ['conditions'] });
+      const { app: other } = appOf([new Command('quote', quoteOptions([failedOutput()]))], { telemetry: failed });
+      await run(
+        other,
+        ['quote', '--country', 'NL'],
+        contextOf(resolverOf(() => Promise.reject(new Error('down'))).resolve),
+      );
+      const [output] = failed.named('Output(failed)');
+      expect(output?.refused).toBe(false);
+      expect(output?.attributes['tessere.condition.reads']).toBeUndefined();
+      expect(failed.capturesBuilt).toBe(0);
+
+      // Nothing is kept while conditions aren't captured.
+      const off = new RecordingTelemetry(true, { capture: ['params'] });
+      const { app: quiet } = appOf([new Command('quote', quoteOptions([failedOutput()]))], { telemetry: off });
+      await run(quiet, ['quote', '--country', 'NL', '-w', 'heavy'], contextOf(refusing.resolve));
+      expect(off.named('Output(failed)')[0]?.attributes['tessere.condition.reads']).toBeUndefined();
+      expect(off.spans.some(({ captured }) => captured.some(({ kind }) => kind === 'conditions'))).toBe(false);
+    });
+
+    it("keeps nothing while it doesn't capture conditions, or telemetry is off", async () => {
+      for (const telemetry of [
+        new RecordingTelemetry(true, { capture: ['params', 'results'], when: 'always' }),
+        new RecordingTelemetry(false, { capture: 'all', when: 'always' }),
+      ]) {
+        const { app } = appOf([quoting(reading(['workflow.cost']))], { telemetry });
+        await run(app, ['quote', '--country', 'NL'], quoted);
+        expect(telemetry.spans.some(({ captured }) => captured.some(({ kind }) => kind === 'conditions'))).toBe(false);
+      }
+      const off = new RecordingTelemetry(false, { capture: 'all', when: 'always' });
+      const { app } = appOf([quoting(reading(['workflow.cost']))], { telemetry: off });
+      await run(app, ['quote', '--country', 'NL'], quoted);
+      expect(off.captureCalls).toBe(0);
+    });
+  });
+
   it('evaluates a map when the run failed too, with the error', async () => {
     const command = new Command('quote', {
       ...quoteOptions(),

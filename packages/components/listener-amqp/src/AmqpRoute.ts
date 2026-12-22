@@ -129,6 +129,15 @@ export class AmqpRoute {
     return this.options.traced;
   }
 
+  /**
+   * Its condition, whose reads its span captures under `conditions`
+   * (OBS-014). Undefined for one without, which takes every message of its
+   * address.
+   */
+  getCondition(): IResolver | undefined {
+    return this.options.condition;
+  }
+
   /** Whether it has a condition: one without takes every message of its address. */
   hasCondition(): boolean {
     return this.options.condition !== undefined;

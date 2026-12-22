@@ -1,4 +1,4 @@
-import type { ExpressionContext, SourceLocation } from '@tessere/core';
+import type { ExpressionContext, IResolver, SourceLocation } from '@tessere/core';
 
 /**
  * An incoming request, as expressions read it through `request` (LHTTP-004).
@@ -41,6 +41,13 @@ export interface IHttpResponder {
    * without, which always answers.
    */
   hasCondition?(): boolean;
+  /**
+   * Its condition, which `matches` evaluates with the execution's values,
+   * so that its span can capture what it read (OBS-014). Undefined, or not
+   * implemented, for one without, or one whose condition isn't an
+   * expression the listener can show.
+   */
+  getCondition?(): IResolver | undefined;
   /** @param context The execution's values. */
   matches(context: ExpressionContext): Promise<boolean>;
   /**

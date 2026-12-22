@@ -20,6 +20,7 @@ import type {
 import {
   blockSpan,
   capture,
+  captureConditionReads,
   capturedBody,
   captures,
   debugName,
@@ -568,7 +569,7 @@ export class GrpcListener implements IListener, IInjectable {
           const outcome =
             route === undefined
               ? await this.outcome(span, method, fields, execution, () =>
-                  this.builtIn('UNIMPLEMENTED', method, execution, 'request.unmatched', fields),
+                  this.builtIn('UNIMPLEMENTED', method, execution, 'request.unmatched', fields, false),
                 )
               : // A call that a route takes is a debug frame of its own, at
                 // the route, on a thread named after its method (DBG-011).
@@ -760,6 +761,43 @@ export class GrpcListener implements IListener, IInjectable {
     return this.telemetry.startSpan(named.name, { attributes: named.attributes });
   }
 
+  // Gives a responder's span what its condition read, which it captures
+  // when it ends, if the operator captures conditions and it qualifies
+  // (OBS-014), before the condition is evaluated, so that one that fails is
+  // captured too: masked as a traced value is, REDACTED for what reads a
+  // header of OBS-012 and, for a handler's responder, ‹sensitive› for what
+  // the Result of what the handler called marks sensitive, and for a
+  // listener-level responder, what any route's handlers call. Nothing is
+  // kept while conditions aren't captured.
+  private captureReads(
+    span: ISpan,
+    responder: GrpcResponder,
+    context: Readonly<Record<string, unknown>>,
+    handler?: GrpcHandler,
+  ): void {
+    const condition = responder.getCondition();
+    if (condition === undefined || !captures(this.telemetry, 'conditions')) {
+      return;
+    }
+    // What a listener-level responder reads may come from any route, so it
+    // is masked by what every route's handlers call. Worked out only when
+    // the span records what it captured.
+    let called: Callees | undefined;
+    const calledNow = (): Callees =>
+      (called ??= callees(
+        handler === undefined
+          ? this.routes.flatMap((route) => route.getHandlers().map((each) => each.getCall()))
+          : [handler.getCall()],
+      ));
+    captureConditionReads(
+      this.telemetry,
+      span,
+      condition,
+      context,
+      (resolver) => headerMasked(resolver) ?? calledMask(resolver, calledNow()),
+    );
+  }
+
   // Gives the result of a responder's condition on its span, as
   // `tessere.condition`, if it has one (OBS-011).
   private conditionOf(span: ISpan, responder: GrpcResponder, holds: boolean): void {
@@ -897,13 +935,18 @@ export class GrpcListener implements IListener, IInjectable {
       );
       let answered: Answered;
       try {
-        const holds = await span.run(() => responder.matches(execution.values()));
+        const values = execution.values();
+        this.captureReads(span, responder, values, handler);
+        const holds = await span.run(() => responder.matches(values));
         this.conditionOf(span, responder, holds);
         if (!holds) {
           span.end();
           continue;
         }
         answered = await span.run(() => this.answer(responder, method, execution, 'OK'));
+        if (isRefusal(answered.answer.status)) {
+          refuse(span);
+        }
         span.end();
       } catch (error) {
         span.fail(error);
@@ -1046,13 +1089,16 @@ export class GrpcListener implements IListener, IInjectable {
   // call that none of its handlers answers, or whose message can't be read,
   // or the call's, for a call that no route takes. It is named as the
   // responder, without `@`, with the result of its condition. An answer the
-  // listener gives itself, with no block, has none.
+  // listener gives itself, with no block, has none. For a call that a route
+  // took, `routed`, a replacement that answers with a status that is the
+  // client's has its span refused, as the route's is (OBS-014).
   private async builtIn(
     status: StatusName,
     method: GrpcMethod,
     execution: Execution,
     event: Outcome['event'],
     data: Record<string, unknown>,
+    routed = true,
   ): Promise<Outcome> {
     const override = this.overrides.get(status);
     if (override === undefined) {
@@ -1061,13 +1107,18 @@ export class GrpcListener implements IListener, IInjectable {
     const responder = override.getId();
     const span = this.startBlock(override, 'Responder', responder, override.getSource(), false);
     try {
-      const holds = await span.run(() => override.matches(execution.values()));
+      const values = execution.values();
+      this.captureReads(span, override, values);
+      const holds = await span.run(() => override.matches(values));
       this.conditionOf(span, override, holds);
       if (!holds) {
         span.end();
         return { event, data, ...plainAnswer(status) };
       }
       const answered = await span.run(() => this.answer(override, method, execution, status));
+      if (routed && isRefusal(answered.answer.status)) {
+        refuse(span);
+      }
       span.end();
       return { event, data: { ...data, responder }, ...answered, source: override.getSource() };
     } catch (error) {

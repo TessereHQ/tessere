@@ -8,8 +8,10 @@ import type {
   IEventEmitter,
   ILogger,
   IResolver,
+  IWorkflow,
   ListenerContext,
   LogInput,
+  Schema,
   Session,
   SourceLocation,
   WorkflowRequest,
@@ -1860,7 +1862,8 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
     expect(await listenerOf().inject(answering({ orderId: '1' }), PLACING)).toMatchObject({ status: 200 });
 
     expect(telemetry.spans[0]?.refused).toBe(false);
-    expect(telemetry.captureCalls).toBe(1);
+    // The call's requests, and what its responder's condition read.
+    expect(telemetry.captureCalls).toBe(2);
     expect(telemetry.capturesBuilt).toBe(0);
   });
 
@@ -2052,6 +2055,125 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
     await listenerOf({}, [route], { traced: { client: counting } }).inject(answering({ orderId: '1' }), PLACING);
     expect(evaluated).toBe(0);
     expect(telemetry.spans).toEqual([]);
+  });
+
+  describe('conditions', () => {
+    // A workflow whose Result marks the card sensitive, and a responder whose
+    // condition reads what it gave, HTTP headers, the password, vars and the
+    // request.
+    const PAID: Schema = {
+      type: 'object',
+      properties: [
+        { name: 'missing', schema: { type: 'string' } },
+        { name: 'card', schema: { type: 'string', sensitive: true } },
+      ],
+    };
+    const paid: IWorkflow = {
+      getId: () => 'place-order',
+      getDescription: () => undefined,
+      getSignature: () => ({ id: 'place-order', result: PAID }),
+      run: () => Promise.resolve({}),
+    };
+    const checked = (condition: IResolver) =>
+      new SoapRoute('place', 'PlaceOrder', [
+        new SoapHandler({
+          workflow: new WorkflowCall('place-order', undefined, undefined, paid),
+          responders: [
+            new SoapResponder({
+              id: 'refused',
+              condition,
+              fault: expr(() => ({ code: 'Sender', reason: 'Out of stock' })),
+            }),
+            placed(),
+          ],
+        }),
+      ]);
+    const reads = (...paths: string[]) =>
+      reading(paths, (values) => (values as Values).workflow?.missing !== undefined);
+    const answer = () => answering({ missing: 'A', card: '4111' });
+    const readsOf = (name: string) => {
+      const value = telemetry.named(name)[0]?.attributes['tessere.condition.reads'];
+      return typeof value === 'string' && value !== 'REDACTED' ? (JSON.parse(value) as unknown) : value;
+    };
+
+    it("captures what a responder's condition read on its span, masked, under always", async () => {
+      telemetry = new RecordingTelemetry(true, { capture: ['conditions'], when: 'always' });
+      const condition = reads(
+        'workflow.missing',
+        'workflow.card',
+        'httpHeaders.authorization',
+        'httpHeaders.x-request-id',
+        'security.usernameToken.password',
+        'vars.token',
+        'request.sku',
+      );
+      await listenerOf({}, [checked(condition)]).inject(answer(), {
+        ...PLACING,
+        httpHeaders: HTTP_HEADERS,
+        security: { usernameToken: { username: 'ann', password: 's3cret' } },
+      });
+
+      expect(readsOf('Responder(refused)')).toEqual({
+        'workflow.missing': 'A',
+        'workflow.card': SENSITIVE_MASK,
+        'httpHeaders.authorization': 'REDACTED',
+        'httpHeaders.x-request-id': 'r-1',
+        'security.usernameToken.password': 'REDACTED',
+        'vars.token': 'REDACTED',
+        'request.sku': 'A',
+      });
+      expect(JSON.stringify(telemetry.spans)).not.toMatch(/s3cret|czNjcmV0|4111/);
+    });
+
+    it('records REDACTED, whole, for a condition whose reads are incomplete', async () => {
+      telemetry = new RecordingTelemetry(true, { capture: ['conditions'], when: 'always' });
+      const condition: IResolver = { ...reads('workflow.missing'), readsComplete: false };
+      await listenerOf({}, [checked(condition)]).inject(answer(), PLACING);
+
+      expect(readsOf('Responder(refused)')).toBe('REDACTED');
+    });
+
+    it("captures under 'failed' only on a responder's span that answered with the client's fault, or failed, also a listener's that replaces a fault", async () => {
+      telemetry = new RecordingTelemetry(true, { capture: ['conditions'] });
+      await listenerOf({}, [checked(reads('workflow.missing'))]).inject(answering({ card: '4111' }), PLACING);
+      expect(telemetry.captureCalls).toBe(1);
+      expect(telemetry.capturesBuilt).toBe(0);
+
+      // A responder that answers with a Sender fault is refused, as the
+      // route's span is, and captures.
+      telemetry = new RecordingTelemetry(true, { capture: ['conditions'] });
+      await listenerOf({}, [checked(reads('workflow.missing'))]).inject(answer(), PLACING);
+      expect(telemetry.named('Responder(refused)')[0]?.refused).toBe(true);
+      expect(readsOf('Responder(refused)')).toEqual({ 'workflow.missing': 'A' });
+
+      telemetry = new RecordingTelemetry(true, { capture: ['conditions'] });
+      const broken: IResolver = {
+        resolve: () => Promise.reject(new Error('no such field')),
+        reads: ['request.sku', 'workflow.card'],
+        readsComplete: true,
+      };
+      const receiver = new SoapResponder({ id: 'receiver', condition: broken });
+      await listenerOf({}, [checked(broken)], { responders: [receiver] }).inject(answer(), PLACING);
+
+      expect(telemetry.named('Responder(refused)')[0]?.failure).toBeDefined();
+      expect(readsOf('Responder(refused)')).toEqual({ 'request.sku': 'A', 'workflow.card': '‹sensitive›' });
+      // The listener's responder may answer for any route: masked by what
+      // every route's handlers call.
+      expect(readsOf('Responder(receiver)')).toEqual({ 'request.sku': 'A', 'workflow.card': '‹sensitive›' });
+      expect(JSON.stringify(telemetry.spans)).not.toContain('4111');
+    });
+
+    it("keeps nothing while it doesn't capture conditions, or telemetry is off", async () => {
+      for (const recording of [
+        new RecordingTelemetry(true, { capture: ['requests', 'params'], when: 'always' }),
+        new RecordingTelemetry(false, { capture: 'all', when: 'always' }),
+      ]) {
+        telemetry = recording;
+        await listenerOf({}, [checked(reads('workflow.missing'))]).inject(answer(), PLACING);
+        expect(recording.spans.some(({ captured }) => captured.some(({ kind }) => kind === 'conditions'))).toBe(false);
+        expect(JSON.stringify(recording.spans)).not.toContain('tessere.condition.reads');
+      }
+    });
   });
 });
 

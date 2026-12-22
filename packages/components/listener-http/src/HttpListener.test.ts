@@ -3540,3 +3540,164 @@ describe('debug points (DBG-011)', () => {
     expect(recording.points).toEqual([]);
   });
 });
+
+describe('conditions (OBS-014)', () => {
+  // A responder whose condition says what it reads, as the builder's do.
+  function when(id: string, condition: IResolver, statusCode?: number): HttpResponder {
+    return new HttpResponder({ id, condition, statusCode, body: resolver(() => ({ done: true })) });
+  }
+
+  const reads = (...paths: string[]) => reading(paths, () => true);
+  const payment = { id: 'p1', card: { number: '4111', brand: 'visa' } };
+
+  async function paying(
+    telemetry: RecordingTelemetry,
+    responders: HttpResponder[],
+    options: { validators?: Validator[] } = {},
+  ) {
+    return serve(
+      [
+        route({
+          handlers: [
+            handler('pay', { target: target('pay', PAYMENT), responders, validators: options.validators ?? [] }),
+          ],
+        }),
+      ],
+      () => payment,
+      { telemetry: telemetry.handle('HttpListener', 'my-listener') },
+    );
+  }
+
+  const send = (url: string) =>
+    fetch(`${url}/things?token=t0k&page=2`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer s3cret', 'x-tier': 'gold', 'content-type': 'application/json' },
+      body: JSON.stringify({ n: 3 }),
+    });
+
+  it("captures what a responder's condition read under 'always', masked as the listener's traced values are", async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['conditions'], when: 'always' });
+    const condition = reads(
+      'workflow.id',
+      'workflow.card.number',
+      'workflow.card.brand',
+      'request.headers.authorization',
+      'request.headers.x-tier',
+      'request.query.token',
+      'request.query.page',
+      'request.body.n',
+      'vars.user',
+    );
+    const { url } = await paying(telemetry, [when('paid', condition)]);
+    expect((await send(url)).status).toBe(200);
+
+    const [span] = telemetry.named('Responder(paid)');
+    expect(span?.attributes['tessere.condition']).toBe(true);
+    expect(JSON.parse(String(span?.attributes['tessere.condition.reads']))).toEqual({
+      'workflow.id': 'p1',
+      'workflow.card.number': '‹sensitive›',
+      'workflow.card.brand': 'visa',
+      'request.headers.authorization': 'REDACTED',
+      'request.headers.x-tier': 'gold',
+      'request.query.token': 'REDACTED',
+      'request.query.page': '2',
+      'request.body.n': 3,
+      'vars.user': 'REDACTED',
+    });
+    expect(JSON.stringify(telemetry.spans)).not.toMatch(/s3cret|t0k|4111/);
+  });
+
+  it('records REDACTED, whole, for a condition whose reads are incomplete', async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['conditions'], when: 'always' });
+    const condition = { ...reads('request.body.n'), readsComplete: false };
+    const { url } = await paying(telemetry, [when('paid', condition)]);
+    expect((await send(url)).status).toBe(200);
+
+    expect(telemetry.named('Responder(paid)')[0]?.attributes['tessere.condition.reads']).toBe('REDACTED');
+  });
+
+  it("captures what a validator's condition read, as the request its parts leave, when it refuses the request under 'failed'", async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['conditions'] });
+    const positive = new Validator(new ValidatorResponder({ statusCode: 422 }), {
+      id: 'positive',
+      condition: reading(['request.body.n', 'request.headers.authorization'], ({ request }) => {
+        return ((request as HttpRequest).body as { n: number }).n > 5;
+      }),
+    });
+    const { url } = await paying(telemetry, [when('paid', reads('workflow.id'))], { validators: [positive] });
+    expect((await send(url)).status).toBe(422);
+
+    const [span] = telemetry.named('Validator(positive)');
+    expect(span?.refused).toBe(true);
+    expect(span?.attributes['tessere.condition.reads']).toBe(
+      '{"request.body.n":3,"request.headers.authorization":"REDACTED"}',
+    );
+  });
+
+  it("captures nothing of a condition on a span that neither failed nor was refused under 'failed', and builds nothing", async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['conditions'] });
+    const { url } = await paying(telemetry, [
+      when(
+        'no',
+        reading(['request.body.n'], () => false),
+      ),
+      when('paid', reads('workflow.id')),
+    ]);
+    expect((await send(url)).status).toBe(200);
+
+    expect(telemetry.captureCalls).toBe(2);
+    expect(telemetry.capturesBuilt).toBe(0);
+    expect(JSON.stringify(telemetry.spans)).not.toContain('tessere.condition.reads');
+  });
+
+  it("refuses a responder's span that answers with a status from 400 to 499, which captures what its condition read under 'failed'", async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['conditions'] });
+    const { url } = await paying(telemetry, [when('missing', reads('workflow.id'), 404)]);
+    expect((await send(url)).status).toBe(404);
+
+    const [span] = telemetry.named('Responder(missing)');
+    expect(span?.refused).toBe(true);
+    expect(span?.failure).toBeUndefined();
+    expect(span?.attributes['tessere.condition.reads']).toBe('{"workflow.id":"p1"}');
+  });
+
+  it("doesn't refuse a replacement's span for a request that no route takes, which anyone can send", async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['conditions'] });
+    const { url } = await serve([route()], () => ({}), {
+      telemetry: telemetry.handle('HttpListener', 'my-listener'),
+      responders: [when('not-found', reads('request.path'), 404)],
+    });
+    expect((await fetch(`${url}/nowhere`)).status).toBe(404);
+
+    expect(telemetry.named('Responder(not-found)')[0]?.refused).toBe(false);
+    expect(telemetry.capturesBuilt).toBe(0);
+  });
+
+  it('captures what the condition of a responder that replaces a response of the listener read', async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['conditions'], when: 'always' });
+    const { url } = await serve([route()], () => ({}), {
+      telemetry: telemetry.handle('HttpListener', 'my-listener'),
+      responders: [when('not-found', reads('request.path', 'request.headers.x-tier'), 404)],
+    });
+    expect((await fetch(`${url}/nowhere`, { headers: { 'x-tier': 'gold' } })).status).toBe(404);
+
+    expect(telemetry.named('Responder(not-found)')[0]?.attributes['tessere.condition.reads']).toBe(
+      '{"request.path":"/nowhere","request.headers.x-tier":"gold"}',
+    );
+  });
+
+  it("keeps nothing, and makes no closure, while it doesn't capture conditions, or telemetry is off", async () => {
+    const positive = new Validator(new ValidatorResponder({ statusCode: 422 }), {
+      id: 'positive',
+      condition: reads('request.body.n'),
+    });
+    for (const telemetry of [
+      new RecordingTelemetry(true, { capture: ['params'], when: 'always' }),
+      new RecordingTelemetry(false, { capture: 'all', when: 'always' }),
+    ]) {
+      const { url } = await paying(telemetry, [when('paid', reads('workflow.id'))], { validators: [positive] });
+      expect((await send(url)).status).toBe(200);
+      expect(telemetry.captureCalls).toBe(0);
+    }
+  });
+});
