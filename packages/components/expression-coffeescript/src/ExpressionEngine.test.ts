@@ -173,6 +173,10 @@ describe('check', () => {
     });
   });
 
+  it('reports what a soak reads up to the value it tests, which holds the rest (OBS-013)', () => {
+    expect(engine.check('state.order?.status', ['state']).reads).toEqual(['state.order']);
+  });
+
   it('does not count its own variables as reads', () => {
     expect(engine.check('x = params.a\nx * 2', scope).reads).toEqual(['params.a']);
   });

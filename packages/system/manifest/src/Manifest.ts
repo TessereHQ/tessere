@@ -86,9 +86,16 @@ export type SchemaOptions = {
    * (DSL-094): for each name, the child schema block of the block it belongs
    * to, such as `params` from `{ child: Params }`; or, with `of`, that schema
    * block of the definition a child refers to, such as `workflow` from
-   * `{ child: Workflow, of: Result }`.
+   * `{ child: Workflow, of: Result }`. With `each`, a collection, the name
+   * holds a value for each block with an id that the collection holds, at
+   * any depth, by its id, with the shape of that block's `child`, such as
+   * `state` from `{ child: Result, each: Steps }`, which only the checks of
+   * `traced` maps read (DSL-140). `copies` says that the name's values may
+   * be copies of other values, such as a step's value or a for-each's item,
+   * so that a part whose schema doesn't say what it holds may hold a
+   * sensitive one (DSL-140).
    */
-  schemas?: Record<string, { child: string; of?: string }>;
+  schemas?: Record<string, { child: string; of?: string; each?: string; copies?: boolean }>;
   /**
    * On a type's schema, or an object's: entries of which a block, or keys of
    * which the object, gives exactly one, such as a handler's `Workflow` or
@@ -215,6 +222,14 @@ export type SchemaOptions = {
    * run (DSL-102), as those a durable workflow replays.
    */
   deterministic?: boolean;
+  /**
+   * On an object's schema: the object is a block's `traced` map, whose
+   * entries name values that the block's span records (OBS-013). The DSL
+   * refuses a key with a dot, and an expression in it that reads `vars`, and
+   * warns of one that reads a value that a schema marks `sensitive`, and of
+   * a key that two expressions give different types (DSL-140).
+   */
+  traced?: boolean;
 };
 
 /** The parts of a manifest's JSON Schema that Tessere reads (CORE-029). */

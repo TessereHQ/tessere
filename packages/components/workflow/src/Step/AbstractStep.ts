@@ -15,6 +15,12 @@ export type StepOptions = {
    * step runs. Undefined to run every time.
    */
   condition?: IResolver | undefined;
+  /**
+   * The step's `traced` map: values, by name, that its span records once
+   * the step is done (OBS-013), which the runner evaluates. Undefined for
+   * none.
+   */
+  traced?: Readonly<Record<string, IResolver>> | undefined;
   /** The step's `logLevel` attribute (LOG-014). Undefined to keep the level of the workflow. */
   logLevel?: LogLevelName | undefined;
   /** Where the step is written, `$source`, which its span names. Undefined for a step written in code. */
@@ -26,6 +32,7 @@ export abstract class AbstractStep implements IStep {
   protected readonly description: string | undefined;
   private readonly result: Schema | undefined;
   private readonly condition: IResolver | undefined;
+  private readonly traced: Readonly<Record<string, IResolver>> | undefined;
   private readonly logLevel: LogLevel | undefined;
   private readonly source: SourceLocation | undefined;
 
@@ -43,6 +50,7 @@ export abstract class AbstractStep implements IStep {
     this.description = options.description;
     this.result = options.result?.schema;
     this.condition = options.condition;
+    this.traced = options.traced;
     this.logLevel = options.logLevel === undefined ? undefined : parseLogLevel(options.logLevel);
     this.source = options.source;
   }
@@ -65,6 +73,10 @@ export abstract class AbstractStep implements IStep {
 
   getCondition(): IResolver | undefined {
     return this.condition;
+  }
+
+  getTraced(): Readonly<Record<string, IResolver>> | undefined {
+    return this.traced;
   }
 
   getResult(): Schema | undefined {

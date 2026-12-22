@@ -3716,9 +3716,87 @@ HttpListener(api)                    server
 
 The metrics follow OpenTelemetry's conventions where it has them: `http.server.request.duration`, `http.client.request.duration`, `db.client.operation.duration`, `gen_ai.client.operation.duration` and `gen_ai.client.token.usage` among them, with Tessere's own beside them, such as `tessere.workflow.duration`. Durations are exported in seconds, as the conventions measure them. The [Reference](reference.md#telemetry) lists them all.
 
-What a trace never holds: the bodies, headers and query strings of requests and responses, the values of a statement's parameters, documents and files, a workflow's parameters, result and state, prompts and answers, and of a session, anything but its `id` and the values that a listener's `traced` names ([Finding a request's records](#finding-a-requests-records)). Traces are often kept longer, and read by more people, than logs.
+What a trace holds by default: the blocks that ran, their outcomes and timings, the script's ids, and a request's session `id`. It holds no bodies, headers or query strings of requests and responses, no values of a statement's parameters, no documents or files, no workflow parameters, results or state, no prompts or answers, and of a session nothing but its `id` and the values that a listener's `traced` names ([Finding a request's records](#finding-a-requests-records)). Traces are often kept longer, and read by more people, than logs. The script adds values to the span of a workflow or a step with [`traced`](#naming-values-traced), and the operator adds payloads for an incident with [capture](#capturing-values-for-an-incident), which is off by default.
 
 A span that failed carries its error's message, which may quote what another system answered, but never a secret of the script: the values that its `%secret(NAME)%` placeholders read are recorded as `‹secret›` wherever they appear in what a span records, its attributes and its error's message among them. A secret is masked as it is written, so some copies of it aren't caught: a value made from a secret, such as a header of Basic authentication, a token signed with a secret, or one fetched while the service runs; a secret that another system's error quotes escaped, such as inside JSON; and the secrets of a service written in TypeScript, which has no script to give them.
+
+### Naming values: traced
+
+By default a span holds no value of a request. To find a trace by what a request was about, and to see what a block worked on, a workflow and its steps can name values for their span, in a `traced` map. Each entry is an expression or a literal, and goes on the span as `tessere.traced.<name>`:
+
+```text
+Workflow(order)
+  // ...
+  // On the span of each run: which order, and what stage it was at.
+  traced
+    order = {{ params.id }}
+    stage = {{ state.order?.status }}
+  Steps
+    DataStep(order)
+      // ...
+    ConnectorStep(stock)
+      condition = {{ state.order.status === "awaiting stock" }}
+      // ...
+      // Which item the warehouse was asked for.
+      traced
+        item = {{ state.order.item }}
+```
+
+Every step type of `@tessere/workflow` takes `traced`, and so does the workflow. The listener's `traced` list stays as it is, with its `tessere.session.<name>` attributes.
+
+- **When it runs.** The expressions are evaluated once the block's work is done, also when it failed, and only while telemetry is on and the span is recording: with telemetry off, or in a trace that isn't sampled, nothing is evaluated. A step whose `condition` is false has nothing to report, and a run whose parameters are refused has none either, since `params` doesn't hold what its `Params` promise.
+- **What they read.** A workflow's `traced` reads `config`, `params` and `state`, which holds what its steps left. A step's reads the same, with its own value under its id: `state.ask.status` in `ConnectorStep(ask)` is its answer. Inside a ForEachStep, a step also reads `item` and `index`. A step that failed has no value under its id, so write `state.ask?.status`. A step without an id, such as a case's step, has no value of its own. There is no `vars`.
+- **Names.** A name has no dot, which `tessere validate` refuses, as it does an expression that reads `vars`.
+- **One type for each name.** A trace view searches `tessere.traced.order = 3` as a number, so a block that gave `"3"` as text wouldn't be found by it. Give a name one type wherever it appears, with `Number(…)` where it is needed. `tessere validate` warns of a name that gets two types, where it can tell: from a literal, a template, or an expression that only reads a path whose schema gives its type.
+- **What is recorded.** A value is converted as a listener's session values are: text, numbers and booleans as they are, a list of them as a list, and anything else as its JSON text. A value that is `undefined` or `null` adds nothing. Text is cut at 4096 characters, ending with `…`, and the script's secrets are masked as `‹secret›`.
+- **Sensitive values.** A value whose expression reads something that a schema marks `sensitive`, such as a property of `Params`, of a step's `Result` or of a for-each's `Item`, is recorded as `‹sensitive›`, whole, as is one that contains or may hold such a value. A literal is recorded as it is, and a template is masked only when one of its expressions is. A step's value or an `item` may hold a copy of a sensitive one, so while the workflow marks anything `sensitive`, the value of a step without a `Result`, `item` in a for-each without an `Item`, and a part of either whose schema is `any`, `Result: any` included, are masked too: give them a schema that describes what you record. An expression whose reads the engine can't tell counts as reading everything in its scope. `tessere validate` warns of an expression that reads a sensitive `params` or `item` path, and of one whose reads it can't tell where a sensitive value is in scope, so that you see that the value is there and that it is masked.
+- **When an expression fails.** An expression that throws, such as `{{ state.order.item }}` when `state.order` is null, records nothing under its name, and never fails the block: `traced` describes the work, and doesn't change it. The workflow writes a `warn` record, `traced.failed`, with the `block`, such as `ConnectorStep(stock)`, the `name`, the `location` of the expression, as `file:line:column`, and the `error`'s message. It writes it the first time that block's name fails, and not again. The metric `tessere.traced.failures`, by `tessere.block.type`, `tessere.block.id` and `tessere.traced.name`, counts every failure.
+- **In tests.** `tessere test` runs each test with telemetry on, through a handle that exports nothing, so that `traced` is evaluated. A test whose run writes a `traced.failed` warning fails, and points at the expression, also when the block's `logLevel` leaves warnings out of the log.
+
+### Capturing values for an incident
+
+During an incident you want more of a failed request than its blocks and their outcomes: what a workflow was given and gave back, and what each step produced. The operator can turn that on for the whole service, with two settings:
+
+```sh
+TESSERE_TELEMETRY=true
+TESSERE_TELEMETRY_CAPTURE=params,results,outputs
+TESSERE_TELEMETRY_CAPTURE_WHEN=failed
+```
+
+`TESSERE_TELEMETRY_CAPTURE` is a comma-separated list of kinds. It is empty by default, so that nothing is captured:
+
+| Kind      | What a span captures                                                                                                                                                                                                                                                                   |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `params`  | A workflow's parameters, also those that were refused, masked by its `Params`, as `tessere.params` on the span of the run, `Workflow(@order)`                                                                                                                                          |
+| `results` | Its result, masked by its `Result`, also one that its `Result` refused, as `tessere.result` on the same span                                                                                                                                                                           |
+| `outputs` | Each step's value, as `tessere.output` on the step's span, a case's step and each run of a for-each included. It is masked as the step's `step.completed` event masks it: by the step's `Result`, and by that of the workflow or the agent it calls, also when its `Result` refused it |
+| `all`     | Every kind that the engine implements                                                                                                                                                                                                                                                  |
+
+A kind that isn't one of these, such as `calls`, stops the service from starting, as does a typo, so that a setting never silently captures nothing. For now, only what workflows and steps handle is captured: the bodies of requests and of the calls a step makes aren't.
+
+`TESSERE_TELEMETRY_CAPTURE_WHEN` says on which spans:
+
+- **`failed`**, the default, captures only on spans that failed. A request that succeeds stays lean, and the detail is there for what went wrong. A span qualifies by its own outcome, since a span can't change once it ends: a step that succeeded before a later one failed carries no output, and the failed workflow's span carries its parameters. To see what an early step found, name it in a `traced` map.
+- **`always`** captures on every span. It is for a test environment, or for a service whose traces stay with its owners.
+
+When the service starts, the system log's record that telemetry is on says what the engine captures. The engine warns if the settings are set while telemetry is off, since nothing is captured then. A distribution whose own telemetry provider can't capture records no values, and the service warns at start when telemetry is on, the provider can't capture, and the setting is set or a script has a `traced` map.
+
+What is captured is masked and bounded before it is recorded. A value that a schema marks `sensitive` is recorded as `‹sensitive›`, the script's secrets as `‹secret›`, text is cut at 4096 characters (or at `OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT` if that is smaller), and a span captures at most 32 attributes and 32 KiB of text. `tessere.capture.dropped` on a span says how many values didn't fit.
+
+**Before you turn it on.** Captured values may be personal data, and a trace leaves the service:
+
+- Ask who reads the traces, and how long they are kept. Traces are often kept longer, and read by more people, than logs.
+- Consider the OpenTelemetry Collector's `redaction` processor as a second line, to mask or hash more, by key or by pattern.
+- Prefer `failed`. `always` sends every value to the backend, including those of requests that went well, and a backend may charge by volume.
+
+**What isn't masked.**
+
+- A value derived from a secret, such as a header of Basic authentication, a signed token, or a secret fetched while the service runs, since a secret is masked as it is written.
+- A secret inside another system's error text, when it is escaped, such as inside JSON.
+- The secrets of a service written in TypeScript, which has none of its own unless it gives them to the engine.
+- What has no schema can't be masked by one: a step without a `Result`, and a `Result: any`, are recorded with only the script's secrets masked. Mark what is `sensitive` in a `Result` to keep it off the trace.
+
+A step's output at `debug` in the log and in a trace is the same data, exported twice. The log leaves out what a schema marks `sensitive`, and the trace records `‹sensitive›` in its place.
 
 ### Operations in a trace view
 

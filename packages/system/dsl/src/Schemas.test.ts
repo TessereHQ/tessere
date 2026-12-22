@@ -63,7 +63,9 @@ const manifest: Manifest = {
       schema: {
         type: 'object',
         additionalProperties: false,
-        'x-tessere': { schemas: { params: { child: 'Params' } } },
+        'x-tessere': {
+          schemas: { params: { child: 'Params' }, state: { child: 'Result', each: 'Steps', copies: true } },
+        },
         properties: {
           Params: { 'x-tessere': { schema: { rules: true }, scope: ['params'], deterministic: true } },
           Result: {
@@ -75,13 +77,47 @@ const manifest: Manifest = {
             items: { 'x-tessere': { component: { kind: 'step' } } },
             'x-tessere': { scope: ['params', 'state'] },
           },
+          traced: {
+            type: 'object',
+            additionalProperties: { 'x-tessere': { expression: 'runtime' } },
+            'x-tessere': { traced: true, scope: ['params', 'state'] },
+          },
         },
       },
       types: {
         Step: {
           kind: 'step',
           id: 'required',
-          schema: { type: 'object', properties: { source: { 'x-tessere': { expression: 'runtime' } } } },
+          schema: {
+            type: 'object',
+            properties: {
+              source: { 'x-tessere': { expression: 'runtime' } },
+              Result: { 'x-tessere': { schema: true } },
+              traced: {
+                type: 'object',
+                additionalProperties: { 'x-tessere': { expression: 'runtime' } },
+                'x-tessere': { traced: true },
+              },
+            },
+          },
+        },
+        // A step that runs its steps for each item, which read it as `item`,
+        // whose shape its Item gives.
+        Each: {
+          kind: 'step',
+          id: 'required',
+          schema: {
+            type: 'object',
+            'x-tessere': { schemas: { item: { child: 'Item', copies: true } } },
+            properties: {
+              Item: { 'x-tessere': { schema: true } },
+              Steps: {
+                type: 'array',
+                items: { 'x-tessere': { component: { kind: 'step' } } },
+                'x-tessere': { scope: ['item'] },
+              },
+            },
+          },
         },
       },
     },
@@ -630,5 +666,137 @@ describe('the service model', () => {
     const model = new ServiceModelBuilder([manifest], 'js').build(parse(workflow('Result\n  resolver = {{ params }}')));
     const flow = (model.children.Workflows as { attributes: Record<string, unknown> }[])[0];
     expect(flow?.attributes.Result).toEqual({ resolver: expect.objectContaining({ source: 'params' }) });
+  });
+});
+
+describe('traced maps (DSL-140)', () => {
+  const PARAMS = `Params
+  id: integer
+  name: string
+  card?: string
+    sensitive = true
+  login?:
+    user?: string
+    password?: string
+      sensitive = true`;
+  const traced = (entries: string, steps = '') =>
+    diagnostics(
+      workflow(`${PARAMS}
+traced
+${indent(entries, 2)}${steps === '' ? '' : `\nSteps\n${indent(steps, 2)}`}`),
+    );
+
+  it('takes names without a dot, whose expressions read the scope of the block', () => {
+    expect(
+      traced(
+        'order = {{ params.id }}\nwho = {{ params.login.user }}\nstage = "x"',
+        'Step(s)\n  traced\n    s = {{ state }}',
+      ),
+    ).toEqual([]);
+  });
+
+  it('refuses a name with a dot', () => {
+    expect(traced('"order.id" = {{ params.id }}')).toEqual([
+      "DSL_INVALID_VALUE: The traced name 'order.id' has a dot: each name is one part of tessere.traced.<name>, such as 'orderId'",
+    ]);
+  });
+
+  it('refuses an expression that reads vars, once', () => {
+    expect(traced('token = {{ vars.token }}')).toEqual([
+      'DSL_NOT_ALLOWED: A traced value never reads vars, which holds what a script keeps of an event, such as a token: name what identifies the work instead',
+    ]);
+  });
+
+  it('warns of an expression that reads a sensitive value, is inside one, or holds one', () => {
+    const warning = (reads: string) =>
+      `DSL_EXPRESSION_WARNING: This expression reads ${reads}, which is or holds a value marked sensitive, so its span records it as ‹sensitive›`;
+    expect(traced('card = {{ params.card }}')).toEqual([warning('params.card')]);
+    expect(traced('login = {{ params.login }}')).toEqual([warning('params.login')]);
+    expect(traced('all = {{ params }}')).toEqual([warning('params')]);
+    // Not in a value that isn't traced.
+    expect(diagnostics(workflow(`${PARAMS}\nSteps\n  Step(s)\n    source = {{ params.card }}`))).toEqual([]);
+  });
+
+  it("warns of an expression whose reads can't be told, where a sensitive value is in scope", () => {
+    expect(traced('some = {{ params.id partial }}')).toEqual([
+      "DSL_EXPRESSION_WARNING: What this expression reads can't be told, and params holds a value marked sensitive, so its span records it as ‹sensitive›",
+    ]);
+  });
+
+  it('warns of an expression that reads a value no schema describes, which may hold a copy of a sensitive one', () => {
+    const each = (item: string, read: string) =>
+      `Each(e)\n${item === '' ? '' : `  Item\n${indent(item, 4)}\n`}  Steps\n    Step(s)\n      traced\n        n = {{ ${read} }}`;
+    const copy = (reads: string, around = 'params holds') =>
+      `DSL_EXPRESSION_WARNING: This expression reads ${reads}, whose schema doesn't say what it holds, none or any, and ${around} a value marked sensitive that it may hold a copy of, so its span records it as ‹sensitive›`;
+    expect(traced('id = {{ params.id }}', each('', 'item.number'))).toEqual([copy('item.number')]);
+    expect(traced('id = {{ params.id }}', each('number: any', 'item.number'))).toEqual([copy('item.number')]);
+    // An Item says what the item holds.
+    expect(traced('id = {{ params.id }}', each('number: string', 'item.number'))).toEqual([]);
+    expect(traced('id = {{ params.id }}', each('number: string\n  sensitive = true', 'item.number'))).toEqual([
+      'DSL_EXPRESSION_WARNING: This expression reads item.number, which is or holds a value marked sensitive, so its span records it as ‹sensitive›',
+    ]);
+    // Nothing around it is sensitive.
+    expect(diagnostics(workflow(`Params\n  id: integer\nSteps\n${indent(each('', 'item.number'), 2)}`))).toEqual([]);
+  });
+
+  it("warns of an expression that reads a step's value as its Result marks it, at any depth, where it can tell", () => {
+    const steps = `Step(charge)
+  Result
+    id: integer
+    card: string
+      sensitive = true
+Step(order)
+  Result
+    id: integer
+    details: any
+Each(e)
+  Steps
+    Step(inner)
+      Result
+        token: string
+          sensitive = true
+Step(plain)`;
+    const warning = (reads: string) =>
+      `DSL_EXPRESSION_WARNING: This expression reads ${reads}, which is or holds a value marked sensitive, so its span records it as ‹sensitive›`;
+    const around = 'params, state.charge, state.inner hold';
+    const read = (expression: string) =>
+      diagnostics(workflow(`${PARAMS}\ntraced\n  v = {{ ${expression} }}\nSteps\n${indent(steps, 2)}`)).filter(
+        (diagnostic) => diagnostic.includes('This expression'),
+      );
+    expect(read('state.charge.card')).toEqual([warning('state.charge.card')]);
+    expect(read('state.charge')).toEqual([warning('state.charge')]);
+    expect(read('state.inner.token')).toEqual([warning('state.inner.token')]);
+    expect(read('state')).toEqual([warning('state')]);
+    expect(read('state.order.details')).toEqual([
+      `DSL_EXPRESSION_WARNING: This expression reads state.order.details, whose schema doesn't say what it holds, none or any, and ${around} a value marked sensitive that it may hold a copy of, so its span records it as ‹sensitive›`,
+    ]);
+    // Neither: what its Result describes, and a step without one, whose
+    // value may take the shape of what it calls, which is checked at run time.
+    expect(read('state.charge.id')).toEqual([]);
+    expect(read('state.order.id')).toEqual([]);
+    expect(read('state.plain.x')).toEqual([]);
+  });
+
+  it("warns of an expression whose reads can't be told where a workflow's Result marks a value sensitive", () => {
+    expect(
+      diagnostics(
+        workflow(
+          'Params\n  id: integer\nResult\n  token: string\n    sensitive = true\ntraced\n  v = {{ params partial }}',
+        ),
+      ),
+    ).toEqual([
+      "DSL_EXPRESSION_WARNING: What this expression reads can't be told, and Result holds a value marked sensitive, so its span records it as ‹sensitive›",
+    ]);
+  });
+
+  it('warns where a name gives two types, where it can tell', () => {
+    expect(
+      traced(
+        'order = {{ params.id }}\nwho = {{ params.name }}',
+        'Step(s)\n  traced\n    order = "3"\n    who = "{{ params.name }}"\nStep(t)\n  traced\n    order = 4\n    who = {{ state.s }}',
+      ),
+    ).toEqual([
+      "DSL_EXPRESSION_WARNING: The traced value 'order' gives text here, and a number at <script>:14:9: a trace view finds a name by its type, so give it one type everywhere",
+    ]);
   });
 });

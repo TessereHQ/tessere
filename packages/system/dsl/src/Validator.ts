@@ -1,7 +1,7 @@
 import { dirname, isAbsolute, normalize, resolve, sep } from 'node:path';
 import { matchesEvent, SERVICE_MODEL_VALUE_KEY } from '@tessere/core';
 import type { ExpressionEngines, Schema, SchemaFormats } from '@tessere/core';
-import { checkValue, hasDefault, keyPath, typeNoun } from '@tessere/schema';
+import { checkValue, hasDefault, hasSensitive, keyPath, readsSensitive, typeNoun } from '@tessere/schema';
 import {
   breaksDependency,
   dependenciesOf,
@@ -162,6 +162,11 @@ function listOf(names: Iterable<string>): string {
   return [...names].join(', ') || 'none';
 }
 
+// Names, and whether they hold a value: `params holds`, `params, Result hold`.
+function holdsText(names: readonly string[]): string {
+  return `${listOf(names)} ${names.length === 1 ? 'holds' : 'hold'}`;
+}
+
 // The groups of entries, or keys, of which a block, or an object, gives at
 // most one, and of `exactlyOne` exactly one, each checked on its own, so
 // that a schema with both, such as the Redis connector's request, has both
@@ -203,6 +208,18 @@ export type ValidateOptions = {
 };
 
 // Where the id of an `@id` reference is written, without its `@`.
+// The types a traced value can give that the DSL tells apart (DSL-140).
+type TracedType = 'string' | 'number' | 'boolean';
+
+function typeWord(type: TracedType): string {
+  return type === 'string' ? 'text' : `a ${type}`;
+}
+
+// A place in a script, as diagnostics name it: file:line:column, from 1.
+function placeIn({ file, line, column }: SourceLocation): string {
+  return `${file ?? '<script>'}:${line + 1}:${column + 1}`;
+}
+
 function idIn(location: SourceLocation | null): SourceLocation | null {
   return location === null ? null : { ...location, column: location.column + 1 };
 }
@@ -299,6 +316,9 @@ class Validation {
   // first: the types each accepts, and the ids its blocks have used so far,
   // at any depth (WF-022).
   private readonly uniqueIds: UniqueIds[] = [];
+  // The type each name of a traced map gives where it is first given, if the
+  // DSL can tell, across the script (DSL-140).
+  private readonly tracedTypes = new Map<string, { type: TracedType; location: SourceLocation | null }>();
   private readonly rootPlace: Place;
   private readonly rootTypeFound: ManifestType | undefined;
   private config: Node | undefined;
@@ -734,22 +754,95 @@ class Validation {
 
   // The names whose shape a schema block gives inside a block or a property
   // (DSL-094), such as a workflow's `params`, or the `workflow` a handler's
-  // responders read.
+  // responders read; and what the checks of traced maps know of them, with
+  // the names and schema blocks around whose schemas mark a value sensitive
+  // (DSL-140).
   private withShapes(place: Place, schema: ManifestSchema | undefined, node: Node): Place {
     const names = schema?.['x-tessere']?.schemas;
     if (names === undefined) {
       return place;
     }
+    const entries = Object.entries(names);
     const shapes = new Map(place.shapes);
-    for (const [name, { child, of }] of Object.entries(names)) {
+    const traceShapes = new Map(place.traceShapes);
+    const around = new Set(place.sensitiveAround);
+    // The block's own schema blocks that no name has, such as a workflow's
+    // Result.
+    const named = new Set(entries.filter(([, entry]) => entry.each === undefined).map(([, { child }]) => child));
+    for (const block of node.children) {
+      if (block.kind !== NodeKind.Instance || named.has(block.name)) {
+        continue;
+      }
+      if (propertyOf(schema, block.name)?.['x-tessere']?.schema === undefined) {
+        continue;
+      }
+      const own = readSchema(block, this.named, this.formats);
+      if (own !== undefined && hasSensitive(own)) {
+        around.add(block.name);
+      }
+    }
+    for (const [name, { child, of, each, copies = false }] of entries) {
+      if (each !== undefined) {
+        const values = this.valuesOf(node, schema, each, child, place);
+        for (const [id, value] of values) {
+          if (hasSensitive(value)) {
+            around.add(`${name}.${id}`);
+          }
+        }
+        traceShapes.set(name, { each: values, copies });
+        continue;
+      }
       const shape = this.shapeOf(node, child, of);
       if (shape === undefined) {
         shapes.delete(name);
       } else {
         shapes.set(name, shape);
+        if (hasSensitive(shape)) {
+          around.add(name);
+        }
       }
+      traceShapes.set(name, { schema: shape, copies });
     }
-    return { ...place, shapes };
+    return { ...place, shapes, traceShapes, sensitiveAround: [...around] };
+  }
+
+  // The shape of the value of each block with an id that a collection of a
+  // block holds, at any depth, such as each step's Result, by its id: the
+  // schema block `child` of each block of a type the collection takes, for
+  // those that give one.
+  private valuesOf(
+    node: Node,
+    schema: ManifestSchema | undefined,
+    each: string,
+    child: string,
+    place: Place,
+  ): Map<string, Schema> {
+    const values = new Map<string, Schema>();
+    const selectors = selectorsOf(propertyOf(schema, each)?.items);
+    const collection = node.children.find((block) => block.name === each);
+    if (selectors === undefined || collection === undefined) {
+      return values;
+    }
+    const visit = (block: Node): void => {
+      if (block.kind === NodeKind.Instance && block.id !== null && !block.reference) {
+        const type = findType(place.types, block.name);
+        const own = block.children.find((entry) => entry.kind === NodeKind.Instance && entry.name === child);
+        const shape =
+          type === undefined || !isAccepted(selectors, block.name, type) || own === undefined
+            ? undefined
+            : readSchema(own, this.named, this.formats);
+        if (shape !== undefined) {
+          values.set(block.id, shape);
+        }
+      }
+      for (const inner of block.children) {
+        if (inner.name !== child) {
+          visit(inner);
+        }
+      }
+    };
+    collection.children.forEach(visit);
+    return values;
   }
 
   private shapeOf(node: Node, child: string, of: string | undefined): Schema | undefined {
@@ -1590,12 +1683,92 @@ class Validation {
       if (!place.unresolved && schema !== undefined) {
         this.checkObjectKeys(value, schema, path, location);
       }
+      const traced = !place.unresolved && schema?.['x-tessere']?.traced === true;
       for (const entry of value.entries) {
         const property = propertyOf(schema, entry.name);
         const inner = enter(place, property);
+        if (traced) {
+          this.checkTracedName(entry.name, entry.value, inner, entry.location ?? location);
+        }
         this.visitValue(entry.value, property, inner, `${path}.${entry.name}`, entry.location ?? location);
       }
     }
+  }
+
+  // A name of a block's traced map (DSL-140): one segment of
+  // `tessere.traced.<name>`, without a dot, and of one type across the
+  // script, where the DSL can tell it, so that a trace view that searches a
+  // name by its type finds every span that gives it.
+  private checkTracedName(name: string, value: AttributeValue, place: Place, location: SourceLocation | null): void {
+    if (name.includes('.')) {
+      this.report(
+        'DSL_INVALID_VALUE',
+        `The traced name '${name}' has a dot: each name is one part of tessere.traced.<name>, such as 'orderId'`,
+        location,
+      );
+      return;
+    }
+    const type = this.tracedType(value, place);
+    if (type === undefined) {
+      return;
+    }
+    const first = this.tracedTypes.get(name);
+    if (first === undefined) {
+      this.tracedTypes.set(name, { type, location });
+    } else if (first.type !== type) {
+      const where = first.location === null ? 'elsewhere' : `at ${placeIn(first.location)}`;
+      this.report(
+        'DSL_EXPRESSION_WARNING',
+        `The traced value '${name}' gives ${typeWord(type)} here, and ${typeWord(first.type)} ${where}: a trace view finds a name by its type, so give it one type everywhere`,
+        location,
+        'warning',
+      );
+    }
+  }
+
+  // The type a value of a traced map gives, where the DSL can tell: a
+  // literal's, a template's, which is text, and that of an expression that
+  // only reads a path whose shape a schema gives (DSL-094).
+  private tracedType(value: AttributeValue, place: Place): TracedType | undefined {
+    if (value instanceof Template) {
+      return 'string';
+    }
+    if (value instanceof Expression) {
+      return this.pathType(value, place);
+    }
+    const plain = typeof value === 'string' ? plainValue(value) : undefined;
+    const type = typeof plain;
+    return type === 'string' || type === 'number' || type === 'boolean' ? type : undefined;
+  }
+
+  private pathType(expression: Expression, place: Place): TracedType | undefined {
+    const engine = engineOf(expression, this.engines);
+    if (engine === undefined) {
+      return undefined;
+    }
+    const { errors, reads, readsComplete } = engine.check(expression.source);
+    const [read] = reads;
+    if (errors.length > 0 || !readsComplete || reads.length !== 1 || read === undefined) {
+      return undefined;
+    }
+    if (expression.source.replace(/\?\./g, '.').replace(/\s+/g, '') !== read) {
+      return undefined;
+    }
+    const [root = '', ...parts] = read.split('.');
+    let schema = place.shapes.get(root);
+    for (const part of parts) {
+      schema =
+        schema?.type === 'map'
+          ? schema.values
+          : schema?.type === 'object'
+            ? schema.properties?.find(({ name }) => name === part)?.schema
+            : undefined;
+    }
+    const type = schema?.type;
+    if (type === 'string' || type === 'boolean') {
+      return type;
+    }
+    return type === 'number' || type === 'integer' ? 'number' : undefined;
   }
 
   // The service model marks values with this key, so data cannot use it
@@ -1929,6 +2102,9 @@ class Validation {
         keys.add(key);
       }
     }
+    if (!place.unresolved && place.traced === true) {
+      this.checkTracedReads(names, reads, readsComplete, place, location);
+    }
     if (!place.unresolved) {
       this.checkNamesInScope(names, place, location);
       if (readsComplete) {
@@ -1937,6 +2113,89 @@ class Validation {
     }
     for (const key of keys) {
       this.checkConfigKey(key, place, location);
+    }
+  }
+
+  // What an expression of a traced map reads (DSL-140): never `vars`,
+  // which holds what a script keeps from an event, such as a token, and
+  // which no scope of `traced` has, refused once, here, rather than as a
+  // name out of scope; and a warning where it reads, or may read, a value
+  // that a schema marks `sensitive`, which the span records as
+  // ‹sensitive›, so that the author sees that it is there and masked.
+  private checkTracedReads(
+    names: Set<string>,
+    reads: readonly string[],
+    readsComplete: boolean,
+    place: Place,
+    location: SourceLocation | null,
+  ): void {
+    if (names.delete('vars')) {
+      this.report(
+        'DSL_NOT_ALLOWED',
+        'A traced value never reads vars, which holds what a script keeps of an event, such as a token: name what identifies the work instead',
+        location,
+      );
+    }
+    const scope = new Set(place.scope);
+    const around = place.sensitiveAround ?? [];
+    if (!readsComplete) {
+      if (around.length > 0) {
+        this.report(
+          'DSL_EXPRESSION_WARNING',
+          `What this expression reads can't be told, and ${holdsText(around)} a value marked sensitive, so its span records it as ‹sensitive›`,
+          location,
+          'warning',
+        );
+      }
+      return;
+    }
+    const sensitive: string[] = [];
+    const copied: string[] = [];
+    for (const read of reads) {
+      const [root = '', ...path] = read.split('.');
+      const shape = scope.has(root) ? place.traceShapes?.get(root) : undefined;
+      if (shape === undefined) {
+        continue;
+      }
+      // A copy may hold what a schema around marks sensitive where its own
+      // doesn't say what it holds: none, or any.
+      const copy = shape.copies && around.length > 0;
+      if (shape.each !== undefined) {
+        const [id, ...rest] = path;
+        // A block without the schema block may take the shape of what it
+        // calls, which isn't known here: it is checked at run time.
+        const values = id === undefined ? [...shape.each.values()] : [shape.each.get(id)];
+        const known = values.filter((value) => value !== undefined);
+        const inner = id === undefined ? [] : rest;
+        if (known.some((value) => readsSensitive(value, inner))) {
+          sensitive.push(read);
+        } else if (copy && known.some((value) => readsSensitive(value, inner, { any: true }))) {
+          copied.push(read);
+        }
+      } else if (shape.schema === undefined) {
+        if (copy) {
+          copied.push(read);
+        }
+      } else if (readsSensitive(shape.schema, path)) {
+        sensitive.push(read);
+      } else if (copy && readsSensitive(shape.schema, path, { any: true })) {
+        copied.push(read);
+      }
+    }
+    if (sensitive.length > 0) {
+      this.report(
+        'DSL_EXPRESSION_WARNING',
+        `This expression reads ${listOf(sensitive)}, which is or holds a value marked sensitive, so its span records it as ‹sensitive›`,
+        location,
+        'warning',
+      );
+    } else if (copied.length > 0) {
+      this.report(
+        'DSL_EXPRESSION_WARNING',
+        `This expression reads ${listOf(copied)}, whose schema doesn't say what it holds, none or any, and ${holdsText(around)} a value marked sensitive that it may hold a copy of, so its span records it as ‹sensitive›`,
+        location,
+        'warning',
+      );
     }
   }
 

@@ -96,6 +96,7 @@ DataStep(goods)
 DataStep(discount)
   condition = {{ state.order.member }}
   resolver = {{ state.goods * 0.1 }}
+  // ...
 
 SwitchStep(freight)
   value = {{ params.express ? "express" : params.country }}
@@ -128,6 +129,33 @@ DataStep(result)
 - **A `condition` gives `true` or `false`.** Anything else, such as a list, a number or `undefined`, fails the step when it runs: write `{{ state.lines.length > 0 }}`.
 - A `HaltStep` without a `condition` always ends the workflow. The caller gets its result as any other, so let a property such as `outcome` tell them apart.
 - A `SwitchStep` compares with `===`, and stores the value of the step it ran under its own id, or `null` when no case matches and it has no `Default`.
+
+## Values on a trace
+
+```tess
+Workflow(quote-order)
+  // ...
+  // Values for the span of each run, as tessere.traced.<name>. Evaluated once the steps have run.
+  traced
+    country = {{ params.country }}
+    lines = {{ params.lines.length }}
+```
+
+```tess
+// Skipped for who isn't a member: state.discount is null then.
+DataStep(discount)
+  condition = {{ state.order.member }}
+  resolver = {{ state.goods * 0.1 }}
+  // On the step's span, if it ran. A step reads its own value under its id.
+  traced
+    discount = {{ state.discount }}
+```
+
+- `traced` goes on a workflow and on each step type of this package, and gives its span `tessere.traced.<name>`, so that a trace is found by what the work was about. It is evaluated only while telemetry is on and the span records, once the block's work is done, also when it failed. A step whose `condition` is false, and a run whose parameters are refused, evaluate nothing.
+- A workflow's `traced` reads `config`, `params` and `state`. A step's reads the same, with its own value under its id, and `item` and `index` inside a `ForEachStep`. **A step that failed has no value under its id,** so write `state.ask?.status`. A step without an id has none. Never `vars`.
+- A name has no dot, and keeps one type wherever it is given: a trace view searches `tessere.traced.lines = 3` as a number, so convert with `Number(...)` where a value is text.
+- A value that reads what a schema marks `sensitive` is recorded as `‹sensitive›`, so name what identifies the work, such as an order, never what is personal. `tessere validate` warns of one that reads such a path.
+- An expression that throws records nothing, and doesn't fail the block: the workflow writes a `traced.failed` warning once for each name. `tessere test` runs with telemetry on, and fails a test whose run writes it.
 
 ## Other systems
 

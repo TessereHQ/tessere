@@ -1,11 +1,14 @@
 import { describe, expect, it } from '@jest/globals';
 import type { ExpressionEngines, IResolver, ServiceModelNode, ServiceModelValue } from '@tessere/core';
+import { ExpressionEngine as JavaScriptEngine } from '@tessere/expression-javascript';
 import type { ManifestType } from '@tessere/manifest';
 import { Builder, BuildError, ConfigError } from './Builder';
 import { ServiceLocator } from './ServiceLocator';
 
-// An engine that evaluates JavaScript, and records the names it compiled with.
+// An engine that evaluates JavaScript, and records the names it compiled
+// with, and the expressions it checked.
 const compiled: string[][] = [];
+const checked: string[] = [];
 const engines: ExpressionEngines = {
   default: 'js',
   engines: {
@@ -13,15 +16,18 @@ const engines: ExpressionEngines = {
       scan: 'code',
       // What it reads of config, by name. It can't tell for one that reads
       // config by a key it computes.
-      check: (source: string) => ({
-        errors: [],
-        warnings: [],
-        reads: [...source.matchAll(/\bconfig(?:\.(\w+))?/g)].map(([, key]) =>
-          key === undefined ? 'config' : `config.${key}`,
-        ),
-        readsComplete: !source.includes('config['),
-        deterministic: true,
-      }),
+      check: (source: string) => {
+        checked.push(source);
+        return {
+          errors: [],
+          warnings: [],
+          reads: [...source.matchAll(/\bconfig(?:\.(\w+))?/g)].map(([, key]) =>
+            key === undefined ? 'config' : `config.${key}`,
+          ),
+          readsComplete: !source.includes('config['),
+          deterministic: true,
+        };
+      },
       compile(source: string, scope: readonly string[]): IResolver {
         compiled.push([...scope]);
         // eslint-disable-next-line @typescript-eslint/no-implied-eval
@@ -356,8 +362,83 @@ describe('Builder', () => {
       }),
     );
     const mapping = (root.args[3] as Thing).args[1] as IResolver;
-    expect(mapping.origin).toEqual({ expression: 'request.n > 0', location });
+    expect(mapping.origin).toMatchObject({ expression: 'request.n > 0', location });
     expect(await mapping.resolve({ request: { n: 1 } })).toBe(true);
+  });
+
+  it('gives a run-time expression what it reads, from its engine, checked once, when a component first asks', async () => {
+    const root = await build(
+      node('Root', {
+        children: {
+          Child: node('Thing', { attributes: { mapping: expression("config.a + config['b']") } }),
+        },
+      }),
+    );
+    const mapping = (root.args[3] as Thing).args[1] as IResolver;
+    checked.length = 0;
+    expect(await mapping.resolve({ config: { a: 1, b: 2 } })).toBe(3);
+    // Building and evaluating it checks nothing: few components ask.
+    expect(checked).toEqual([]);
+
+    expect(mapping.reads).toEqual(['config.a', 'config']);
+    expect(mapping.readsComplete).toBe(false);
+    await mapping.resolve({ config: { a: 1, b: 2 } });
+    expect(mapping.reads).toEqual(['config.a', 'config']);
+    expect(checked).toEqual(["config.a + config['b']"]);
+  });
+
+  it('gives a literal no reads, and a template or a value that holds expressions what they all read, without an origin', async () => {
+    const resolverOf = async (mapping: ServiceModelValue) => {
+      const root = await build(node('Root', { children: { Child: node('Thing', { attributes: { mapping } }) } }));
+      return (root.args[3] as Thing).args[1] as IResolver;
+    };
+    const literal = await resolverOf('checkout');
+    expect(literal.origin).toBeUndefined();
+    expect(literal.reads).toEqual([]);
+    expect(literal.readsComplete).toBe(true);
+
+    checked.length = 0;
+    const template = await resolverOf({
+      $__value__: 'template',
+      parts: ['n = ', expression('config.a'), ' of ', expression('config.b')],
+    });
+    expect(template.origin).toBeUndefined();
+    expect(checked).toEqual([]);
+    expect(template.reads).toEqual(['config.a', 'config.b']);
+    expect(template.readsComplete).toBe(true);
+    expect(checked).toEqual(['config.a', 'config.b']);
+
+    // Complete only if each expression's reads are.
+    const partly = await resolverOf({
+      $__value__: 'template',
+      parts: [expression('config.a'), expression("config['b']")],
+    });
+    expect(partly.reads).toEqual(['config.a', 'config']);
+    expect(partly.readsComplete).toBe(false);
+
+    const holding = await resolverOf({ list: [1, expression('config.a')], text: 'plain' });
+    expect(holding.reads).toEqual(['config.a']);
+    expect(holding.readsComplete).toBe(true);
+  });
+
+  it('gives what an expression of the JavaScript engine reads, as paths, so a component can tell which values a recorded one may hold', async () => {
+    const javascript = new ServiceLocator({
+      root: 'Root',
+      components: [{ name: 'test', manifest: { types }, module: { Thing, Settings, Pool } }],
+      services: { Service: 'the service' },
+      engines: { default: 'js', engines: { js: new JavaScriptEngine() } },
+    });
+    const root = (await new Builder(javascript, {}).build(
+      node('Root', {
+        children: {
+          Child: node('Thing', {
+            attributes: { mapping: expression('Number(request.params?.id) + result.items[0].n') },
+          }),
+        },
+      }),
+    )) as Thing;
+    const mapping = (root.args[3] as Thing).args[1] as IResolver;
+    expect(mapping).toMatchObject({ reads: ['request.params.id', 'result.items'], readsComplete: true });
   });
 
   it("passes a request as one resolver, with the connector's instance for references", async () => {

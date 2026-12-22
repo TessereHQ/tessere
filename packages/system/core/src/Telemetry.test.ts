@@ -3,14 +3,20 @@ import { debugName } from './Debugger';
 import { DomainError } from './Error';
 import { PROGRESS } from './Progress';
 import type { SourceLocation } from './ServiceModel';
+import { RecordingTelemetry } from './RecordingTelemetry';
 import {
   blockSpan,
+  capture,
+  captures,
   errorType,
   isTelemetryProvider,
   NOOP_SPAN,
   NOOP_TELEMETRY,
   sessionAttributes,
   TOOL_CALL,
+  traced,
+  type ISpan,
+  type ITelemetry,
 } from './Telemetry';
 
 class NotFound extends DomainError {
@@ -248,5 +254,82 @@ describe('TOOL_CALL', () => {
     expect(TOOL_CALL.name).toBe('toolCall');
     expect(TOOL_CALL.carried).toBe(false);
     expect(TOOL_CALL.name).not.toBe(PROGRESS.name);
+  });
+});
+
+describe('captures, capture and traced', () => {
+  // A span of a provider that has none of the optional members, as a
+  // distribution's own provider written before them, which records what it
+  // is given.
+  function plainSpan(recording = true): ISpan & { attributes: Record<string, unknown> } {
+    const attributes: Record<string, unknown> = {};
+    return {
+      attributes,
+      setAttributes: (given) => Object.assign(attributes, given),
+      setName: () => undefined,
+      fail: () => undefined,
+      end: () => undefined,
+      run: (fn) => fn(),
+      isRecording: () => recording,
+    };
+  }
+
+  it('capture nothing, and record no traced values, for a provider without them, rather than record them unmasked', () => {
+    const telemetry: ITelemetry = { ...NOOP_TELEMETRY, enabled: true };
+    const span = plainSpan();
+    let built = 0;
+
+    expect(captures(telemetry, 'params')).toBe(false);
+    capture(span, 'params', () => {
+      built += 1;
+      return { 'tessere.params': { id: 3 } };
+    });
+    traced(span, { order: 3 });
+    span.end();
+
+    expect(built).toBe(0);
+    expect(span.attributes).toEqual({});
+  });
+
+  it('capture nothing while telemetry is off, whatever the provider captures', () => {
+    const telemetry = new RecordingTelemetry(false, { capture: 'all' }).handle('Workflow', 'order');
+    expect(captures(telemetry, 'params')).toBe(false);
+  });
+
+  it('ask a provider that has them which kinds it captures', () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['params'] }).handle('Workflow', 'order');
+    expect(captures(telemetry, 'params')).toBe(true);
+    expect(captures(telemetry, 'results')).toBe(false);
+  });
+
+  it("give a span that isn't recording nothing, so that it keeps no closure", () => {
+    const given: string[] = [];
+    const span: ISpan = {
+      ...plainSpan(false),
+      capture: (kind) => given.push(kind),
+      traced: () => given.push('traced'),
+    };
+    capture(span, 'params', () => ({}));
+    traced(span, { order: 3 });
+    expect(given).toEqual([]);
+  });
+
+  it('give a recording span of a provider that has them what the component gives', () => {
+    const given: unknown[] = [];
+    const values = () => ({ 'tessere.params': { id: 3 } });
+    const span: ISpan = {
+      ...plainSpan(),
+      capture: (kind, build) => given.push([kind, build]),
+      traced: (named) => given.push(named),
+    };
+    capture(span, 'params', values);
+    traced(span, { order: 3 });
+    expect(given).toEqual([['params', values], { order: 3 }]);
+  });
+
+  it('are left out of NOOP_TELEMETRY and NOOP_SPAN, which capture nothing', () => {
+    expect(captures(NOOP_TELEMETRY, 'params')).toBe(false);
+    expect('capture' in NOOP_SPAN).toBe(false);
+    expect('traced' in NOOP_SPAN).toBe(false);
   });
 });

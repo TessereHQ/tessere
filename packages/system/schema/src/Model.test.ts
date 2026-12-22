@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 import type { Schema } from '@tessere/core';
-import { hasSensitive, redact, validateSchema, withoutProperties } from './Model';
+import { hasSensitive, readsSensitive, redact, validateSchema, withoutProperties } from './Model';
 
 describe('validateSchema', () => {
   it('accepts a schema that is valid', () => {
@@ -143,6 +143,40 @@ describe('redact', () => {
     expect(redact(login, { user: 'ada' }, mask)).toEqual({ user: 'ada' });
   });
 
+  it('masks a value of another kind than its schema expects whole, when strict and the schema holds a sensitive value', () => {
+    const strict = { mask: '‹sensitive›', strict: true };
+    const params: Schema = {
+      type: 'object',
+      properties: [
+        { name: 'user', schema: { type: 'string' } },
+        { name: 'login', schema: login },
+        { name: 'shown', schema: { type: 'object', properties: [{ name: 'a', schema: { type: 'string' } }] } },
+      ],
+    };
+    // Without strict, a value of the wrong shape is given as it is.
+    expect(redact(params, { login: 'ada:hunter2' }, { mask: '‹sensitive›' })).toEqual({ login: 'ada:hunter2' });
+    expect(redact(params, { user: 'ada', login: 'ada:hunter2', shown: 'plain' }, strict)).toEqual({
+      user: 'ada',
+      login: '‹sensitive›',
+      // Its schema marks nothing sensitive.
+      shown: 'plain',
+    });
+    expect(redact(params, 'ada:hunter2', strict)).toBe('‹sensitive›');
+    expect(redact(login, { cards: 'all of them', tokens: { a: 't1' }, keys: ['k1'] }, strict)).toEqual({
+      cards: '‹sensitive›',
+      tokens: '‹sensitive›',
+      keys: '‹sensitive›',
+    });
+    expect(redact(login, { cards: ['4111'] }, strict)).toEqual({ cards: ['‹sensitive›'] });
+    // Without a mask, it is left out.
+    expect(redact(params, { user: 'ada', login: 'ada:hunter2' }, { strict: true })).toEqual({ user: 'ada' });
+    // A value that fits is masked as without strict, and null is shown.
+    expect(redact(params, { login: { user: 'ada', password: 'hunter2' } }, strict)).toEqual({
+      login: { user: 'ada', password: '‹sensitive›' },
+    });
+    expect(redact(params, { login: null }, strict)).toEqual({ login: null });
+  });
+
   it('gives undefined for a value that is sensitive as a whole, and the value without a schema', () => {
     expect(redact({ type: 'string', sensitive: true }, 'secret')).toBeUndefined();
     expect(redact(undefined, { a: 1 })).toEqual({ a: 1 });
@@ -153,5 +187,48 @@ describe('redact', () => {
     expect(hasSensitive(login)).toBe(true);
     expect(hasSensitive({ type: 'array', items: { type: 'string' } })).toBe(false);
     expect(hasSensitive({ type: 'map', values: { type: 'string', sensitive: true } })).toBe(true);
+  });
+
+  it('tells whether what a path reads may be or hold a sensitive value', () => {
+    // The value at the path is sensitive, or inside one.
+    expect(readsSensitive(login, ['password'])).toBe(true);
+    expect(readsSensitive(login, ['password', 'length'])).toBe(true);
+    expect(readsSensitive(login, ['cards', '0', 'number'])).toBe(true);
+    // It holds one.
+    expect(readsSensitive(login, [])).toBe(true);
+    expect(readsSensitive(login, ['cards'])).toBe(true);
+    // A part the schema doesn't describe reads the value reached before it.
+    expect(readsSensitive(login, ['cards', 'map'])).toBe(true);
+    expect(readsSensitive(login, ['tokens', 'length'])).toBe(true);
+    // Neither.
+    expect(readsSensitive(login, ['user'])).toBe(false);
+    expect(readsSensitive(login, ['user', 'length'])).toBe(false);
+    expect(readsSensitive(login, ['unknown'])).toBe(true);
+    expect(readsSensitive({ type: 'map', values: { type: 'string' } }, ['any'])).toBe(false);
+    expect(readsSensitive({ type: 'map', values: { type: 'string', sensitive: true } }, ['any'])).toBe(true);
+    expect(readsSensitive(undefined, ['password'])).toBe(false);
+  });
+
+  it('counts a part that is any as sensitive, with any, for a value that may hold a copy', () => {
+    const order: Schema = {
+      type: 'object',
+      properties: [
+        { name: 'id', schema: { type: 'integer' } },
+        { name: 'details', schema: { type: 'any' } },
+        { name: 'notes', schema: { type: 'array', items: { type: 'any' } } },
+      ],
+    };
+    const any = { any: true };
+    expect(readsSensitive(order, ['details'])).toBe(false);
+    expect(readsSensitive(order, ['details'], any)).toBe(true);
+    expect(readsSensitive(order, ['details', 'card'], any)).toBe(true);
+    expect(readsSensitive(order, ['notes', '0'], any)).toBe(true);
+    // The value holds one.
+    expect(readsSensitive(order, [], any)).toBe(true);
+    expect(readsSensitive({ type: 'any' }, [], any)).toBe(true);
+    expect(readsSensitive({ type: 'any' }, ['card'], any)).toBe(true);
+    // Neither.
+    expect(readsSensitive(order, ['id'], any)).toBe(false);
+    expect(readsSensitive({ type: 'string' }, ['length'], any)).toBe(false);
   });
 });

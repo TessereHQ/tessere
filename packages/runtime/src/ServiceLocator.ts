@@ -921,13 +921,19 @@ export class ServiceLocator implements IServiceLocator {
         );
       }
       if (arg === '$events') {
-        emitter ??= new EventEmitter(name, id, declarationsOf(type, properties), this.subscribers, this.context);
+        emitter ??= new EventEmitter(
+          name,
+          id,
+          declarationsOf(type, properties),
+          values.subscribers === undefined ? this.subscribers : [...this.subscribers, ...values.subscribers],
+          this.context,
+        );
         return emitter;
       }
       if (arg === '$telemetry') {
         const { package: component } = resolved;
         telemetry ??=
-          this.telemetry?.forComponent({
+          (values.telemetry ?? this.telemetry)?.forComponent({
             type: name,
             id,
             package: { name: component.name, version: component.version },

@@ -1,6 +1,14 @@
 import { describe, expect, it } from '@jest/globals';
-import type { Execution, IDebugger, IWorkflow, ListenerContext, LogRecord, SourceLocation } from '@tessere/core';
-import { RecordingDebugger, SENSITIVE_MASK } from '@tessere/core';
+import type {
+  ComponentEvent,
+  Execution,
+  IDebugger,
+  IWorkflow,
+  ListenerContext,
+  LogRecord,
+  SourceLocation,
+} from '@tessere/core';
+import { LogLevel, RecordingDebugger, SENSITIVE_MASK } from '@tessere/core';
 import { AgentCall, CommandCall, ListenerCall, WorkflowCall } from './Calls';
 import { Check, Expect } from './Expect';
 import type { IMock } from './Mocks';
@@ -204,5 +212,41 @@ describe('LogRecorder', () => {
     await recorder.write([{ record, output: {} }]);
     await recorder.flush();
     expect(recorder.getRecords()).toEqual([record]);
+  });
+
+  it('gives a failure for each traced.failed event it receives, whatever its level, and none for the log (TEST-016)', async () => {
+    const recorder = new LogRecorder();
+    const event = (name: string, data: unknown) =>
+      ({ name, type: 'Workflow', component: 'order', level: LogLevel.WARN, message: 'm', data }) as ComponentEvent;
+    recorder.receive(
+      event('traced.failed', {
+        block: 'ConnectorStep(stock)',
+        name: 'item',
+        location: 'index.tess:31:11',
+        error: { message: 'state.order is null' },
+      }),
+    );
+    recorder.receive(event('traced.failed', { name: 'order' }));
+    recorder.receive(event('step.failed', {}));
+    // A record of the log isn't counted again.
+    await recorder.write([
+      {
+        record: {
+          timestamp: 't',
+          level: 'WARN',
+          stream: 'app',
+          message: 'm',
+          event: { name: 'traced.failed', type: 'Workflow', data: { name: 'again' } },
+        },
+        output: {},
+      },
+    ]);
+    expect(recorder.tracedFailures()).toEqual([
+      {
+        message: "The traced value 'item' of ConnectorStep(stock) failed: state.order is null",
+        source: { file: 'index.tess', importChain: [], line: 30, column: 10 },
+      },
+      { message: "The traced value 'order' failed" },
+    ]);
   });
 });

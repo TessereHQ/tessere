@@ -7,7 +7,15 @@ export { toJsonSchema } from './Export';
 export type { JsonSchema } from './Export';
 export { BUILT_IN_FORMATS, findFormat, formatNames, formatNoun, formatOf, wholePattern } from './Formats';
 export type { FormatDeclaration } from './Formats';
-export { hasSensitive, KEYWORD_TYPES, redact, SCHEMA_TYPES, validateSchema, withoutProperties } from './Model';
+export {
+  hasSensitive,
+  KEYWORD_TYPES,
+  readsSensitive,
+  redact,
+  SCHEMA_TYPES,
+  validateSchema,
+  withoutProperties,
+} from './Model';
 export type { RedactOptions } from './Model';
 export { findPath, formatPath, isGiven, parsePath } from './Paths';
 export type { PathTarget } from './Paths';

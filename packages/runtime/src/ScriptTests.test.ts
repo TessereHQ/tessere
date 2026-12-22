@@ -686,6 +686,97 @@ describe('Runtime.test', () => {
     expect(failuresOf(result.files)).toEqual({ 'at-once': [] });
   });
 
+  it('evaluates the traced values of what a test runs, and fails a test whose run warns of one (TEST-016)', async () => {
+    const dir = await writeProject({
+      'index.tess': `Service
+  name = "Orders"
+
+  ScheduleListener(jobs)
+    Schedules
+      Schedule(nightly)
+        cron = "0 2 * * *"
+        Workflow(@order)
+          params
+            id = 1
+
+  Workflow(order)
+    Params
+      id: integer
+    Result: any
+    traced
+      order = {{ params.id }}
+    Steps
+      DataStep(found)
+        resolver = {{ params.id === 1 ? { item: "Kettle" } : null }}
+        traced
+          item = {{ state.found.item }}
+`,
+      'index.test.tess': `TestSuite
+  Test(found)
+    Workflow(@order)
+      params
+        id = 1
+  Test(missing)
+    Workflow(@order)
+      params
+        id = 2
+`,
+    });
+    const result = await (await runtime()).test(dir);
+    const [file] = result.files;
+    const [found, missing] = file?.tests ?? [];
+    expect(found?.failures).toEqual([]);
+    expect(missing?.failures).toEqual([
+      {
+        message: "The traced value 'item' of DataStep(found) failed: Cannot read properties of null (reading 'item')",
+        source: expect.objectContaining({ file: join(dir, 'index.tess'), line: 21, column: 17 }) as unknown,
+      },
+    ]);
+  });
+
+  it('fails a test whose run has a traced value that fails, in a block whose log level leaves out warnings (TEST-016)', async () => {
+    const dir = await writeProject({
+      'index.tess': `Service
+  name = "Orders"
+
+  ScheduleListener(jobs)
+    Schedules
+      Schedule(nightly)
+        cron = "0 2 * * *"
+        Workflow(@order)
+          params
+            id = 1
+
+  Workflow(order)
+    logLevel = "error"
+    Params
+      id: integer
+    Result: any
+    Steps
+      DataStep(found)
+        resolver = {{ null }}
+        traced
+          item = {{ state.found.item }}
+`,
+      'index.test.tess': `TestSuite
+  Test(missing)
+    Workflow(@order)
+      params
+        id = 2
+`,
+    });
+    const result = await (await runtime()).test(dir);
+    const [missing] = result.files[0]?.tests ?? [];
+    expect(missing?.failures).toEqual([
+      {
+        message: "The traced value 'item' of DataStep(found) failed: Cannot read properties of null (reading 'item')",
+        source: expect.objectContaining({ file: join(dir, 'index.tess'), line: 20, column: 17 }) as unknown,
+      },
+    ]);
+    // The log, at the workflow's level, doesn't have it.
+    expect(JSON.stringify(missing?.log)).not.toContain('traced.failed');
+  });
+
   it('refuses to run while it runs a service', async () => {
     const [, { created, dir }] = await onFreePort(async (port) => {
       const dir = await writeProject({

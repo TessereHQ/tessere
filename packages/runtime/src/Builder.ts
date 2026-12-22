@@ -2,8 +2,11 @@ import { readFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import type {
   ExpressionContext,
+  IEventSubscriber,
   IExpressionEngine,
   IResolver,
+  ITelemetryProvider,
+  ResolverOrigin,
   ServiceModelExpression,
   ServiceModelNode,
   ServiceModelPlaceholder,
@@ -76,6 +79,64 @@ function listOf(names: readonly string[]): string {
   return names.length === 0 ? 'none' : names.join(', ');
 }
 
+type Reads = { readonly reads: readonly string[]; readonly readsComplete: boolean };
+
+// The expressions of a value, at any depth, those of its templates too.
+function expressionsIn(value: ServiceModelValue): ServiceModelExpression[] {
+  if (value === null || typeof value !== 'object') {
+    return [];
+  }
+  if (Array.isArray(value)) {
+    return value.flatMap(expressionsIn);
+  }
+  if (isMarked(value)) {
+    switch (value[SERVICE_MODEL_VALUE_KEY]) {
+      case 'expression':
+        return [value];
+      case 'template':
+        return value.parts.filter((part): part is ServiceModelExpression => typeof part !== 'string');
+      // Read when the service is built, not when the value is.
+      case 'placeholder':
+      case 'reference':
+        return [];
+    }
+  }
+  return Object.values(value).flatMap(expressionsIn);
+}
+
+// What a value of the script reads at run time, from its expressions'
+// engines' `check`: nothing for a literal, and what its expressions read
+// together, complete only if each engine can tell all its expression reads.
+// Few components ask what a value reads, such as a block's `traced` values,
+// so it is checked the first time one does, once, and kept: checking every
+// expression of the script at the build would add half of what compiling it
+// costs, or more, for one that compiles to JavaScript first. An engine whose
+// check fails can't tell what its expression reads.
+function readsOf(expressions: readonly (readonly [ServiceModelExpression, IExpressionEngine])[]): () => Reads {
+  if (expressions.length === 0) {
+    const none: Reads = { reads: Object.freeze([]), readsComplete: true };
+    return () => none;
+  }
+  let checked: Reads | undefined;
+  return () => {
+    if (checked === undefined) {
+      const reads = new Set<string>();
+      let readsComplete = true;
+      for (const [expression, engine] of expressions) {
+        try {
+          const check = engine.check(expression.source);
+          check.reads.forEach((read) => reads.add(read));
+          readsComplete &&= check.readsComplete;
+        } catch {
+          readsComplete = false;
+        }
+      }
+      checked = { reads: Object.freeze([...reads]), readsComplete };
+    }
+    return checked;
+  };
+}
+
 /**
  * Builds the instances a service model describes, and returns the root's
  * instance.
@@ -134,6 +195,8 @@ export class Builder {
       this.root,
       options.substitutes ?? new Map(),
       options.partialConfig === true,
+      options.telemetry,
+      options.subscribers ?? [],
     );
     await build.prepare(model, options.given ?? {}, options.process ?? {});
     return build;
@@ -174,6 +237,18 @@ export type BuildOptions = {
    * the runtime's for a line that runs no command (CLI-016).
    */
   partialConfig?: boolean;
+  /**
+   * The provider that gives each instance built its telemetry handle,
+   * `$telemetry`, in place of the distribution's, such as the one a test
+   * records with. Undefined for the distribution's.
+   */
+  telemetry?: ITelemetryProvider | undefined;
+  /**
+   * Subscribers that receive the events of each instance built too, beside
+   * the distribution's, whatever the level of each event and of its block,
+   * such as a test's, which fails on a `traced.failed` warning (TEST-016).
+   */
+  subscribers?: readonly IEventSubscriber[] | undefined;
 };
 
 /** A model being built, node by node (`Builder.session`). */
@@ -230,6 +305,8 @@ class Build implements IBuildSession {
     private readonly root: string | undefined,
     private readonly substitutes: ReadonlyMap<ServiceModelNode, ServiceModelNode>,
     private readonly partialConfig: boolean,
+    private readonly telemetry: ITelemetryProvider | undefined,
+    private readonly subscribers: readonly IEventSubscriber[],
   ) {}
 
   // Building takes three passes: collect the names each expression may read,
@@ -404,6 +481,8 @@ class Build implements IBuildSession {
         properties,
         ...(target === undefined ? {} : { target }),
         ...(node.source === undefined ? {} : { source: node.source }),
+        ...(this.telemetry === undefined ? {} : { telemetry: this.telemetry }),
+        ...(this.subscribers.length === 0 ? {} : { subscribers: this.subscribers }),
       });
       this.instances.set(node, instance);
       return instance;
@@ -522,16 +601,28 @@ class Build implements IBuildSession {
   // A resolver of a value. The values given by name that its scope reads are
   // added to what it is resolved with. One that is a single expression
   // carries its text and place in the script, so that a component can point
-  // at it, as an AssertStep whose condition does not hold does.
+  // at it, as an AssertStep whose condition does not hold does. Each says
+  // what it reads (`readsOf`).
   private async resolver(value: ServiceModelValue, scope: readonly string[]): Promise<IResolver> {
     const evaluate = await this.compile(value, scope);
     const given = Object.entries(this.given).filter(([name]) => scope.includes(name));
     const values = Object.fromEntries(given);
     const resolve: Evaluate = given.length === 0 ? evaluate : (context) => evaluate({ ...values, ...context });
-    if (isMarked(value) && value[SERVICE_MODEL_VALUE_KEY] === 'expression') {
-      return { resolve, origin: { expression: value.source, location: value.location } };
-    }
-    return { resolve };
+    const check = readsOf(expressionsIn(value).map((expression) => [expression, this.engineOf(expression)] as const));
+    const origin: ResolverOrigin | undefined =
+      isMarked(value) && value[SERVICE_MODEL_VALUE_KEY] === 'expression'
+        ? { expression: value.source, location: value.location }
+        : undefined;
+    return {
+      resolve,
+      ...(origin === undefined ? {} : { origin }),
+      get reads() {
+        return check().reads;
+      },
+      get readsComplete() {
+        return check().readsComplete;
+      },
+    };
   }
 
   // Turns a value into a function of the context, compiling every expression

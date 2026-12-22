@@ -1,4 +1,10 @@
-import type { ExpressionEngines, IProcessValues, SourceLocation } from '@tessere/core';
+import type {
+  ExpressionEngines,
+  IEventSubscriber,
+  IProcessValues,
+  ITelemetryProvider,
+  SourceLocation,
+} from '@tessere/core';
 import type { Manifest, ManifestType } from '@tessere/manifest';
 
 /** A class that implements a type, or a shared service. */
@@ -52,6 +58,18 @@ export type InstanceValues = {
    * property that is not given is absent or undefined.
    */
   properties: Readonly<Record<string, unknown>>;
+  /**
+   * The provider that gives the instance its telemetry handle, `$telemetry`,
+   * in place of the distribution's, such as the one a test records with.
+   * Undefined for the distribution's.
+   */
+  telemetry?: ITelemetryProvider | undefined;
+  /**
+   * Subscribers that receive the instance's events too, beside the
+   * distribution's, whatever their level, such as a test's. Undefined for
+   * none.
+   */
+  subscribers?: readonly IEventSubscriber[] | undefined;
 };
 
 /**

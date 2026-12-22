@@ -31,6 +31,7 @@ import type {
   ParamsRule,
   StepContext,
   StepOutcome,
+  WorkflowOptions,
   WorkflowResultSpec,
 } from '.';
 import {
@@ -3833,5 +3834,555 @@ describe('ForEachStep', () => {
     ).run({}, {});
     const completed = events.emitted.find(({ name }) => name === 'step.completed');
     expect(JSON.stringify(completed?.data)).not.toContain('secret');
+  });
+});
+
+describe('detail in traces (OBS-013, OBS-014)', () => {
+  const where = (line: number) => ({ file: 'index.tess', importChain: [], line, column: 6 });
+
+  // A resolver of an expression of the script, which says what it reads, as
+  // the runtime's builder gives it.
+  function reading(
+    reads: string[] | undefined,
+    read: (context: ExpressionContext) => unknown,
+    options: { readsComplete?: boolean; line?: number } = {},
+  ): IResolver {
+    return {
+      resolve: (context) => Promise.resolve(read(context)),
+      origin: { expression: (reads ?? []).join(' + '), location: where(options.line ?? 20) },
+      ...(reads === undefined ? {} : { reads, readsComplete: options.readsComplete ?? true }),
+    };
+  }
+
+  // A resolver of a literal or a template, as the runtime's builder gives
+  // it: with no origin, and what its expressions read.
+  function written(reads: string[], read: (context: ExpressionContext) => unknown): IResolver {
+    return { resolve: (context) => Promise.resolve(read(context)), reads, readsComplete: true };
+  }
+
+  const login = object({ user: { type: 'string' }, password: { type: 'string', sensitive: true } });
+  const params = object({ id: { type: 'integer' }, card: { type: 'string', sensitive: true } }, ['card']);
+
+  function traced(
+    telemetry: RecordingTelemetry,
+    steps: IStep[],
+    options: {
+      traced?: Record<string, IResolver>;
+      result?: WorkflowResultSpec;
+      events?: Events;
+    } = {},
+  ): Workflow {
+    return new Workflow('order', store, options.events ?? new Events(store), {
+      params: { schema: params },
+      result: options.result,
+      steps,
+      traced: options.traced,
+      telemetry: telemetry.handle('Workflow', 'order'),
+    });
+  }
+
+  function attributesOf(telemetry: RecordingTelemetry, name: string): Record<string, unknown> {
+    const [span] = telemetry.named(name);
+    if (span === undefined) {
+      throw new Error(`No span ${name}`);
+    }
+    return span.attributes;
+  }
+
+  describe('traced', () => {
+    it("records a workflow's and its steps' values on their spans, each step reading its own value under its id", async () => {
+      const telemetry = new RecordingTelemetry();
+      const order = traced(
+        telemetry,
+        [
+          new DataStep(
+            'ask',
+            resolver(() => ({ status: 500, body: 'no' })),
+            {
+              result: { schema: object({ status: { type: 'integer' }, body: { type: 'string' } }) },
+              traced: {
+                status: reading(['state.ask.status'], ({ state }) => (state as { ask: { status: number } }).ask.status),
+                fixed: reading([], () => 'yes'),
+              },
+            },
+          ),
+        ],
+        {
+          traced: {
+            order: reading(['params.id'], ({ params }) => (params as { id: number }).id),
+            status: reading(['state.ask.status'], ({ state }) => (state as { ask: { status: number } }).ask.status),
+            none: reading([], () => undefined),
+          },
+        },
+      );
+      await order.run({ id: 3 }, {});
+      expect(attributesOf(telemetry, 'Workflow(@order)')).toMatchObject({
+        'tessere.traced.order': 3,
+        'tessere.traced.status': 500,
+      });
+      expect(attributesOf(telemetry, 'Workflow(@order)')).not.toHaveProperty('tessere.traced.none');
+      expect(attributesOf(telemetry, 'DataStep(ask)')).toMatchObject({
+        'tessere.traced.status': 500,
+        'tessere.traced.fixed': 'yes',
+      });
+    });
+
+    it('records the values of a step that failed, without a value of its own, and of the run that failed', async () => {
+      const telemetry = new RecordingTelemetry();
+      const own = jest.fn(({ state }: ExpressionContext) => (state as { ask?: { status: number } }).ask?.status);
+      const order = traced(
+        telemetry,
+        [
+          new DataStep(
+            'ask',
+            resolver(() => {
+              throw new Error('refused');
+            }),
+            { traced: { status: reading(['state.ask.status'], own), id: reading(['params.id'], () => 3) } },
+          ),
+        ],
+        { traced: { order: reading(['params.id'], ({ params }) => (params as { id: number }).id) } },
+      );
+      await expect(order.run({ id: 3 }, {})).rejects.toThrow('refused');
+      expect(own).toHaveBeenCalledTimes(1);
+      expect(attributesOf(telemetry, 'DataStep(ask)')).toMatchObject({ 'tessere.traced.id': 3 });
+      expect(attributesOf(telemetry, 'DataStep(ask)')).not.toHaveProperty('tessere.traced.status');
+      expect(attributesOf(telemetry, 'Workflow(@order)')).toMatchObject({ 'tessere.traced.order': 3 });
+    });
+
+    it('evaluates nothing for a step whose condition is false, a run whose parameters are refused, or while telemetry is off', async () => {
+      const read = jest.fn(() => 1);
+      const steps = () => [
+        new DataStep(
+          'skipped',
+          resolver(() => 1),
+          { condition: resolver(() => false), traced: { one: reading([], read) } },
+        ),
+      ];
+      const telemetry = new RecordingTelemetry();
+      await traced(telemetry, steps(), { traced: { one: reading([], read) } }).runWithState({ id: 'not a number' }, {});
+      expect(read).not.toHaveBeenCalled();
+      await traced(telemetry, steps()).run({ id: 1 }, {});
+      expect(read).not.toHaveBeenCalled();
+      expect(attributesOf(telemetry, 'DataStep(skipped)')).not.toHaveProperty('tessere.traced.one');
+
+      const off = new RecordingTelemetry(false);
+      await traced(off, steps(), { traced: { one: reading([], read) } }).run({ id: 1 }, {});
+      expect(read).not.toHaveBeenCalled();
+      expect(off.spans).toEqual([]);
+    });
+
+    it('records a value that reads what a schema marks sensitive, or may, as ‹sensitive›, whole', async () => {
+      const telemetry = new RecordingTelemetry();
+      const card = (context: ExpressionContext) => (context.params as { card?: string }).card;
+      const order = traced(
+        telemetry,
+        [
+          new DataStep(
+            'login',
+            resolver(() => ({ user: 'ada', password: 'hunter2' })),
+            { result: { schema: login } },
+          ),
+          new ForEachStep(
+            'cards',
+            resolver(() => [{ number: '4111' }]),
+            [
+              new DataStep(
+                undefined as unknown as string,
+                resolver(() => 1),
+                {
+                  traced: {
+                    number: reading(['item.number'], ({ item }) => (item as { number: string }).number),
+                    index: reading(['index'], ({ index }) => index),
+                  },
+                },
+              ),
+            ],
+            { item: { schema: object({ number: { type: 'string', sensitive: true } }) } },
+          ),
+        ],
+        {
+          traced: {
+            card: reading(['params.card'], card),
+            id: reading(['params.id'], ({ params }) => (params as { id: number }).id),
+            password: reading(['state.login.password'], () => 'hunter2'),
+            user: reading(['state.login.user'], () => 'ada'),
+            login: reading(['state.login'], () => 'the whole login'),
+            unknown: reading(['params'], () => 'all of it', { readsComplete: false }),
+            code: resolver(() => 'order 3'),
+            nothing: reading(['params.card'], () => undefined),
+          },
+        },
+      );
+      await order.run({ id: 3, card: '4111' }, {});
+      expect(attributesOf(telemetry, 'Workflow(@order)')).toMatchObject({
+        'tessere.traced.card': SENSITIVE_MASK,
+        'tessere.traced.id': 3,
+        'tessere.traced.password': SENSITIVE_MASK,
+        'tessere.traced.user': 'ada',
+        'tessere.traced.login': SENSITIVE_MASK,
+        // Whose reads aren't known may read what is sensitive.
+        'tessere.traced.unknown': SENSITIVE_MASK,
+        'tessere.traced.code': SENSITIVE_MASK,
+      });
+      expect(attributesOf(telemetry, 'Workflow(@order)')).not.toHaveProperty('tessere.traced.nothing');
+      expect(attributesOf(telemetry, 'DataStep')).toMatchObject({
+        'tessere.traced.number': SENSITIVE_MASK,
+        'tessere.traced.index': 0,
+      });
+    });
+
+    it('records a literal, and a template that reads nothing sensitive, as they are, and masks a template that reads a sensitive value', async () => {
+      const telemetry = new RecordingTelemetry();
+      await traced(telemetry, [], {
+        traced: {
+          stage: written([], () => 'checkout'),
+          label: written(['params.id'], ({ params }) => `order ${String((params as { id: number }).id)}`),
+          card: written(['params.id', 'params.card'], () => 'order 3, card 4111'),
+        },
+      }).run({ id: 3, card: '4111' }, {});
+      expect(attributesOf(telemetry, 'Workflow(@order)')).toMatchObject({
+        'tessere.traced.stage': 'checkout',
+        'tessere.traced.label': 'order 3',
+        'tessere.traced.card': SENSITIVE_MASK,
+      });
+    });
+
+    it('masks a value that no schema describes, where a schema of the workflow marks anything sensitive, since it may hold a copy', async () => {
+      const telemetry = new RecordingTelemetry();
+      const card = ({ params }: ExpressionContext) => (params as { card: string }).card;
+      const order = traced(
+        telemetry,
+        [
+          // No Result: its value may hold the card.
+          new DataStep('copied', resolver(card)),
+          new DataStep('described', resolver(card), { result: { schema: { type: 'string' } } }),
+          // A Result of any, or with a part of any, doesn't say what it holds.
+          new DataStep('anything', resolver(card), { result: { schema: { type: 'any' } } }),
+          new DataStep(
+            'detailed',
+            resolver((context) => ({ id: 3, details: { card: card(context) } })),
+            { result: { schema: object({ id: { type: 'integer' }, details: { type: 'any' } }) } },
+          ),
+          new ForEachStep(
+            'cards',
+            resolver((context) => [card(context)]),
+            [
+              new DataStep(
+                undefined as unknown as string,
+                resolver(() => 1),
+                { traced: { item: reading(['item'], ({ item }) => item) } },
+              ),
+            ],
+          ),
+        ],
+        {
+          traced: {
+            copied: reading(['state.copied'], ({ state }) => (state as { copied: string }).copied),
+            described: reading(['state.described'], ({ state }) => (state as { described: string }).described),
+            anything: reading(['state.anything'], ({ state }) => (state as { anything: string }).anything),
+            details: reading(['state.detailed.details'], () => '{"card":"4111"}'),
+            detailId: reading(['state.detailed.id'], () => 3),
+            all: reading(['state'], () => 'every value'),
+          },
+        },
+      );
+      await order.run({ id: 3, card: '4111' }, {});
+      expect(attributesOf(telemetry, 'Workflow(@order)')).toMatchObject({
+        'tessere.traced.copied': SENSITIVE_MASK,
+        // Its Result says what it holds: nothing sensitive.
+        'tessere.traced.described': '4111',
+        'tessere.traced.anything': SENSITIVE_MASK,
+        'tessere.traced.details': SENSITIVE_MASK,
+        'tessere.traced.detailId': 3,
+        'tessere.traced.all': SENSITIVE_MASK,
+      });
+      expect(attributesOf(telemetry, 'DataStep')).toMatchObject({ 'tessere.traced.item': SENSITIVE_MASK });
+
+      // Where no schema marks anything sensitive, nothing is masked.
+      const plain = new RecordingTelemetry();
+      await new Workflow('plain', store, new Events(store), {
+        steps: [
+          new DataStep(
+            'a',
+            resolver(() => 'shown'),
+          ),
+        ],
+        traced: { a: reading(['state.a'], ({ state }) => (state as { a: string }).a) },
+        telemetry: plain.handle('Workflow', 'plain'),
+      }).run({}, {});
+      expect(attributesOf(plain, 'Workflow(@plain)')).toMatchObject({ 'tessere.traced.a': 'shown' });
+    });
+
+    it('shows a value whose reads are unknown where nothing in its scope is sensitive', async () => {
+      const telemetry = new RecordingTelemetry();
+      await new Workflow('plain', store, new Events(store), {
+        steps: [
+          new DataStep(
+            'a',
+            resolver(() => 1),
+          ),
+        ],
+        traced: { all: resolver(() => 'shown') },
+        telemetry: telemetry.handle('Workflow', 'plain'),
+      }).run({}, {});
+      expect(attributesOf(telemetry, 'Workflow(@plain)')).toMatchObject({ 'tessere.traced.all': 'shown' });
+    });
+
+    it('records nothing for a value that fails, warns once for each block and name, and counts every failure', async () => {
+      const telemetry = new RecordingTelemetry();
+      const events = new Events(store);
+      const fails = reading(
+        ['state.order.item'],
+        () => {
+          throw new TypeError("Cannot read properties of null (reading 'item')");
+        },
+        { line: 31 },
+      );
+      const order = traced(
+        telemetry,
+        [
+          new DataStep(
+            'stock',
+            resolver(() => 2),
+            { traced: { item: fails, count: reading([], () => 2) } },
+          ),
+        ],
+        { events, traced: { item: fails } },
+      );
+      await expect(order.run({ id: 3 }, {})).resolves.toBe(2);
+      await expect(order.run({ id: 4 }, {})).resolves.toBe(2);
+
+      expect(telemetry.named('DataStep(stock)').map(({ attributes }) => attributes['tessere.traced.count'])).toEqual([
+        2, 2,
+      ]);
+      expect(telemetry.spans.some(({ attributes }) => 'tessere.traced.item' in attributes)).toBe(false);
+      const warnings = events.emitted.filter(({ name }) => name === 'traced.failed');
+      expect(warnings.map(({ data }) => data)).toEqual([
+        {
+          block: 'DataStep(stock)',
+          name: 'item',
+          location: 'index.tess:32:7',
+          error: { message: "Cannot read properties of null (reading 'item')" },
+        },
+        {
+          block: 'Workflow(@order)',
+          name: 'item',
+          location: 'index.tess:32:7',
+          error: { message: "Cannot read properties of null (reading 'item')" },
+        },
+      ]);
+      const failures = telemetry.values('tessere.traced.failures');
+      expect(failures.map(({ value, attributes }) => [value, attributes])).toEqual([
+        [1, { 'tessere.block.type': 'DataStep', 'tessere.block.id': 'stock', 'tessere.traced.name': 'item' }],
+        [1, { 'tessere.block.type': 'Workflow', 'tessere.block.id': 'order', 'tessere.traced.name': 'item' }],
+        [1, { 'tessere.block.type': 'DataStep', 'tessere.block.id': 'stock', 'tessere.traced.name': 'item' }],
+        [1, { 'tessere.block.type': 'Workflow', 'tessere.block.id': 'order', 'tessere.traced.name': 'item' }],
+      ]);
+    });
+
+    it('records the values of a step that holds steps, and of the step of a switch case, on their own spans', async () => {
+      const telemetry = new RecordingTelemetry();
+      await traced(telemetry, [
+        new SwitchStep(
+          'price',
+          resolver(() => 'gold'),
+          [
+            new SwitchCase(
+              'premium',
+              [
+                new DataStep(
+                  undefined as unknown as string,
+                  resolver(() => 12),
+                  { traced: { tier: reading([], () => 'gold') } },
+                ),
+              ],
+              { equals: 'gold' },
+            ),
+          ],
+          {
+            result: { schema: { type: 'integer' } },
+            traced: { price: reading(['state.price'], ({ state }) => (state as { price: number }).price) },
+          },
+        ),
+      ]).run({ id: 1 }, {});
+      expect(attributesOf(telemetry, 'SwitchStep(price)')).toMatchObject({ 'tessere.traced.price': 12 });
+      expect(attributesOf(telemetry, 'DataStep')).toMatchObject({ 'tessere.traced.tier': 'gold' });
+    });
+  });
+
+  describe('capture', () => {
+    const steps = () => [
+      new DataStep(
+        'login',
+        resolver(() => ({ user: 'ada', password: 'hunter2' })),
+        { result: { schema: login } },
+      ),
+      new DataStep(
+        'plain',
+        resolver(() => ({ password: 'shown' })),
+      ),
+      new LogStep('noted', noted, new Events(store)),
+    ];
+
+    it("captures a run's parameters and result, and each step's output, masked by their schemas, on every span under always", async () => {
+      const telemetry = new RecordingTelemetry(true, { capture: 'all', when: 'always' });
+      await traced(telemetry, steps(), {
+        result: { schema: login, resolver: resolver(({ state }) => (state as { login: unknown }).login) },
+      }).run({ id: 3, card: '4111' }, {});
+      expect(attributesOf(telemetry, 'Workflow(@order)')).toMatchObject({
+        'tessere.params': '{"id":3,"card":"‹sensitive›"}',
+        'tessere.result': '{"user":"ada","password":"‹sensitive›"}',
+      });
+      expect(attributesOf(telemetry, 'DataStep(login)')).toMatchObject({
+        'tessere.output': '{"user":"ada","password":"‹sensitive›"}',
+      });
+      // What has no schema is masked by none.
+      expect(attributesOf(telemetry, 'DataStep(plain)')).toMatchObject({ 'tessere.output': '{"password":"shown"}' });
+      // A step that gives no value captures none.
+      expect(attributesOf(telemetry, 'LogStep(noted)')).not.toHaveProperty('tessere.output');
+    });
+
+    it('captures only on spans that failed under failed, building nothing for the others', async () => {
+      const telemetry = new RecordingTelemetry(true, { capture: ['params', 'results', 'outputs'] });
+      await traced(telemetry, steps()).run({ id: 3 }, {});
+      expect(telemetry.captureCalls).toBe(5);
+      expect(telemetry.capturesBuilt).toBe(0);
+      expect(telemetry.spans.some(({ captured }) => captured.length > 0)).toBe(false);
+
+      const failing = new RecordingTelemetry(true, { capture: ['params', 'outputs'] });
+      await expect(
+        traced(failing, [
+          ...steps(),
+          new DataStep(
+            'broken',
+            resolver(() => {
+              throw new Error('broken');
+            }),
+          ),
+        ]).run({ id: 3, card: '4111' }, {}),
+      ).rejects.toThrow('broken');
+      // The run and the step that failed: the step has no output.
+      expect(failing.capturesBuilt).toBe(2);
+      expect(attributesOf(failing, 'Workflow(@order)')).toMatchObject({
+        'tessere.params': '{"id":3,"card":"‹sensitive›"}',
+      });
+      expect(attributesOf(failing, 'DataStep(login)')).not.toHaveProperty('tessere.output');
+      expect(attributesOf(failing, 'DataStep(broken)')).not.toHaveProperty('tessere.output');
+    });
+
+    it('captures parameters that were refused, a result that Result refused, and an output that its Result refused', async () => {
+      const refused = new RecordingTelemetry(true, { capture: 'all' });
+      await traced(refused, steps()).runWithState({ id: 'three', card: '4111' }, {});
+      expect(attributesOf(refused, 'Workflow(@order)')).toMatchObject({
+        'tessere.params': '{"id":"three","card":"‹sensitive›"}',
+      });
+
+      const result = new RecordingTelemetry(true, { capture: 'all' });
+      await expect(
+        traced(result, [], {
+          result: { schema: login, resolver: resolver(() => ({ user: 1, password: 'hunter2' })) },
+        }).run({ id: 3 }, {}),
+      ).rejects.toThrow(WorkflowResultError);
+      expect(attributesOf(result, 'Workflow(@order)')).toMatchObject({
+        'tessere.result': '{"user":1,"password":"‹sensitive›"}',
+      });
+
+      const output = new RecordingTelemetry(true, { capture: ['outputs'] });
+      await expect(
+        traced(output, [
+          new DataStep(
+            'login',
+            resolver(() => ({ user: 2, password: 'hunter2' })),
+            { result: { schema: login } },
+          ),
+        ]).run({ id: 3 }, {}),
+      ).rejects.toThrow(StepResultError);
+      expect(attributesOf(output, 'DataStep(login)')).toMatchObject({
+        'tessere.output': '{"user":2,"password":"‹sensitive›"}',
+      });
+    });
+
+    it('masks whole a part of a refused value of another shape than its schema expects, where the schema marks a part of it sensitive', async () => {
+      const account = object({ id: { type: 'integer' }, login }, ['login']);
+      const run = (telemetry: RecordingTelemetry, options: Pick<WorkflowOptions, 'result' | 'steps'> = {}) =>
+        new Workflow('account', store, new Events(store), {
+          params: { schema: account },
+          ...options,
+          telemetry: telemetry.handle('Workflow', 'account'),
+        });
+
+      const params = new RecordingTelemetry(true, { capture: 'all' });
+      await run(params).runWithState({ id: 3, login: 'ada:hunter2' }, {});
+      expect(attributesOf(params, 'Workflow(@account)')).toMatchObject({
+        'tessere.params': '{"id":3,"login":"‹sensitive›"}',
+      });
+
+      const result = new RecordingTelemetry(true, { capture: 'all' });
+      await expect(
+        run(result, { result: { schema: account, resolver: resolver(() => ({ id: 3, login: 'ada:hunter2' })) } }).run(
+          { id: 3 },
+          {},
+        ),
+      ).rejects.toThrow(WorkflowResultError);
+      expect(attributesOf(result, 'Workflow(@account)')).toMatchObject({
+        'tessere.result': '{"id":3,"login":"‹sensitive›"}',
+      });
+
+      const output = new RecordingTelemetry(true, { capture: ['outputs'] });
+      await expect(
+        run(output, {
+          steps: [
+            new DataStep(
+              'account',
+              resolver(() => ({ id: 3, login: ['ada', 'hunter2'] })),
+              { result: { schema: account } },
+            ),
+          ],
+        }).run({ id: 3 }, {}),
+      ).rejects.toThrow(StepResultError);
+      expect(attributesOf(output, 'DataStep(account)')).toMatchObject({
+        'tessere.output': '{"id":3,"login":"‹sensitive›"}',
+      });
+      expect(JSON.stringify([params.spans, result.spans, output.spans])).not.toContain('hunter2');
+    });
+
+    it("captures a for-each's runs and a halt's result as outputs", async () => {
+      const telemetry = new RecordingTelemetry(true, { capture: ['outputs'], when: 'always' });
+      await traced(
+        telemetry,
+        [
+          new ForEachStep(
+            'doubled',
+            resolver(() => [1, 2]),
+            [
+              new DataStep(
+                undefined as unknown as string,
+                resolver(({ item }) => (item as number) * 2),
+              ),
+            ],
+          ),
+          new HaltStep('stop', { resolver: resolver(() => ({ user: 'ada', password: 'hunter2' })) }),
+        ],
+        { result: { schema: login } },
+      ).run({ id: 3 }, {});
+      expect(telemetry.named('DataStep').map(({ attributes }) => attributes['tessere.output'])).toEqual([2, 4]);
+      expect(attributesOf(telemetry, 'ForEachStep(doubled)')).toMatchObject({ 'tessere.output': '[2,4]' });
+      expect(attributesOf(telemetry, 'HaltStep(stop)')).toMatchObject({
+        'tessere.output': '{"user":"ada","password":"‹sensitive›"}',
+      });
+    });
+
+    it('keeps nothing to capture while capture is off, or telemetry is', async () => {
+      const telemetry = new RecordingTelemetry();
+      await traced(telemetry, steps()).run({ id: 3 }, {});
+      expect(telemetry.captureCalls).toBe(0);
+
+      const off = new RecordingTelemetry(false, { capture: 'all', when: 'always' });
+      await traced(off, steps()).run({ id: 3 }, {});
+      expect(off.captureCalls).toBe(0);
+      expect(off.capturesBuilt).toBe(0);
+      expect(off.spans).toEqual([]);
+    });
   });
 });

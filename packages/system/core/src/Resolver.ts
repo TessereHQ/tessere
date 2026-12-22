@@ -26,6 +26,22 @@ export interface IResolver {
    * a template, or a resolver built in code.
    */
   readonly origin?: ResolverOrigin | undefined;
+  /**
+   * What the value reads from its context, as the `check` of its
+   * expressions' engines gives it: dotted paths such as
+   * `state.order.status`, each stopping at the first part only known at run
+   * time. Empty for a literal, and, for a template or a value that holds
+   * expressions, what they all read. So that a component can tell whether a
+   * value it records may hold one that a schema marks `sensitive` (OBS-013,
+   * OBS-015). Undefined when it is not known, as for a resolver that isn't
+   * built by the runtime's builder.
+   */
+  readonly reads?: readonly string[] | undefined;
+  /**
+   * False when an engine can't tell everything an expression of the value
+   * reads, as `ExpressionCheck.readsComplete`.
+   */
+  readonly readsComplete?: boolean | undefined;
 }
 
 /**

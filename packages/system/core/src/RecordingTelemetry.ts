@@ -1,5 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type {
+  CapturedValues,
+  CaptureKind,
+  CaptureWhen,
   IHistogram,
   InstrumentOptions,
   ISpan,
@@ -16,7 +19,8 @@ import type {
   TraceIds,
   TraceParent,
 } from './Telemetry';
-import { errorType } from './Telemetry';
+import { CAPTURE_KINDS, errorType } from './Telemetry';
+import { capturedAttributes, tracedAttributes } from './TelemetryValues';
 
 /** A span as `RecordingTelemetry` keeps it, which changes until the span ends. */
 export type RecordedSpan = {
@@ -41,6 +45,23 @@ export type RecordedSpan = {
   readonly endTime: number | undefined;
   /** How it failed: its `error.type`, and the error's message. Undefined for a span that hasn't failed. */
   readonly failure: { readonly type: string; readonly message?: string } | undefined;
+  /**
+   * The values it captured when it ended, of each kind, as the component's
+   * functions gave them, before they were written as attributes, in the order
+   * they were given. Empty unless it qualified.
+   */
+  readonly captured: readonly RecordedCapture[];
+};
+
+/** The values of a kind that a span captured, as the component gave them. */
+export type RecordedCapture = { readonly kind: CaptureKind; readonly values: CapturedValues };
+
+/** What `RecordingTelemetry` captures, as the operator's settings would say (OBS-014). */
+export type RecordingTelemetryOptions = {
+  /** The kinds it captures, or `all`. None by default. */
+  readonly capture?: readonly CaptureKind[] | 'all' | undefined;
+  /** When: on spans that failed, by default, or on every span. */
+  readonly when?: CaptureWhen | undefined;
 };
 
 /** One value that an instrument recorded, or an observer reported. */
@@ -55,7 +76,7 @@ export type RecordedMeasurement = {
 
 type MutableSpan = {
   -readonly [K in keyof RecordedSpan]: RecordedSpan[K];
-} & { attributes: Record<string, TelemetryValue> };
+} & { attributes: Record<string, TelemetryValue>; captured: RecordedCapture[] };
 
 type Observer = {
   instrument: string;
@@ -98,7 +119,9 @@ function messageOf(error: unknown): string | undefined {
  * values instruments record. The span that is current follows the code
  * across `await`, as the real engine's does. A component under test is given
  * `handle(type, id)`, or a provider's handle for each component, which share
- * one trace.
+ * one trace. With the kinds to capture, its handles capture them, and its
+ * spans record them when they end, as the engine does, and what it records of
+ * `traced` and of captures is written with Core's helpers, without secrets.
  */
 export class RecordingTelemetry implements ITelemetryProvider {
   /** Every span, in the order they started. */
@@ -109,18 +132,40 @@ export class RecordingTelemetry implements ITelemetryProvider {
   readonly services: TelemetryService[] = [];
   /** How many times `flush` was called. */
   flushes = 0;
+  /**
+   * How many times a component gave a span values to capture, whether the
+   * kind is captured or not, so that a test checks that a component keeps
+   * nothing while a kind isn't captured (OBS-014).
+   */
+  captureCalls = 0;
+  /**
+   * How many of the functions that give a span's captured values were
+   * called, so that a test checks that nothing is built for a span that
+   * doesn't qualify, or isn't recording.
+   */
+  capturesBuilt = 0;
 
   private readonly storage = new AsyncLocalStorage<RecordedSpan>();
   private readonly parents = new WeakMap<TraceParent, TraceIds>();
   private readonly observers: Observer[] = [];
+  private readonly capture: ReadonlySet<CaptureKind>;
+  private readonly when: CaptureWhen;
 
   /**
    * @param enabled False to give handles that are off, as while telemetry is
    *   off: their `enabled` is false, but they still record what they are
    *   asked to, so that a test sees a component that builds telemetry while
    *   it is off (OBS-006). A component that follows the rule records nothing.
+   * @param options The kinds of values its handles capture, and when. None by
+   *   default, as a service captures none unless its operator says so.
    */
-  constructor(private readonly enabled = true) {}
+  constructor(
+    private readonly enabled = true,
+    options: RecordingTelemetryOptions = {},
+  ) {
+    this.capture = new Set(options.capture === 'all' ? CAPTURE_KINDS : (options.capture ?? []));
+    this.when = options.when ?? 'failed';
+  }
 
   forComponent(component: TelemetryComponent): ITelemetry {
     return this.handleFor(component);
@@ -214,6 +259,7 @@ export class RecordingTelemetry implements ITelemetryProvider {
       observableUpDownCounter: (name, options, observe) => {
         this.observers.push({ instrument: name, options, component, observe });
       },
+      captures: (kind) => this.enabled && this.capture.has(kind),
     };
   }
 
@@ -269,10 +315,13 @@ export class RecordingTelemetry implements ITelemetryProvider {
       startTime: options.startTime ?? performance.timeOrigin + performance.now(),
       endTime: undefined,
       failure: undefined,
+      captured: [],
     };
     this.spans.push(record);
 
     const ended = () => record.endTime !== undefined;
+    // What a component gave to capture, until the span ends.
+    const pending: { kind: CaptureKind; values: () => CapturedValues }[] = [];
     return {
       setAttributes: (attributes) => {
         if (!ended()) {
@@ -292,6 +341,9 @@ export class RecordingTelemetry implements ITelemetryProvider {
       },
       end: (time) => {
         if (!ended()) {
+          if (pending.length > 0 && (this.when === 'always' || record.failure !== undefined)) {
+            this.recordCaptures(record, pending);
+          }
           // As @tessere/telemetry-otel ends a span: on the performance
           // clock, which spans start by, and never before its start.
           // Date.now(), to the whole millisecond and running apart from that
@@ -301,6 +353,35 @@ export class RecordingTelemetry implements ITelemetryProvider {
       },
       run: (fn) => this.storage.run(record, fn),
       isRecording: () => !ended(),
+      capture: (kind, values) => {
+        this.captureCalls += 1;
+        if (!ended() && this.capture.has(kind)) {
+          pending.push({ kind, values });
+        }
+      },
+      traced: (values) => {
+        if (!ended()) {
+          Object.assign(record.attributes, tracedAttributes(values));
+        }
+      },
     };
+  }
+
+  // Builds what a span captured, as the engine does when the span ends: each
+  // function is called, and its values are written within the budget. A
+  // function that throws adds nothing.
+  private recordCaptures(record: MutableSpan, pending: readonly { kind: CaptureKind; values: () => CapturedValues }[]) {
+    const entries: [string, unknown][] = [];
+    for (const { kind, values } of pending) {
+      this.capturesBuilt += 1;
+      try {
+        const given = values();
+        record.captured.push({ kind, values: given });
+        entries.push(...Object.entries(given));
+      } catch {
+        // Capture never fails the work it describes.
+      }
+    }
+    Object.assign(record.attributes, capturedAttributes(entries));
   }
 }

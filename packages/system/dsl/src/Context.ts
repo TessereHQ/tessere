@@ -36,6 +36,17 @@ export type Place = {
   /** The names whose shape a schema gives here, such as `params` (DSL-094). */
   shapes: ReadonlyMap<string, Schema>;
   /**
+   * What the checks of `traced` maps know of the names that a manifest's
+   * `schemas` gives here (DSL-140), by name, whose shape may be left out.
+   */
+  traceShapes?: ReadonlyMap<string, TraceShape>;
+  /**
+   * The names around here, and the schema blocks of the blocks around here,
+   * whose schemas mark a value `sensitive`, which a value that may be a copy
+   * may hold (DSL-140).
+   */
+  sensitiveAround?: readonly string[];
+  /**
    * The shapes of the names the runtime engine gives to expressions evaluated
    * at instantiation, such as `process` (CORE-045), which are shapes where a
    * manifest's `instantiationScope` names them (DSL-130).
@@ -53,6 +64,25 @@ export type Place = {
    * own reference is reported.
    */
   opaque: boolean;
+  /**
+   * Inside a block's `traced` map (`x-tessere.traced`, DSL-140), whose
+   * expressions may not read `vars`, and are warned of where they read a
+   * value that a schema marks `sensitive`.
+   */
+  traced?: boolean;
+};
+
+/** What the checks of `traced` maps know of a name that a manifest's `schemas` gives (DSL-140). */
+export type TraceShape = {
+  /** Its shape, undefined where its schema block is left out. */
+  readonly schema?: Schema | undefined;
+  /**
+   * For a name of `each`: the shape of each block's value, by its id, of
+   * those blocks that give one.
+   */
+  readonly each?: ReadonlyMap<string, Schema> | undefined;
+  /** Whether its values may be copies of others (`copies`). */
+  readonly copies: boolean;
 };
 
 /**
@@ -139,6 +169,7 @@ export function enter(place: Place, schema: ManifestSchema | undefined): Place {
     placeholders: options.placeholders ?? place.placeholders,
     fixed: place.fixed || options.events === true,
     deterministic: options.deterministic ?? place.deterministic,
+    ...(options.traced === true || place.traced === true ? { traced: true } : {}),
   };
 }
 

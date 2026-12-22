@@ -15,11 +15,14 @@ import type {
 import {
   APP_LOG_LEVEL,
   blockSpan,
+  capture,
+  captures,
   DomainError,
   NOOP_DEBUGGER,
   NOOP_SPAN,
   NOOP_TELEMETRY,
   ScopeKey,
+  SENSITIVE_MASK,
 } from '@tessere/core';
 import { checkValue, redact, toData } from '@tessere/schema';
 import type {
@@ -34,6 +37,7 @@ import type {
 } from './Context';
 import { DebugValues } from './Debug';
 import { State, StateDuplicateError } from './State';
+import type { TracedValues } from './Traced';
 
 // The item of the for-each step's run that the code running now is in, as
 // its points show it: masked by the for-each's `Item`, so that the points
@@ -49,7 +53,8 @@ export type WorkflowEvent =
   | 'step.started'
   | 'step.completed'
   | 'step.failed'
-  | 'step.skipped';
+  | 'step.skipped'
+  | 'traced.failed';
 
 /** Milliseconds since `start`, to a tenth. */
 export function since(start: number): number {
@@ -194,6 +199,8 @@ export class StepRunner implements IStepRunner {
    *   its point, and a failure (DBG-011). Undefined for none.
    * @param values What the points expose, with what the workflow's schemas
    *   mark sensitive masked (WF-024). Undefined to mask nothing.
+   * @param traced Evaluates the steps' `traced` maps for their spans
+   *   (OBS-013). Undefined to evaluate none.
    */
   constructor(
     private readonly context: IExecutionContext,
@@ -203,6 +210,7 @@ export class StepRunner implements IStepRunner {
     private readonly telemetry: ITelemetry = NOOP_TELEMETRY,
     readonly debug: IDebugger = NOOP_DEBUGGER,
     private readonly values: DebugValues = new DebugValues(),
+    private readonly traced?: TracedValues,
   ) {}
 
   runStep(step: IStep, context: StepContext): Promise<StepOutcome> {
@@ -235,7 +243,10 @@ export class StepRunner implements IStepRunner {
             return { kind: 'skipped' };
           }
           this.events.emit('step.started', { type: step.getType(), ...begun.fields });
-          outcome = this.checked(step, storable(await step.run(context, this, begun)), id);
+          const output = this.capturing(step, span);
+          output.outcome = storable(await step.run(context, this, begun));
+          outcome = this.checked(step, output.outcome, id);
+          output.outcome = outcome;
         } catch (thrown) {
           // A step inside this one failed: this one fails too, but the failure
           // names the inner step, which is where the error is, and only that
@@ -249,6 +260,7 @@ export class StepRunner implements IStepRunner {
           const item = thrown instanceof StepFailure && thrown.item?.step === id ? { index: thrown.item.index } : {};
           span.fail(error);
           this.events.emit('step.failed', () => ({ error: errorData(error), duration, ...item }));
+          await this.trace(step, context, undefined, span);
           span.end();
           throw thrown instanceof StepFailure ? thrown : new StepFailure(id, thrown);
         }
@@ -269,6 +281,7 @@ export class StepRunner implements IStepRunner {
           }
           return { duration };
         });
+        await this.trace(step, context, outcome, span);
         span.end();
         return outcome;
       });
@@ -329,7 +342,10 @@ export class StepRunner implements IStepRunner {
             span.end();
             return { kind: 'skipped' };
           }
-          outcome = this.checked(step, storable(await step.run(context, this, begun)), owner);
+          const output = this.capturing(step, span);
+          output.outcome = storable(await step.run(context, this, begun));
+          outcome = this.checked(step, output.outcome, owner);
+          output.outcome = outcome;
         } catch (thrown) {
           // The step's failure is reported where the step is, once, and goes
           // on as the failure of the step that holds it, which has the id.
@@ -342,16 +358,72 @@ export class StepRunner implements IStepRunner {
             });
           }
           span.fail(thrown instanceof StepFailure ? thrown.error : thrown);
+          await this.trace(step, context, undefined, span);
           span.end();
           throw thrown instanceof StepFailure ? thrown : new StepFailure(owner, thrown);
         }
         if (outcome.kind === 'halt' && span.isRecording()) {
           span.setAttributes({ 'tessere.step.halted': true });
         }
+        await this.trace(step, context, outcome, span);
         span.end();
         return outcome;
       });
     });
+  }
+
+  // What a step gave, which its span captures when it ends, if the operator
+  // captures outputs and it qualifies (OBS-014): the value as the step gave
+  // it, until it is checked against its Result, so that a value its Result
+  // refused is captured too, then as checked. Masked as step.completed masks
+  // it, with what a schema marks sensitive shown as ‹sensitive› (OBS-015).
+  // Nothing is kept while outputs aren't captured, or the span isn't
+  // recording.
+  private capturing(step: IStep, span: ISpan): { outcome: StepOutcome | undefined } {
+    const output: { outcome: StepOutcome | undefined } = { outcome: undefined };
+    if (captures(this.telemetry, 'outputs') && span.isRecording()) {
+      capture(span, 'outputs', () => {
+        const shown = output.outcome === undefined ? undefined : this.output(step, output.outcome);
+        return shown === undefined ? {} : { 'tessere.output': shown.value };
+      });
+    }
+    return output;
+  }
+
+  // A step's output, as a span captures it: a halt's result by the
+  // workflow's Result, a value by the step's Result and the Result of what
+  // it calls, each sensitive value as ‹sensitive›, and a part of another
+  // shape than its schema expects, as a value it refused may have, whole
+  // where the schema marks a part of it sensitive. Nothing for a step that
+  // gave none.
+  private output(step: IStep, outcome: StepOutcome): { value: unknown } | undefined {
+    const mask = { mask: SENSITIVE_MASK, strict: true };
+    if (outcome.kind === 'halt') {
+      return { value: redact(this.result, outcome.result, mask) };
+    }
+    if (outcome.kind === 'value') {
+      return { value: redact(step.getResult?.(), redact(step.getCalledResult?.(), outcome.value, mask), mask) };
+    }
+    return undefined;
+  }
+
+  // Gives a step's span the values its traced map names (OBS-013), once it
+  // has run, or failed, in its scope: its own value under its id, if it has
+  // one and gave one, as the steps after it read it. Only while the span is
+  // recording.
+  private async trace(step: IStep, context: StepContext, outcome: StepOutcome | undefined, span: ISpan) {
+    const map = step.getTraced?.();
+    if (this.traced === undefined || map === undefined || !span.isRecording()) {
+      return;
+    }
+    const id = step.getId();
+    const own = outcome === undefined || id === '' ? undefined : storedValue(step, outcome);
+    const named = this.nameOf(step, () => blockSpan(step.getType(), id, { source: step.getSource?.() }));
+    await this.traced.record(
+      span,
+      { key: step, type: step.getType(), id, name: named.name, traced: map, step },
+      own === undefined ? context : { ...context, state: { ...context.state, [id]: own.value } },
+    );
   }
 
   // Whether a step is to run: it has no condition, or its condition gives

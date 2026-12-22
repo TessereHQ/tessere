@@ -4,8 +4,17 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 import { context, trace } from '@opentelemetry/api';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
-import { NOOP_TELEMETRY, SECRET_MASK, type ILogger, type TelemetryService } from '@tessere/core';
-import { OpenTelemetry } from './OpenTelemetry';
+import {
+  capture,
+  captures,
+  NOOP_TELEMETRY,
+  SECRET_MASK,
+  SENSITIVE_MASK,
+  traced,
+  type ILogger,
+  type TelemetryService,
+} from '@tessere/core';
+import { OpenTelemetry, type OpenTelemetryOptions } from './OpenTelemetry';
 
 // These tests run the real SDK and its exporters, against a receiver of the
 // test's own that speaks OTLP over HTTP (NFR-017), mostly as JSON, which the
@@ -208,8 +217,12 @@ let engine: OpenTelemetry | undefined;
 let saved: Record<string, string | undefined>;
 
 // A started engine, which `afterEach` flushes.
-async function started(service: TelemetryService = SERVICE, log = systemLog().log): Promise<OpenTelemetry> {
-  engine = new OpenTelemetry('true');
+async function started(
+  service: TelemetryService = SERVICE,
+  log = systemLog().log,
+  options: OpenTelemetryOptions = {},
+): Promise<OpenTelemetry> {
+  engine = new OpenTelemetry('true', options);
   await engine.start(service, log);
   return engine;
 }
@@ -312,6 +325,8 @@ describe('OpenTelemetry', () => {
           logs: `${receiver.url}/v1/logs (http/json)`,
           sampler: 'traceidratio 0.5',
           propagators: 'tracecontext',
+          capture: 'none',
+          captureWhen: 'failed',
         },
       },
     ]);
@@ -1064,6 +1079,242 @@ describe('OpenTelemetry', () => {
     expect(receiver.spans()).toEqual([]);
   });
 
+  describe('capture', () => {
+    const WORKFLOW = { type: 'Workflow', id: 'order', package: { name: '@tessere/workflow', version: '0.1.0' } };
+
+    it.each([
+      ['params, RESULTS', 'params, results'],
+      [['outputs', 'params'], 'outputs, params'],
+      ['all', 'params, results, outputs'],
+      ['', 'none'],
+    ])('names the kinds of %p in the record of its start, and when', async (capture, named) => {
+      const { log, written } = systemLog();
+      await started(SERVICE, log, { capture, captureWhen: ' Always ' });
+
+      expect(written.find(({ message }) => message === 'Telemetry is on')?.event).toMatchObject({
+        capture: named,
+        captureWhen: 'always',
+      });
+    });
+
+    it.each([['param'], ['params,calls'], ['conditions'], [['prompts']]])(
+      'fails the start, not the construction, on a kind it does not capture: %p',
+      async (capture) => {
+        engine = new OpenTelemetry('true', { capture });
+
+        await expect(engine.start(SERVICE, systemLog().log)).rejects.toThrow(
+          /^'\w+' is not a kind of value to capture: use params, results, outputs or all, as in TESSERE_TELEMETRY_CAPTURE=params,results$/,
+        );
+      },
+    );
+
+    it('fails the start on a when that is neither failed nor always, even while telemetry is off', async () => {
+      engine = new OpenTelemetry(undefined, { captureWhen: 'sometimes' });
+
+      await expect(engine.start(SERVICE, systemLog().log)).rejects.toThrow(
+        "'sometimes' is not when to capture: use failed or always, as in TESSERE_TELEMETRY_CAPTURE_WHEN=failed",
+      );
+    });
+
+    it('warns that its settings capture nothing while telemetry is off', async () => {
+      const { log, written } = systemLog();
+      engine = new OpenTelemetry('false', { capture: 'all', captureWhen: undefined });
+      await engine.start(SERVICE, log);
+
+      expect(written).toEqual([
+        { level: 'debug', message: 'Telemetry is off' },
+        {
+          level: 'warn',
+          message:
+            'Telemetry is off, so TESSERE_TELEMETRY_CAPTURE and TESSERE_TELEMETRY_CAPTURE_WHEN capture nothing: set TESSERE_TELEMETRY=true to capture values',
+        },
+      ]);
+      expect(captures(engine.forComponent(WORKFLOW), 'params')).toBe(false);
+    });
+
+    it('captures only the kinds it is given, once it has started', async () => {
+      engine = new OpenTelemetry('true', { capture: 'params' });
+      const handle = engine.forComponent(WORKFLOW);
+      expect(captures(handle, 'params')).toBe(false);
+      await engine.start(SERVICE, systemLog().log);
+
+      expect(captures(handle, 'params')).toBe(true);
+      expect(captures(handle, 'results')).toBe(false);
+      await engine.flush();
+      expect(captures(handle, 'params')).toBe(false);
+    });
+
+    it("records what a span that failed captured, when it ends, under 'failed', and builds nothing for one that succeeded", async () => {
+      const telemetry = await started(SERVICE, systemLog().log, { capture: 'all' });
+      const handle = telemetry.forComponent(WORKFLOW);
+      const built: string[] = [];
+
+      await handle.span('succeeded', {}, (span) => {
+        capture(span, 'params', () => {
+          built.push('succeeded');
+          return { 'tessere.params': { id: 3 } };
+        });
+      });
+      await expect(
+        handle.span('failed', {}, (span) => {
+          capture(span, 'params', () => {
+            built.push('failed');
+            return { 'tessere.params': { id: 3, card: SENSITIVE_MASK } };
+          });
+          capture(span, 'results', () => ({ 'tessere.result': null }));
+          // A kind that the engine doesn't capture keeps nothing.
+          capture(span, 'calls', () => {
+            built.push('calls');
+            return { 'http.request.body.content': 'x' };
+          });
+          throw new Error('refused');
+        }),
+      ).rejects.toThrow('refused');
+      await telemetry.flush();
+
+      expect(built).toEqual(['failed']);
+      expect(attributesOf(receiver.span('succeeded').attributes)).not.toHaveProperty(['tessere.params']);
+      expect(attributesOf(receiver.span('failed').attributes)).toMatchObject({
+        'tessere.params': `{"id":3,"card":"${SENSITIVE_MASK}"}`,
+        'tessere.result': 'null',
+      });
+    });
+
+    it("records what every span captured, under 'always'", async () => {
+      const telemetry = await started(SERVICE, systemLog().log, { capture: 'outputs', captureWhen: 'always' });
+      await telemetry.forComponent(WORKFLOW).span('step', {}, (span) => {
+        capture(span, 'outputs', () => ({ 'tessere.output': 'awaiting stock' }));
+      });
+      await telemetry.flush();
+
+      expect(attributesOf(receiver.span('step').attributes)).toMatchObject({ 'tessere.output': 'awaiting stock' });
+    });
+
+    it("masks the script's secrets in the value before it is written, so JSON's escapes can't hide one", async () => {
+      const telemetry = await started({ ...SERVICE, secrets: ['pa"ss', 'hunter2'] }, systemLog().log, {
+        capture: 'all',
+        captureWhen: 'always',
+      });
+      await telemetry.forComponent(WORKFLOW).span('run', {}, (span) => {
+        capture(span, 'params', () => ({ 'tessere.params': { password: 'pa"ss', note: 'hunter2' } }));
+        traced(span, { login: 'pa"ss' });
+      });
+      await telemetry.flush();
+
+      const attributes = attributesOf(receiver.span('run').attributes);
+      expect(JSON.parse(attributes['tessere.params'] as string)).toEqual({ password: SECRET_MASK, note: SECRET_MASK });
+      expect(attributes['tessere.traced.login']).toBe(SECRET_MASK);
+      expect(JSON.stringify(receiver.spans())).not.toMatch(/hunter2|pa\\+"ss/);
+    });
+
+    it('keeps to its budget, the first captured first, and counts what it left out', async () => {
+      const telemetry = await started(SERVICE, systemLog().log, { capture: 'all', captureWhen: 'always' });
+      await telemetry.forComponent(WORKFLOW).span('run', {}, (span) => {
+        capture(span, 'outputs', () =>
+          Object.fromEntries(Array.from({ length: 40 }, (_, index) => [`tessere.output.${index}`, index])),
+        );
+      });
+      await telemetry.flush();
+
+      const attributes = attributesOf(receiver.span('run').attributes);
+      expect(attributes['tessere.output.31']).toBe(31);
+      expect(attributes).not.toHaveProperty(['tessere.output.32']);
+      expect(attributes['tessere.capture.dropped']).toBe(8);
+    });
+
+    it("leaves room within the SDK's limits: the count of attributes, less those the span has, and their length, as valid JSON", async () => {
+      process.env.OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT = '10';
+      process.env.OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT = '64';
+      const telemetry = await started(SERVICE, systemLog().log, { capture: 'all', captureWhen: 'always' });
+      await telemetry.forComponent(WORKFLOW).span('run', { attributes: { a: 1, b: 2, c: 3, d: 4 } }, (span) => {
+        span.setAttributes({ e: 5 });
+        capture(span, 'outputs', () => ({
+          'tessere.output': { items: Array.from({ length: 50 }, (_, index) => `item ${index}`) },
+          'tessere.output.1': 1,
+          'tessere.output.2': 2,
+          'tessere.output.3': 3,
+        }));
+      });
+      await telemetry.flush();
+
+      const attributes = attributesOf(receiver.span('run').attributes);
+      // Ten, less the seven it has, the component's two among them, less one for the count.
+      expect(Object.keys(attributes)).toHaveLength(10);
+      expect(attributes['tessere.capture.dropped']).toBe(2);
+      const output = attributes['tessere.output'] as string;
+      expect(output.length).toBeLessThanOrEqual(64);
+      expect((JSON.parse(output) as { items: string[] }).items.at(-1)).toMatch(/^… \d+ more$/);
+    });
+
+    it('records the values the script names at once, as tessere.traced.<name>, cut', async () => {
+      const telemetry = await started();
+      await telemetry.forComponent(WORKFLOW).span('run', {}, (span) => {
+        traced(span, { order: 3, stage: 'awaiting stock', items: ['kettle'], note: 'x'.repeat(5000), none: null });
+      });
+      await telemetry.flush();
+
+      const attributes = attributesOf(receiver.span('run').attributes);
+      expect(attributes).toMatchObject({
+        'tessere.traced.order': 3,
+        'tessere.traced.stage': 'awaiting stock',
+        'tessere.traced.items': ['kettle'],
+      });
+      expect(attributes['tessere.traced.note']).toHaveLength(4096);
+      expect(attributes).not.toHaveProperty(['tessere.traced.none']);
+    });
+
+    it("builds nothing for a span that isn't sampled", async () => {
+      process.env.OTEL_TRACES_SAMPLER = 'always_off';
+      const telemetry = await started(SERVICE, systemLog().log, { capture: 'all', captureWhen: 'always' });
+      let built = 0;
+      const handle = telemetry.forComponent(WORKFLOW);
+      await expect(
+        handle.span('run', {}, (span) => {
+          expect(captures(handle, 'params')).toBe(true);
+          span.capture?.('params', () => {
+            built += 1;
+            return { 'tessere.params': 1 };
+          });
+          throw new Error('failed');
+        }),
+      ).rejects.toThrow();
+      await telemetry.flush();
+
+      expect(built).toBe(0);
+      expect(receiver.spans()).toEqual([]);
+    });
+
+    it('records no values, and builds none, while telemetry is off', async () => {
+      engine = new OpenTelemetry('false', { capture: 'all', captureWhen: 'always' });
+      await engine.start(SERVICE, systemLog().log);
+      const handle = engine.forComponent(WORKFLOW);
+
+      expect(captures(handle, 'params')).toBe(false);
+      let built = 0;
+      await handle.span('run', {}, (span) => {
+        capture(span, 'params', () => {
+          built += 1;
+          return {};
+        });
+        traced(span, { order: 3 });
+      });
+      expect(built).toBe(0);
+    });
+
+    it('adds nothing for a function that throws, and fails nothing', async () => {
+      const telemetry = await started(SERVICE, systemLog().log, { capture: 'all', captureWhen: 'always' });
+      await telemetry.forComponent(WORKFLOW).span('run', {}, (span) => {
+        capture(span, 'params', () => {
+          throw new Error('broken');
+        });
+        capture(span, 'results', () => ({ 'tessere.result': 'ok' }));
+      });
+      await telemetry.flush();
+
+      expect(attributesOf(receiver.span('run').attributes)).toMatchObject({ 'tessere.result': 'ok' });
+    });
+  });
+
   describe('in library mode', () => {
     it("records through the application's SDK, and registers nothing of its own", async () => {
       const exporter = new InMemorySpanExporter();
@@ -1093,7 +1344,11 @@ describe('OpenTelemetry', () => {
         expect(spans.map(({ name }) => name)).toEqual(['inner', 'outer', 'the application']);
         expect(spans[0]?.parentSpanContext?.spanId).toBe(spans[1]?.spanContext().spanId);
         expect(written).toEqual([
-          { level: 'info', message: "Telemetry is on, through the application's OpenTelemetry SDK" },
+          {
+            level: 'info',
+            message: "Telemetry is on, through the application's OpenTelemetry SDK",
+            event: { capture: 'none', captureWhen: 'failed' },
+          },
         ]);
         expect(receiver.received).toEqual([]);
       } finally {
