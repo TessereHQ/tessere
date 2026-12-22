@@ -534,3 +534,93 @@ describe('GrpcConnector', () => {
     await expect(pending).rejects.toMatchObject({ code: 'GRPC_CANCELLED' });
   });
 });
+
+describe('capture of calls (OBS-012, OBS-014)', () => {
+  // The operator names credential metadata too, which is never captured.
+  const HEADERS = ['x-request-id', 'trace-bin', 'x-served-by', 'x-restock', 'authorization', 'x-api-key'];
+
+  const RESERVE = {
+    method: 'Reserve',
+    body: { skus: ['sku-7'], quantity: 2 },
+    metadata: { 'x-request-id': 'call-1', 'trace-bin': Buffer.from('ab').toString('base64'), 'x-api-key': 'k3y' },
+  };
+
+  it('captures what each attempt sent and got back, the metadata by name, and never a credential', async () => {
+    telemetry = new RecordingTelemetry(true, { capture: ['calls'], when: 'always', headers: HEADERS });
+    const port = await serve(() => ({ ...reservation('r-1'), metadata: [['x-served-by', 'stock-1']] }));
+    await connector({ address: `localhost:${String(port)}`, metadata: { authorization: 'Bearer t0k3n' } }).do(RESERVE);
+
+    const [span] = telemetry.spans;
+    expect(span?.attributes).toEqual(
+      expect.objectContaining({
+        'rpc.grpc.request.metadata.x-request-id': ['call-1'],
+        'rpc.grpc.request.metadata.trace-bin': ['YWI='],
+        'tessere.rpc.request.body': '{"skus":["sku-7"],"quantity":2}',
+        'rpc.grpc.response.metadata.x-served-by': ['stock-1'],
+        'tessere.rpc.response.body': '{"reservationId":"r-1","expiresAt":"2026-12-02T10:00:00Z"}',
+      }),
+    );
+    const names = Object.keys(span?.attributes ?? {});
+    expect(names.filter((name) => /authorization|api-key/.test(name))).toEqual([]);
+    expect(JSON.stringify(span?.attributes)).not.toMatch(/t0k3n|k3y/);
+    expect(span?.captured.map(({ kind }) => kind)).toEqual(['calls']);
+  });
+
+  it("captures under 'failed' only on an attempt that failed, with the status's message and trailers", async () => {
+    telemetry = new RecordingTelemetry(true, { capture: ['calls'], headers: HEADERS });
+    let answer: ServerAnswer = reservation('r-2');
+    const port = await serve(() => answer);
+    const made_ = connector({ address: `localhost:${String(port)}` });
+    await made_.do(RESERVE);
+    expect(telemetry.captureCalls).toBe(1);
+    expect(telemetry.capturesBuilt).toBe(0);
+
+    answer = { status: 'FAILED_PRECONDITION', message: 'Out of stock', metadata: [['x-restock', '2026-12-09']] };
+    await made_.do(RESERVE);
+
+    const [succeeded, failed] = telemetry.spans;
+    expect(succeeded?.attributes).not.toHaveProperty(['tessere.rpc.request.body']);
+    expect(failed?.attributes).toEqual(
+      expect.objectContaining({
+        'tessere.rpc.request.body': '{"skus":["sku-7"],"quantity":2}',
+        'rpc.grpc.response.metadata.x-restock': ['2026-12-09'],
+        'tessere.rpc.status_message': 'Out of stock',
+      }),
+    );
+    expect(failed?.attributes).not.toHaveProperty(['tessere.rpc.response.body']);
+    expect(telemetry.capturesBuilt).toBe(1);
+  });
+
+  it('keeps and builds nothing while calls are not captured, or telemetry is off', async () => {
+    const port = await serve(() => reservation('r-3'));
+    telemetry = new RecordingTelemetry(true, { capture: ['params', 'results', 'outputs'], when: 'always' });
+    await connector({ address: `localhost:${String(port)}` }).do(RESERVE);
+    expect(telemetry.captureCalls).toBe(0);
+    expect(telemetry.spans[0]?.attributes).not.toHaveProperty(['tessere.rpc.request.body']);
+
+    telemetry = new RecordingTelemetry(false, { capture: 'all', when: 'always', headers: HEADERS });
+    await connector({ address: `localhost:${String(port)}` }).do(RESERVE);
+    expect(telemetry.captureCalls).toBe(0);
+    expect(telemetry.capturesBuilt).toBe(0);
+    expect(telemetry.spans).toEqual([]);
+  });
+
+  it('captures the causes of the error a call that got no answer failed with', async () => {
+    telemetry = new RecordingTelemetry(true, { capture: ['calls'] });
+    await expect(connector({ address: 'localhost:1', retryCount: 0 }).do(RESERVE)).rejects.toMatchObject({
+      code: 'GRPC_UNAVAILABLE',
+    });
+
+    expect(telemetry.spans[0]?.attributes['tessere.error.causes']).toEqual([expect.any(String)]);
+  });
+
+  it("captures the size of a response message it can't read", async () => {
+    telemetry = new RecordingTelemetry(true, { capture: ['calls'], when: 'always' });
+    const port = await serve(() => ({ status: 'OK', body: Uint8Array.from([0x0a, 0xff]) }));
+    await expect(connector({ address: `localhost:${String(port)}` }).do(RESERVE)).rejects.toMatchObject({
+      code: 'GRPC_INVALID_RESPONSE',
+    });
+
+    expect(telemetry.spans[0]?.attributes['tessere.rpc.response.body']).toBe('‹binary 2 bytes›');
+  });
+});

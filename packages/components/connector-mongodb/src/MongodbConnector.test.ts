@@ -1488,3 +1488,99 @@ describe('telemetry (OBS-003, OBS-004, OBS-011)', () => {
     }
   });
 });
+
+describe('capture of calls (OBS-014)', () => {
+  function captured(telemetry: RecordingTelemetry, queries: Query[] = [], config: Partial<ConnectorConfig> = {}) {
+    return new MongodbConnector(
+      'shop',
+      'The shop',
+      { ...where, ...config },
+      queries,
+      new Events(),
+      telemetry.handle('MongodbConnector', 'shop'),
+    );
+  }
+
+  const byStatus = { collection: 'orders', operation: 'find', filter: { status: ':status', tags: { $in: ':tags' } } };
+  const duplicate = serverError(
+    11000,
+    'DuplicateKey',
+    'E11000 duplicate key error collection: shop.customers index: customers_email dup key: { email: "ann@example.com" }',
+    { keyPattern: { email: 1 }, keyValue: { email: 'ann@example.com' } },
+  );
+  const add = { collection: 'customers', operation: 'insertOne', document: { email: ':e' } };
+
+  it("captures the values of an operation's parameters by name on each attempt's span, and no document", async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['calls'], when: 'always' });
+    const query = byId();
+    server.reply = () => ({ documents: [{ _id: ObjectId.createFromHexString(orderId), status: 'open' }] });
+    await captured(telemetry, [query]).do({ query, params: { id: orderId } });
+    await captured(telemetry).do({ ...byStatus, params: { status: 'paid', tags: ['gift'] } });
+
+    const [call, attempt, own] = telemetry.spans;
+    expect(call?.captured).toEqual([]);
+    expect(attempt?.name).toBe('Query(@order-by-id)');
+    expect(attempt?.attributes['db.query.parameter.id']).toBe(orderId);
+    expect(attempt?.captured.map(({ kind }) => kind)).toEqual(['calls']);
+    expect(JSON.stringify(attempt?.attributes)).not.toContain('open');
+    expect(own?.attributes).toMatchObject({
+      'db.query.parameter.status': 'paid',
+      'db.query.parameter.tags': '["gift"]',
+    });
+    expect(JSON.stringify(own?.attributes)).not.toContain('$in');
+    expect(own?.attributes).not.toHaveProperty(['tessere.error.causes']);
+  });
+
+  it("captures under 'failed' only on an attempt that failed, with the causes of MongoDB's error", async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['calls'] });
+    const connector = captured(telemetry);
+    await connector.do({ ...byStatus, params: { status: 'paid', tags: [] } });
+    expect(telemetry.captureCalls).toBe(1);
+    expect(telemetry.capturesBuilt).toBe(0);
+    server.reply = () => ({ error: duplicate });
+    await failure(connector, { ...add, params: { e: 'ann@example.com' } });
+
+    const [succeeded, failed] = telemetry.spans;
+    expect(succeeded?.attributes).not.toHaveProperty(['db.query.parameter.status']);
+    expect(failed?.attributes).toMatchObject({
+      'db.query.parameter.e': 'ann@example.com',
+      'tessere.error.causes': [duplicate.message],
+    });
+    expect(telemetry.capturesBuilt).toBe(1);
+  });
+
+  it("captures the causes of the driver's error, and none of the connector's own errors or of a timeout", async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['calls'] });
+    const lost = Object.assign(driverError('MongoNetworkError', 'connection 3 to 10.0.0.1:27017 closed'), {
+      cause: driverError('Error', 'read ECONNRESET'),
+    });
+    server.reply = () => ({ error: lost });
+    await failure(captured(telemetry), { ...byStatus, params: { status: 'paid', tags: [] } });
+    server.reply = () => ({ documents: [{ a: 1 }, { a: 2 }] });
+    await failure(captured(telemetry, [], { maxDocuments: 1 }), { ...byStatus, params: { status: 'open', tags: [] } });
+    server.reply = () => ({ never: true });
+    await failure(captured(telemetry, [], { timeout: 50 }), { ...byStatus, params: { status: 'late', tags: [] } });
+
+    const [network, tooMany, late] = telemetry.spans;
+    expect(network?.attributes['tessere.error.causes']).toEqual([lost.message, 'read ECONNRESET']);
+    expect(tooMany?.failure?.type).toBe('MONGODB_TOO_MANY_DOCUMENTS');
+    expect(tooMany?.attributes).toMatchObject({ 'db.query.parameter.status': 'open' });
+    expect(tooMany?.attributes).not.toHaveProperty(['tessere.error.causes']);
+    expect(late?.failure?.type).toBe('MONGODB_TIMEOUT');
+    expect(late?.attributes).toMatchObject({ 'db.query.parameter.status': 'late' });
+    expect(late?.attributes).not.toHaveProperty(['tessere.error.causes']);
+  });
+
+  it('keeps and builds nothing while calls are not captured, or telemetry is off', async () => {
+    const other = new RecordingTelemetry(true, { capture: ['params', 'results', 'outputs'], when: 'always' });
+    await captured(other).do({ ...byStatus, params: { status: 'paid', tags: [] } });
+    expect(other.captureCalls).toBe(0);
+    expect(other.spans[0]?.attributes).not.toHaveProperty(['db.query.parameter.status']);
+
+    const off = new RecordingTelemetry(false, { capture: 'all', when: 'always' });
+    await captured(off).do({ ...byStatus, params: { status: 'paid', tags: [] } });
+    expect(off.captureCalls).toBe(0);
+    expect(off.capturesBuilt).toBe(0);
+    expect(off.spans).toEqual([]);
+  });
+});

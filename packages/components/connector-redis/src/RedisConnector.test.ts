@@ -815,6 +815,67 @@ describe('RedisConnector', () => {
     });
   });
 
+  describe('capture of calls (OBS-014)', () => {
+    async function captured(capturing: RecordingTelemetry, config: Partial<RedisConnectorConfig> = {}) {
+      const made = new RedisConnector('cache', { url, timeout: 1000, ...config }, logger(logged), emitter(emitted), {
+        telemetry: capturing.handle('RedisConnector', 'cache'),
+      });
+      connectors.push(made);
+      await made.connect();
+      return made;
+    }
+
+    it("captures the causes of the error an attempt failed with, Redis's text as it gave it, and no key or value", async () => {
+      const capturing = new RecordingTelemetry(true, { capture: ['calls'], when: 'always' });
+      const cache = await captured(capturing);
+      await cache.do({ command: 'SET', key: 'secret-key', value: 'secret-value' });
+      fake.answer = () => ({ error: "ERR value 'secret-value' is not an integer or out of range" });
+      await failure(cache.do({ command: 'INCRBY', key: 'secret-key', by: 2 }));
+
+      const [set, incr] = capturing.spans;
+      expect(set?.captured.map(({ kind }) => kind)).toEqual(['calls']);
+      expect(set?.attributes).not.toHaveProperty(['tessere.error.causes']);
+      expect(incr?.failure?.message).not.toContain('secret-value');
+      expect(incr?.attributes['tessere.error.causes']).toEqual([
+        "ERR value 'secret-value' is not an integer or out of range",
+      ]);
+      expect(Object.keys(incr?.attributes ?? {}).filter((name) => name.startsWith('db.query.parameter'))).toEqual([]);
+      expect(JSON.stringify(set?.attributes)).not.toMatch(/secret/);
+    });
+
+    it("captures under 'failed' only on an attempt that failed, and nothing of a reply the connector refuses", async () => {
+      const capturing = new RecordingTelemetry(true, { capture: ['calls'] });
+      const cache = await captured(capturing);
+      await cache.do({ command: 'GET', key: 'k' });
+      expect(capturing.captureCalls).toBe(1);
+      expect(capturing.capturesBuilt).toBe(0);
+      fake.answer = () => 9_007_199_254_740_993n;
+      await expect(failure(cache.do({ command: 'INCRBY', key: 'k', by: 2 }))).resolves.toMatchObject({
+        code: 'REDIS_INVALID_VALUE',
+      });
+
+      expect(capturing.capturesBuilt).toBe(1);
+      expect(capturing.spans[1]?.failure?.type).toBe('REDIS_INVALID_VALUE');
+      expect(capturing.spans[1]?.attributes).not.toHaveProperty(['tessere.error.causes']);
+    });
+
+    it('keeps and builds nothing while calls are not captured, or telemetry is off', async () => {
+      const other = new RecordingTelemetry(true, { capture: ['params', 'results', 'outputs'], when: 'always' });
+      const otherCache = await captured(other);
+      const off = new RecordingTelemetry(false, { capture: 'all', when: 'always' });
+      const offCache = await captured(off);
+      fake.answer = () => ({ error: 'ERR no' });
+      await failure(otherCache.do({ command: 'GET', key: 'k' }));
+      expect(other.captureCalls).toBe(0);
+      expect(other.spans[0]?.attributes).not.toHaveProperty(['tessere.error.causes']);
+
+      await failure(offCache.do({ command: 'GET', key: 'k' }));
+      expect(off.captureCalls).toBe(0);
+      expect(off.capturesBuilt).toBe(0);
+      expect(off.spans).toEqual([]);
+    });
+  });
+
   it('leaves what a message quotes out of it', () => {
     expect(redacted(`ERR 'a' and "b" but not c`)).toBe(`ERR '…' and "…" but not c`);
   });

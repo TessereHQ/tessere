@@ -829,3 +829,88 @@ describe('telemetry (OBS-003, OBS-004, OBS-011)', () => {
     expect(telemetry.measurements).toEqual([]);
   });
 });
+
+describe('capture of calls (OBS-014)', () => {
+  function captured(telemetry: RecordingTelemetry, queries: PostgresQuery[] = [], config = {}): PostgresConnector {
+    const connector = new PostgresConnector(
+      'shop',
+      'The shop',
+      { ...where, ...config },
+      queries,
+      new Events(),
+      telemetry.handle('PostgresConnector', 'shop'),
+    );
+    connectors.push(connector);
+    return connector;
+  }
+
+  const ADD = 'INSERT INTO customers (name, email) VALUES (:name, :email)';
+
+  it("captures the values of a query's parameters by name on each attempt's span, and no row", async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['calls'], when: 'always' });
+    const query = byId();
+    await captured(telemetry, [query]).do({ query, params: { id: 1 } });
+    await captured(telemetry).do({ sql: ADD, params: { name: 'Cy', email: null } });
+
+    const [call, attempt, own] = telemetry.spans;
+    expect(call?.captured).toEqual([]);
+    expect(attempt?.name).toBe('Query(@order-by-id)');
+    expect(attempt?.attributes['db.query.parameter.id']).toBe(1);
+    expect(attempt?.captured.map(({ kind }) => kind)).toEqual(['calls']);
+    expect(own?.attributes).toMatchObject({ 'db.query.parameter.name': 'Cy', 'db.query.parameter.email': 'null' });
+    expect(JSON.stringify(attempt?.attributes)).not.toContain('open');
+    expect(Object.keys(own?.attributes ?? {})).not.toContain('tessere.error.causes');
+  });
+
+  it("captures under 'failed' only on an attempt that failed, with the causes of Postgres's error", async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['calls'] });
+    const connector = captured(telemetry);
+    await connector.do({ sql: ADD, params: { name: 'Cy', email: 'cy@example.com' } });
+    expect(telemetry.captureCalls).toBe(1);
+    expect(telemetry.capturesBuilt).toBe(0);
+    await expect(connector.do({ sql: ADD, params: { name: 'Ann', email: 'ann@example.com' } })).rejects.toMatchObject({
+      code: 'PG_CONSTRAINT',
+    });
+
+    const [succeeded, failed] = telemetry.spans;
+    expect(Object.keys(succeeded?.attributes ?? {}).filter((name) => name.startsWith('db.query.parameter'))).toEqual(
+      [],
+    );
+    expect(failed?.attributes).toMatchObject({
+      'db.query.parameter.name': 'Ann',
+      'db.query.parameter.email': 'ann@example.com',
+      'tessere.error.causes': [expect.stringMatching(/duplicate key/)],
+    });
+    expect(telemetry.capturesBuilt).toBe(1);
+  });
+
+  it("captures the causes of a connection that can't be had, and none of the connector's own errors", async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['calls'] });
+    await expect(
+      captured(telemetry, [], whereOf(await closedPort())).do({ sql: 'SELECT 1', params: {} }),
+    ).rejects.toMatchObject({ code: 'PG_CONNECTION' });
+    await expect(
+      captured(telemetry, [], { maxRows: 1 }).do({ sql: 'SELECT id FROM orders WHERE id > :id', params: { id: 0 } }),
+    ).rejects.toMatchObject({ code: 'PG_TOO_MANY_ROWS' });
+
+    const [unreachable, tooMany] = telemetry.spans;
+    expect(unreachable?.attributes['tessere.error.causes']).toEqual(
+      expect.arrayContaining([expect.stringMatching(/ECONNREFUSED/)]),
+    );
+    expect(tooMany?.attributes).toMatchObject({ 'db.query.parameter.id': 0 });
+    expect(tooMany?.attributes).not.toHaveProperty(['tessere.error.causes']);
+  });
+
+  it('keeps and builds nothing while calls are not captured, or telemetry is off', async () => {
+    const other = new RecordingTelemetry(true, { capture: ['params', 'results', 'outputs'], when: 'always' });
+    await captured(other).do({ sql: ADD, params: { name: 'Cy', email: 'cy@example.com' } });
+    expect(other.captureCalls).toBe(0);
+    expect(other.spans[0]?.attributes).not.toHaveProperty(['db.query.parameter.name']);
+
+    const off = new RecordingTelemetry(false, { capture: 'all', when: 'always' });
+    await captured(off).do({ sql: ADD, params: { name: 'Di', email: 'di@example.com' } });
+    expect(off.captureCalls).toBe(0);
+    expect(off.capturesBuilt).toBe(0);
+    expect(off.spans).toEqual([]);
+  });
+});

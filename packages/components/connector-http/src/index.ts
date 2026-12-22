@@ -4,16 +4,29 @@ import type {
   IConnector,
   IEventEmitter,
   IHistogram,
+  ISpan,
   ITelemetry,
   SourceLocation,
   TelemetryAttributes,
 } from '@tessere/core';
-import { blockSpan, DomainError, errorType, NOOP_TELEMETRY } from '@tessere/core';
+import {
+  blockSpan,
+  capture,
+  capturedBody,
+  captures,
+  DomainError,
+  errorCauses,
+  errorType,
+  headerAttributes,
+  NOOP_TELEMETRY,
+  redactedUrl,
+} from '@tessere/core';
 import {
   buildHeaders,
+  getHeaderValue,
   mergeHeaders,
-  parseResponseBody,
   parseResponseHeaders,
+  parseResponseText,
   getFetchHeaders,
   getFetchBody,
   shouldRetry,
@@ -43,16 +56,35 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-// One request, and its response, read in full, within `timeout`.
-async function send(url: URL, init: RequestInit, timeout: number): Promise<HttpConnectorResponse> {
+// What an attempt sent and got back, which its span captures when it ends,
+// if it qualifies (OBS-014): kept only while the connector captures `calls`.
+type Exchange = {
+  // The response's headers, once it has them, and its body, parsed, or as
+  // the text it was, if it couldn't be parsed.
+  headers?: HttpConnectorHeaders;
+  body?: unknown;
+  // What the attempt failed with, if it got no response, or one it couldn't read.
+  error?: unknown;
+};
+
+// One request, and its response, read in full, within `timeout`. What it
+// gets, it gives `exchange` as it gets it, so that an attempt whose body
+// can't be parsed still captures its text.
+async function send(url: URL, init: RequestInit, timeout: number, exchange?: Exchange): Promise<HttpConnectorResponse> {
   const response = await fetch(url, { ...init, signal: AbortSignal.timeout(timeout) });
-  const data = await parseResponseBody(response);
-  return {
-    status: response.status,
-    statusText: response.statusText,
-    headers: parseResponseHeaders(response.headers),
-    data,
-  };
+  const headers = parseResponseHeaders(response.headers);
+  if (exchange !== undefined) {
+    exchange.headers = headers;
+  }
+  const text = await response.text();
+  if (exchange !== undefined) {
+    exchange.body = text;
+  }
+  const data = parseResponseText(text, response.headers.get('content-type'));
+  if (exchange !== undefined) {
+    exchange.body = data;
+  }
+  return { status: response.status, statusText: response.statusText, headers, data };
 }
 
 export type HttpConnectorHeaders = Record<string, string | string[] | undefined>;
@@ -319,7 +351,7 @@ export class HttpConnector implements IConnector<HttpConnectorRequest, HttpConne
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       attempts = attempt;
       try {
-        const response = await this.attempt(url, init, timeout, attempt, call, options);
+        const response = await this.attempt(url, init, timeout, attempt, call, options, request.body);
         this.events.emit('call.completed', { ...call, statusCode: response.status, duration: since(start) });
         return response;
       } catch (error: unknown) {
@@ -348,7 +380,8 @@ export class HttpConnector implements IConnector<HttpConnectorRequest, HttpConne
   // (OBS-011), with the attributes that the conventions' name is made of, the
   // method and the path's template. The span's trace goes on to the other
   // system in the attempt's headers. A status of 400 and above fails the span,
-  // as does an attempt that gets no response.
+  // as does an attempt that gets no response. While the operator captures
+  // `calls`, the span captures what the attempt sent and got back.
   private async attempt(
     url: URL,
     init: RequestInit,
@@ -356,6 +389,7 @@ export class HttpConnector implements IConnector<HttpConnectorRequest, HttpConne
     attempt: number,
     call: Call,
     options: HttpCallOptions,
+    body: unknown,
   ): Promise<HttpConnectorResponse> {
     // While telemetry is off, nothing is built for it (OBS-006).
     if (!this.telemetry.enabled) {
@@ -374,7 +408,9 @@ export class HttpConnector implements IConnector<HttpConnectorRequest, HttpConne
           attributes: {
             ...block.attributes,
             ...counted,
-            'url.full': call.url,
+            // Without the query, and without a user and a password, which
+            // the base URL may hold (OBS-012).
+            'url.full': redactedUrl(call.url),
             'url.template': options.eventPath,
             'http.request.resend_count': attempt > 1 ? attempt - 1 : undefined,
             ...options.spanAttributes,
@@ -387,7 +423,16 @@ export class HttpConnector implements IConnector<HttpConnectorRequest, HttpConne
           for (const [name, value] of Object.entries(carrier)) {
             headers.set(name, value);
           }
-          const response = await send(url, { ...init, headers }, timeout);
+          const exchange = this.capturing(span, url, headers, body);
+          let response: HttpConnectorResponse;
+          try {
+            response = await send(url, { ...init, headers }, timeout, exchange);
+          } catch (error) {
+            if (exchange !== undefined) {
+              exchange.error = error;
+            }
+            throw error;
+          }
           span.setAttributes({ 'http.response.status_code': response.status });
           if (response.status >= 400) {
             span.fail(String(response.status));
@@ -410,6 +455,33 @@ export class HttpConnector implements IConnector<HttpConnectorRequest, HttpConne
       });
       throw error;
     }
+  }
+
+  // Gives an attempt's span what it sent and got back, which it captures when
+  // it ends, if it qualifies (OBS-014): the URL with its query, redacted
+  // (OBS-012); the causes of an error it failed with; the headers the
+  // operator names, never one that holds credentials; and the bodies, as the
+  // connector holds them, the response's read in full already, never read
+  // again. Nothing is kept, nor any function made, unless the operator
+  // captures `calls` and the span is recording: then it gives what the
+  // attempt fills in as it goes.
+  private capturing(span: ISpan, url: URL, headers: Headers, body: unknown): Exchange | undefined {
+    if (!captures(this.telemetry, 'calls') || !span.isRecording()) {
+      return undefined;
+    }
+    const exchange: Exchange = {};
+    capture(span, 'calls', () => ({
+      'url.full': redactedUrl(url),
+      'tessere.error.causes': errorCauses(exchange.error),
+      ...headerAttributes(this.telemetry, 'http.request.header.', headers),
+      'http.request.body.content': capturedBody(body, headers.get('content-type') ?? undefined),
+      ...headerAttributes(this.telemetry, 'http.response.header.', exchange.headers),
+      'http.response.body.content': capturedBody(
+        exchange.body,
+        exchange.headers === undefined ? undefined : getHeaderValue(exchange.headers, 'content-type'),
+      ),
+    }));
+    return exchange;
   }
 
   // The name and attributes of the connector's own span, or of the connector

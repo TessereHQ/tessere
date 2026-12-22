@@ -5,10 +5,19 @@ import type {
   IEventEmitter,
   IHistogram,
   ILogger,
+  ISpan,
   ITelemetry,
   SourceLocation,
 } from '@tessere/core';
-import { blockSpan, NOOP_TELEMETRY } from '@tessere/core';
+import {
+  blockSpan,
+  capture,
+  capturedBody,
+  captures,
+  errorCauses,
+  headerAttributes,
+  NOOP_TELEMETRY,
+} from '@tessere/core';
 import type {
   ClientReply,
   ClientTlsSettings,
@@ -18,7 +27,16 @@ import type {
   MetadataValues,
   StatusName,
 } from '@tessere/grpc';
-import { GrpcClient, GrpcError, ValueError, loadProtos, mergeMetadata, statusCode, writeMetadata } from '@tessere/grpc';
+import {
+  GrpcClient,
+  GrpcError,
+  ValueError,
+  loadProtos,
+  mergeMetadata,
+  metadataValues,
+  statusCode,
+  writeMetadata,
+} from '@tessere/grpc';
 
 /** A `GrpcConnector`'s `Config`. */
 export type GrpcConnectorConfig = Config &
@@ -114,6 +132,25 @@ function since(start: number): number {
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
+
+// A call a request asks for, checked and encoded, with the request message
+// as the step gave it, which its spans capture (OBS-014).
+type Call = {
+  readonly method: GrpcMethod;
+  readonly body: unknown;
+  readonly bytes: Uint8Array;
+  readonly metadata: MetadataEntries;
+  readonly timeout: number;
+};
+
+// What an attempt got back, which its span captures when it ends, if it
+// qualifies (OBS-014): kept only while the connector captures `calls`.
+type Exchange = {
+  // The answer of an attempt that ended `OK`.
+  reply?: ClientReply;
+  // What an attempt that didn't end `OK` failed with.
+  error?: unknown;
+};
 
 /**
  * Calls the unary methods of one service of a gRPC server: the script type
@@ -251,7 +288,7 @@ export class GrpcConnector implements IConnector<GrpcConnectorRequest, GrpcConne
   async do(request: GrpcConnectorRequest): Promise<GrpcConnectorResponse> {
     const start = performance.now();
     const name = typeof request.method === 'string' ? request.method : '';
-    let call: { method: GrpcMethod; bytes: Uint8Array; metadata: MetadataEntries; timeout: number };
+    let call: Call;
     try {
       call = this.prepare(request);
     } catch (error) {
@@ -310,12 +347,7 @@ export class GrpcConnector implements IConnector<GrpcConnectorRequest, GrpcConne
   }
 
   // The call a request asks for, checked and encoded.
-  private prepare(request: GrpcConnectorRequest): {
-    method: GrpcMethod;
-    bytes: Uint8Array;
-    metadata: MetadataEntries;
-    timeout: number;
-  } {
+  private prepare(request: GrpcConnectorRequest): Call {
     const invalid = (message: string): GrpcError =>
       new GrpcError(`${this.what} can't make the call: ${message}`, 'GRPC_INVALID_REQUEST');
     if (typeof request.method !== 'string' || request.method === '') {
@@ -336,7 +368,7 @@ export class GrpcConnector implements IConnector<GrpcConnectorRequest, GrpcConne
     }
     try {
       const metadata = mergeMetadata(this.metadata, writeMetadata(request.metadata, 'metadata'));
-      return { method, bytes: method.requestType.encode(request.body, 'body'), metadata, timeout };
+      return { method, body: request.body, bytes: method.requestType.encode(request.body, 'body'), metadata, timeout };
     } catch (error) {
       if (error instanceof ValueError) {
         throw invalid(error.message);
@@ -349,11 +381,9 @@ export class GrpcConnector implements IConnector<GrpcConnectorRequest, GrpcConne
   // connector as the script reaches it, through a reference,
   // `GrpcConnector(@stock)` (OBS-011), with the attributes that the
   // conventions' name is made of, the service and the method. It carries its
-  // trace on in the call's metadata.
-  private async attempt(
-    call: { method: GrpcMethod; bytes: Uint8Array; metadata: MetadataEntries; timeout: number },
-    attempt: number,
-  ): Promise<ClientReply> {
+  // trace on in the call's metadata. While the operator captures `calls`, the
+  // span captures what the attempt sent and got back.
+  private async attempt(call: Call, attempt: number): Promise<ClientReply> {
     const { method } = call;
     // While telemetry is off, nothing is built for it (OBS-006).
     if (!this.telemetry.enabled) {
@@ -385,11 +415,18 @@ export class GrpcConnector implements IConnector<GrpcConnectorRequest, GrpcConne
           Object.keys(carrier).length === 0
             ? call.metadata
             : [...call.metadata.filter(([name]) => !TRACE_METADATA.has(name)), ...Object.entries(carrier)];
+        const exchange = this.capturing(span, call, metadata);
         try {
           const reply = await this.client.call(method, call.bytes, metadata, call.timeout);
           span.setAttributes({ 'rpc.grpc.status_code': 0 });
+          if (exchange !== undefined) {
+            exchange.reply = reply;
+          }
           return { reply };
         } catch (error) {
+          if (exchange !== undefined) {
+            exchange.error = error;
+          }
           const status = error instanceof GrpcError && error.status !== undefined ? error.status : 'UNKNOWN';
           span.setAttributes({ 'rpc.grpc.status_code': statusCode(status) });
           span.fail(status);
@@ -408,6 +445,46 @@ export class GrpcConnector implements IConnector<GrpcConnectorRequest, GrpcConne
       throw outcome.error;
     }
     return outcome.reply;
+  }
+
+  // Gives an attempt's span what it sent and got back, which it captures when
+  // it ends, if it qualifies (OBS-014): the metadata the operator names, of
+  // the request and of the response, its headers and trailers together,
+  // never a header of OBS-012, with binary values in Base64, as a script
+  // reads them; the request message as the step gave it; the response
+  // message, decoded from the bytes the attempt holds, or, if they can't be
+  // decoded, their size; the status's message, for a status other than `OK`;
+  // and the causes of the error a call that got no answer failed with.
+  // Nothing is kept, nor any function made, unless the operator captures
+  // `calls` and the span is recording.
+  private capturing(span: ISpan, call: Call, metadata: MetadataEntries): Exchange | undefined {
+    if (!captures(this.telemetry, 'calls') || !span.isRecording()) {
+      return undefined;
+    }
+    const exchange: Exchange = {};
+    capture(span, 'calls', () => {
+      const { reply, error } = exchange;
+      const answered = error instanceof GrpcError ? error : undefined;
+      return {
+        'tessere.error.causes': errorCauses(error),
+        ...headerAttributes(this.telemetry, 'rpc.grpc.request.metadata.', metadataValues(metadata)),
+        'tessere.rpc.request.body': capturedBody(call.body),
+        ...headerAttributes(this.telemetry, 'rpc.grpc.response.metadata.', reply?.metadata ?? answered?.metadata),
+        'tessere.rpc.status_message': answered?.details === '' ? undefined : answered?.details,
+        'tessere.rpc.response.body': reply === undefined ? undefined : this.decoded(call.method, reply.bytes),
+      };
+    });
+    return exchange;
+  }
+
+  // A response message as a span captures it: decoded, as the step gets it,
+  // or, if it can't be, as its size, which the step's error then reports.
+  private decoded(method: GrpcMethod, bytes: Uint8Array): unknown {
+    try {
+      return method.responseType.decode(bytes);
+    } catch {
+      return capturedBody(bytes);
+    }
   }
 
   // Reports a call the server answered, and gives the answer.

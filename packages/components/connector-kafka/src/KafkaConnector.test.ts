@@ -398,3 +398,92 @@ describe('KafkaConnector', () => {
     expect(fake.closed).toBe(1);
   });
 });
+
+describe('capture of calls (OBS-012, OBS-014)', () => {
+  // The operator names credential headers too, which are never captured.
+  const HEADERS = ['type', 'traceparent', 'authorization', 'x-api-key'];
+
+  const ORDER = {
+    topic: 'shop.orders',
+    key: 'o-1',
+    value: { orderId: 'o-1', quantity: 2 },
+    headers: { Type: 'OrderPlaced', Authorization: 'Bearer t0k3n', 'x-api-key': 'k3y' },
+  };
+
+  it('captures what a send sent: the key, the value and the headers by name, never a credential', async () => {
+    telemetry = new RecordingTelemetry(true, { capture: ['calls'], when: 'always', headers: HEADERS });
+    await connector().do(ORDER);
+
+    const [span] = telemetry.spans;
+    expect(span?.attributes).toEqual(
+      expect.objectContaining({
+        'messaging.kafka.message.key': 'o-1',
+        'tessere.messaging.message.body': '{"orderId":"o-1","quantity":2}',
+        'tessere.messaging.header.type': ['OrderPlaced'],
+        'tessere.messaging.header.traceparent': [expect.stringMatching(/^00-/)],
+      }),
+    );
+    const names = Object.keys(span?.attributes ?? {});
+    expect(names.filter((name) => /authorization|api-key/.test(name))).toEqual([]);
+    expect(JSON.stringify(span?.attributes)).not.toMatch(/t0k3n|k3y/);
+    expect(span?.captured.map(({ kind }) => kind)).toEqual(['calls']);
+  });
+
+  it('captures each of several messages, in order, and a value in Base64 as its size', async () => {
+    telemetry = new RecordingTelemetry(true, { capture: ['calls'], when: 'always', headers: HEADERS });
+    await connector().do({
+      topic: 'shop.lines',
+      format: 'base64',
+      messages: [
+        { key: 'o-1', value: 'AAEC', headers: { type: 'Line' } },
+        { value: 'AA==', headers: { type: 'Line' } },
+      ],
+    });
+
+    expect(telemetry.spans[0]?.attributes).toEqual(
+      expect.objectContaining({
+        'messaging.kafka.message.key': '["o-1",null]',
+        'tessere.messaging.message.body': '["‹binary 3 bytes›","‹binary 1 byte›"]',
+        'tessere.messaging.header.type': ['Line', 'Line'],
+      }),
+    );
+  });
+
+  it("captures under 'failed' only on a send that failed, with the causes of its error", async () => {
+    telemetry = new RecordingTelemetry(true, { capture: ['calls'], headers: HEADERS });
+    const made = connector();
+    await made.do(ORDER);
+    expect(telemetry.captureCalls).toBe(1);
+    expect(telemetry.capturesBuilt).toBe(0);
+
+    fake.reply = () =>
+      Promise.reject(
+        new KafkaError('the broker went away', 'KAFKA_ERROR', undefined, { cause: new Error('connect ECONNREFUSED') }),
+      );
+    await expect(made.do(ORDER)).rejects.toMatchObject({ code: 'KAFKA_ERROR' });
+
+    const [succeeded, failed] = telemetry.spans;
+    expect(succeeded?.attributes).not.toHaveProperty(['tessere.messaging.message.body']);
+    expect(failed?.attributes).toEqual(
+      expect.objectContaining({
+        'messaging.kafka.message.key': 'o-1',
+        'tessere.messaging.message.body': '{"orderId":"o-1","quantity":2}',
+        'tessere.error.causes': ['connect ECONNREFUSED'],
+      }),
+    );
+    expect(telemetry.capturesBuilt).toBe(1);
+  });
+
+  it('keeps and builds nothing while calls are not captured, or telemetry is off', async () => {
+    telemetry = new RecordingTelemetry(true, { capture: ['params', 'results', 'outputs'], when: 'always' });
+    await connector().do(ORDER);
+    expect(telemetry.captureCalls).toBe(0);
+    expect(telemetry.spans[0]?.attributes).not.toHaveProperty(['tessere.messaging.message.body']);
+
+    telemetry = new RecordingTelemetry(false, { capture: 'all', when: 'always', headers: HEADERS });
+    await connector().do(ORDER);
+    expect(telemetry.captureCalls).toBe(0);
+    expect(telemetry.capturesBuilt).toBe(0);
+    expect(telemetry.spans).toEqual([]);
+  });
+});

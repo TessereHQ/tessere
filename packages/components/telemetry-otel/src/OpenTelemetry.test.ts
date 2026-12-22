@@ -6,7 +6,10 @@ import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-ho
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
 import {
   capture,
+  capturedHeaders,
   captures,
+  errorCauses,
+  headerAttributes,
   NOOP_TELEMETRY,
   SECRET_MASK,
   SENSITIVE_MASK,
@@ -327,6 +330,7 @@ describe('OpenTelemetry', () => {
           propagators: 'tracecontext',
           capture: 'none',
           captureWhen: 'failed',
+          captureHeaders: 'none',
         },
       },
     ]);
@@ -1085,7 +1089,7 @@ describe('OpenTelemetry', () => {
     it.each([
       ['params, RESULTS', 'params, results'],
       [['outputs', 'params'], 'outputs, params'],
-      ['all', 'params, results, outputs'],
+      ['all', 'params, results, outputs, calls'],
       ['', 'none'],
     ])('names the kinds of %p in the record of its start, and when', async (capture, named) => {
       const { log, written } = systemLog();
@@ -1097,13 +1101,13 @@ describe('OpenTelemetry', () => {
       });
     });
 
-    it.each([['param'], ['params,calls'], ['conditions'], [['prompts']]])(
+    it.each([['param'], ['params,requests'], ['conditions'], [['prompts']]])(
       'fails the start, not the construction, on a kind it does not capture: %p',
       async (capture) => {
         engine = new OpenTelemetry('true', { capture });
 
         await expect(engine.start(SERVICE, systemLog().log)).rejects.toThrow(
-          /^'\w+' is not a kind of value to capture: use params, results, outputs or all, as in TESSERE_TELEMETRY_CAPTURE=params,results$/,
+          /^'\w+' is not a kind of value to capture: use params, results, outputs, calls or all, as in TESSERE_TELEMETRY_CAPTURE=params,results$/,
         );
       },
     );
@@ -1126,10 +1130,75 @@ describe('OpenTelemetry', () => {
         {
           level: 'warn',
           message:
-            'Telemetry is off, so TESSERE_TELEMETRY_CAPTURE and TESSERE_TELEMETRY_CAPTURE_WHEN capture nothing: set TESSERE_TELEMETRY=true to capture values',
+            'Telemetry is off, so TESSERE_TELEMETRY_CAPTURE, TESSERE_TELEMETRY_CAPTURE_WHEN and TESSERE_TELEMETRY_CAPTURE_HEADERS capture nothing: set TESSERE_TELEMETRY=true to capture values',
         },
       ]);
       expect(captures(engine.forComponent(WORKFLOW), 'params')).toBe(false);
+    });
+
+    it('names the headers it captures in the record of its start, in lower case, and warns of those it never captures', async () => {
+      const { log, written } = systemLog();
+      await started(SERVICE, log, {
+        capture: 'calls',
+        captureHeaders: ' X-Request-Id, Authorization,content-type,COOKIE ',
+      });
+
+      expect(written.find(({ message }) => message === 'Telemetry is on')?.event).toMatchObject({
+        capture: 'calls',
+        captureHeaders: 'x-request-id, content-type',
+      });
+      expect(written.filter(({ level }) => level === 'warn')).toEqual([
+        {
+          level: 'warn',
+          message:
+            "Telemetry never captures the headers authorization, cookie, which hold credentials or a client's address, so TESSERE_TELEMETRY_CAPTURE_HEADERS leaves them out",
+        },
+      ]);
+    });
+
+    it('gives its handles the headers it captures, once it has started, as a list too', async () => {
+      engine = new OpenTelemetry('true', { capture: ['calls'], captureHeaders: ['X-Request-Id', 'x-request-id'] });
+      const handle = engine.forComponent(CONNECTOR);
+      expect(capturedHeaders(handle)).toEqual([]);
+      await engine.start(SERVICE, systemLog().log);
+
+      expect(capturedHeaders(handle)).toEqual(['x-request-id']);
+      await engine.flush();
+      expect(capturedHeaders(handle)).toEqual([]);
+    });
+
+    it('fails the start on headers that are not a list, even while telemetry is off', async () => {
+      engine = new OpenTelemetry(undefined, { captureHeaders: { name: 'x' } as never });
+
+      await expect(engine.start(SERVICE, systemLog().log)).rejects.toThrow(
+        `'{"name":"x"}' is not a list of headers to capture: name them, separated by commas, as in TESSERE_TELEMETRY_CAPTURE_HEADERS=content-type,x-request-id`,
+      );
+    });
+
+    it("records a call's headers and the causes of its error as lists of strings, with the script's secrets masked", async () => {
+      const telemetry = await started({ ...SERVICE, secrets: ['hunter2'] }, systemLog().log, {
+        capture: 'calls',
+        captureHeaders: 'x-request-id',
+      });
+      const handle = telemetry.forComponent(CONNECTOR);
+      const error = new TypeError('fetch failed', { cause: new Error('refused by hunter2') });
+      await expect(
+        handle.span('call', { kind: 'client' }, (span) => {
+          capture(span, 'calls', () => ({
+            'tessere.error.causes': errorCauses(error),
+            ...headerAttributes(handle, 'http.request.header.', { 'x-request-id': 'r-1', authorization: 'Bearer x' }),
+          }));
+          throw error;
+        }),
+      ).rejects.toThrow('fetch failed');
+      await telemetry.flush();
+
+      const attributes = attributesOf(receiver.span('call').attributes);
+      expect(attributes).toMatchObject({
+        'tessere.error.causes': [`refused by ${SECRET_MASK}`],
+        'http.request.header.x-request-id': ['r-1'],
+      });
+      expect(attributes).not.toHaveProperty(['http.request.header.authorization']);
     });
 
     it('captures only the kinds it is given, once it has started', async () => {
@@ -1163,8 +1232,8 @@ describe('OpenTelemetry', () => {
           });
           capture(span, 'results', () => ({ 'tessere.result': null }));
           // A kind that the engine doesn't capture keeps nothing.
-          capture(span, 'calls', () => {
-            built.push('calls');
+          capture(span, 'requests', () => {
+            built.push('requests');
             return { 'http.request.body.content': 'x' };
           });
           throw new Error('refused');
@@ -1347,7 +1416,7 @@ describe('OpenTelemetry', () => {
           {
             level: 'info',
             message: "Telemetry is on, through the application's OpenTelemetry SDK",
-            event: { capture: 'none', captureWhen: 'failed' },
+            event: { capture: 'none', captureWhen: 'failed', captureHeaders: 'none' },
           },
         ]);
         expect(receiver.received).toEqual([]);

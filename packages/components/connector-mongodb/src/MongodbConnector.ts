@@ -4,11 +4,12 @@ import type {
   IConnector,
   IEventEmitter,
   IHistogram,
+  ISpan,
   ITelemetry,
   SourceLocation,
   TelemetryAttributes,
 } from '@tessere/core';
-import { blockSpan, NOOP_TELEMETRY } from '@tessere/core';
+import { blockSpan, capture, captures, errorCauses, NOOP_TELEMETRY } from '@tessere/core';
 import type {
   AbstractCursor,
   Collection,
@@ -188,6 +189,17 @@ function nameOf(error: unknown): string | undefined {
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
+
+// The values of a call's parameters, as the step gave them, each as
+// `db.query.parameter.<name>`, as OpenTelemetry's conventions name them,
+// which the engine writes as JSON, masks and cuts (OBS-014, OBS-016).
+function parameterAttributes(params: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(params).map(([name, value]) => [`db.query.parameter.${name}`, value]));
+}
+
+// What an attempt failed with, which its span captures when it ends, if it
+// qualifies (OBS-014): kept only while the connector captures `calls`.
+type Captured = { error?: unknown };
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -552,7 +564,7 @@ export class MongodbConnector implements IConnector<MongodbConnectorRequest, Mon
       } catch (error) {
         throw error instanceof ValueError ? new Problem('MONGODB_INVALID_VALUE', error.message) : error;
       }
-      const response = await this.attempts(operation, filled, label, named);
+      const response = await this.attempts(operation, filled, params, label, named);
       this.events.emit('call.completed', { ...label, count: response.count, duration: since(start) });
       return response;
     } catch (error) {
@@ -736,12 +748,13 @@ export class MongodbConnector implements IConnector<MongodbConnectorRequest, Mon
   private async attempts(
     operation: Operation,
     filled: Filled,
+    params: Readonly<Record<string, unknown>>,
     label: Label,
     named: BlockSpan | undefined,
   ): Promise<MongodbConnectorResponse> {
     for (let attempt = 1; ; attempt += 1) {
       try {
-        return await this.traced(operation, label, named, () =>
+        return await this.traced(operation, params, label, named, () =>
           this.deadline((signal) => this.run(operation, filled, signal)),
         );
       } catch (error) {
@@ -767,10 +780,12 @@ export class MongodbConnector implements IConnector<MongodbConnectorRequest, Mon
   // query it runs, `Query(@by-id)`, or else for the connector as the script
   // reaches it, `MongodbConnector(@db)` (OBS-011), so that the wait for a
   // server and a connection is inside it, and one that can't be had fails
-  // it. Neither a filter nor a document is on it. A failure fails the span
+  // it. Neither a filter nor a document is on it, nor are the values of its
+  // parameters, unless the operator captures `calls`. A failure fails the span
   // with the connector's code for it, and MongoDB's own, if MongoDB gave one.
   private async traced(
     operation: Operation,
+    params: Readonly<Record<string, unknown>>,
     label: Label,
     named: BlockSpan | undefined,
     fn: () => Promise<MongodbConnectorResponse>,
@@ -794,11 +809,15 @@ export class MongodbConnector implements IConnector<MongodbConnectorRequest, Mon
       kind: 'client',
       attributes: { ...block.attributes, ...attributes },
     });
+    const captured = this.capturing(span, params);
     const start = performance.now();
     let failure: TelemetryAttributes = {};
     try {
       return await span.run(fn);
     } catch (error) {
+      if (captured !== undefined) {
+        captured.error = error;
+      }
       const known = this.failure(error, operation.writes);
       const code = known.fields.serverCode;
       failure = { 'error.type': known.code, 'db.response.status_code': code === undefined ? undefined : String(code) };
@@ -809,6 +828,34 @@ export class MongodbConnector implements IConnector<MongodbConnectorRequest, Mon
       span.end();
       this.durations.record(since(start), { ...attributes, ...failure, 'tessere.component.id': this.id });
     }
+  }
+
+  // Gives an attempt's span what it sent, and what it failed with, which it
+  // captures when it ends, if it qualifies (OBS-014): the values of its
+  // parameters, as the step gave them, by name, not its filter or its
+  // documents, nor the documents it got; and the causes of the error of
+  // MongoDB or its driver that it failed with, not of one of the connector's
+  // own, nor of a timeout, whose message is the span's status. Nothing is
+  // kept, nor any function made, unless the operator captures `calls` and
+  // the span is recording.
+  private capturing(span: ISpan, params: Readonly<Record<string, unknown>>): Captured | undefined {
+    if (!captures(this.telemetry, 'calls') || !span.isRecording()) {
+      return undefined;
+    }
+    const captured: Captured = {};
+    capture(span, 'calls', () => {
+      const { error } = captured;
+      const cause = error instanceof AttemptError ? error.cause : error;
+      const own =
+        (error instanceof AttemptError && error.timedOut) ||
+        cause instanceof Problem ||
+        cause instanceof UnsafeNumberError;
+      return {
+        'tessere.error.causes': own ? undefined : errorCauses(error),
+        ...parameterAttributes(params),
+      };
+    });
+    return captured;
   }
 
   // The name and attributes of the connector's spans, as the script reaches

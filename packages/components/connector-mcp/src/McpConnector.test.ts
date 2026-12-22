@@ -948,3 +948,77 @@ describe('telemetry (OBS-003, OBS-004, OBS-011)', () => {
     expect(server.metas).toEqual([undefined]);
   });
 });
+
+describe('capture of calls (OBS-012, OBS-014)', () => {
+  // The operator names credential headers too, which are never captured.
+  const HEADERS = ['x-tenant', 'authorization', 'x-api-key'];
+
+  function capturing(url: string, telemetry: RecordingTelemetry): McpConnector {
+    return new McpConnector(
+      'remote',
+      undefined,
+      { url, headers: { 'X-Tenant': 'acme', Authorization: 'Bearer t0k3n', 'X-API-Key': 'k3y' } },
+      new Events(),
+      telemetry.handle('McpConnector', 'remote'),
+    );
+  }
+
+  it("captures the URL with its query redacted and the headers by name, never a credential, nor a tool's arguments or result", async () => {
+    const server = await serve();
+    const telemetry = new RecordingTelemetry(true, { capture: ['calls'], when: 'always', headers: HEADERS });
+    await capturing(server.url, telemetry).callTool('echo', { text: 'hush' });
+
+    const [call] = telemetry.spans;
+    expect(call?.attributes).toEqual(
+      expect.objectContaining({
+        'url.full': server.url.replace('key=secret', 'key=REDACTED'),
+        'http.request.header.x-tenant': ['acme'],
+      }),
+    );
+    const names = Object.keys(call?.attributes ?? {});
+    expect(names.filter((name) => /authorization|api-key|gen_ai\.tool\.call/.test(name))).toEqual([]);
+    expect(JSON.stringify(call?.attributes)).not.toMatch(/t0k3n|k3y|secret|hush/);
+    expect(call?.captured.map(({ kind }) => kind)).toEqual(['calls']);
+  });
+
+  it("captures under 'failed' only on an attempt that failed, and builds nothing for one that succeeded", async () => {
+    const server = await serve();
+    const telemetry = new RecordingTelemetry(true, { capture: ['calls'], headers: HEADERS });
+    const remote = capturing(server.url, telemetry);
+    await remote.callTool('echo', { text: 'hi' });
+    expect(telemetry.captureCalls).toBe(1);
+    expect(telemetry.capturesBuilt).toBe(0);
+    await remote.callTool('broken', {});
+
+    const [succeeded, broken] = telemetry.spans;
+    expect(succeeded?.attributes).not.toHaveProperty(['url.full']);
+    expect(broken?.attributes).toEqual(expect.objectContaining({ 'http.request.header.x-tenant': ['acme'] }));
+    expect(telemetry.capturesBuilt).toBe(1);
+  });
+
+  it('keeps and builds nothing while calls are not captured, or telemetry is off', async () => {
+    const server = await serve();
+    const other = new RecordingTelemetry(true, { capture: ['params', 'results', 'outputs'], when: 'always' });
+    await capturing(server.url, other).callTool('echo', { text: 'hi' });
+    expect(other.captureCalls).toBe(0);
+    expect(other.spans[0]?.attributes).not.toHaveProperty(['url.full']);
+
+    const off = new RecordingTelemetry(false, { capture: 'all', when: 'always', headers: HEADERS });
+    await capturing(server.url, off).callTool('echo', { text: 'hi' });
+    expect(off.captureCalls).toBe(0);
+    expect(off.capturesBuilt).toBe(0);
+    expect(off.spans).toEqual([]);
+  });
+
+  it('captures the causes of the error an attempt failed with', async () => {
+    const server = await serve();
+    const url = server.url;
+    await server.close();
+    const telemetry = new RecordingTelemetry(true, { capture: ['calls'] });
+    await expect(capturing(url, telemetry).callTool('echo', {})).rejects.toThrow(McpConnectorRequestError);
+
+    expect(telemetry.spans[0]?.attributes['tessere.error.causes']).toEqual(
+      expect.arrayContaining([expect.stringMatching(/ECONNREFUSED/)]),
+    );
+  });
+});

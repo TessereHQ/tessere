@@ -7,11 +7,21 @@ import type {
   IEventEmitter,
   IHistogram,
   ILogger,
+  ISpan,
   ITelemetry,
   SourceLocation,
   TelemetryAttributes,
 } from '@tessere/core';
-import { blockSpan, errorType, NOOP_TELEMETRY } from '@tessere/core';
+import {
+  blockSpan,
+  capture,
+  capturedBody,
+  captures,
+  errorCauses,
+  errorType,
+  headerAttributes,
+  NOOP_TELEMETRY,
+} from '@tessere/core';
 import type { AmqpConnectionSettings, AmqpFormat, AmqpProducer, AmqpSimpleValue, OutgoingMessage } from '@tessere/amqp';
 import { AMQP_FORMATS, AmqpError, FormatError, amqpConnection, writeBody, writeSimpleValues } from '@tessere/amqp';
 import { createProducer } from './Client';
@@ -236,7 +246,7 @@ export class AmqpConnector implements IConnector<AmqpConnectorRequest, AmqpConne
       : {};
     try {
       if (on) {
-        await this.traced(address, messages, attributes);
+        await this.traced(address, messages, attributes, request);
         this.durations.record(since(start), attributes);
         this.sent.add(messages.length, attributes);
       } else {
@@ -265,11 +275,13 @@ export class AmqpConnector implements IConnector<AmqpConnectorRequest, AmqpConne
   // named for the connector as the script reaches it, through a reference,
   // `AmqpConnector(@bus)` (OBS-011), with the attributes that the
   // conventions' name is made of, the operation and the address. The span's
-  // own trace goes on with each message, to whoever reads it.
+  // own trace goes on with each message, to whoever reads it. While the
+  // operator captures `calls`, the span captures what the send sent.
   private traced(
     address: string,
     messages: readonly OutgoingMessage[],
     attributes: TelemetryAttributes,
+    request: AmqpConnectorRequest,
   ): Promise<void> {
     const named = this.block();
     const [first] = messages;
@@ -286,14 +298,59 @@ export class AmqpConnector implements IConnector<AmqpConnectorRequest, AmqpConne
           'messaging.message.conversation_id': messages.length === 1 ? first?.correlationId : undefined,
         },
       },
-      async () => {
+      async (span) => {
         const carrier: Record<string, string> = {};
         this.telemetry.inject(carrier);
         const traced =
           Object.keys(carrier).length === 0 ? messages : messages.map((message) => withTrace(message, carrier));
-        await this.producer.send(address, traced);
+        const exchange = this.capturing(span, request, traced);
+        try {
+          await this.producer.send(address, traced);
+        } catch (error) {
+          if (exchange !== undefined) {
+            exchange.error = error;
+          }
+          throw error;
+        }
       },
     );
+  }
+
+  // Gives a send's span what it sent, which it captures when it ends, if it
+  // qualifies (OBS-014): each message's body, as the step gave its value, or,
+  // in Base64, as its content type and the size of its bytes; the
+  // application properties the operator names, of the messages as they were
+  // sent, the trace's among them, never a header of OBS-012; and the causes
+  // of the error the send failed with. For several messages, the body lists
+  // each message's, in order. Nothing is kept, nor any function made, unless
+  // the operator captures `calls` and the span is recording.
+  private capturing(
+    span: ISpan,
+    request: AmqpConnectorRequest,
+    messages: readonly OutgoingMessage[],
+  ): { error?: unknown } | undefined {
+    if (!captures(this.telemetry, 'calls') || !span.isRecording()) {
+      return undefined;
+    }
+    const exchange: { error?: unknown } = {};
+    capture(span, 'calls', () => {
+      const binary = request.format === 'base64';
+      const given: readonly { readonly value?: unknown }[] = request.messages ?? [request];
+      const bodies = given.map(({ value }, index) => {
+        const sent = messages[index];
+        return binary ? capturedBody(sent?.body, sent?.contentType) : capturedBody(value);
+      });
+      return {
+        'tessere.error.causes': errorCauses(exchange.error),
+        'tessere.messaging.message.body': given.length > 1 ? bodies : bodies[0],
+        ...headerAttributes(
+          this.telemetry,
+          'tessere.messaging.header.',
+          messages.flatMap(({ properties }) => properties),
+        ),
+      };
+    });
+    return exchange;
   }
 
   // The name and attributes of each send's span: the connector as the script

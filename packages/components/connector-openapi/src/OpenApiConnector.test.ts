@@ -577,6 +577,61 @@ describe('OpenApiConnector', () => {
       ]);
     });
 
+    it('captures what each attempt sent and got back, with its values, while the operator captures calls (OBS-014)', async () => {
+      const telemetry = new RecordingTelemetry(true, {
+        capture: ['calls'],
+        when: 'always',
+        headers: ['x-filter', 'content-type', 'cookie'],
+      });
+      await traced(telemetry).do({
+        operationId: 'getStock',
+        params: { item: 'tea' },
+        query: { q: 'green' },
+        headers: { 'X-Filter': 'loose' },
+        cookies: { session: 's3cr3t' },
+      });
+      await traced(telemetry).do({
+        method: 'POST',
+        path: '/stock/{item}/reservations',
+        params: { item: 'tea' },
+        body: { quantity: 2 },
+      });
+
+      const [stock, reservation] = telemetry.spans;
+      expect(stock?.attributes).toEqual(
+        expect.objectContaining({
+          'url.template': '/stock/{item}',
+          'url.full': `${baseUrl}/stock/tea?q=green`,
+          'http.request.header.x-filter': ['loose'],
+          'http.response.header.content-type': ['application/json'],
+          'http.response.body.content': '{"quantity":12}',
+        }),
+      );
+      expect(JSON.stringify(stock?.attributes)).not.toContain('s3cr3t');
+      expect(reservation?.attributes).toEqual(
+        expect.objectContaining({
+          'url.full': `${baseUrl}/stock/tea/reservations`,
+          'http.request.header.content-type': ['application/json'],
+          'http.request.body.content': '{"quantity":2}',
+        }),
+      );
+    });
+
+    it("captures under 'failed' only on an attempt answered with a status of 400 or above", async () => {
+      const telemetry = new RecordingTelemetry(true, { capture: ['calls'] });
+      await traced(telemetry).do({ operationId: 'getStock', params: { item: 'tea' } });
+      await traced(telemetry).do({ operationId: 'getStock', params: { item: 'none' } });
+
+      const [found, missing] = telemetry.spans;
+      expect(found?.attributes).not.toHaveProperty(['http.response.body.content']);
+      expect(missing?.attributes['http.response.body.content']).toBe('{"message":"No such item"}');
+      expect(telemetry.capturesBuilt).toBe(1);
+
+      const other = new RecordingTelemetry(true, { capture: ['params', 'results', 'outputs'], when: 'always' });
+      await traced(other).do({ operationId: 'getStock', params: { item: 'tea' } });
+      expect(other.captureCalls).toBe(0);
+    });
+
     it('records nothing while telemetry is off', async () => {
       const telemetry = new RecordingTelemetry(false);
       await traced(telemetry).do({ operationId: 'getStock', params: { item: 'tea' } });

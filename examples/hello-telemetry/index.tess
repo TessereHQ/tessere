@@ -32,8 +32,9 @@ Metrics are exported every 5 seconds instead of every 60, so the dashboard moves
 Add --watch after run to restart it each time you save a file it reads.
 
 The workflows and two of their steps name values for their spans, in a traced
-block, such as tessere.traced.order. To capture what the workflows were given
-and what their steps produced, on the spans that failed, add
+block, such as tessere.traced.order. To capture what the workflows were given,
+what their steps produced, and what the calls sent and got back, on the spans
+that failed, add
 TESSERE_TELEMETRY_CAPTURE=all TESSERE_TELEMETRY_CAPTURE_WHEN=failed to the
 command above. README.md says what a trace then holds.
 

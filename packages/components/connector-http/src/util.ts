@@ -138,14 +138,12 @@ export const getFetchHeaders = (headers: HttpConnectorHeaders): Headers => {
   return fetchHeaders;
 };
 
-export const parseResponseBody = async (response: Response): Promise<unknown> => {
-  const text = await response.text();
-
+// The body of a response, from its text: parsed for a JSON content type, and
+// otherwise the text itself. It throws for a JSON body that isn't JSON.
+export const parseResponseText = (text: string, contentType: string | null): unknown => {
   if (!text) {
     return text;
   }
-
-  const contentType = response.headers.get('content-type');
 
   if (contentType !== null && isJsonContentType(contentType)) {
     return JSON.parse(text);
@@ -153,6 +151,9 @@ export const parseResponseBody = async (response: Response): Promise<unknown> =>
 
   return text;
 };
+
+export const parseResponseBody = async (response: Response): Promise<unknown> =>
+  parseResponseText(await response.text(), response.headers.get('content-type'));
 
 // Headers that contain commas as part of their value (e.g., dates) and should not be split
 export const NO_SPLIT_HEADERS = new Set([

@@ -6,11 +6,21 @@ import type {
   IEventEmitter,
   IHistogram,
   ILogger,
+  ISpan,
   ITelemetry,
   SourceLocation,
   TelemetryAttributes,
 } from '@tessere/core';
-import { blockSpan, errorType, NOOP_TELEMETRY } from '@tessere/core';
+import {
+  blockSpan,
+  capture,
+  capturedBody,
+  captures,
+  errorCauses,
+  errorType,
+  headerAttributes,
+  NOOP_TELEMETRY,
+} from '@tessere/core';
 import type {
   KafkaCompression,
   KafkaConnectionSettings,
@@ -211,7 +221,9 @@ export class KafkaConnector implements IConnector<KafkaConnectorRequest, KafkaCo
         }
       : {};
     try {
-      const positions = on ? await this.traced(topic, records, attributes) : await this.producer.send(topic, records);
+      const positions = on
+        ? await this.traced(topic, records, attributes, request)
+        : await this.producer.send(topic, records);
       if (on) {
         this.durations.record(since(start), attributes);
         this.sent.add(positions.length, attributes);
@@ -247,11 +259,13 @@ export class KafkaConnector implements IConnector<KafkaConnectorRequest, KafkaCo
   // named for the connector as the script reaches it, through a reference,
   // `KafkaConnector(@bus)` (OBS-011), with the attributes that the
   // conventions' name is made of, the operation and the topic. The span's own
-  // trace goes on with each message, to whoever reads it.
+  // trace goes on with each message, to whoever reads it. While the operator
+  // captures `calls`, the span captures what the send sent.
   private traced(
     topic: string,
     records: readonly ProducedRecord[],
     attributes: TelemetryAttributes,
+    request: KafkaConnectorRequest,
   ): Promise<RecordPosition[]> {
     const named = this.block();
     return this.telemetry.span(
@@ -270,11 +284,62 @@ export class KafkaConnector implements IConnector<KafkaConnectorRequest, KafkaCo
         this.telemetry.inject(carrier);
         const traced =
           Object.keys(carrier).length === 0 ? records : records.map((record) => withTrace(record, carrier));
-        const written = await this.producer.send(topic, traced);
+        const exchange = this.capturing(span, request, traced);
+        let written: RecordPosition[];
+        try {
+          written = await this.producer.send(topic, traced);
+        } catch (error) {
+          if (exchange !== undefined) {
+            exchange.error = error;
+          }
+          throw error;
+        }
         span.setAttributes({ 'messaging.destination.partition.id': String(written[0]?.partition) });
         return written;
       },
     );
+  }
+
+  // Gives a send's span what it sent, which it captures when it ends, if it
+  // qualifies (OBS-014): each message's key and value, as the step gave
+  // them, or, in Base64, as the size of their bytes; the headers the
+  // operator names, of the records as they were sent, the trace's among
+  // them, never a header of OBS-012; and the causes of the error the send
+  // failed with. For several messages, each attribute lists what each
+  // message held, in order. Nothing is kept, nor any function made, unless
+  // the operator captures `calls` and the span is recording.
+  private capturing(
+    span: ISpan,
+    request: KafkaConnectorRequest,
+    records: readonly ProducedRecord[],
+  ): { error?: unknown } | undefined {
+    if (!captures(this.telemetry, 'calls') || !span.isRecording()) {
+      return undefined;
+    }
+    const exchange: { error?: unknown } = {};
+    capture(span, 'calls', () => {
+      const format = request.format ?? 'json';
+      const keyFormat = request.keyFormat ?? 'text';
+      const given: readonly { readonly key?: unknown; readonly value?: unknown }[] = request.messages ?? [request];
+      const keys = given.map(({ key }, index) => capturedOf(key, records[index]?.key ?? null, keyFormat));
+      const values = given.map(({ value }, index) => capturedOf(value, records[index]?.value ?? null, format));
+      const many = given.length > 1;
+      return {
+        'tessere.error.causes': errorCauses(exchange.error),
+        'messaging.kafka.message.key': many
+          ? keys.some((key) => key !== null)
+            ? keys
+            : undefined
+          : (keys[0] ?? undefined),
+        'tessere.messaging.message.body': many ? values : (values[0] ?? undefined),
+        ...headerAttributes(
+          this.telemetry,
+          'tessere.messaging.header.',
+          records.flatMap(({ headers }) => headers),
+        ),
+      };
+    });
+    return exchange;
   }
 
   // The name and attributes of each send's span: the connector as the script
@@ -372,6 +437,16 @@ function record(
     headers: writeHeaders(message.headers, `${prefix}headers`),
     ...(partition === undefined ? {} : { partition }),
   };
+}
+
+// A key or a value as a span captures it: as the step gave it, or, in Base64,
+// as the size of its bytes, as binary data is captured (OBS-016). Null for
+// none, such as a tombstone's value.
+function capturedOf(given: unknown, written: Uint8Array | null, format: KafkaFormat): unknown {
+  if (given === undefined || given === null) {
+    return null;
+  }
+  return format === 'base64' ? capturedBody(written) : capturedBody(given);
 }
 
 // A record with the trace of the code running now, in place of any trace

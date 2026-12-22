@@ -1,5 +1,5 @@
-import type { BlockSpan, Config, IConnector, IEventEmitter, ITelemetry, SourceLocation } from '@tessere/core';
-import { blockSpan, NOOP_TELEMETRY } from '@tessere/core';
+import type { BlockSpan, Config, IConnector, IEventEmitter, ISpan, ITelemetry, SourceLocation } from '@tessere/core';
+import { blockSpan, capture, capturedBody, captures, NOOP_TELEMETRY } from '@tessere/core';
 import { FilesystemConnectorConfigError, FilesystemConnectorError, Problem } from './Errors';
 import type { FilesystemErrorCode } from './Errors';
 import { copy, encode, list, MAX_LIST_LIMIT, mkdir, move, read, remove, stat, withTimeout, write } from './operations';
@@ -168,6 +168,23 @@ type Parsed =
   | { operation: 'move' | 'copy'; path: string; to: string; overwrite: boolean }
   | { operation: 'delete'; path: string; recursive: boolean };
 
+// What an operation sent and got back, which its span captures when it ends,
+// if it qualifies (OBS-014): kept only while the connector captures `calls`.
+type Exchange = {
+  // The bytes a write wrote, and a read read, for content in Base64.
+  written?: Uint8Array;
+  read?: Uint8Array | undefined;
+  // What the operation gave.
+  response?: FilesystemConnectorResponse;
+};
+
+// Content as a span captures it: in Base64, as the size of its bytes, as
+// binary data is captured (OBS-016), and otherwise as the step gave it or
+// the connector read it.
+function capturedContent(content: unknown, format: unknown, bytes: Uint8Array | undefined): unknown {
+  return format === 'base64' && bytes !== undefined ? capturedBody(bytes) : content;
+}
+
 /**
  * Reads and writes files inside a root directory: the script type
  * `FilesystemConnector`. A ConnectorStep asks for one operation, such as
@@ -188,8 +205,9 @@ export class FilesystemConnector implements IConnector<FilesystemConnectorReques
   /**
    * @param telemetry The connector's `$telemetry`: a span for each operation
    *   (OBS-003), named for the connector as the script reaches it,
-   *   `FilesystemConnector(@files)` (OBS-011), which gives the operation, but
-   *   neither a path nor what a file holds. Undefined to record nothing.
+   *   `FilesystemConnector(@files)` (OBS-011), which gives the operation, but,
+   *   unless the operator captures `calls`, neither a path nor what a file
+   *   holds. Undefined to record nothing.
    * @param options Where the script defines the connector, for its spans.
    * @throws FilesystemConnectorConfigError if the root doesn't exist and
    *   isn't to be created, isn't a directory, or a number of bytes or
@@ -249,28 +267,66 @@ export class FilesystemConnector implements IConnector<FilesystemConnectorReques
     // The span is named for the connector as the script reaches it, through a
     // reference, `FilesystemConnector(@files)` (OBS-011), the same for every
     // operation, so built once; the operation is its attribute. A failure, or
-    // a refusal, fails the span with the connector's code.
+    // a refusal, fails the span with the connector's code. While the operator
+    // captures `calls`, the span captures the request and the response.
     this.named ??= blockSpan(TYPE, this.id, { reference: true, source: this.options.source });
     return this.telemetry.span(
       this.named.name,
       { attributes: { ...this.named.attributes, 'tessere.file.operation': operation } },
-      () => this.perform(raw, operation),
+      (span) => this.perform(raw, operation, this.capturing(span, raw)),
     );
+  }
+
+  // Gives an operation's span what it was asked and what it gave, which it
+  // captures when it ends, if it qualifies (OBS-014): the request as the
+  // step gave it, its paths among them, and the response, what a file held
+  // among them, each with content in Base64 as the size of its bytes. Not
+  // the causes of an error, whose messages are the system's, which name the
+  // path on the host. Nothing is kept, nor any function made, unless the
+  // operator captures `calls` and the span is recording.
+  private capturing(span: ISpan, raw: Record<string, unknown>): Exchange | undefined {
+    if (!captures(this.telemetry, 'calls') || !span.isRecording()) {
+      return undefined;
+    }
+    const exchange: Exchange = {};
+    capture(span, 'calls', () => {
+      const { operation: _operation, ...request } = raw;
+      const { response } = exchange;
+      return {
+        'tessere.file.request':
+          request.content === undefined
+            ? request
+            : { ...request, content: capturedContent(request.content, request.format, exchange.written) },
+        'tessere.file.response':
+          response === undefined || !('content' in response)
+            ? response
+            : { ...response, content: capturedContent(response.content, raw.format, exchange.read) },
+      };
+    });
+    return exchange;
   }
 
   private async perform(
     raw: Record<string, unknown>,
     operation: string | undefined,
+    exchange?: Exchange,
   ): Promise<FilesystemConnectorResponse> {
     const start = performance.now();
     // The path the operation is about, as it was given, for its events.
     const subject = raw.path ?? raw.from;
     try {
       const parsed = this.parse(raw, operation);
+      if (exchange !== undefined && parsed.operation === 'write') {
+        exchange.written = parsed.data;
+      }
       if (this.readOnly && CHANGES.has(parsed.operation)) {
         throw new Problem('FS_READ_ONLY', 'the connector is read-only');
       }
       const outcome = await withTimeout(this.timeout, (signal) => this.run(parsed, signal));
+      if (exchange !== undefined) {
+        exchange.read = outcome.data;
+        exchange.response = outcome.response;
+      }
       this.events.emit('call.completed', {
         operation: parsed.operation,
         path: parsed.path,

@@ -26,6 +26,7 @@ import {
 import {
   CAPTURE_BUDGET,
   capturedAttributes,
+  CREDENTIAL_HEADERS,
   errorType,
   NOOP_SPAN,
   NOOP_TELEMETRY,
@@ -70,8 +71,8 @@ export type OpenTelemetryOptions = {
    * The kinds of values that spans capture (OBS-014): their names, separated
    * by commas, as `%env(TESSERE_TELEMETRY_CAPTURE)%` gives them, or a list,
    * in any case, with `all` for every kind the engine implements: `params`,
-   * `results` and `outputs`. None by default. A kind the engine doesn't
-   * implement fails the start.
+   * `results`, `outputs` and `calls`. None by default. A kind the engine
+   * doesn't implement fails the start.
    */
   readonly capture?: string | readonly string[] | undefined;
   /**
@@ -80,6 +81,14 @@ export type OpenTelemetryOptions = {
    * it, in any case. Anything else fails the start.
    */
   readonly captureWhen?: string | undefined;
+  /**
+   * The headers that `calls` captures, of a call and its response, by name,
+   * separated by commas, as `%env(TESSERE_TELEMETRY_CAPTURE_HEADERS)%` gives
+   * them, or a list, in any case. None by default. Those that hold
+   * credentials or a client's address, such as `authorization`, are never
+   * captured (OBS-012).
+   */
+  readonly captureHeaders?: string | readonly string[] | undefined;
 };
 
 /**
@@ -201,28 +210,53 @@ const NO_SECRETS = new Secrets([]);
 // The kinds of values the engine captures, which `all` means: those whose
 // components capture them. A kind is added once components capture it, so
 // that one that captures nothing yet is refused, not silently empty.
-const CAPTURED_KINDS: readonly CaptureKind[] = ['params', 'results', 'outputs'];
+const CAPTURED_KINDS: readonly CaptureKind[] = ['params', 'results', 'outputs', 'calls'];
 
 // The most attributes a span keeps, unless OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT
 // or OTEL_ATTRIBUTE_COUNT_LIMIT says otherwise: the SDK's default.
 const ATTRIBUTE_COUNT_LIMIT = 128;
 
-/** What spans capture, and when (OBS-014). */
-type Capture = { readonly kinds: ReadonlySet<CaptureKind>; readonly when: CaptureWhen };
+/**
+ * What spans capture, and when (OBS-014): the kinds, and the headers, in lower
+ * case, without those of OBS-012, which are `ignored`.
+ */
+type Capture = {
+  readonly kinds: ReadonlySet<CaptureKind>;
+  readonly when: CaptureWhen;
+  readonly headers: readonly string[];
+  readonly ignored: readonly string[];
+};
+
+// The names in a setting: separated by commas, or a list of them, trimmed,
+// in lower case, without empty ones. Undefined for a setting that is
+// neither.
+function namesOf(setting: unknown): string[] | undefined {
+  if (setting !== undefined && setting !== null && typeof setting !== 'string' && !Array.isArray(setting)) {
+    return undefined;
+  }
+  return (Array.isArray(setting) ? (setting as unknown[]) : typeof setting === 'string' ? setting.split(',') : [])
+    .map((name) => String(name).trim().toLowerCase())
+    .filter((name) => name !== '');
+}
 
 // What spans capture, as the operator names it: kinds separated by commas,
 // or a list of them, in any case, `all` for every kind the engine captures.
 // Unset or empty, none. Any other kind is an error, as is a `when` that is
-// neither `failed` nor `always`.
-function captureOf(kinds: unknown, when: unknown): Capture | Error {
-  if (kinds !== undefined && kinds !== null && typeof kinds !== 'string' && !Array.isArray(kinds)) {
+// neither `failed` nor `always`. The headers, named the same way, are those
+// that `calls` captures, but never one of OBS-012.
+function captureOf(kinds: unknown, when: unknown, headers: unknown): Capture | Error {
+  const names = namesOf(kinds);
+  if (names === undefined) {
     return new Error(
       `'${JSON.stringify(kinds)}' is not a list of kinds to capture: name them, separated by commas, as in TESSERE_TELEMETRY_CAPTURE=params,results`,
     );
   }
-  const names = (Array.isArray(kinds) ? (kinds as unknown[]) : typeof kinds === 'string' ? kinds.split(',') : [])
-    .map((name) => String(name).trim().toLowerCase())
-    .filter((name) => name !== '');
+  const headerNames = namesOf(headers);
+  if (headerNames === undefined) {
+    return new Error(
+      `'${JSON.stringify(headers)}' is not a list of headers to capture: name them, separated by commas, as in TESSERE_TELEMETRY_CAPTURE_HEADERS=content-type,x-request-id`,
+    );
+  }
   const captured = new Set<CaptureKind>();
   for (const name of names) {
     if (name === 'all') {
@@ -241,7 +275,13 @@ function captureOf(kinds: unknown, when: unknown): Capture | Error {
       `'${typeof when === 'string' ? when : JSON.stringify(when)}' is not when to capture: use failed or always, as in TESSERE_TELEMETRY_CAPTURE_WHEN=failed`,
     );
   }
-  return { kinds: captured, when: moment === 'always' ? 'always' : 'failed' };
+  const unique = [...new Set(headerNames)];
+  return {
+    kinds: captured,
+    when: moment === 'always' ? 'always' : 'failed',
+    headers: unique.filter((name) => !CREDENTIAL_HEADERS.has(name)),
+    ignored: unique.filter((name) => CREDENTIAL_HEADERS.has(name)),
+  };
 }
 
 // Whether the operator set a capture setting, which does nothing while
@@ -319,7 +359,7 @@ class Engine {
   private secretsOf: () => readonly string[] = () => [];
   private masks: { readonly from: readonly string[]; readonly count: number; readonly secrets: Secrets } | undefined;
   /** What spans capture, and when: nothing until the engine starts with telemetry on. */
-  capture: Capture = { kinds: new Set(), when: 'failed' };
+  capture: Capture = { kinds: new Set(), when: 'failed', headers: [], ignored: [] };
   /**
    * How long a value a span holds by `traced` or by capture may be, and how
    * many attributes a span keeps, as the engine read them when it started.
@@ -582,6 +622,10 @@ class Handle implements ITelemetry {
     return this.engine.backend !== undefined && this.engine.capture.kinds.has(kind);
   }
 
+  capturedHeaders(): readonly string[] {
+    return this.engine.backend === undefined ? [] : this.engine.capture.headers;
+  }
+
   async span<T>(name: string, options: SpanOptions, fn: (span: ISpan) => T | Promise<T>): Promise<T> {
     if (this.engine.backend === undefined) {
       return fn(NOOP_SPAN);
@@ -739,15 +783,17 @@ export class OpenTelemetry implements ITelemetryProvider {
    *   so that commands that start no service, such as `tessere validate`,
    *   run whatever it is.
    * @param options Library mode, for a service in TypeScript, and what
-   *   spans capture, and when, as `%env(TESSERE_TELEMETRY_CAPTURE)%` and
-   *   `%env(TESSERE_TELEMETRY_CAPTURE_WHEN)%` give them. A setting that isn't
-   *   valid fails the start, not the construction, as the switch does.
+   *   spans capture, when, and which headers, as
+   *   `%env(TESSERE_TELEMETRY_CAPTURE)%`,
+   *   `%env(TESSERE_TELEMETRY_CAPTURE_WHEN)%` and
+   *   `%env(TESSERE_TELEMETRY_CAPTURE_HEADERS)%` give them. A setting that
+   *   isn't valid fails the start, not the construction, as the switch does.
    */
   constructor(enabled?: boolean | string, options: OpenTelemetryOptions = {}) {
     this.on = switchOf(enabled);
     this.register = options.register ?? true;
-    this.capture = captureOf(options.capture, options.captureWhen);
-    this.captureSet = isSet(options.capture) || isSet(options.captureWhen);
+    this.capture = captureOf(options.capture, options.captureWhen, options.captureHeaders);
+    this.captureSet = isSet(options.capture) || isSet(options.captureWhen) || isSet(options.captureHeaders);
   }
 
   forComponent(component: TelemetryComponent): ITelemetry {
@@ -802,9 +848,11 @@ export class OpenTelemetry implements ITelemetryProvider {
     const captured = {
       capture: capture.kinds.size === 0 ? 'none' : [...capture.kinds].join(', '),
       captureWhen: capture.when,
+      captureHeaders: capture.headers.length === 0 ? 'none' : capture.headers.join(', '),
     };
     if (!this.register) {
       this.engine.capture = capture;
+      this.warnOfHeaders(log, capture);
       this.engine.start(applicationBackend());
       this.state = 'started';
       log.info("Telemetry is on, through the application's OpenTelemetry SDK", captured);
@@ -819,6 +867,7 @@ export class OpenTelemetry implements ITelemetryProvider {
       return;
     }
     this.engine.capture = capture;
+    this.warnOfHeaders(log, capture);
     this.engine.limits = {
       length: Math.min(TELEMETRY_VALUE_LENGTH, configuration.spanLimits.attributeValueLengthLimit ?? Infinity),
       count: configuration.spanLimits.attributeCountLimit ?? ATTRIBUTE_COUNT_LIMIT,
@@ -857,7 +906,17 @@ export class OpenTelemetry implements ITelemetryProvider {
   private warnOfCapture(log: ILogger): void {
     if (this.captureSet) {
       log.warn(
-        'Telemetry is off, so TESSERE_TELEMETRY_CAPTURE and TESSERE_TELEMETRY_CAPTURE_WHEN capture nothing: set TESSERE_TELEMETRY=true to capture values',
+        'Telemetry is off, so TESSERE_TELEMETRY_CAPTURE, TESSERE_TELEMETRY_CAPTURE_WHEN and TESSERE_TELEMETRY_CAPTURE_HEADERS capture nothing: set TESSERE_TELEMETRY=true to capture values',
+      );
+    }
+  }
+
+  // Warns of the headers the operator named that are never captured, since
+  // they hold credentials or a client's address (OBS-012).
+  private warnOfHeaders(log: ILogger, capture: Capture): void {
+    if (capture.ignored.length > 0) {
+      log.warn(
+        `Telemetry never captures the headers ${capture.ignored.join(', ')}, which hold credentials or a client's address, so TESSERE_TELEMETRY_CAPTURE_HEADERS leaves them out`,
       );
     }
   }

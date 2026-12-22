@@ -43,6 +43,17 @@ export type CaptureOptions = TelemetryValueOptions & {
   readonly size?: number | undefined;
 };
 
+/**
+ * A list of strings that a span captures as a list, rather than as its JSON
+ * text, as OpenTelemetry's conventions give a header's values and as
+ * `tessere.error.causes` lists an error's causes: each string masked for the
+ * script's secrets, and cut. A component makes one with Core's helpers, such
+ * as `headerAttributes` and `errorCauses`, or itself for a list of its own.
+ */
+export class CapturedList {
+  constructor(readonly items: readonly string[]) {}
+}
+
 type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json };
 type JsonObject = Exclude<Json, null | boolean | number | string | readonly Json[]>;
 
@@ -52,12 +63,16 @@ function isBinary(value: unknown): value is ArrayBufferView | ArrayBuffer | Blob
   );
 }
 
+function bytes(size: number): string {
+  return size === 1 ? '1 byte' : `${size} bytes`;
+}
+
 // A binary value, by its type, if it has one, and its size (OBS-016).
 function binaryText(value: ArrayBufferView | ArrayBuffer | Blob): string {
   if (typeof Blob !== 'undefined' && value instanceof Blob) {
-    return value.type === '' ? `‹binary ${value.size} bytes›` : `‹binary ${value.type}, ${value.size} bytes›`;
+    return value.type === '' ? `‹binary ${bytes(value.size)}›` : `‹binary ${value.type}, ${bytes(value.size)}›`;
   }
-  return `‹binary ${(value as ArrayBufferView | ArrayBuffer).byteLength} bytes›`;
+  return `‹binary ${bytes((value as ArrayBufferView | ArrayBuffer).byteLength)}›`;
 }
 
 // Writes a BigInt as its digits, which JSON can't write, and a binary value,
@@ -240,6 +255,41 @@ export function tracedValue(value: unknown, options: TelemetryValueOptions = {})
   return jsonText(shown, length);
 }
 
+// A `CapturedList` as its attribute holds it: each string masked for the
+// script's secrets, and the list within `length` characters, as its JSON
+// text would be: the strings that fit whole, the first first, then one cut,
+// if it has room, and `… 3 more` for those left out. Undefined for an empty
+// list, which says nothing.
+function capturedList(items: readonly string[], options: TelemetryValueOptions): readonly string[] | undefined {
+  if (items.length === 0) {
+    return undefined;
+  }
+  const length = lengthOf(options);
+  const shown = items.map((item) => (options.secrets === undefined ? item : options.secrets.mask(item)));
+  const kept: string[] = [];
+  let used = 0;
+  for (const [index, item] of shown.entries()) {
+    const rest = shown.length - index;
+    const after = rest - 1 === 0 ? 0 : `… ${rest - 1} more`.length;
+    const room = length - used - after;
+    if (item.length <= room) {
+      kept.push(item);
+      used += item.length;
+      continue;
+    }
+    if (room >= LEAST_CUT) {
+      kept.push(cutText(item, room));
+      if (rest > 1) {
+        kept.push(`… ${rest - 1} more`);
+      }
+    } else {
+      kept.push(`… ${rest} more`);
+    }
+    break;
+  }
+  return kept;
+}
+
 /**
  * A value of a kind that a span captures (OBS-014), as its attribute holds
  * it: a string as it is, a number or a boolean as it is, and anything else,
@@ -250,10 +300,15 @@ export function tracedValue(value: unknown, options: TelemetryValueOptions = {})
  * one, at any depth, before it is written, so that JSON's escapes can't hide
  * one; and cut (OBS-016): a string at a character, with `…`, a
  * structured value by its structure, so that its text stays valid JSON that
- * marks what was cut. Undefined, and a value that JSON can't write, such as
- * a function or one that holds itself, give undefined.
+ * marks what was cut. A `CapturedList` stays a list of strings, each masked,
+ * within `length` characters in all, with `… 3 more` as its last item for
+ * those left out. Undefined, an empty `CapturedList`, and a value that JSON
+ * can't write, such as a function or one that holds itself, give undefined.
  */
 export function capturedValue(value: unknown, options: TelemetryValueOptions = {}): TelemetryValue | undefined {
+  if (value instanceof CapturedList) {
+    return capturedList(value.items, options);
+  }
   const json = plain(value);
   if (json === undefined) {
     return undefined;

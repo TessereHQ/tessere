@@ -841,6 +841,48 @@ describe('GraphqlConnector', () => {
       expect(telemetry.spans).toEqual([]);
     });
 
+    it("captures each attempt's document and variables as the request's body, on the client span, while the operator captures calls (OBS-014)", async () => {
+      const telemetry = new RecordingTelemetry(true, {
+        capture: ['calls'],
+        when: 'always',
+        headers: ['content-type', 'authorization'],
+      });
+      const { connector, product } = traced(telemetry, { headers: { authorization: 'Bearer t0k3n' } });
+
+      await connector.do({ query: product, variables: { sku: 'x' } });
+
+      const [call, query] = telemetry.spans;
+      expect(call?.captured).toEqual([]);
+      expect(query?.name).toBe('Query(@product)');
+      expect(query?.attributes).toEqual(
+        expect.objectContaining({
+          'url.full': endpoint,
+          'http.request.header.content-type': ['application/json'],
+          'http.request.body.content': JSON.stringify({ query: PRODUCT, variables: { sku: 'x' } }),
+          'http.response.header.content-type': ['application/graphql-response+json'],
+          'http.response.body.content': '{"data":{"product":{"name":"Tea"}}}',
+        }),
+      );
+      expect(JSON.stringify(query?.attributes)).not.toContain('t0k3n');
+    });
+
+    it("captures the causes of an attempt that got no response, under 'failed', and keeps nothing while calls aren't captured", async () => {
+      const failed = new RecordingTelemetry(true, { capture: ['calls'] });
+      const { connector, product } = traced(failed, { endpoint: await closedPort() });
+      await failure(connector.do({ query: product, variables: { sku: 'x' } }));
+      expect(failed.spans[1]?.attributes).toEqual(
+        expect.objectContaining({
+          'tessere.error.causes': [expect.stringMatching(/ECONNREFUSED/)],
+          'http.request.body.content': JSON.stringify({ query: PRODUCT, variables: { sku: 'x' } }),
+        }),
+      );
+
+      const other = new RecordingTelemetry(true, { capture: ['params', 'results', 'outputs'], when: 'always' });
+      const off = traced(other);
+      await off.connector.do({ query: off.product, variables: { sku: 'x' } });
+      expect(other.captureCalls).toBe(0);
+    });
+
     it('builds no span attributes while telemetry is off, and gives them while it is on (OBS-006)', async () => {
       const send = jest.spyOn(HttpConnector.prototype, 'do');
       try {

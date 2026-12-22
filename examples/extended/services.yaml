@@ -75,13 +75,15 @@ services:
   # OTEL_EXPORTER_OTLP_ENDPOINT, while TESSERE_TELEMETRY is true.
   # TESSERE_TELEMETRY_CAPTURE names the kinds of values its spans capture,
   # none by default, and TESSERE_TELEMETRY_CAPTURE_WHEN when: on spans that
-  # failed, by default, or always (OBS-014).
+  # failed, by default, or always; TESSERE_TELEMETRY_CAPTURE_HEADERS names the
+  # headers they capture, none by default (OBS-014).
   Telemetry:
     class: '@tessere/telemetry-otel#OpenTelemetry'
     args:
       - '%env(TESSERE_TELEMETRY)%'
       - capture: '%env(TESSERE_TELEMETRY_CAPTURE)%'
         captureWhen: '%env(TESSERE_TELEMETRY_CAPTURE_WHEN)%'
+        captureHeaders: '%env(TESSERE_TELEMETRY_CAPTURE_HEADERS)%'
 
   # The logger, configured for each stream as a script's Logger block is: its
   # level, its sinks and its layout (LOG-013, LOG-030). Without layouts, the
