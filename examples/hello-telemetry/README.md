@@ -183,7 +183,7 @@ Only the errors:
 {service_name="Hello, Telemetry"} | severity_text="ERROR"
 ```
 
-The sink sends levels in upper case. The service's `Logger` layout adds the request id to every record, so you can follow one request:
+The sink sends levels in upper case. Every record carries its session's values, the request id among them, as the spans do, so you can follow one request:
 
 ```
 {service_name="Hello, Telemetry"} | tessere_session_requestId="clock-…"

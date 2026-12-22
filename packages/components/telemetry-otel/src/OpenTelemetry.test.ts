@@ -1687,6 +1687,62 @@ describe('OpenTelemetry', () => {
       expect(receiver.spans()).toEqual([]);
     });
 
+    it('is given to sink-otel for its records as its spans carry it, masked, cut and capped, and written once for both (TOTEL-019)', async () => {
+      process.env.OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT = '64';
+      const { service, run } = withSessions(['hunter2']);
+      const telemetry = await started(service);
+      let reads = 0;
+      const values = Object.fromEntries(Array.from({ length: 18 }, (_, index) => [`v${index}`, index]));
+      const session = Object.freeze({
+        id: 'f3c1',
+        get token() {
+          reads += 1;
+          return 'Bearer hunter2';
+        },
+        note: 'x'.repeat(5000),
+        ...values,
+      });
+      await run(session, () => telemetry.forComponent(WORKFLOW).span('run', {}, () => undefined));
+
+      const written = telemetry.sessionTelemetry(session);
+      expect(written.attributes).toMatchObject({
+        'tessere.session.id': 'f3c1',
+        'tessere.session.token': `Bearer ${SECRET_MASK}`,
+        'tessere.session.note': `${'x'.repeat(63)}…`,
+        'tessere.session.v13': 13,
+      });
+      expect(written.attributes).not.toHaveProperty(['tessere.session.v14']);
+      expect(written.dropped).toEqual([
+        'tessere.session.v14',
+        'tessere.session.v15',
+        'tessere.session.v16',
+        'tessere.session.v17',
+      ]);
+      expect(telemetry.sessionTelemetry(session)).toBe(written);
+      expect(reads).toBe(1);
+
+      // The record's other attributes are exported as they are given.
+      await telemetry.exportLogs(
+        [
+          {
+            timestamp: Date.now(),
+            severityNumber: 9,
+            severityText: 'INFO',
+            body: 'The request was answered',
+            attributes: { ...written.attributes, message: 'as given' },
+          },
+        ],
+        { name: '@tessere/sink-otel' },
+      );
+      await telemetry.flush();
+      const [exported] = receiver.logs();
+      expect(attributesOf(exported?.attributes ?? [])).toMatchObject({
+        'tessere.session.token': `Bearer ${SECRET_MASK}`,
+        message: 'as given',
+      });
+      expect(JSON.stringify([receiver.spans(), receiver.logs()])).not.toMatch(/hunter2/);
+    });
+
     it('adds nothing, and fails nothing, when the service fails to give the session', async () => {
       const telemetry = await started({
         ...SERVICE,

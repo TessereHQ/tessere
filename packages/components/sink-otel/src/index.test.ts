@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
-import type { LogEntry, LogRecord } from '@tessere/core';
+import { SECRET_MASK, sessionTelemetry, type LogEntry, type LogRecord, type Session } from '@tessere/core';
 import {
   OpenTelemetry,
   type BatchSettings,
@@ -26,6 +26,13 @@ class Engine implements LogExporter {
   /** True to keep exports waiting until `release` is called. */
   paused = false;
   private readonly waiting: (() => void)[] = [];
+  /** The sessions the sink asked for the attributes of. */
+  readonly sessions: Session[] = [];
+
+  sessionTelemetry(session: Session) {
+    this.sessions.push(session);
+    return sessionTelemetry(session);
+  }
 
   exportLogs(records: readonly TelemetryLogRecord[], scope: LogScope): Promise<void> {
     this.attempts.push(Date.now());
@@ -168,14 +175,51 @@ describe('toTelemetry', () => {
       'tessere.event.data': { route: 'get-order' },
     };
 
-    it("gives none of a session's values but its id without a layout", () => {
+    it("gives none of a session's values but its id without the session's attributes", () => {
       expect(toTelemetry(record, { output: record }).attributes).toEqual(own);
+    });
+
+    it('gives each value of the session the engine wrote, and how many it left out', () => {
+      const written = {
+        attributes: { 'tessere.session.id': '7f3c', 'tessere.session.correlationId': 'c-1' },
+        dropped: [],
+      };
+      expect(toTelemetry(record, { output: record }, written).attributes).toEqual({
+        ...own,
+        'tessere.session.correlationId': 'c-1',
+      });
+
+      const capped = { ...written, dropped: ['tessere.session.customer'] };
+      expect(toTelemetry(record, { output: record }, capped).attributes).toEqual({
+        ...own,
+        'tessere.session.correlationId': 'c-1',
+        'tessere.session_dropped': 1,
+      });
+    });
+
+    it("doesn't let a layout's field replace or forge the session's attributes", () => {
+      const output = {
+        'tessere.session.correlationId': 'forged',
+        'tessere.session.customer': 'forged',
+        'tessere.session_dropped': 7,
+        kept: true,
+      };
+      const written = {
+        attributes: { 'tessere.session.id': '7f3c', 'tessere.session.correlationId': 'c-1' },
+        dropped: [],
+      };
+
+      expect(toTelemetry(record, { output }, written).attributes).toEqual({
+        ...own,
+        'tessere.session.correlationId': 'c-1',
+        kept: true,
+      });
+      expect(toTelemetry(record, { output }).attributes).toEqual({ ...own, kept: true });
     });
 
     it('gives each field of an object a layout gave, under its own name, as JSON writes it', () => {
       const output = {
         message: 'The request was answered',
-        'tessere.session.correlationId': 'c-1',
         serviceDomain: 'orders',
         depth: { a: 1 },
         tags: ['eu', 'beta'],
@@ -189,7 +233,6 @@ describe('toTelemetry', () => {
       expect(toTelemetry(record, { output }).attributes).toEqual({
         ...own,
         message: 'The request was answered',
-        'tessere.session.correlationId': 'c-1',
         serviceDomain: 'orders',
         depth: { a: 1 },
         tags: ['eu', 'beta'],
@@ -403,11 +446,56 @@ describe('OpenTelemetrySink', () => {
     const engine = new Engine();
     const sink = new OpenTelemetrySink(engine, undefined, false);
 
-    await sink.write([entry('one')]);
+    await sink.write([entry('one', { session: { id: '7f3c', requestId: 'r-1' } })]);
     await sink.flush();
 
     expect(engine.exported).toEqual([]);
+    expect(engine.sessions).toEqual([]);
     expect(sink.stats()).toEqual({ held: 0, dropped: {} });
+  });
+
+  it("gives each record its session's id and values, as the engine writes them, and asks for nothing while telemetry is off", async () => {
+    const engine = new Engine();
+    const sink = new OpenTelemetrySink(engine);
+    const session = Object.freeze({ id: '7f3c', requestId: 'r-1', customer: 'Ada' });
+
+    engine.logs = 'dropped';
+    await sink.write([entry('dropped', { session })]);
+    expect(engine.sessions).toEqual([]);
+
+    engine.logs = 'exported';
+    await sink.write([entry('one', { session }), entry('two', { session }), entry('none')]);
+    await sink.flush();
+
+    expect(engine.sessions).toEqual([session, session]);
+    const [one, two, none] = engine.exported.flatMap(({ records }) => records);
+    for (const record of [one, two]) {
+      expect(record?.attributes).toMatchObject({
+        'tessere.session.id': '7f3c',
+        'tessere.session.requestId': 'r-1',
+        'tessere.session.customer': 'Ada',
+      });
+    }
+    expect(Object.keys(none?.attributes ?? {}).filter((name) => name.startsWith('tessere.session'))).toEqual([
+      'tessere.session.id',
+    ]);
+    expect(none?.attributes['tessere.session.id']).toBeUndefined();
+  });
+
+  it("gives a record its session's id alone with an engine that can't write the session's values", async () => {
+    const engine = new Engine();
+    const { exported } = engine;
+    const sink = new OpenTelemetrySink({
+      logs: 'exported',
+      exportLogs: (records, scope) => engine.exportLogs(records, scope),
+    });
+
+    await sink.write([entry('one', { session: { id: '7f3c', requestId: 'r-1' } })]);
+    await sink.flush();
+
+    const [record] = exported.flatMap(({ records }) => records);
+    expect(record?.attributes['tessere.session.id']).toBe('7f3c');
+    expect(record?.attributes).not.toHaveProperty(['tessere.session.requestId']);
   });
 
   it('exports at once when it is flushed, one batch after another, without waiting to retry', async () => {
@@ -511,7 +599,7 @@ describe('OpenTelemetrySink', () => {
       Object.assign(process.env, saved);
     });
 
-    it('exports records over OTLP, with the trace of the code that wrote them', async () => {
+    it("exports records over OTLP, with the trace of the code that wrote them, and their session's values, masked", async () => {
       const bodies: string[] = [];
       const server = createServer((request, response) => {
         const chunks: Buffer[] = [];
@@ -535,22 +623,23 @@ describe('OpenTelemetrySink', () => {
         const sink = new OpenTelemetrySink(telemetry);
         const silent = () => undefined;
         const log = { trace: silent, debug: silent, info: silent, warn: silent, error: silent, fatal: silent };
-        await telemetry.start({ name: 'orders' }, log);
+        await telemetry.start({ name: 'orders', secrets: ['hunter2'] }, log);
 
         const answered = entry('The request was answered', {
           stream: 'app',
           event: { name: 'request.completed', type: 'HttpListener' },
-          session: { id: '7f3c', correlationId: 'c-1' },
+          session: { id: '7f3c', correlationId: 'c-1', token: 'Bearer hunter2' },
           trace: { id: '4bf92f3577b34da6a3ce929d0e0e4736', spanId: '00f067aa0ba902b7', sampled: true },
         });
         await sink.write([
           {
             record: answered.record,
-            output: { 'tessere.session.correlationId': 'c-1', depth: { a: 1 } },
+            output: { 'tessere.session.correlationId': 'forged', depth: { a: 1 } },
           },
         ]);
 
         expect(bodies).toHaveLength(1);
+        expect(bodies[0]).not.toMatch(/hunter2/);
         const [record] = (
           JSON.parse(bodies[0] ?? '{}') as {
             resourceLogs: { scopeLogs: { logRecords: Record<string, unknown>[] }[] }[];
@@ -569,6 +658,8 @@ describe('OpenTelemetrySink', () => {
           expect.arrayContaining([
             { key: 'tessere.session.id', value: { stringValue: '7f3c' } },
             { key: 'tessere.session.correlationId', value: { stringValue: 'c-1' } },
+            // The engine masks the script's secrets in the session's values.
+            { key: 'tessere.session.token', value: { stringValue: `Bearer ${SECRET_MASK}` } },
             {
               key: 'depth',
               value: { kvlistValue: { values: [{ key: 'a', value: { intValue: 1 } }] } },

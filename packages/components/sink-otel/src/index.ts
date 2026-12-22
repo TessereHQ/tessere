@@ -1,5 +1,5 @@
 import { inspect } from 'node:util';
-import type { ILogSink, LogEntry, LogRecord, LogSinkStats } from '@tessere/core';
+import type { ILogSink, LogEntry, LogRecord, LogSinkStats, Session, SessionTelemetry } from '@tessere/core';
 import type { BatchSettings, LogDisposition, LogScope, TelemetryLogRecord } from '@tessere/telemetry-otel';
 
 /** What the sink exports through: the OpenTelemetry engine of `@tessere/telemetry-otel`. */
@@ -11,6 +11,13 @@ export type LogExporter = {
    */
   readonly logBatch?: BatchSettings | undefined;
   exportLogs(records: readonly TelemetryLogRecord[], scope: LogScope): Promise<void>;
+  /**
+   * The attributes of a session for its records, as its spans carry them
+   * (SOTEL-001): with the script's secrets masked, cut and capped, written
+   * once for each session. Without it, a record carries the session's id
+   * alone.
+   */
+  sessionTelemetry?(session: Session): SessionTelemetry;
 };
 
 // What the records are exported under, as OpenTelemetry's scope.
@@ -87,18 +94,23 @@ function jsonOf(value: unknown): unknown {
 // The names of the attributes the sink gives every record itself
 // (SOTEL-001), which a layout's field can't replace, even for a record that
 // has no value for one, and `layoutFailed`, which only a layout that failed
-// gives (SOTEL-008).
+// gives (SOTEL-008). Those of a session, `tessere.session.<name>` and
+// `tessere.session_dropped`, are the sink's too.
 const OWN: ReadonlySet<string> = new Set([
   'tessere.log.stream',
   'tessere.component.id',
   'tessere.event.type',
   'tessere.session.id',
+  'tessere.session_dropped',
   'tessere.workflow.id',
   'tessere.step.id',
   'tessere.step.index',
   'tessere.event.data',
   'layoutFailed',
 ]);
+
+// What the names of a session's values start with (SOTEL-001).
+const SESSION = 'tessere.session.';
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -124,7 +136,7 @@ function laidOutAttributes(
   }
   const attributes: Record<string, unknown> = {};
   for (const [name, value] of Object.entries(output)) {
-    if (OWN.has(name)) {
+    if (OWN.has(name) || name.startsWith(SESSION)) {
       continue;
     }
     const json = jsonOf(value);
@@ -135,16 +147,29 @@ function laidOutAttributes(
   return attributes;
 }
 
+// The attributes of a record's session (SOTEL-001): its id and values, as
+// the engine wrote them, and how many of its values were left out.
+function sessionAttributes(session: SessionTelemetry | undefined): Record<string, unknown> {
+  if (session === undefined) {
+    return {};
+  }
+  const { attributes, dropped } = session;
+  return dropped.length === 0 ? { ...attributes } : { ...attributes, 'tessere.session_dropped': dropped.length };
+}
+
 /**
  * A Tessere record as an OpenTelemetry log record (LOG-018): its level as a
  * severity, its message as the body, its event's name, its trace, and what
  * ties it to the code that wrote it as attributes (SOTEL-001). With what its
  * stream's layout gave for it, the fields of that are attributes too
- * (SOTEL-008).
+ * (SOTEL-008). With its session's attributes, as the engine writes them for
+ * the record's session, its values are attributes too, and the number left
+ * out, as `tessere.session_dropped`; without them, only its id.
  */
 export function toTelemetry(
   record: LogRecord,
   laidOut?: Pick<LogEntry, 'output' | 'layoutFailed'>,
+  session?: SessionTelemetry,
 ): TelemetryLogRecord {
   const event = appEvent(record);
   return {
@@ -155,6 +180,7 @@ export function toTelemetry(
     eventName: event?.name,
     attributes: {
       ...laidOutAttributes(record, laidOut),
+      ...sessionAttributes(session),
       'tessere.log.stream': record.stream,
       'tessere.component.id': record.component,
       'tessere.event.type': typeof event?.type === 'string' ? event.type : undefined,
@@ -292,7 +318,8 @@ export class OpenTelemetrySink implements ILogSink {
     }
     const now = Date.now();
     for (const entry of entries) {
-      this.hold({ record: toTelemetry(entry.record, entry), level: entry.record.level, at: now });
+      const { record } = entry;
+      this.hold({ record: toTelemetry(record, entry, this.sessionOf(record)), level: record.level, at: now });
     }
     if (disposition === 'waiting' || this.queue.length === 0) {
       this.schedule();
@@ -366,6 +393,14 @@ export class OpenTelemetrySink implements ILogSink {
   /** What the sink holds, those being exported among them, and what it has dropped (SOTEL-007). */
   stats(): LogSinkStats {
     return { held: this.queue.length + (this.sending?.records.length ?? 0), dropped: { ...this.dropped } };
+  }
+
+  // The attributes of a record's session, as the engine writes them, once for
+  // each session (SOTEL-001). Undefined for a record without a session, and
+  // for an engine that can't write them, which leaves the session's id alone.
+  private sessionOf(record: LogRecord): SessionTelemetry | undefined {
+    const { session } = record;
+    return session === undefined ? undefined : this.telemetry.sessionTelemetry?.(session);
   }
 
   // Holds a record, within the limit (LOG-011).

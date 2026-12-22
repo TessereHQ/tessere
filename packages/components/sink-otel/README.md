@@ -20,18 +20,20 @@ Service
 
 Each record's timestamp, level, message, event name and trace come from the record itself. Its attributes are `tessere.log.stream`, `tessere.component.id`, `tessere.event.type`, `tessere.session.id`, `tessere.workflow.id`, `tessere.step.id`, `tessere.step.index` and the event's data as `tessere.event.data`.
 
-A session's other values, such as a correlation id that its listener's `Session` takes from a request, may be personal data, so the sink never adds them itself. A layout chooses what more leaves the process: when the record's stream has a layout that gives an object, each of its top-level fields is an attribute too, under its own name, as JSON writes it, with objects as maps. A field named as one of the sink's own attributes is left out. Name a session's value as the spans name it, so that a backend finds a request's records and its trace by the same attribute:
+A session's other values, such as a correlation id that its listener's `Session` takes from a request, are attributes too, as the spans of its run carry them: each as `tessere.session.<name>`, such as `tessere.session.correlationId`, at most 16 of them and 4 KiB of their text, with the script's secrets masked, and the number left out as `tessere.session_dropped`. So a backend finds a request's records and its trace by the same attribute. They may be personal data: what a `Session` holds leaves the process on every exported record, so keep credentials out of it.
+
+A layout chooses what more leaves the process: when the record's stream has a layout that gives an object, each of its top-level fields is an attribute too, under its own name, as JSON writes it, with objects as maps. A field named as one of the sink's own attributes, or as a session's, starting with `tessere.session.`, or `tessere.session_dropped`, is left out:
 
 ```
 Logger
   layout
     message = {{ log.message }}
-    "tessere.session.correlationId" = {{ session?.correlationId }}
+    environment = {{ config.env }}
   Sinks
     OpenTelemetrySink
 ```
 
-A layout that fails adds only `layoutFailed`, with why. Without a layout, a session's values other than its id are never exported. A listener puts the values its `traced` names on its spans in the same way.
+A layout that fails adds only `layoutFailed`, with why.
 
 The sink used to leave layouts out: a script or a distribution that already has a layout and the sink now exports its layout's fields over OTLP too, so check what its layouts give.
 

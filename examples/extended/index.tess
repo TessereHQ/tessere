@@ -127,10 +127,10 @@ Service
     // JSON. The OpenTelemetrySink exports each field as an attribute of the
     // record too, beside the timestamp, level, message, event name and trace
     // it takes from the record itself, and its own tessere.* attributes,
-    // such as the component, session, workflow and step ids and the event's
-    // data: those fields are here for the console, and over OTLP they repeat
-    // what the record already has. What only the layout gives, the
-    // environment and the correlation id, is what OTLP gains.
+    // such as the component, session, workflow and step ids, the session's
+    // values and the event's data: those fields are here for the console, and
+    // over OTLP they repeat what the record already has. What only the layout
+    // gives, the environment, is what OTLP gains.
     layout
       "@timestamp" = {{ log.timestamp }}
       severity = {{ log.level.toLowerCase() }}
@@ -141,9 +141,9 @@ Service
       session = {{ session?.id }}
       workflow = {{ log.workflow?.id }}
       step = {{ log.workflow?.stepId }}
-      // Named as the HttpListener's traced puts it on the span of each
-      // request, so that a backend finds a request's records and its trace
-      // by the same attribute.
+      // For the console, named as every span of the request carries it. The
+      // OpenTelemetrySink gives each record the session's values itself, so
+      // over OTLP it leaves this field out.
       "tessere.session.correlationId" = {{ session?.correlationId }}
       // The trace and span of the code that wrote the record, while the
       // distribution's telemetry is on, which tie the record to them.

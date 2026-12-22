@@ -10,7 +10,7 @@ The types this component provides to scripts, and how each is constructed, are d
 
 ## 2. Records
 
-The sink delivers records as OpenTelemetry log records, which a backend shows beside the traces of their service. It takes OpenTelemetry's own fields from the record itself, not from its stream's layout, as LOG-033 allows a sink whose destination has a model of its own (SOTEL-001), and gives the fields that the layout gives as attributes beside its own (SOTEL-008). So a script, and for the system log the distribution, chooses with a layout what more of a record leaves the process, such as a session's correlation id.
+The sink delivers records as OpenTelemetry log records, which a backend shows beside the traces of their service. It takes OpenTelemetry's own fields from the record itself, not from its stream's layout, as LOG-033 allows a sink whose destination has a model of its own (SOTEL-001), and gives the fields that the layout gives as attributes beside its own (SOTEL-008). A record carries its session's id and values, as the spans of its run do (OBS-017), so that a backend finds a request's records and its trace by the same attributes; a script, and for the system log the distribution, chooses with a layout what more of a record leaves the process.
 
 - **SOTEL-001** (MUST) The sink MUST map each record as follows:
 
@@ -22,9 +22,10 @@ The sink delivers records as OpenTelemetry log records, which a backend shows be
 | Trace id, span id, trace flags | `trace`, so that the record is tied to the span of the code that wrote it, not of the code that delivers it                                                 |
 | Event name                     | The name of an app record's event                                                                                                                           |
 | Attributes                     | `tessere.log.stream`, `tessere.component.id`, `tessere.event.type`, `tessere.session.id`, `tessere.workflow.id`, `tessere.step.id` and `tessere.step.index` |
+| Session's values               | `session`: each of its values, as `tessere.session.<name>`, and the number left out, as `tessere.session_dropped`                                           |
 | `tessere.event.data`           | An app record's event data, or a system record's `event`, as JSON writes it, with a BigInt as its digits, or as text if JSON can't                          |
 
-The records MUST be exported under the instrumentation scope `@tessere/sink-otel`. The sink MUST NOT add a session's values other than its id itself: they may be personal data, and only what a layout gives (SOTEL-008) leaves the process.
+The records MUST be exported under the instrumentation scope `@tessere/sink-otel`. A record's session's values MUST be written as the spans of its run carry them (OBS-017): by the engine's `sessionTelemetry(session)`, with Core's `sessionTelemetry`, with the script's secrets masked, each value cut, at most 16 of them and 4 KiB of their text, the first in the session's order kept first, and once for each session, which the runtime freezes, so that its spans and its records share one conversion (TOTEL-019). The sink MUST ask for them only for a record it keeps to export: never while it isn't enabled, nor while telemetry or its logs are off (SOTEL-004). A record without a session, such as one written outside an execution, gets none of these attributes; with an engine that can't write them, a record carries its session's id alone. A session's values may be personal data: what the script puts in its `Session` leaves the process on every exported record, so a script keeps out of it what mustn't (OBS-017).
 
 - **SOTEL-008** (MUST) The sink MUST give a record the fields of what its stream's layout gave for it (LOG-029) as attributes, beside those of SOTEL-001:
 
@@ -35,7 +36,7 @@ The records MUST be exported under the instrumentation scope `@tessere/sink-otel
 | Anything but an object, such as a list or text                               | None                                                                                                                                                                                                                                                                                  |
 | The record with why the layout failed (LOG-032)                              | Only `layoutFailed`, with why, which the logger gives the sink as the entry's `layoutFailed`, so that none of the record's own fields, such as its whole `session`, leaves the process                                                                                                |
 
-A field that JSON writes as nothing, such as a function, MUST be left out. A field named as one of the attributes of SOTEL-001, or `layoutFailed`, MUST be left out, even for a record that has no value for that attribute, so that a layout neither replaces nor forges them. To give a session's value the name the spans give it (LSN-011), a layout names its field so, such as `"tessere.session.correlationId" = {{ session?.correlationId }}`.
+A field that JSON writes as nothing, such as a function, MUST be left out. A field named as one of the attributes of SOTEL-001, one whose name starts with `tessere.session.`, `tessere.session_dropped`, or `layoutFailed`, MUST be left out, even for a record that has no value for that attribute, so that a layout neither replaces nor forges them: the sink's own attribute wins. So a layout that gives a session's value under such a name, such as `"tessere.session.correlationId" = {{ session?.correlationId }}`, adds nothing: the sink gives the session's own value, unless the cap left it out, as it leaves it off the spans (SOTEL-001).
 
 ## 3. Delivery
 
@@ -62,7 +63,7 @@ The sink reports no debug points (DBG-011): it delivers the records of the app l
 
 ## 5. Unit tests
 
-The sink is tested with an engine of the tests' own, which keeps what it is given to export, for its delivery, and once through the real engine, to a receiver of the test's own that speaks OTLP over HTTP (NFR-017).
+The sink is tested with an engine of the tests' own, which keeps what it is given to export, and writes a session's attributes with Core's `sessionTelemetry`, for its delivery, and once through the real engine, to a receiver of the test's own that speaks OTLP over HTTP (NFR-017), with a session whose value holds one of the script's secrets.
 
 ## Status
 
