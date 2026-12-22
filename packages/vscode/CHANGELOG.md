@@ -1,5 +1,17 @@
 # tessere
 
+## 0.9.0
+
+### Minor Changes
+
+- [#591](https://github.com/TessereHQ/tessere/pull/591) [`59804f1`](https://github.com/TessereHQ/tessere/commit/59804f195342cfd4f3cd239f6022c766b849fd65) Thanks [@northern](https://github.com/northern)! - Scripts write `Telemetry`, with its values below it, on a workflow, a step, an agent, a listener, a route or a command: completion offers it and hover describes it. A listener's or a command's `traced = [...]` list of the session's values is refused, with a quick fix that removes it, and so is a `traced` map, with one that renames it to `Telemetry`.
+
+- Released with the Standard Distribution 0.9.0, whose export it bundles, and with:
+  - `@tessere/core` 0.7.0
+  - `@tessere/dsl` 0.6.0
+  - `@tessere/manifest` 0.5.0
+  - `@tessere/schema` 0.4.0
+
 ## 0.8.0
 
 ### Minor Changes

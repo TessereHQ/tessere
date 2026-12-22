@@ -1,5 +1,13 @@
 # @tessere/connector-postgres
 
+## 0.4.0
+
+### Minor Changes
+
+- [#563](https://github.com/TessereHQ/tessere/pull/563) [`c6c6d93`](https://github.com/TessereHQ/tessere/commit/c6c6d93dcf6aec5081d4bda6ed4f90038fb35d5f) Thanks [@northern](https://github.com/northern)! - **Breaking:** A call's spans are named as the script reaches the connector and its queries, where they were `SELECT order-by-id` or `SELECT shop`. A call of one of the connector's queries, `query = @order-by-id`, is a span `PostgresConnector(@db)`, which covers its retries and fails with the call, and holds a client span `Query(@order-by-id)` for each attempt; a call of SQL of the step's own is a client span `PostgresConnector(@db)` for each attempt. Each has `tessere.block.type`, `tessere.block.id`, and where the connector or the query is written, as `code.file.path` and `code.line.number`. An attempt's span now starts before it has a connection, so that the wait for one from the pool is inside it, and a connection that can't be had fails it. `db.operation.name`, `tessere.query.id` and `db.namespace` stay on the client spans, for sampling rules, queries and alerts that used the old names, and the metrics don't change. In the debugger, a call's frame now reads `PostgresConnector(@db)`.
+
+- [#581](https://github.com/TessereHQ/tessere/pull/581) [`a57360f`](https://github.com/TessereHQ/tessere/commit/a57360f869913701e7e82608f25dbd9301acd084) Thanks [@northern](https://github.com/northern)! - While the operator captures `calls`, the span of each attempt of a call records the values of its query's parameters by name, as `db.query.parameter.<name>`, and what the database or its driver said of an error the attempt failed with, as `tessere.error.causes`. No rows or documents are recorded, and a Redis command records only the causes of its error, never a key or a value.
+
 ## 0.3.0
 
 ### Minor Changes

@@ -1,6 +1,6 @@
 {
   "name": "@tessere/listener-mcp",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "MCP listener for Tessere: workflows and agents as tools for other agents.",
   "keywords": [
     "tessere",

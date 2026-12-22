@@ -1,5 +1,11 @@
 # @tessere/grpc
 
+## 0.2.3
+
+### Patch Changes
+
+- [#567](https://github.com/TessereHQ/tessere/pull/567) [`d64128e`](https://github.com/TessereHQ/tessere/commit/d64128e06abf6ce4458bd96658fcb7c40da53534) Thanks [@northern](https://github.com/northern)! - A call's `arrivedAt` is on the performance clock, `performance.timeOrigin + performance.now()`, as a span's start is, so that a listener's span starts on the clock of the spans under it.
+
 ## 0.2.2
 
 ### Patch Changes

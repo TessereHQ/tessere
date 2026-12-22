@@ -1,5 +1,58 @@
 # @tessere/tessere
 
+## 0.9.0
+
+### Minor Changes
+
+- [#580](https://github.com/TessereHQ/tessere/pull/580) [`7200ddc`](https://github.com/TessereHQ/tessere/commit/7200ddca3b64cd24fec3e56bf41c35be0dbe9ece) Thanks [@northern](https://github.com/northern)! - `TESSERE_TELEMETRY_CAPTURE` and `TESSERE_TELEMETRY_CAPTURE_WHEN` reach the telemetry engine, so that an operator can capture the parameters, results and outputs of workflows and steps on their spans, off by default, and only on spans that failed unless `TESSERE_TELEMETRY_CAPTURE_WHEN` is `always`.
+
+- [#581](https://github.com/TessereHQ/tessere/pull/581) [`a57360f`](https://github.com/TessereHQ/tessere/commit/a57360f869913701e7e82608f25dbd9301acd084) Thanks [@northern](https://github.com/northern)! - `TESSERE_TELEMETRY_CAPTURE` takes `calls`, to capture what the connectors send and get back on their spans, such as URLs, bodies, statements' parameters, messages and files' requests, and `TESSERE_TELEMETRY_CAPTURE_HEADERS` reaches the telemetry engine, to name the headers it captures.
+
+- Released with:
+  - `@tessere/agent` 0.5.0
+  - `@tessere/connector-amqp` 0.4.0
+  - `@tessere/connector-filesystem` 0.4.0
+  - `@tessere/connector-graphql` 0.4.0
+  - `@tessere/connector-grpc` 0.4.0
+  - `@tessere/connector-http` 0.4.0
+  - `@tessere/connector-kafka` 0.4.0
+  - `@tessere/connector-mcp` 0.5.0
+  - `@tessere/connector-mongodb` 0.4.0
+  - `@tessere/connector-mysql` 0.4.0
+  - `@tessere/connector-neo4j` 0.4.0
+  - `@tessere/connector-openapi` 0.5.0
+  - `@tessere/connector-postgres` 0.4.0
+  - `@tessere/connector-redis` 0.4.0
+  - `@tessere/connector-soap` 0.4.0
+  - `@tessere/core` 0.7.0
+  - `@tessere/debugger-dap` 0.2.3
+  - `@tessere/distro` 0.9.0
+  - `@tessere/dsl` 0.6.0
+  - `@tessere/graphql` 0.3.0
+  - `@tessere/grpc` 0.2.3
+  - `@tessere/listener-amqp` 0.5.0
+  - `@tessere/listener-filesystem` 0.5.0
+  - `@tessere/listener-graphql` 0.5.0
+  - `@tessere/listener-grpc` 0.5.0
+  - `@tessere/listener-http` 0.5.0
+  - `@tessere/listener-kafka` 0.5.0
+  - `@tessere/listener-mcp` 0.5.0
+  - `@tessere/listener-openapi` 0.5.0
+  - `@tessere/listener-schedule` 0.5.0
+  - `@tessere/listener-soap` 0.5.0
+  - `@tessere/logger` 0.3.1
+  - `@tessere/manifest` 0.5.0
+  - `@tessere/model-anthropic` 0.5.0
+  - `@tessere/model-bedrock` 0.4.0
+  - `@tessere/model-openai` 0.5.0
+  - `@tessere/runtime` 0.8.0
+  - `@tessere/schema` 0.4.0
+  - `@tessere/sink-otel` 0.4.0
+  - `@tessere/soap` 0.2.3
+  - `@tessere/telemetry-otel` 0.3.0
+  - `@tessere/test` 0.5.0
+  - `@tessere/workflow` 0.4.0
+
 ## 0.8.0
 
 ### Minor Changes

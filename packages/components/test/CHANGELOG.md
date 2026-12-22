@@ -1,5 +1,13 @@
 # @tessere/test
 
+## 0.5.0
+
+### Minor Changes
+
+- [#580](https://github.com/TessereHQ/tessere/pull/580) [`7200ddc`](https://github.com/TessereHQ/tessere/commit/7200ddca3b64cd24fec3e56bf41c35be0dbe9ece) Thanks [@northern](https://github.com/northern)! - `tessere test` runs each test with telemetry on, through a recording that exports nothing, so that the `Telemetry` values of what it runs are evaluated, and a test fails when one of them fails, pointing at its expression.
+
+- [#591](https://github.com/TessereHQ/tessere/pull/591) [`59804f1`](https://github.com/TessereHQ/tessere/commit/59804f195342cfd4f3cd239f6022c766b849fd65) Thanks [@northern](https://github.com/northern)! - The report of a test that fails on a value of a block's `Telemetry` calls it a `Telemetry` value, as the script writes it, with its block and where its expression is.
+
 ## 0.4.1
 
 ### Patch Changes

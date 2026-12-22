@@ -1,5 +1,21 @@
 # @tessere/listener-mcp
 
+## 0.5.0
+
+### Minor Changes
+
+- [#563](https://github.com/TessereHQ/tessere/pull/563) [`c6c6d93`](https://github.com/TessereHQ/tessere/commit/c6c6d93dcf6aec5081d4bda6ed4f90038fb35d5f) Thanks [@northern](https://github.com/northern)! - **Breaking:** The MCP listener names the span of each request as the script writes the listener, `McpListener(assistant)`, rather than `tools/call find-orders` or `tools/list`, with `tessere.block.type`, `tessere.block.id`, and where the listener is written, as `code.file.path` and `code.line.number`. `mcp.method.name` and `gen_ai.tool.name` still say what was called, for sampling rules, queries and alerts that used the old names, and a tool's run, such as `Workflow(@find-orders)`, is the span's child. The debugger names a tool's frame as the script refers to what it calls, `Workflow(@find-orders)` or `Agent(@assistant)`.
+
+- [#582](https://github.com/TessereHQ/tessere/pull/582) [`565a3a5`](https://github.com/TessereHQ/tessere/commit/565a3a50f3d9a413b826a4af0ae77fe58bd0af5c) Thanks [@northern](https://github.com/northern)! - The GraphQL, gRPC, SOAP and MCP listeners take `Telemetry`, values of your own, which go on the span of each request or call as `tessere.telemetry.<name>`, and so do their `Query`, `Mutation` and `Field` blocks, routes and tools. While the operator captures `requests`, the span of a request or call that failed, or that a route took and answered as the client's fault, such as a gRPC `NOT_FOUND`, a SOAP `Sender` fault, a GraphQL `Error` of the script's or an MCP tool's arguments it refused, carries the headers or metadata the operator names and what it received and answered, never a tool's arguments or result.
+
+- [#583](https://github.com/TessereHQ/tessere/pull/583) [`2cfc48b`](https://github.com/TessereHQ/tessere/commit/2cfc48befdcf227f6345759ad1b1777264e9dfb0) Thanks [@northern](https://github.com/northern)! - While the operator captures `prompts`, which is experimental, the span of a tool's call carries the client's arguments, as `gen_ai.tool.call.arguments`, and the result of a call that completed, as `gen_ai.tool.call.result`, with what the workflow's or agent's `Params` and `Result` mark `sensitive` masked: on a call that was refused or failed under `failed`, and on every call under `always`.
+
+- [#591](https://github.com/TessereHQ/tessere/pull/591) [`59804f1`](https://github.com/TessereHQ/tessere/commit/59804f195342cfd4f3cd239f6022c766b849fd65) Thanks [@northern](https://github.com/northern)! - **Breaking:** An `McpListener` no longer takes a `traced = [...]` list of the session's values: every span of a request's run holds them all, as `tessere.session.<name>`, so delete the line, as `tessere validate`'s fix does. The telemetry provider sets them once the span has started, so in library mode an application's own sampler no longer sees them, and a distribution's own provider that ignores `TelemetryService.session` no longer puts them there. Values of your own for its span are written in `Telemetry`, a block of Tessere's, as `Session` is.
+
+### Patch Changes
+
+- [#589](https://github.com/TessereHQ/tessere/pull/589) [`2b2dffe`](https://github.com/TessereHQ/tessere/commit/2b2dffebb1da27ad6958cc029d7a0b341caf131c) Thanks [@northern](https://github.com/northern)! - The description of `Session`, in the manifest and the skill's chapter, says that its values go on every span of the request's run while telemetry is on, so that credentials stay out of it.
+
 ## 0.4.0
 
 ### Minor Changes

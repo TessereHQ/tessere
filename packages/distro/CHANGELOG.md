@@ -1,5 +1,11 @@
 # @tessere/distro
 
+## 0.9.0
+
+### Minor Changes
+
+- [#591](https://github.com/TessereHQ/tessere/pull/591) [`59804f1`](https://github.com/TessereHQ/tessere/commit/59804f195342cfd4f3cd239f6022c766b849fd65) Thanks [@northern](https://github.com/northern)! - The agent skill that `tessere export skills` writes documents `Telemetry`, the block of Tessere's whose values go on a block's span as `tessere.telemetry.<name>`, beside `Config` and a listener's session, and says that every span of a run carries the session's values without naming them.
+
 ## 0.8.0
 
 ### Minor Changes

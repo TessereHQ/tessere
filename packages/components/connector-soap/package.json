@@ -1,6 +1,6 @@
 {
   "name": "@tessere/connector-soap",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "SOAP connector component for Tessere: calls the operations of a SOAP service, as its WSDL declares them.",
   "keywords": [
     "tessere",

@@ -1,5 +1,13 @@
 # @tessere/model-openai
 
+## 0.5.0
+
+### Minor Changes
+
+- [#563](https://github.com/TessereHQ/tessere/pull/563) [`c6c6d93`](https://github.com/TessereHQ/tessere/commit/c6c6d93dcf6aec5081d4bda6ed4f90038fb35d5f) Thanks [@northern](https://github.com/northern)! - **Breaking:** Each call's span is named after the model as the script reaches it, such as `OpenAIModel(@gpt)` for a step's `model = @gpt`, where it was `chat <model>`, and says where the model is written, as `code.file.path` and `code.line.number`. It is the child of the agent's run or of the prompt step that calls the model. Sampling rules, saved queries and alerts on the old name move to `gen_ai.request.model`. In the debugger, a prompt step's calls of the model are in the frame `OpenAIModel(@gpt)`.
+
+- [#583](https://github.com/TessereHQ/tessere/pull/583) [`2cfc48b`](https://github.com/TessereHQ/tessere/commit/2cfc48befdcf227f6345759ad1b1777264e9dfb0) Thanks [@northern](https://github.com/northern)! - With `TESSERE_TELEMETRY_CAPTURE=prompts`, experimental, the span of each call to the model carries its instructions, the messages it was sent and its reply, as OpenTelemetry's `gen_ai.system_instructions`, `gen_ai.input.messages` and `gen_ai.output.messages`.
+
 ## 0.4.0
 
 ### Minor Changes
