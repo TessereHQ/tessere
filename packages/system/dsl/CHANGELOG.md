@@ -1,5 +1,15 @@
 # @tessere/dsl
 
+## 0.6.0
+
+### Minor Changes
+
+- [#580](https://github.com/TessereHQ/tessere/pull/580) [`7200ddc`](https://github.com/TessereHQ/tessere/commit/7200ddca3b64cd24fec3e56bf41c35be0dbe9ece) Thanks [@northern](https://github.com/northern)! - `tessere validate` checks the values of a block's `Telemetry`: it refuses a value that reads `vars`, and warns of a value that reads what a schema marks `sensitive`, which the trace records as `‹sensitive›`, and of a name that gets two different types across the script, which a trace view wouldn't find by one.
+
+- [#582](https://github.com/TessereHQ/tessere/pull/582) [`565a3a5`](https://github.com/TessereHQ/tessere/commit/565a3a50f3d9a413b826a4af0ae77fe58bd0af5c) Thanks [@northern](https://github.com/northern)! - `tessere validate` checks the `Telemetry` of listeners and routes as it does a workflow's, and refuses a value that reads a header holding credentials or a client's address, such as `request.headers.authorization`, or all of `request.headers`, or a query parameter holding credentials, such as `request.query.token`, or all of `request.query`, or an OpenAPI route's cookie, such as `request.cookies.session`, and one whose reads can't be told, such as a Mustache template with a section, which may read one.
+
+- [#591](https://github.com/TessereHQ/tessere/pull/591) [`59804f1`](https://github.com/TessereHQ/tessere/commit/59804f195342cfd4f3cd239f6022c766b849fd65) Thanks [@northern](https://github.com/northern)! - **Breaking:** `tessere validate` refuses a `traced` on a block that takes `Telemetry`, with a fix. A listener's or a command's list of the session's values is removed, since every span of a run now holds them all: a script that wrote `traced = ["requestId"]` deletes the line. A map of values is written `Telemetry`, a block of Tessere's, with the same values below it. `Telemetry`'s names are checked wherever it is written. A component that declares a `traced` of its own keeps it.
+
 ## 0.5.0
 
 ### Minor Changes

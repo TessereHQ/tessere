@@ -1,5 +1,13 @@
 # @tessere/connector-soap
 
+## 0.4.0
+
+### Minor Changes
+
+- [#563](https://github.com/TessereHQ/tessere/pull/563) [`c6c6d93`](https://github.com/TessereHQ/tessere/commit/c6c6d93dcf6aec5081d4bda6ed4f90038fb35d5f) Thanks [@northern](https://github.com/northern)! - **Breaking:** Each attempt of a call is a client span named after the connector as the script reaches it, such as `SoapConnector(@crm)` for a step's `connector = @crm`, where it was the service and the operation, `CustomerService/GetCustomer`, with `tessere.block.type`, `tessere.block.id`, and where the connector is written, as `code.file.path` and `code.line.number`. `rpc.service` and `rpc.method` still say what was called, for sampling rules, queries and alerts that used the old names. In the debugger, a call's frame now reads `SoapConnector(@crm)`.
+
+- [#581](https://github.com/TessereHQ/tessere/pull/581) [`a57360f`](https://github.com/TessereHQ/tessere/commit/a57360f869913701e7e82608f25dbd9301acd084) Thanks [@northern](https://github.com/northern)! - While the operator captures `calls`, the span of each gRPC, SOAP or MCP call, each Kafka or AMQP send, and each file operation records what it sent and got back: the metadata, HTTP headers, message headers or application properties the operator names, never those that hold credentials; the messages, bodies and values, binary data as its size; an MCP server's URL with its credentials redacted; a file operation's request and response, its path and content among them; and the causes of the error a call or a send failed with. A tool's arguments and result are not among them. Nothing is read again to capture it.
+
 ## 0.3.1
 
 ### Patch Changes

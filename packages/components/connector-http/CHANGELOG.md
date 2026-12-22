@@ -1,5 +1,13 @@
 # @tessere/connector-http
 
+## 0.4.0
+
+### Minor Changes
+
+- [#563](https://github.com/TessereHQ/tessere/pull/563) [`c6c6d93`](https://github.com/TessereHQ/tessere/commit/c6c6d93dcf6aec5081d4bda6ed4f90038fb35d5f) Thanks [@northern](https://github.com/northern)! - **Breaking:** Each attempt of a call is a client span named after the connector as the script reaches it, such as `HttpConnector(@shop)` for a step's `connector = @shop`, where it was `GET` or `GET /stock/{item}`, with `tessere.block.type`, `tessere.block.id`, and where the connector is written, as `code.file.path` and `code.line.number`. `http.request.method` and `url.template` still say what was called, for sampling rules, queries and alerts that used the old names. In the debugger, a call's frame now reads `HttpConnector(@shop)`. A connector built on this one names the spans of its calls for itself, with `HttpConnectorOptions.spanType`, and those of one call, with `HttpCallOptions.span`.
+
+- [#581](https://github.com/TessereHQ/tessere/pull/581) [`a57360f`](https://github.com/TessereHQ/tessere/commit/a57360f869913701e7e82608f25dbd9301acd084) Thanks [@northern](https://github.com/northern)! - While the operator captures `calls`, the span of each attempt of a call records what it sent and got back: the URL with its query, with the values of parameters such as `token` and `X-Amz-Signature` as `REDACTED`, the headers the operator names, never those that hold credentials, the request's and the response's bodies, a GraphQL call's document and variables among them, and the causes of the error of an attempt that got no response. Nothing is read again to capture it. A base URL's user and password are never recorded on a span, as `REDACTED:REDACTED`.
+
 ## 0.3.1
 
 ### Patch Changes

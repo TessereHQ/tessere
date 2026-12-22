@@ -1,5 +1,17 @@
 # @tessere/connector-openapi
 
+## 0.5.0
+
+### Minor Changes
+
+- [#563](https://github.com/TessereHQ/tessere/pull/563) [`c6c6d93`](https://github.com/TessereHQ/tessere/commit/c6c6d93dcf6aec5081d4bda6ed4f90038fb35d5f) Thanks [@northern](https://github.com/northern)! - **Breaking:** Each attempt of a call is a client span named after the connector as the script reaches it, such as `OpenApiConnector(@stock)` for a step's `connector = @stock`, where it was the operation's method and path, `GET /stock/{item}`, with `tessere.block.type`, `tessere.block.id`, and where the connector is written, as `code.file.path` and `code.line.number`. `http.request.method`, `url.template` and `tessere.operation.id` still say which operation was called, for sampling rules, queries and alerts that used the old names. In the debugger, a call's frame now reads `OpenApiConnector(@stock)`.
+
+- [#581](https://github.com/TessereHQ/tessere/pull/581) [`a57360f`](https://github.com/TessereHQ/tessere/commit/a57360f869913701e7e82608f25dbd9301acd084) Thanks [@northern](https://github.com/northern)! - While the operator captures `calls`, the span of each attempt of a call records what it sent and got back: the URL with its query, with the values of parameters such as `token` and `X-Amz-Signature` as `REDACTED`, the headers the operator names, never those that hold credentials, the request's and the response's bodies, a GraphQL call's document and variables among them, and the causes of the error of an attempt that got no response. Nothing is read again to capture it. A base URL's user and password are never recorded on a span, as `REDACTED:REDACTED`.
+
+### Patch Changes
+
+- [#568](https://github.com/TessereHQ/tessere/pull/568) [`b7d7331`](https://github.com/TessereHQ/tessere/commit/b7d7331fc8d6cc7eec02bdffa24ccb51afc42720) Thanks [@northern](https://github.com/northern)! - While telemetry is off, the OpenAPI and GraphQL connectors no longer build the attributes of a span for each call.
+
 ## 0.4.0
 
 ### Minor Changes

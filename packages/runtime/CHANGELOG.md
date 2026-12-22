@@ -1,5 +1,21 @@
 # @tessere/runtime
 
+## 0.8.0
+
+### Minor Changes
+
+- [#580](https://github.com/TessereHQ/tessere/pull/580) [`7200ddc`](https://github.com/TessereHQ/tessere/commit/7200ddca3b64cd24fec3e56bf41c35be0dbe9ece) Thanks [@northern](https://github.com/northern)! - A service warns at start when its distribution's telemetry provider can't record the values of events while telemetry is on, and `TESSERE_TELEMETRY_CAPTURE` is set or a block of the script has `Telemetry`, since its spans then hold none of them.
+
+- [#580](https://github.com/TessereHQ/tessere/pull/580) [`7200ddc`](https://github.com/TessereHQ/tessere/commit/7200ddca3b64cd24fec3e56bf41c35be0dbe9ece) Thanks [@northern](https://github.com/northern)! - A component can tell what the values it is given read: a resolver of the script carries `reads` and `readsComplete`, from its expressions' engines, nothing for a literal and what its expressions read for a template, so that a value recorded on a span can be masked when it may hold one that a schema marks `sensitive`. The expressions are checked the first time a component asks, once, so the build takes no longer.
+
+- [#580](https://github.com/TessereHQ/tessere/pull/580) [`7200ddc`](https://github.com/TessereHQ/tessere/commit/7200ddca3b64cd24fec3e56bf41c35be0dbe9ece) Thanks [@northern](https://github.com/northern)! - `tessere test` runs each test with telemetry on, through a recording that exports nothing, so that the `Telemetry` values of what it runs are evaluated, and a test fails when one of them fails, pointing at its expression.
+
+- [#589](https://github.com/TessereHQ/tessere/pull/589) [`2b2dffe`](https://github.com/TessereHQ/tessere/commit/2b2dffebb1da27ad6958cc029d7a0b341caf131c) Thanks [@northern](https://github.com/northern)! - While telemetry is on, every span of a run now carries every value of its session, as `tessere.session.<name>`, beside `tessere.session.id`: the spans of routes, workflows, steps, agents and connectors' calls too, not only the listener's, so a trace can be found from any of its spans. A span takes at most 16 values and 4 KiB of their text, and counts those it leaves out in `tessere.session_dropped`. Review what each `Session` holds before you upgrade: a value kept there for the logs, such as a customer's email or a copied credential, now leaves the process with every trace.
+
+### Patch Changes
+
+- [#579](https://github.com/TessereHQ/tessere/pull/579) [`952c637`](https://github.com/TessereHQ/tessere/commit/952c63706a2cc16140d857f9c8d67df2ae4bc5a7) Thanks [@northern](https://github.com/northern)! - The telemetry provider of a service or an app is given the script's secrets as the build reads them, so that it can mask them in what it records on a span.
+
 ## 0.7.0
 
 ### Minor Changes

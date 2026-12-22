@@ -1,6 +1,6 @@
 {
   "name": "@tessere/listener-filesystem",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Filesystem listener for Tessere: starts workflows and agents when files are created, changed or deleted.",
   "keywords": [
     "tessere",

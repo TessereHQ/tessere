@@ -1,5 +1,11 @@
 # @tessere/debugger-dap
 
+## 0.2.3
+
+### Patch Changes
+
+- [#579](https://github.com/TessereHQ/tessere/pull/579) [`952c637`](https://github.com/TessereHQ/tessere/commit/952c63706a2cc16140d857f9c8d67df2ae4bc5a7) Thanks [@northern](https://github.com/northern)! - The debug session masks the script's secrets with Core's `Secrets`, as the telemetry engine does. What it shows doesn't change.
+
 ## 0.2.2
 
 ### Patch Changes

@@ -1,5 +1,15 @@
 # @tessere/connector-mcp
 
+## 0.5.0
+
+### Minor Changes
+
+- [#563](https://github.com/TessereHQ/tessere/pull/563) [`c6c6d93`](https://github.com/TessereHQ/tessere/commit/c6c6d93dcf6aec5081d4bda6ed4f90038fb35d5f) Thanks [@northern](https://github.com/northern)! - **Breaking:** Each attempt of a listing or a call is a client span named after the connector as the script reaches it, such as `McpConnector(@github)` for a step's `connector = @github` or an agent's `Connector(@github)`, where it was `tools/call <tool>` or `tools/list`, with `tessere.block.type`, `tessere.block.id`, and where the connector is written, as `code.file.path` and `code.line.number`. `mcp.method.name` and `gen_ai.tool.name` still say what was called, for sampling rules, queries and alerts that used the old names. A call of a tool by an agent is the agent's tool's span, which carries the attributes the agent gives it, such as `gen_ai.operation.name = execute_tool` and `gen_ai.tool.call.id`. In the debugger, a call's frame now reads `McpConnector(@github)`.
+
+- [#581](https://github.com/TessereHQ/tessere/pull/581) [`a57360f`](https://github.com/TessereHQ/tessere/commit/a57360f869913701e7e82608f25dbd9301acd084) Thanks [@northern](https://github.com/northern)! - While the operator captures `calls`, the span of each gRPC, SOAP or MCP call, each Kafka or AMQP send, and each file operation records what it sent and got back: the metadata, HTTP headers, message headers or application properties the operator names, never those that hold credentials; the messages, bodies and values, binary data as its size; an MCP server's URL with its credentials redacted; a file operation's request and response, its path and content among them; and the causes of the error a call or a send failed with. A tool's arguments and result are not among them. Nothing is read again to capture it.
+
+- [#583](https://github.com/TessereHQ/tessere/pull/583) [`2cfc48b`](https://github.com/TessereHQ/tessere/commit/2cfc48befdcf227f6345759ad1b1777264e9dfb0) Thanks [@northern](https://github.com/northern)! - While the operator captures `prompts`, which is experimental, the span of each attempt to call a tool, from an agent or a `ConnectorStep`, carries the arguments it sent, as `gen_ai.tool.call.arguments`, and the result the server gave, as `gen_ai.tool.call.result`: on an attempt that failed, or whose tool reported a failure, under `failed`, and on every attempt under `always`.
+
 ## 0.4.0
 
 ### Minor Changes

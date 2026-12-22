@@ -1,5 +1,11 @@
 # @tessere/logger
 
+## 0.3.1
+
+### Patch Changes
+
+- [#590](https://github.com/TessereHQ/tessere/pull/590) [`4155446`](https://github.com/TessereHQ/tessere/commit/4155446d12e74e13b87e224c5d7da4b0e9896e0a) Thanks [@northern](https://github.com/northern)! - The README, and the description of `layout` in the manifest, say that an `OpenTelemetrySink` exports every value of the session with each record, so a layout no longer needs to name them.
+
 ## 0.3.0
 
 ### Minor Changes

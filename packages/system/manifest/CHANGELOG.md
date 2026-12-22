@@ -1,5 +1,15 @@
 # @tessere/manifest
 
+## 0.5.0
+
+### Minor Changes
+
+- [#580](https://github.com/TessereHQ/tessere/pull/580) [`7200ddc`](https://github.com/TessereHQ/tessere/commit/7200ddca3b64cd24fec3e56bf41c35be0dbe9ece) Thanks [@northern](https://github.com/northern)! - A component's manifest can mark a type with `span`, beside `kind`, so that its blocks take `Telemetry`, the values a script writes for the block's span, which the DSL checks.
+
+- [#582](https://github.com/TessereHQ/tessere/pull/582) [`565a3a5`](https://github.com/TessereHQ/tessere/commit/565a3a50f3d9a413b826a4af0ae77fe58bd0af5c) Thanks [@northern](https://github.com/northern)! - A type's `span` can name the paths of its blocks' scope that hold an event's headers and its query, with `span: { headers: [request.headers], query: [request.query] }`, and those whose every value holds credentials, such as parsed cookies, with `credentials: [request.cookies]`, so that the DSL refuses a `Telemetry` value that reads one holding credentials.
+
+- [#591](https://github.com/TessereHQ/tessere/pull/591) [`59804f1`](https://github.com/TessereHQ/tessere/commit/59804f195342cfd4f3cd239f6022c766b849fd65) Thanks [@northern](https://github.com/northern)! - `Telemetry` is Tessere's: a type's `span` is `true`, or the options of what its blocks' `Telemetry` values read, `scope`, `schemas`, `headers`, `query` and `credentials`, with a `description`, and `readManifest` gives each type marked `span` its `Telemetry`, as `completeManifest` does for a tool that reads a `manifest.yaml` itself. A manifest that declares `Telemetry` itself, a type named `Telemetry`, or `x-tessere.telemetry` is refused with an error that names the package and the type.
+
 ## 0.4.0
 
 ### Minor Changes

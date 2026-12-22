@@ -1,5 +1,13 @@
 # @tessere/connector-redis
 
+## 0.4.0
+
+### Minor Changes
+
+- [#563](https://github.com/TessereHQ/tessere/pull/563) [`c6c6d93`](https://github.com/TessereHQ/tessere/commit/c6c6d93dcf6aec5081d4bda6ed4f90038fb35d5f) Thanks [@northern](https://github.com/northern)! - **Breaking:** Each attempt of a command is a client span named after the connector as the script reaches it, such as `RedisConnector(@cache)` for a step's `connector = @cache`, where it was the command, such as `HGETALL`, with `tessere.block.type`, `tessere.block.id`, and where the connector is written, as `code.file.path` and `code.line.number`. `db.operation.name` still says which command ran, for sampling rules, queries and alerts that used the old names, and the metrics don't change. In the debugger, a call's frame now reads `RedisConnector(@cache)`.
+
+- [#581](https://github.com/TessereHQ/tessere/pull/581) [`a57360f`](https://github.com/TessereHQ/tessere/commit/a57360f869913701e7e82608f25dbd9301acd084) Thanks [@northern](https://github.com/northern)! - While the operator captures `calls`, the span of each attempt of a call records the values of its query's parameters by name, as `db.query.parameter.<name>`, and what the database or its driver said of an error the attempt failed with, as `tessere.error.causes`. No rows or documents are recorded, and a Redis command records only the causes of its error, never a key or a value.
+
 ## 0.3.1
 
 ### Patch Changes
