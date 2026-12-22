@@ -83,6 +83,12 @@ function resolver(read: Read): IResolver {
   return { resolve: (context) => Promise.resolve(read(context)) };
 }
 
+// A resolver that says what it reads, as the builder's do, for a traced map,
+// whose mask records one that doesn't say as REDACTED.
+function reading(reads: readonly string[], read: Read): IResolver {
+  return { ...resolver(read), reads, readsComplete: true };
+}
+
 function responder(
   options: { id?: string; statusCode?: number; condition?: Read; headers?: Read; body?: Read } = {},
 ): HttpResponder {
@@ -289,7 +295,7 @@ function listenerOf(
     responders?: HttpResponder[];
     handlers?: Handler[];
     session?: IResolver;
-    traced?: readonly string[];
+    traced?: readonly string[] | Readonly<Record<string, IResolver>>;
     telemetry?: ITelemetry;
     debug?: IDebugger;
     source?: SourceLocation;
@@ -327,7 +333,7 @@ async function serve(
     handlers?: Handler[];
     workflow?: (id: string, params: WorkflowRequest) => unknown;
     session?: IResolver;
-    traced?: readonly string[];
+    traced?: readonly string[] | Readonly<Record<string, IResolver>>;
     telemetry?: ITelemetry;
     debug?: IDebugger;
     source?: SourceLocation;
@@ -1266,6 +1272,124 @@ describe('session values on spans (LSN-011)', () => {
     const [span] = telemetry.spans;
     expect(span?.attributes).toMatchObject({ 'tessere.session.id': 's1', 'tessere.session.correlationId': 'c-1' });
     expect(span?.attributes).not.toHaveProperty(['tessere.session.customer']);
+  });
+});
+
+describe('detail in traces (OBS-012 to OBS-014)', () => {
+  it("captures what a request that the document refuses received and answered, under 'failed', and nothing of one it answers with a 2xx", async () => {
+    const telemetry = new RecordingTelemetry(true, {
+      capture: ['requests'],
+      headers: ['x-request-id', 'authorization'],
+    });
+    const { url } = await serve(ordersSpec(), ordersRoutes(), {
+      telemetry: telemetry.handle('OpenApiListener', 'orders-api'),
+    });
+    expect((await postOrder(url, { items: [] })).status).toBe(400);
+    expect((await postOrder(url, ORDER)).status).toBe(201);
+
+    const [refused, created] = telemetry.named('OpenApiListener(orders-api)');
+    expect(refused?.failure).toBeUndefined();
+    expect(refused?.refused).toBe(true);
+    expect(refused?.attributes).toMatchObject({
+      'http.request.header.x-request-id': [REQUEST_ID],
+      'http.request.body.content': '{"items":[]}',
+      'http.response.body.content': expect.stringContaining('"errors"') as unknown,
+    });
+    expect(JSON.stringify(refused?.attributes)).not.toContain('Bearer');
+    expect(created?.refused).toBe(false);
+    expect(created?.attributes).not.toHaveProperty(['http.request.body.content']);
+    expect(telemetry.capturesBuilt).toBe(1);
+  });
+
+  it("captures a 4xx that a route's responder gives, with the query redacted, and marks its route's span refused", async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: 'all' });
+    const { url } = await serve(ordersSpec(), ordersRoutes(), {
+      telemetry: telemetry.handle('OpenApiListener', 'orders-api'),
+    });
+    expect((await fetch(`${url}/orders/8?access_token=t&verbose=1`)).status).toBe(404);
+
+    expect(telemetry.named('Route(get-order)')[0]?.refused).toBe(true);
+    expect(telemetry.spans[0]?.attributes).toMatchObject({
+      'url.query': 'access_token=REDACTED&verbose=1',
+      'http.response.body.content': '{"message":"No such order"}',
+    });
+  });
+
+  it("puts the values of the listener's map and of a route's on their spans, the route's from the request as the document's check gives it", async () => {
+    const telemetry = new RecordingTelemetry();
+    const [, getOrder] = ordersRoutes();
+    const routes = [
+      new OpenApiRoute('get-order', 'orders.get', getOrder?.getHandlers() ?? [], undefined, {
+        order: reading(
+          ['request.params.order-id'],
+          ({ request }) => (request as { params: Record<string, unknown> }).params['order-id'],
+        ),
+      }),
+    ];
+    const { url, events } = await serve(ordersSpec(), routes, {
+      session: resolver(() => ({ requestId: 'r-1' })),
+      traced: {
+        requestId: reading(['session.requestId'], ({ session }) => (session as { requestId: string }).requestId),
+        path: reading(['request.path'], ({ request }) => (request as { path: string }).path),
+      },
+      telemetry: telemetry.handle('OpenApiListener', 'orders-api'),
+    });
+    expect((await fetch(`${url}/orders/7`)).status).toBe(200);
+
+    expect(telemetry.spans[0]?.attributes).toMatchObject({
+      'tessere.traced.requestId': 'r-1',
+      'tessere.traced.path': '/orders/7',
+    });
+    // The document's check converts the path parameter to its integer.
+    expect(telemetry.named('Route(get-order)')[0]?.attributes).toMatchObject({ 'tessere.traced.order': 7 });
+    expect(events.emitted.map(({ name }) => name)).not.toContain('traced.failed');
+  });
+
+  it("records a route's value that reads a cookie, or all of them, which the document's check parsed, as REDACTED", async () => {
+    const telemetry = new RecordingTelemetry();
+    const [, getOrder] = ordersRoutes();
+    const cookies = ({ request }: ExpressionContext) => (request as { cookies: Record<string, unknown> }).cookies;
+    const routes = [
+      new OpenApiRoute('get-order', 'orders.get', getOrder?.getHandlers() ?? [], undefined, {
+        sid: reading(['request.cookies.session'], (context) => cookies(context).session),
+        all: reading(['request.cookies'], cookies),
+        order: reading(
+          ['request.params.order-id'],
+          ({ request }) => (request as { params: Record<string, unknown> }).params['order-id'],
+        ),
+      }),
+    ];
+    const { url } = await serve(ordersSpec(), routes, { telemetry: telemetry.handle('OpenApiListener', 'orders-api') });
+    expect((await fetch(`${url}/orders/7`, { headers: { cookie: 'session=s3cret' } })).status).toBe(200);
+
+    expect(telemetry.named('Route(get-order)')[0]?.attributes).toMatchObject({
+      'tessere.traced.sid': 'REDACTED',
+      'tessere.traced.all': 'REDACTED',
+      'tessere.traced.order': 7,
+    });
+    expect(JSON.stringify(telemetry.spans)).not.toContain('s3cret');
+  });
+
+  it("records a query parameter that holds credentials, or all of the query, or what a value can't tell it reads, as REDACTED", async () => {
+    const telemetry = new RecordingTelemetry();
+    const query = ({ request }: ExpressionContext) => (request as { query: Record<string, unknown> }).query;
+    const { url } = await serve(ordersSpec(), ordersRoutes(), {
+      traced: {
+        token: reading(['request.query.API_KEY'], (context) => query(context).api_key),
+        all: reading(['request.query'], query),
+        section: { ...reading(['config'], (context) => query(context).api_key), readsComplete: false },
+        verbose: reading(['request.query.verbose'], (context) => query(context).verbose),
+      },
+      telemetry: telemetry.handle('OpenApiListener', 'orders-api'),
+    });
+    await fetch(`${url}/orders/7?api_key=s3cret&verbose=1`);
+
+    expect(telemetry.spans[0]?.attributes).toMatchObject({
+      'tessere.traced.token': 'REDACTED',
+      'tessere.traced.all': 'REDACTED',
+      'tessere.traced.section': 'REDACTED',
+      'tessere.traced.verbose': '1',
+    });
   });
 });
 

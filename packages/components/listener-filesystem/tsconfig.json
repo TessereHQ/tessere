@@ -6,11 +6,8 @@
   },
   "include": ["src"],
   "references": [
-    {
-      "path": "../../system/core"
-    },
-    {
-      "path": "../connector-filesystem"
-    }
+    { "path": "../../system/core" },
+    { "path": "../connector-filesystem" },
+    { "path": "../../system/schema" }
   ]
 }

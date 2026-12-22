@@ -1,4 +1,4 @@
-import type { SourceLocation } from '@tessere/core';
+import type { IResolver, SourceLocation } from '@tessere/core';
 import type { Handler } from '@tessere/listener-http';
 
 /**
@@ -16,12 +16,15 @@ export class OpenApiRoute {
    *   (LHTTP-012).
    * @param source Where the route is written, which the debug points of the
    *   requests it takes are at (`$source`).
+   * @param traced Its `traced` map: values, by name, that the span of each
+   *   request it takes records as `tessere.traced.<name>` (OBS-013).
    */
   constructor(
     private readonly id: string,
     private readonly operation: string | undefined,
     private readonly handlers: readonly Handler[],
     private readonly source?: SourceLocation,
+    private readonly traced?: Readonly<Record<string, IResolver>>,
   ) {}
 
   getId(): string {
@@ -35,6 +38,11 @@ export class OpenApiRoute {
   /** The operationId of the operation the route implements. */
   getOperation(): string {
     return this.operation ?? this.id;
+  }
+
+  /** Its `traced` map, if it has one (OBS-013). */
+  getTraced(): Readonly<Record<string, IResolver>> | undefined {
+    return this.traced;
   }
 
   getHandlers(): readonly Handler[] {

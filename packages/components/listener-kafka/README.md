@@ -45,44 +45,45 @@ Nobody waits for a run, so there are no responders: how each message ended is wr
 
 ## The listener
 
-| Entry                   | Default           | Meaning                                                                                                                                     |
-| ----------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `description`           |                   | A description                                                                                                                               |
-| `enabled`               | `true`            | Whether it consumes anything. Evaluated when the service starts                                                                             |
-| `Config.brokers`        |                   | Required: the brokers to start from, as `host:port`, a list, or a text with commas between them                                             |
-| `Config.ssl`            | `disable`         | `require`, to encrypt; `verify`, to encrypt and check the brokers' certificates, against `sslCa` or those Node.js trusts                    |
-| `Config.sslCa`          |                   | The certificate of the authority to trust, in PEM, for `verify`                                                                             |
-| `Config.sslCert`        |                   | The client's certificate, in PEM, with `sslKey`, its key, for brokers that know their clients by certificate                                |
-| `Config.sasl`           |                   | `plain`, `scram-sha-256` or `scram-sha-512`, to sign in with `Config.user` and `Config.password`                                            |
-| `Config.groupId`        |                   | Required: the consumer group. Each listener should have one of its own                                                                      |
-| `Config.clientId`       | The listener's id | The name it gives Kafka                                                                                                                     |
-| `Config.startFrom`      | `latest`          | Where a group that has no offset for a partition starts: with what comes next, or `earliest`, with the oldest Kafka holds                   |
-| `Config.groupProtocol`  | `classic`         | Or `consumer`, KIP-848's, for Kafka 4.0 or later                                                                                            |
-| `Config.sessionTimeout` | `45000`           | Milliseconds without a heartbeat before the group gives a member's partitions to others. Not with `consumer`                                |
-| `Config.concurrency`    | `10`              | How many messages it handles at the same time, each of a partition of its own                                                               |
-| `Config.drainTimeout`   | `10000`           | Milliseconds that runs in progress get to finish when the service stops, or when the group takes their partitions                           |
-| `Config.verify`         | `true`            | Whether it checks, when the service starts, that its topics and dead-letter topics exist                                                    |
-| `Session`               |                   | Attributes of each message's session, from `message`                                                                                        |
-| `traced`                |                   | Names of `Session` values that also go on the span of each message, as `tessere.session.<name>`, while telemetry is on. Never personal data |
-| `Routes`                |                   | Required: one or more `Route` blocks                                                                                                        |
+| Entry                   | Default           | Meaning                                                                                                                                                                                                                                |
+| ----------------------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `description`           |                   | A description                                                                                                                                                                                                                          |
+| `enabled`               | `true`            | Whether it consumes anything. Evaluated when the service starts                                                                                                                                                                        |
+| `Config.brokers`        |                   | Required: the brokers to start from, as `host:port`, a list, or a text with commas between them                                                                                                                                        |
+| `Config.ssl`            | `disable`         | `require`, to encrypt; `verify`, to encrypt and check the brokers' certificates, against `sslCa` or those Node.js trusts                                                                                                               |
+| `Config.sslCa`          |                   | The certificate of the authority to trust, in PEM, for `verify`                                                                                                                                                                        |
+| `Config.sslCert`        |                   | The client's certificate, in PEM, with `sslKey`, its key, for brokers that know their clients by certificate                                                                                                                           |
+| `Config.sasl`           |                   | `plain`, `scram-sha-256` or `scram-sha-512`, to sign in with `Config.user` and `Config.password`                                                                                                                                       |
+| `Config.groupId`        |                   | Required: the consumer group. Each listener should have one of its own                                                                                                                                                                 |
+| `Config.clientId`       | The listener's id | The name it gives Kafka                                                                                                                                                                                                                |
+| `Config.startFrom`      | `latest`          | Where a group that has no offset for a partition starts: with what comes next, or `earliest`, with the oldest Kafka holds                                                                                                              |
+| `Config.groupProtocol`  | `classic`         | Or `consumer`, KIP-848's, for Kafka 4.0 or later                                                                                                                                                                                       |
+| `Config.sessionTimeout` | `45000`           | Milliseconds without a heartbeat before the group gives a member's partitions to others. Not with `consumer`                                                                                                                           |
+| `Config.concurrency`    | `10`              | How many messages it handles at the same time, each of a partition of its own                                                                                                                                                          |
+| `Config.drainTimeout`   | `10000`           | Milliseconds that runs in progress get to finish when the service stops, or when the group takes their partitions                                                                                                                      |
+| `Config.verify`         | `true`            | Whether it checks, when the service starts, that its topics and dead-letter topics exist                                                                                                                                               |
+| `Session`               |                   | Attributes of each message's session, from `message`                                                                                                                                                                                   |
+| `traced`                |                   | Names of `Session` values that also go on the span of each message, as `tessere.session.<name>`, while telemetry is on; or a map of values for it, as `tessere.traced.<name>`, which read `message` and `session`. Never personal data |
+| `Routes`                |                   | Required: one or more `Route` blocks                                                                                                                                                                                                   |
 
 ## A route
 
-| Entry                           | Default | Meaning                                                                                          |
-| ------------------------------- | ------- | ------------------------------------------------------------------------------------------------ |
-| `description`                   |         | A description                                                                                    |
-| `topic`                         |         | Required: the topic it reads. Evaluated when the service starts                                  |
-| `condition`                     |         | Whether it takes a message. Without it, it takes every message that no route before it took      |
-| `format`                        | `json`  | How the topic's values are read: `json`, `text` or `base64`. The routes of a topic read it alike |
-| `keyFormat`                     | `text`  | How the topic's keys are read                                                                    |
-| `onFailure`                     | `retry` | `retry`, `skip` or `dead-letter`: what happens to a message whose run fails, or that is rejected |
-| `retryDelay`                    | `1000`  | Milliseconds before the first retry, doubled for each retry after it                             |
-| `maxRetryDelay`                 | `60000` | The most milliseconds between two attempts                                                       |
-| `retryCount`                    | `3`     | Retries before `skip` or `dead-letter` give a message up. Not with `retry`                       |
-| `deadLetter`                    |         | The topic `dead-letter` sends a message to. Required with `dead-letter`, and only with it        |
-| `Workflow(@id)` or `Agent(@id)` |         | Required, exactly one: what it runs, with `params`                                               |
+| Entry                           | Default | Meaning                                                                                                                                                  |
+| ------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `description`                   |         | A description                                                                                                                                            |
+| `topic`                         |         | Required: the topic it reads. Evaluated when the service starts                                                                                          |
+| `condition`                     |         | Whether it takes a message. Without it, it takes every message that no route before it took                                                              |
+| `format`                        | `json`  | How the topic's values are read: `json`, `text` or `base64`. The routes of a topic read it alike                                                         |
+| `keyFormat`                     | `text`  | How the topic's keys are read                                                                                                                            |
+| `onFailure`                     | `retry` | `retry`, `skip` or `dead-letter`: what happens to a message whose run fails, or that is rejected                                                         |
+| `retryDelay`                    | `1000`  | Milliseconds before the first retry, doubled for each retry after it                                                                                     |
+| `maxRetryDelay`                 | `60000` | The most milliseconds between two attempts                                                                                                               |
+| `retryCount`                    | `3`     | Retries before `skip` or `dead-letter` give a message up. Not with `retry`                                                                               |
+| `deadLetter`                    |         | The topic `dead-letter` sends a message to. Required with `dead-letter`, and only with it                                                                |
+| `Workflow(@id)` or `Agent(@id)` |         | Required, exactly one: what it runs, with `params`                                                                                                       |
+| `traced`                        |         | A map of values for the route's span, as `tessere.traced.<name>`, which read `message`, `session` and `workflow` or `agent`, once the message is handled |
 
-A route's `condition` and its call's `params` read `config`, `message` and `session`. `Session` reads `config` and `message`.
+A route's `condition` and its call's `params` read `config`, `message` and `session`. `Session` reads `config` and `message`. No `traced` value reads a header that holds credentials, such as `authorization`, nor all of `message.headers`: `tessere validate` refuses it.
 
 ### What a run reads
 

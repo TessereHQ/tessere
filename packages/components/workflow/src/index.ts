@@ -163,7 +163,9 @@ export class Workflow implements IWorkflow {
   private readonly formats: SchemaFormats | undefined;
   private readonly params: ParamsChecker;
   private readonly result: Schema | undefined;
-  private readonly signature: WorkflowSignature;
+  // Built the first time it is asked for, once its steps, whose schemas say
+  // whether it holds anything sensitive, are all built.
+  private signature: WorkflowSignature | undefined;
   private readonly resolver: IResolver | undefined;
   private readonly steps: readonly IStep[];
   private readonly logLevel: LogLevel | undefined;
@@ -211,7 +213,6 @@ export class Workflow implements IWorkflow {
       assertSchema(result.schema, `The Result schema of workflow '${id}'`, formats);
     }
     this.result = result?.schema;
-    this.signature = Object.freeze({ id, description, params: params?.schema, result: result?.schema, formats });
     this.resolver = result?.resolver;
     this.steps = steps ?? [];
     // The steps' own schemas, at any depth, as its own: a step a library
@@ -259,6 +260,14 @@ export class Workflow implements IWorkflow {
   }
 
   getSignature(): WorkflowSignature {
+    this.signature ??= Object.freeze({
+      id: this.id,
+      description: this.description,
+      params: this.params.getSchema(),
+      result: this.result,
+      formats: this.formats,
+      holdsSensitive: this.tracedValues.holdsSensitive(),
+    });
     return this.signature;
   }
 

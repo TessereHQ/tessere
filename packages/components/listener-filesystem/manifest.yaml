@@ -28,15 +28,22 @@ types:
             of the change's run holds them in its `session`, beside the `id`, which only the runtime sets:
             `tessere validate` refuses one named `id`, and one that is undefined is left out.
           x-tessere: { expression: runtime, scope: [file], reservedKeys: [id] }
-        # The names of the session values that also go on spans (LSN-011).
+        # A list of the session values that also go on spans (LSN-011), or a
+        # map of values, which the listener evaluates once each change is
+        # handled, while its span records (OBS-013).
         traced:
-          type: array
+          type: [array, object]
           items: { type: string, minLength: 1 }
+          additionalProperties: { x-tessere: { expression: runtime } }
           description: >-
-            Names of `Session` values that also go on the span of each change, as `tessere.session.<name>` beside
-            `tessere.session.id`, while telemetry is on, such as `traced = ["correlationId"]`, so that a trace can be
-            found by them. Name only what a trace is found by, never personal data. A name the `Session` doesn't give
-            adds nothing.
+            What also goes on the span of each change, while telemetry is on: a list of names of `Session` values,
+            each as `tessere.session.<name>` beside `tessere.session.id`, such as `traced = ["correlationId"]`; or a
+            map of values, each an expression, as `tessere.traced.<name>`, such as `kind = {{ file.ext }}`, which reads
+            `file` and `session`, once the change is handled. Name what a trace is found by, or what explains it, never
+            personal data, which a file's path may be. Give a name the same type everywhere, and no dot. An expression
+            that fails records nothing, and is reported once, as a warning; a name the `Session` doesn't give adds
+            nothing.
+          x-tessere: { traced: true, scope: [file, session] }
         Config:
           type: object
           description: The directory it watches, and how it handles the changes in it.
@@ -154,6 +161,25 @@ types:
             error: { type: string, description: "For the reason mapping, the mapping's error" }
             problems: { type: array, description: 'For the reason parameters, what the workflow or agent found wrong' }
             duration: { type: number, description: 'Milliseconds, for the reasons workflow and agent' }
+      # A traced value that fails is told once for each block and name, so
+      # that a mistake shows without a record for each change. The metric
+      # tessere.traced.failures counts every failure.
+      traced.failed:
+        level: warn
+        message: A traced value failed
+        description: >-
+          An expression of the listener's or a watcher's `traced` failed, so its span doesn't hold the value. It is
+          written the first time that block's value fails, and not again. The change's run isn't affected.
+        data:
+          type: object
+          properties:
+            block: { type: string, description: 'The block, as its span is named, such as `Watcher(orders)`' }
+            name: { type: string, description: The name of the value in its `traced` }
+            location: { type: string, description: 'Where the expression is in the script: file:line:column' }
+            error:
+              type: object
+              properties:
+                message: { type: string }
     # What a test sends the listener: one change, which the first watcher
     # that handles it runs, without the listener being started or looking at
     # the files (IInjectable); and how its run ended.
@@ -253,11 +279,29 @@ types:
                 The agent the watcher calls for each change it handles. A watcher has exactly one of `Workflow` and
                 `Agent`.
               x-tessere: { component: { type: Agent } }
+            # Evaluated once the change is handled, while the watcher's span
+            # records (OBS-013).
+            traced:
+              type: object
+              additionalProperties: { x-tessere: { expression: runtime } }
+              description: >-
+                Values that identify or explain the change, each an expression, which go on the watcher's span in a
+                trace as `tessere.traced.<name>`, such as `order = {{ workflow.orderId }}`. They read what the
+                watcher's call reads, `file` and `session`, and `workflow` or `agent`, the result of what it called,
+                once the change is handled, while telemetry is on and the trace is sampled. Give a name the same type
+                everywhere, so that a trace view finds it, and no dot. An expression that fails records nothing, and
+                is reported once, as a warning.
+              x-tessere:
+                traced: true
+                scope: [workflow, agent]
+                schemas:
+                  workflow: { child: Workflow, of: Result }
+                  agent: { child: Agent, of: Result }
           required: [paths]
           additionalProperties: false
           x-tessere: { exactlyOne: [Workflow, Agent] }
         construct:
-          args: [$id, description, paths, ignore, 'on', existing, enabled, Workflow, Agent, $source]
+          args: [$id, description, paths, ignore, 'on', existing, enabled, Workflow, Agent, $source, traced]
         types:
           # Its result is kept as workflow.
           Workflow:
@@ -281,7 +325,7 @@ types:
                     keysOf: { reference: $id, schema: Params }
               additionalProperties: false
             construct:
-              args: [$id, params, $source]
+              args: [$id, params, $source, $target]
           # Its result is kept as agent.
           Agent:
             kind: call
@@ -304,4 +348,4 @@ types:
                     keysOf: { reference: $id, schema: Params }
               additionalProperties: false
             construct:
-              args: [$id, params, $source]
+              args: [$id, params, $source, $target]

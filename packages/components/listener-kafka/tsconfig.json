@@ -5,12 +5,5 @@
     "outDir": "dist"
   },
   "include": ["src"],
-  "references": [
-    {
-      "path": "../../system/core"
-    },
-    {
-      "path": "../kafka"
-    }
-  ]
+  "references": [{ "path": "../../system/core" }, { "path": "../kafka" }, { "path": "../../system/schema" }]
 }

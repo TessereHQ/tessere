@@ -15,24 +15,39 @@ import type {
   ISpan,
   ITelemetry,
   ListenerContext,
+  Schema,
   SourceLocation,
+  TracedBlock,
   WorkflowRequest,
   WorkflowResult,
+  WorkflowSignature,
 } from '@tessere/core';
 import {
   blockSpan,
+  capture,
+  capturedBody,
+  captures,
   debugName,
+  headerAttributes,
+  headerMask,
   NOOP_DEBUGGER,
   NOOP_SPAN,
   NOOP_TELEMETRY,
+  redactedQuery,
+  refuse,
   sessionAttributes,
+  TracedMaps,
   WorkflowParamsError,
 } from '@tessere/core';
+import { calledMask, callees, holdsSensitive } from '@tessere/schema';
+import type { Callees } from '@tessere/schema';
 import type {
   DocumentNode,
   ExecutionResult,
+  GraphqlRequestParams,
   GraphQLFormattedError,
   GraphQLObjectType,
+  GraphQLOutputType,
   GraphQLResolveInfo,
   GraphQLSchema,
   ResponseMediaType,
@@ -48,7 +63,12 @@ import {
   findField,
   findObjectType,
   formatPath,
+  getNamedType,
+  getNullableType,
+  isAbstractType,
   isJsonRequest,
+  isListType,
+  isObjectType,
   loadSchema,
   operationTypeOf,
   parseDocument,
@@ -96,11 +116,13 @@ export type GraphqlListenerOptions = {
   /** The session mapping (EXC-004), from `request`. Undefined for none. */
   readonly session?: IResolver | undefined;
   /**
-   * The names of the session's values that also go on the span of each
-   * request, as `tessere.session.<name>`, beside its id (LSN-011). Undefined
-   * for none.
+   * What also goes on the span of each request (LSN-011, OBS-013): a list of
+   * the names of the session's values, each as `tessere.session.<name>`,
+   * beside its id; or a map of values, by name, each as
+   * `tessere.traced.<name>`, resolved once the request is answered, from the
+   * request as it came in, `request`, and `session`. Undefined for none.
    */
-  readonly traced?: readonly string[] | undefined;
+  readonly traced?: readonly string[] | Readonly<Record<string, IResolver>> | undefined;
   /**
    * A server span for each request, with the spans of the fields its
    * resolvers resolve, and of the blocks they try, inside it, and the
@@ -134,6 +156,7 @@ export type GraphqlListenerEvent =
   | 'request.cancelled'
   | 'field.failed'
   | 'field.unimplemented'
+  | 'traced.failed'
   | 'graphiql.served';
 
 /** What `inject` gives: the answer the request got. */
@@ -160,6 +183,8 @@ type Incoming = {
   // In milliseconds since the epoch, on the performance clock.
   readonly arrivedAt: number;
   readonly port: number | undefined;
+  // The query string of its target, without its `?`; undefined for none.
+  readonly query?: string | undefined;
 };
 
 type Answer = {
@@ -176,10 +201,20 @@ type Outcome = {
   readonly answer: Answer;
 };
 
+// What a request's span captures of `requests`, when it ends, if it
+// qualifies (OBS-014): the body, as it was read, with the GraphQL request it
+// holds, once it is read as one, and the answer, once it is sent. Kept only
+// while the span captures `requests`.
+type Exchange = {
+  read?: { readonly body: unknown; readonly params?: GraphqlRequestParams | undefined } | undefined;
+  sent?: Answer | undefined;
+};
+
 // What the fields of a request share: its execution, its operation, once it
-// is known, how many of its fields failed, its span, the listener's, in which
-// the listener emits its own events, and the spans of its fields, which are
-// undefined while telemetry is off (OBS-011).
+// is known, how many of its fields failed, whether GraphQL refused it, the
+// client's fault (OBS-014), its span, the listener's, in which the listener
+// emits its own events, the spans of its fields, which are undefined while
+// telemetry is off (OBS-011), and what its span captures, if it does.
 type RequestState = {
   readonly context: ListenerContext;
   readonly execution: Execution;
@@ -187,8 +222,10 @@ type RequestState = {
   readonly signal: AbortSignal;
   readonly span: ISpan;
   readonly spans: RequestSpans | undefined;
+  readonly exchange: Exchange | undefined;
   operation: { readonly operation?: string; readonly operationName?: string };
   failures: number;
+  refused: boolean;
 };
 
 // The values of one field, which the fields resolved beside it never see:
@@ -215,12 +252,16 @@ class FieldAnswer extends Error {
    * @param fault What failed the field, which it answers for the listener,
    *   and which fails the spans it passes through (OBS-011). Undefined for an
    *   error of the script's that answers the field as the script says.
+   * @param refusal Whether it is one of the script's `Error` blocks of a
+   *   resolver or a handler, which answers the field as the script says: a
+   *   refusal, the client's fault (OBS-014).
    */
   constructor(
     message: string,
     readonly extensions: Readonly<Record<string, unknown>>,
     readonly source?: SourceLocation,
     readonly fault?: Fault,
+    readonly refusal = false,
   ) {
     super(message);
   }
@@ -236,6 +277,10 @@ const JSON_TYPE = 'application/json; charset=utf-8';
 const INTERNAL = BUILT_IN_ERRORS.internal ?? { message: 'Internal error', code: 'INTERNAL_SERVER_ERROR' };
 // A field's name, which a resolver's id gives.
 const NAME = /^[_A-Za-z][_0-9A-Za-z]*$/;
+// Where a request's headers are, for its expressions, whose headers of
+// OBS-012 no traced value records.
+const HEADERS = ['request.headers'];
+const headerMasked = headerMask(HEADERS);
 
 // An error's message, also of one from another realm, such as Node.js's own.
 function messageOf(error: unknown): string {
@@ -265,6 +310,20 @@ function pathOf(target: string | undefined): string {
   const raw = target ?? '/';
   const end = raw.search(/[?#]/);
   return end === -1 ? raw : raw.slice(0, end);
+}
+
+// The query string of a request's target, without its `?`, undefined for none.
+function queryOf(target: string | undefined): string | undefined {
+  const raw = (target ?? '').split('#', 1)[0] ?? '';
+  const question = raw.indexOf('?');
+  const query = question < 0 ? '' : raw.slice(question + 1);
+  return query === '' ? undefined : query;
+}
+
+// Whether a listener's `traced` is a list of the session's names, rather
+// than a map of values.
+function isList(traced: GraphqlListenerOptions['traced']): traced is readonly string[] {
+  return Array.isArray(traced);
 }
 
 // A request's body, or undefined for one larger than `limit` bytes, which
@@ -349,6 +408,15 @@ function typeOf(value: unknown): string | undefined {
   return isRecord(value) && typeof value.__typename === 'string' ? value.__typename : undefined;
 }
 
+// Whether a field's item ended with an error of the script's, one of its
+// resolver's or handlers' `Error` blocks, which answers the field as the
+// script says, a refusal, the client's fault, such as an order that isn't
+// there (OBS-014): not one that replaces the listener's own error for a
+// failure, nor one for a client that went away.
+function isRefusal(error: unknown, state: RequestState): boolean {
+  return error instanceof FieldAnswer && error.refusal && !state.signal.aborted;
+}
+
 /**
  * Serves a GraphQL schema over HTTP, and resolves its fields with workflows
  * and agents: the script type `GraphqlListener`. Its resolvers are attached
@@ -373,11 +441,23 @@ export class GraphqlListener implements IListener, IInjectable {
   private readonly telemetry: ITelemetry;
   private readonly debug: IDebugger;
   private readonly durations: IHistogram;
+  // What `traced` gives: the session's names, as a list, or values, as a map.
+  private readonly traced: readonly string[];
+  private readonly tracedMap: Readonly<Record<string, IResolver>> | undefined;
+  // Evaluates the traced maps of the listener and of its resolvers (OBS-013).
+  private readonly tracedMaps: TracedMaps<TracedBlock & { readonly called?: Callees }>;
+  // The spans of fields whose traced map a request has recorded: once, for
+  // its first value, since its values share the span.
+  private readonly tracedFields = new WeakSet<SharedSpan>();
   private queries: readonly GraphqlResolver[] = [];
   private mutations: readonly GraphqlResolver[] = [];
   private types: readonly GraphqlType[] = [];
   // The resolver of each field it resolves, by the field's coordinate.
   private byField = new Map<string, GraphqlResolver>();
+  // What a value of each object type, a field's `parent`, may hold of what
+  // the resolvers' calls gave back, by the type's name, once it is asked
+  // for: see `parentsOf`.
+  private parents: ReadonlyMap<string, readonly WorkflowSignature[]> | undefined;
   // The errors that replace those the listener gives itself, by id.
   private overrides = new Map<string, GraphqlErrorForm>();
   // The listener's handlers and errors: a block of a resolver or a handler
@@ -452,6 +532,18 @@ export class GraphqlListener implements IListener, IInjectable {
     this.durations = this.telemetry.histogram('http.server.request.duration', {
       description: 'Duration of HTTP server requests',
       duration: true,
+    });
+    this.traced = isList(options.traced) ? options.traced : [];
+    this.tracedMap = isList(options.traced) ? undefined : options.traced;
+    this.tracedMaps = new TracedMaps(this.telemetry, {
+      failed: (data) => {
+        this.events.emit('traced.failed', data);
+      },
+      // What reads a header of OBS-012, and, in a map that reads what a
+      // call gave back, what the Result of its workflow or agent marks
+      // sensitive.
+      mask: (resolver, block) =>
+        headerMasked(resolver) ?? (block.called === undefined ? undefined : calledMask(resolver, block.called)),
     });
   }
 
@@ -650,6 +742,88 @@ export class GraphqlListener implements IListener, IInjectable {
       add(type.getId(), type.getFields());
     }
     this.byField = byField;
+    this.parents = undefined;
+  }
+
+  // What a value of an object type, which a field's traced map reads as
+  // `parent`, may hold of what the resolvers' calls gave back (OBS-013), as
+  // the signatures that `calledMask` masks `parent` by: the call of each
+  // resolver whose value is its call's result, by its Result, or that of
+  // an item of it, for a list; and, where a value may hold a copy of what a
+  // call gave back that isn't its Result as it is, through a resolver's
+  // `value` or as a part of the value of a field above it, at any depth,
+  // one without a Result, which counts as sensitive, whole, while what was
+  // called holds anything sensitive.
+  private parentsOf(type: string): readonly WorkflowSignature[] {
+    this.parents ??= this.parentSignatures();
+    return this.parents.get(type) ?? [];
+  }
+
+  private parentSignatures(): ReadonlyMap<string, readonly WorkflowSignature[]> {
+    // The signatures by which a value of each type is its call's result.
+    const results = new Map<string, WorkflowSignature[]>();
+    // The types whose values may hold a copy of anything sensitive.
+    const copies = new Set<string>();
+    // The types whose values a value of each type may be a part of, or a
+    // copy of, through a field that no resolver resolves, or a `value`.
+    const holders = new Map<string, Set<string>>();
+    for (const holder of Object.values(this.schema.getTypeMap())) {
+      if (!isObjectType(holder) || holder.name.startsWith('__')) {
+        continue;
+      }
+      for (const field of Object.values(holder.getFields())) {
+        const named = getNamedType(field.type);
+        const types = isObjectType(named) ? [named] : isAbstractType(named) ? this.schema.getPossibleTypes(named) : [];
+        const resolver = this.byField.get(`${holder.name}.${field.name}`);
+        const copied =
+          resolver?.hasValue() === true &&
+          Object.values(callees([resolver.getCall(), ...resolver.getHandlers().map((handler) => handler.getCall())]))
+            .flat()
+            .some(holdsSensitive);
+        const called =
+          resolver === undefined || resolver.hasValue()
+            ? []
+            : (callees([resolver.getCall()])[resolver.getCall()?.kind ?? ''] ?? []);
+        for (const { name } of types) {
+          if (resolver === undefined || resolver.hasValue()) {
+            holders.set(name, (holders.get(name) ?? new Set()).add(holder.name));
+          }
+          if (copied) {
+            copies.add(name);
+          }
+          for (const signature of called) {
+            const result = itemsOf(signature.result, listDepth(field.type));
+            const list = results.get(name) ?? [];
+            list.push(
+              result === null
+                ? { id: signature.id, holdsSensitive: holdsSensitive(signature) }
+                : { ...signature, result },
+            );
+            results.set(name, list);
+          }
+        }
+      }
+    }
+    // A value that is a part or a copy of one that may hold anything
+    // sensitive may hold it too.
+    const holds = (name: string): boolean => copies.has(name) || (results.get(name) ?? []).some(holdsSensitive);
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const [name, around] of holders) {
+        if (!copies.has(name) && [...around].some(holds)) {
+          copies.add(name);
+          changed = true;
+        }
+      }
+    }
+    const parents = new Map<string, readonly WorkflowSignature[]>();
+    for (const name of new Set([...results.keys(), ...copies])) {
+      parents.set(name, [
+        ...(results.get(name) ?? []),
+        ...(copies.has(name) ? [{ id: name, holdsSensitive: true }] : []),
+      ]);
+    }
+    return parents;
   }
 
   /**
@@ -828,6 +1002,7 @@ export class GraphqlListener implements IListener, IInjectable {
       signal: controller.signal,
       arrivedAt,
       port: request.socket.localPort,
+      query: queryOf(request.url),
     });
     if (controller.signal.aborted) {
       return;
@@ -871,10 +1046,11 @@ export class GraphqlListener implements IListener, IInjectable {
             'url.path': path,
             'url.scheme': 'http',
             'server.port': incoming.port,
-            ...sessionAttributes(execution.session, this.options.traced),
+            ...sessionAttributes(execution.session, this.traced),
           },
         });
       }
+      const exchange = on ? this.capturing(span, incoming) : undefined;
       return span.run(async () => {
         try {
           if (execution.sessionError !== undefined) {
@@ -887,8 +1063,10 @@ export class GraphqlListener implements IListener, IInjectable {
             signal,
             span,
             spans: on ? new RequestSpans(this.telemetry, span) : undefined,
+            exchange,
             operation: {},
             failures: 0,
+            refused: false,
           };
           let outcome: Outcome;
           try {
@@ -911,6 +1089,14 @@ export class GraphqlListener implements IListener, IInjectable {
           }
           if (on) {
             this.answered(span, outcome, state, method, served, arrivedAt);
+            if (state.refused) {
+              refuse(span);
+            }
+          }
+          // What is sent, for what the span captures: nothing, for a client
+          // that went away.
+          if (exchange !== undefined && !signal.aborted) {
+            exchange.sent = outcome.answer;
           }
           if (signal.aborted) {
             // The client went away: nothing is sent.
@@ -920,10 +1106,54 @@ export class GraphqlListener implements IListener, IInjectable {
           }
           return outcome.answer;
         } finally {
+          // The listener's map reads the request as it came in, as its
+          // Session does, whatever its operation.
+          if (this.tracedMap !== undefined && span.isRecording()) {
+            const named = this.named ?? blockSpan(TYPE, this.id);
+            await this.tracedMaps.record(
+              span,
+              { key: this, type: TYPE, id: this.id, name: named.name, traced: this.tracedMap },
+              { config: execution.values().config, session: execution.values().session, request },
+            );
+          }
           span.end();
         }
       });
     });
+  }
+
+  // Keeps what the request's span captures of `requests` (OBS-014), which it
+  // builds when it ends, if it qualifies: the query string, with what holds
+  // credentials redacted, the headers the operator names, never those of
+  // OBS-012, and the body, as the listener read it: its document, as
+  // `graphql.document`, and its variables, once it is read as a GraphQL
+  // request, or else the body itself, JSON as its value, and bytes that
+  // aren't JSON by their type and size; and, once it is answered, the
+  // answer's headers and body, as they were sent. Nothing is kept, nor any
+  // closure made, unless the span captures `requests`.
+  private capturing(span: ISpan, incoming: Incoming): Exchange | undefined {
+    if (!captures(this.telemetry, 'requests') || !span.isRecording()) {
+      return undefined;
+    }
+    const exchange: Exchange = {};
+    capture(span, 'requests', () => {
+      const { read, sent } = exchange;
+      const { query, headers } = incoming;
+      return {
+        'url.query': query === undefined ? undefined : redactedQuery(query),
+        ...headerAttributes(this.telemetry, 'http.request.header.', headers),
+        'graphql.document': read?.params?.query,
+        'tessere.graphql.variables': read?.params?.variables,
+        'http.request.body.content':
+          read === undefined || read.params !== undefined
+            ? undefined
+            : capturedBody(read.body, headerOf(headers, 'content-type')),
+        ...headerAttributes(this.telemetry, 'http.response.header.', sent?.headers),
+        'http.response.body.content':
+          sent === undefined ? undefined : capturedBody(sent.body, sent.headers['content-type']),
+      };
+    });
+    return exchange;
   }
 
   // How a request to the listener's path ends: read and checked as GraphQL
@@ -957,9 +1187,15 @@ export class GraphqlListener implements IListener, IInjectable {
     try {
       body = JSON.parse(bytes.toString('utf8'));
     } catch {
+      if (state.exchange !== undefined) {
+        state.exchange.read = { body: bytes };
+      }
       return rejected(400, 'body', 'The body must be JSON');
     }
     const params = readRequestParams(body);
+    if (state.exchange !== undefined) {
+      state.exchange.read = { body, params: 'problems' in params ? undefined : params };
+    }
     if ('problems' in params) {
       return refused(
         422,
@@ -1007,6 +1243,9 @@ export class GraphqlListener implements IListener, IInjectable {
     }
     const variables = checkVariables(this.schema, operation, params.variables, { hideNames: !this.introspection });
     if (variables.length > 0) {
+      // Variables that don't fit an operation it serves are the client's
+      // fault (OBS-014).
+      state.refused = true;
       return refused(422, 'variables', mediaType, variables, state.operation);
     }
     let result: ExecutionResult;
@@ -1037,6 +1276,7 @@ export class GraphqlListener implements IListener, IInjectable {
       // An error of the request that graphql-js found, which the checks
       // above didn't: its messages can show a variable's value, which the
       // event doesn't.
+      state.refused = true;
       return {
         event: 'request.rejected',
         data: { reason: 'variables', problems: ["A variable doesn't fit its type"], ...state.operation, status: 422 },
@@ -1176,40 +1416,103 @@ export class GraphqlListener implements IListener, IInjectable {
       }
       return built;
     });
-    return this.within(shared, () =>
-      this.debug.frame(frame, async () => {
-        if (this.debug.enabled) {
-          const { request } = state.execution.values();
-          await this.debug.point({
-            name: 'event',
-            source,
-            values: { request, args: values.args, parent: values.parent },
+    return this.within(state, shared, () =>
+      this.traceField(resolver, { type, id, field }, state, values, shared, () =>
+        this.resolveIn(resolver, state, values, info, { field, path, frame, source }, shared),
+      ),
+    );
+  }
+
+  // Runs a field's work, and gives the field's span the values of its
+  // resolver's traced map (OBS-013), once its first value in the request is
+  // resolved or has failed, and not for those after it, which share the
+  // span, in the scope of its errors and its value without what `vars`
+  // holds. `vars` is there, undefined, since its expressions are compiled in
+  // the scope of the resolver's blocks, which `tessere validate` keeps them
+  // from reading.
+  private async traceField<T>(
+    resolver: GraphqlResolver,
+    block: { readonly type: string; readonly id: string; readonly field: string },
+    state: RequestState,
+    values: FieldValues,
+    shared: SharedSpan | undefined,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await work();
+    } finally {
+      const map = resolver.getTraced();
+      if (map !== undefined && shared !== undefined && shared.span.isRecording() && !this.tracedFields.has(shared)) {
+        this.tracedFields.add(shared);
+        const named = this.fieldNames.get(block.field) ?? blockSpan(block.type, block.id);
+        await this.tracedMaps.record(
+          shared.span,
+          {
+            key: resolver,
+            type: block.type,
+            id: block.id,
+            name: named.name,
+            traced: map,
+            called: {
+              ...callees([resolver.getCall(), ...resolver.getHandlers().map((handler) => handler.getCall())]),
+              // A field of the query or the mutation type has no parent.
+              ...(block.type === 'Field' ? { parent: this.parentsOf(block.field.split('.', 1)[0] ?? '') } : {}),
+            },
+          },
+          { ...this.scope(state, values), vars: undefined },
+        );
+      }
+    }
+  }
+
+  // A field's work with its resolver, in its debug frame: see `resolve`.
+  private resolveIn(
+    resolver: GraphqlResolver,
+    state: RequestState,
+    values: FieldValues,
+    info: GraphQLResolveInfo,
+    at: {
+      readonly field: string;
+      readonly path: string;
+      readonly frame: { readonly name: string; readonly thread: string; readonly source?: SourceLocation | undefined };
+      readonly source: SourceLocation | undefined;
+    },
+    shared: SharedSpan | undefined,
+  ): Promise<unknown> {
+    const { field, path, frame, source } = at;
+    return this.debug.frame(frame, async () => {
+      if (this.debug.enabled) {
+        const { request } = state.execution.values();
+        await this.debug.point({
+          name: 'event',
+          source,
+          values: { request, args: values.args, parent: values.parent },
+        });
+      }
+      let value: unknown;
+      try {
+        value = await this.resolved(resolver, state, values, info, { field, path }, shared);
+      } catch (error) {
+        if (this.debug.enabled && error instanceof FieldAnswer) {
+          await this.reply(error.source ?? source, state, values, {
+            error: { message: error.message, extensions: error.extensions },
           });
         }
-        let value: unknown;
-        try {
-          value = await this.resolved(resolver, state, values, info, { field, path }, shared);
-        } catch (error) {
-          if (this.debug.enabled && error instanceof FieldAnswer) {
-            await this.reply(error.source ?? source, state, values, {
-              error: { message: error.message, extensions: error.extensions },
-            });
-          }
-          throw error;
-        }
-        if (this.debug.enabled) {
-          await this.reply(source, state, values, { value });
-        }
-        return value;
-      }),
-    );
+        throw error;
+      }
+      if (this.debug.enabled) {
+        await this.reply(source, state, values, { value });
+      }
+      return value;
+    });
   }
 
   // Runs the work of an item of a field in the span its items share, if
   // telemetry is on, and notes how the item ended: failed, with what failed
   // it, when the work throws, but for an error of the script's that answers
-  // the field as the script says (OBS-011).
-  private async within<T>(shared: SharedSpan | undefined, work: () => Promise<T>): Promise<T> {
+  // the field as the script says (OBS-011), which is the client's: it
+  // refuses the span, and the request's (OBS-014).
+  private async within<T>(state: RequestState, shared: SharedSpan | undefined, work: () => Promise<T>): Promise<T> {
     if (shared === undefined) {
       return work();
     }
@@ -1217,6 +1520,10 @@ export class GraphqlListener implements IListener, IInjectable {
     try {
       result = await shared.span.run(work);
     } catch (error) {
+      if (isRefusal(error, state)) {
+        state.refused = true;
+        refuse(shared.span);
+      }
       shared.settle(error instanceof FieldAnswer ? error.fault : { error });
       throw error;
     }
@@ -1261,7 +1568,7 @@ export class GraphqlListener implements IListener, IInjectable {
     values: FieldValues,
     replaced?: { readonly message: string; readonly code: string },
   ): Promise<GraphqlFieldAnswer | undefined> {
-    return this.within(tried, async () => {
+    return this.within(state, tried, async () => {
       const scope = this.scope(state, values);
       const holds = await form.matches(scope);
       if (!form.isUnconditional()) {
@@ -1338,7 +1645,7 @@ export class GraphqlListener implements IListener, IInjectable {
       for (const handler of resolver.getHandlers()) {
         const reference = this.handlers.has(handler);
         const tried = this.tried(state, field, handler, 'Handler', handler.getId(), handler.getSource(), reference);
-        await this.within(tried, () => this.runHandler(handler, state, values, ids, tried));
+        await this.within(state, tried, () => this.runHandler(handler, state, values, ids, tried));
       }
       const call = resolver.getCall();
       const called = call === undefined ? ids : { ...ids, [call.kind]: call.getWorkflowId() };
@@ -1497,7 +1804,7 @@ export class GraphqlListener implements IListener, IInjectable {
         );
       }
       if (answer !== undefined) {
-        throw new FieldAnswer(answer.message, answer.extensions, form.getSource());
+        throw new FieldAnswer(answer.message, answer.extensions, form.getSource(), undefined, true);
       }
     }
   }
@@ -1657,4 +1964,20 @@ export class GraphqlListener implements IListener, IInjectable {
       ...(error instanceof Error && error.stack !== undefined ? { stack: error.stack } : {}),
     });
   }
+}
+
+// How many lists a field's type is inside, such as 2 for [[Order!]]!.
+function listDepth(type: GraphQLOutputType): number {
+  const nullable = getNullableType(type);
+  return isListType(nullable) ? 1 + listDepth(nullable.ofType) : 0;
+}
+
+// The schema of an item of a call's Result, as many lists deep: undefined for
+// a Result that is undefined, and null for one that isn't that deep a list,
+// which then says nothing of what an item holds.
+function itemsOf(result: Schema | undefined, depth: number): Schema | undefined | null {
+  if (depth === 0 || result === undefined) {
+    return result;
+  }
+  return result.type === 'array' && result.items !== undefined ? itemsOf(result.items, depth - 1) : null;
 }

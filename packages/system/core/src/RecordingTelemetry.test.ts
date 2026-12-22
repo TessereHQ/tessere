@@ -315,6 +315,27 @@ describe('RecordingTelemetry', () => {
       expect(recording.spans[0]?.attributes).not.toHaveProperty(['tessere.params']);
     });
 
+    it("records what a span that its protocol refused captured, under 'failed', without failing it", () => {
+      const recording = new RecordingTelemetry(true, { capture: ['requests'] });
+      const telemetry = recording.handle('HttpListener', 'api');
+      for (const refused of [true, false]) {
+        const span = telemetry.startSpan('request', { kind: 'server' });
+        span.capture?.('requests', () => ({ 'http.response.body.content': { message: 'No such order' } }));
+        if (refused) {
+          span.refuse?.();
+        }
+        span.end();
+        // Once it has ended, refusing it changes nothing.
+        span.refuse?.();
+      }
+      const [refused, answered] = recording.spans;
+      expect(refused).toMatchObject({ refused: true, failure: undefined });
+      expect(refused?.attributes['http.response.body.content']).toBe('{"message":"No such order"}');
+      expect(answered?.refused).toBe(false);
+      expect(answered?.attributes).not.toHaveProperty(['http.response.body.content']);
+      expect(recording.capturesBuilt).toBe(1);
+    });
+
     it("records on every span, under 'always', within the budget", async () => {
       const recording = new RecordingTelemetry(true, { capture: 'all', when: 'always' });
       await recording.handle('Workflow', 'order').span('run', {}, (span) => {

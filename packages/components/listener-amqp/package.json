@@ -50,6 +50,7 @@
   },
   "dependencies": {
     "@tessere/amqp": "^0",
-    "@tessere/core": "^0"
+    "@tessere/core": "^0",
+    "@tessere/schema": "^0"
   }
 }

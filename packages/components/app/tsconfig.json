@@ -5,5 +5,10 @@
     "outDir": "dist"
   },
   "include": ["src"],
-  "references": [{ "path": "../../system/core" }, { "path": "../../system/cli" }, { "path": "../../system/console" }]
+  "references": [
+    { "path": "../../system/core" },
+    { "path": "../../system/cli" },
+    { "path": "../../system/console" },
+    { "path": "../../system/schema" }
+  ]
 }

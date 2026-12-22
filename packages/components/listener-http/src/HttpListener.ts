@@ -19,20 +19,31 @@ import type {
   IUpDownCounter,
   ListenerContext,
   SourceLocation,
+  TracedBlock,
   WorkflowRequest,
   WorkflowResolver,
   WorkflowResult,
 } from '@tessere/core';
 import {
   blockSpan,
+  capture,
+  capturedBody,
+  captures,
   debugName,
+  headerAttributes,
+  headerMask,
   NOOP_DEBUGGER,
   NOOP_SPAN,
   NOOP_TELEMETRY,
   PROGRESS,
+  redactedQuery,
+  refuse,
   sessionAttributes,
+  TracedMaps,
   WorkflowParamsError,
 } from '@tessere/core';
+import { calledMask, callees } from '@tessere/schema';
+import type { Callees } from '@tessere/schema';
 import Fastify from 'fastify';
 import type { FastifyInstance, FastifyReply, FastifyRequest, InjectOptions } from 'fastify';
 import { DEFAULT_KEEP_ALIVE, EventStream } from './EventStream';
@@ -68,11 +79,13 @@ export type HttpListenerOptions = {
    */
   session?: IResolver | undefined;
   /**
-   * The names of the session's values that also go on the span of each
-   * request, as `tessere.session.<name>`, beside its id (LSN-011). Undefined
-   * for none.
+   * What also goes on the span of each request (LSN-011, OBS-013): a list of
+   * the names of the session's values, each as `tessere.session.<name>`,
+   * beside its id; or a map of values, by name, each as
+   * `tessere.traced.<name>`, resolved once the request is answered, from the
+   * request as it came in, `request`, and `session`. Undefined for none.
    */
-  traced?: readonly string[] | undefined;
+  traced?: readonly string[] | Readonly<Record<string, IResolver>> | undefined;
   /**
    * The listener's `$telemetry`: a span for each request, which continues
    * its caller's trace, and the durations of requests (OBS-003, OBS-004).
@@ -145,7 +158,8 @@ export type HttpListenerEvent =
   | 'request.failed'
   | 'request.cancelled'
   | 'response.invalid'
-  | 'stream.event.failed';
+  | 'stream.event.failed'
+  | 'traced.failed';
 
 // How a request ended: the event that says so, what it adds to the fields
 // every outcome has, and the response, with where it came from when a route's
@@ -169,8 +183,37 @@ type Outcome = {
 
 // The spans of a request (OBS-011): the listener's, the server span, and
 // that of the route that takes it, which is NOOP_SPAN for a request that no
-// route of the script takes.
-type RequestSpans = { readonly request: ISpan; readonly route: ISpan };
+// route of the script takes; and, while the request's span captures
+// `requests`, what the request was answered with, once it is.
+type RequestSpans = { readonly request: ISpan; readonly route: ISpan; readonly exchange?: Exchange | undefined };
+
+// What a request was answered with, which its span captures when it ends, if
+// it captures `requests` and qualifies (OBS-014): the response, unless none
+// was sent, and the stream, for a response sent as one.
+type Exchange = { sent?: Answer | undefined };
+type Answer = { readonly response: HttpResponse; readonly stream?: EventStream | undefined };
+
+// Where a request's headers and its query are, for its expressions, whose
+// headers and query parameters of OBS-012 no traced value records; and its
+// cookies, which an OpenAPI route's request holds parsed, by name, none of
+// which a traced value records.
+const HEADERS = ['request.headers'];
+const QUERY = ['request.query'];
+const CREDENTIALS = ['request.cookies'];
+const headerMasked = headerMask(HEADERS, QUERY, CREDENTIALS);
+
+// What each route's handlers call, by the name its traced map reads the
+// result as, whose Results mask what it reads of them (OBS-013).
+const called = new WeakMap<Route, Callees>();
+
+function calledOf(route: Route): Callees {
+  let found = called.get(route);
+  if (found === undefined) {
+    found = callees(route.getHandlers().map((handler) => handler.getCall()));
+    called.set(route, found);
+  }
+  return found;
+}
 
 const DEFAULT_HOST = '0.0.0.0';
 const DEFAULT_DRAIN_TIMEOUT = 10_000;
@@ -252,6 +295,25 @@ function messageOf(error: unknown): string {
 // The path of a request, without its query string, which can hold secrets.
 function pathOf(request: FastifyRequest): string {
   return request.url.split('?', 1)[0] ?? request.url;
+}
+
+// The query string of a request, without its `?`, undefined for none.
+function queryOf(request: FastifyRequest): string | undefined {
+  const question = request.url.indexOf('?');
+  const query = question < 0 ? '' : request.url.slice(question + 1);
+  return query === '' ? undefined : query;
+}
+
+// The first value of a header, such as a body's content type.
+function headerValue(value: unknown): string | undefined {
+  const first: unknown = Array.isArray(value) ? (value as unknown[])[0] : value;
+  return typeof first === 'string' ? first : undefined;
+}
+
+// Whether a listener's `traced` is a list of the session's names, rather
+// than a map of values.
+function isList(traced: HttpListenerOptions['traced']): traced is readonly string[] {
+  return Array.isArray(traced);
 }
 
 // The message of an error of Fastify's router, such as
@@ -397,7 +459,11 @@ function replyBody(body: string, contentType: string | string[] | undefined): un
 export class HttpListener implements IListener, IInjectable {
   private readonly description: string | undefined;
   private readonly sessionMapping: IResolver | undefined;
+  // What `traced` gives: the session's names, as a list, or values, as a map.
   private readonly traced: readonly string[];
+  private readonly tracedMap: Readonly<Record<string, IResolver>> | undefined;
+  // Evaluates the traced maps of the listener and of its routes (OBS-013).
+  private readonly tracedMaps: TracedMaps<TracedBlock & { readonly called?: Callees }>;
   private routes: readonly Route[] = [];
   private overrides = new Map<number, IHttpResponder>();
   // The listener-level handlers, validators and responders (LHTTP-013,
@@ -442,7 +508,8 @@ export class HttpListener implements IListener, IInjectable {
   ) {
     this.description = options.description;
     this.sessionMapping = options.session;
-    this.traced = options.traced ?? [];
+    this.traced = isList(options.traced) ? options.traced : [];
+    this.tracedMap = isList(options.traced) ? undefined : options.traced;
     this.name = extension.name ?? 'HTTP';
     this.builtInResponses = { ...BUILT_IN_RESPONSES, ...extension.builtInResponses };
     this.telemetry = options.telemetry ?? NOOP_TELEMETRY;
@@ -455,6 +522,16 @@ export class HttpListener implements IListener, IInjectable {
     this.active = this.telemetry.upDownCounter('http.server.active_requests', {
       description: 'Number of active HTTP server requests',
       unit: '{request}',
+    });
+    this.tracedMaps = new TracedMaps(this.telemetry, {
+      failed: (data) => {
+        this.events.emit('traced.failed', data);
+      },
+      // A header or a query parameter of OBS-012, or what may read one, and,
+      // in a route's map, what the Result of a workflow or an agent that its
+      // handlers call marks sensitive.
+      mask: (resolver, block) =>
+        headerMasked(resolver) ?? (block.called === undefined ? undefined : calledMask(resolver, block.called)),
     });
   }
 
@@ -651,7 +728,7 @@ export class HttpListener implements IListener, IInjectable {
         handler: (request, reply) => {
           const httpRequest = toHttpRequest(request);
           const fields = route.getFields();
-          return this.inExecution(execute, request, httpRequest, route, fields, async (execution, spans) => {
+          return this.inExecution(execute, request, reply, httpRequest, route, fields, async (execution, spans) => {
             const { method, path } = httpRequest;
             this.emit(spans, 'request.received', { ...fields, method, path });
             // A client that goes away before the response has ended aborts
@@ -710,7 +787,10 @@ export class HttpListener implements IListener, IInjectable {
                 }
                 return undefined;
               }
-              this.answered(spans, request, route, outcome.response.statusCode, outcome.data);
+              this.answered(spans, request, route, outcome.response.statusCode, outcome.data, {
+                response: outcome.response,
+                stream: streamed ? stream : undefined,
+              });
               this.emit(spans, outcome.event, {
                 ...fields,
                 ...outcome.data,
@@ -743,7 +823,7 @@ export class HttpListener implements IListener, IInjectable {
     // another method, with the methods it does allow (LHTTP-014), and 404
     // otherwise (LSN-004). Both are handled in an execution of their own too.
     server.setNotFoundHandler((request, reply) =>
-      this.inExecution(execute, request, toHttpRequest(request), undefined, {}, async (execution, spans) => {
+      this.inExecution(execute, request, reply, toHttpRequest(request), undefined, {}, async (execution, spans) => {
         // Fastify's types leave out that findRoute gives null for no route.
         const allowed: string[] = METHODS.filter(
           (method) => (server.findRoute({ method, url: request.url }) as unknown) !== null,
@@ -755,7 +835,7 @@ export class HttpListener implements IListener, IInjectable {
           allow.length === 0
             ? outcome.response
             : { ...outcome.response, headers: { ...outcome.response.headers, allow: allow.join(', ') } };
-        this.answered(spans, request, undefined, response.statusCode, outcome.data);
+        this.answered(spans, request, undefined, response.statusCode, outcome.data, { response });
         this.events.emit(outcome.event, {
           ...outcome.data,
           method: request.method,
@@ -784,34 +864,44 @@ export class HttpListener implements IListener, IInjectable {
     request: FastifyRequest,
     reply: FastifyReply,
   ): Promise<FastifyReply> {
-    return this.inExecution(execute, request, toHttpRequest(request), undefined, {}, async (execution, spans) => {
-      const status = (error as { statusCode?: unknown }).statusCode;
-      const statusCode = typeof status === 'number' && status >= 400 && status < 500 ? status : 500;
-      const fields = { method: request.method, path: pathOf(request) };
-      let outcome: Outcome;
-      if (statusCode === 500) {
-        this.failedUnexpectedly(undefined, fields, error);
-        outcome = await this.builtIn(500, execution, 'request.failed', { reason: 'internal' });
-      } else if (isMalformedBody(error, statusCode) && this.extension.malformedBodyMessage !== undefined) {
-        // A body that can't be read gets the listener's own answer, which
-        // no responder replaces.
-        outcome = {
-          event: 'request.malformed',
-          data: { error: messageOf(error) },
-          response: statusResponse(400, undefined, this.extension.malformedBodyMessage),
-        };
-      } else {
-        outcome = await this.builtIn(statusCode, execution, 'request.malformed', { error: messageOf(error) });
-      }
-      this.answered(spans, request, undefined, outcome.response.statusCode, outcome.data);
-      this.events.emit(outcome.event, {
-        ...outcome.data,
-        ...fields,
-        statusCode: outcome.response.statusCode,
-        duration: durationOf(request),
-      });
-      return send(this.closingWhileStopping(reply), outcome.response);
-    });
+    return this.inExecution(
+      execute,
+      request,
+      reply,
+      toHttpRequest(request),
+      undefined,
+      {},
+      async (execution, spans) => {
+        const status = (error as { statusCode?: unknown }).statusCode;
+        const statusCode = typeof status === 'number' && status >= 400 && status < 500 ? status : 500;
+        const fields = { method: request.method, path: pathOf(request) };
+        let outcome: Outcome;
+        if (statusCode === 500) {
+          this.failedUnexpectedly(undefined, fields, error);
+          outcome = await this.builtIn(500, execution, 'request.failed', { reason: 'internal' });
+        } else if (isMalformedBody(error, statusCode) && this.extension.malformedBodyMessage !== undefined) {
+          // A body that can't be read gets the listener's own answer, which
+          // no responder replaces.
+          outcome = {
+            event: 'request.malformed',
+            data: { error: messageOf(error) },
+            response: statusResponse(400, undefined, this.extension.malformedBodyMessage),
+          };
+        } else {
+          outcome = await this.builtIn(statusCode, execution, 'request.malformed', { error: messageOf(error) });
+        }
+        this.answered(spans, request, undefined, outcome.response.statusCode, outcome.data, {
+          response: outcome.response,
+        });
+        this.events.emit(outcome.event, {
+          ...outcome.data,
+          ...fields,
+          statusCode: outcome.response.statusCode,
+          duration: durationOf(request),
+        });
+        return send(this.closingWhileStopping(reply), outcome.response);
+      },
+    );
   }
 
   // The reply, which ends its connection while the listener stops
@@ -865,10 +955,13 @@ export class HttpListener implements IListener, IInjectable {
   // sent, if any. It is named for the listener, as the script writes it,
   // `HttpListener(api)` (OBS-011), and its attributes give the method and the
   // route, which OpenTelemetry's name for it, `GET /orders/{id}`, is made of.
-  // Everything the execution does runs in it, its events included.
+  // Everything the execution does runs in it, its events included. Once the
+  // request is answered, it gets the values of the listener's traced map
+  // (OBS-013), and what it captures of `requests` (OBS-014).
   private inExecution<T>(
     execute: ExecutionStarter,
     raw: FastifyRequest,
+    reply: FastifyReply,
     request: HttpRequest,
     route: Route | undefined,
     fields: Readonly<Record<string, string>>,
@@ -881,9 +974,8 @@ export class HttpListener implements IListener, IInjectable {
         return this.inSpan(execution, request, route, fields, NOOP_SPAN, fn);
       }
       const { method, path } = request;
-      const named = (this.named ??= blockSpan(this.extension.type ?? 'HttpListener', this.id, {
-        source: this.source,
-      }));
+      const type = this.extension.type ?? 'HttpListener';
+      const named = (this.named ??= blockSpan(type, this.id, { source: this.source }));
       const span = this.telemetry.startSpan(named.name, {
         kind: 'server',
         parent: this.telemetry.extract(request.headers),
@@ -902,13 +994,23 @@ export class HttpListener implements IListener, IInjectable {
       });
       const counted = { 'http.request.method': method, 'url.scheme': 'http' };
       this.active.add(1, counted);
+      const exchange = this.capturing(span, raw, reply);
       return span.run(async () => {
         try {
-          return await this.inSpan(execution, request, route, fields, span, fn);
+          return await this.inSpan(execution, request, route, fields, span, fn, exchange);
         } catch (error) {
           span.fail(error);
           throw error;
         } finally {
+          // The listener's map reads the request as it came in, as its
+          // Session does, whatever route took it.
+          if (this.tracedMap !== undefined) {
+            await this.tracedMaps.record(
+              span,
+              { key: this, type, id: this.id, name: named.name, traced: this.tracedMap },
+              { config: execution.values().config, session: execution.values().session, request },
+            );
+          }
           span.end();
           this.active.add(-1, counted);
         }
@@ -921,7 +1023,8 @@ export class HttpListener implements IListener, IInjectable {
   // takes runs in a debug frame of its own, at the route, on a thread named
   // after the request (DBG-011), and in the route's span, `Route(order)`, the
   // child of the request's (OBS-011), unless the route is no block of the
-  // script.
+  // script. The route's span gets the values of its traced map once the
+  // request is answered (OBS-013).
   private async inSpan<T>(
     execution: Execution,
     request: HttpRequest,
@@ -929,6 +1032,7 @@ export class HttpListener implements IListener, IInjectable {
     fields: Readonly<Record<string, string>>,
     span: ISpan,
     fn: (execution: Execution, spans: RequestSpans) => Promise<T>,
+    exchange?: Exchange,
   ): Promise<T> {
     const { sessionError } = execution;
     if (sessionError !== undefined) {
@@ -940,21 +1044,73 @@ export class HttpListener implements IListener, IInjectable {
       });
     }
     if (route === undefined) {
-      return await fn(execution, { request: span, route: NOOP_SPAN });
+      return await fn(execution, { request: span, route: NOOP_SPAN, exchange });
     }
     const source = route.getSource();
     const frame = { name: debugName('Route', route.getId()), thread: `${request.method} ${request.path}`, source };
     const routeSpan = route.isBlock() ? this.startBlock(route, 'Route', route.getId(), source, false) : NOOP_SPAN;
     try {
       return await routeSpan.run(() =>
-        this.debug.frame(frame, () => fn(execution, { request: span, route: routeSpan })),
+        this.debug.frame(frame, () => fn(execution, { request: span, route: routeSpan, exchange })),
       );
     } catch (error) {
       routeSpan.fail(error);
       throw error;
     } finally {
+      await this.traceRoute(route, routeSpan, execution);
       routeSpan.end();
     }
+  }
+
+  // Gives a route's span the values of its traced map (OBS-013), once the
+  // request is answered, in the scope of its responders without what `vars`
+  // holds: the request as its handlers read it, `session`, what was called,
+  // and, for a listener built on this one that gives them, `errors`. `vars`
+  // is there, undefined, since its expressions are compiled in the scope of
+  // the route's blocks, which `tessere validate` keeps them from reading.
+  private async traceRoute(route: Route, span: ISpan, execution: Execution): Promise<void> {
+    const map = route.getTraced();
+    if (map === undefined || !span.isRecording()) {
+      return;
+    }
+    const named = this.blocks.get(route) ?? blockSpan('Route', route.getId());
+    await this.tracedMaps.record(
+      span,
+      { key: route, type: 'Route', id: route.getId(), name: named.name, traced: map, called: calledOf(route) },
+      { ...execution.values(), vars: undefined },
+    );
+  }
+
+  // Keeps what the request's span captures of `requests` (OBS-014), which it
+  // builds when it ends, if it qualifies: the query, with what holds
+  // credentials redacted, the headers the operator names, never those of
+  // OBS-012, and the body, as Fastify parsed it; and, once it is answered,
+  // the response's headers and body, as they were sent, a stream by its type
+  // only. Nothing is kept, nor any closure made, unless the span captures
+  // `requests`, and nothing is read from a stream.
+  private capturing(span: ISpan, raw: FastifyRequest, reply: FastifyReply): Exchange | undefined {
+    if (!captures(this.telemetry, 'requests') || !span.isRecording()) {
+      return undefined;
+    }
+    const exchange: Exchange = {};
+    capture(span, 'requests', () => {
+      const query = queryOf(raw);
+      const { sent } = exchange;
+      const answered = sent === undefined ? undefined : (sent.stream?.getHeaders() ?? reply.getHeaders());
+      return {
+        'url.query': query === undefined ? undefined : redactedQuery(query),
+        ...headerAttributes(this.telemetry, 'http.request.header.', raw.headers),
+        'http.request.body.content': capturedBody(raw.body, headerValue(raw.headers['content-type'])),
+        ...headerAttributes(this.telemetry, 'http.response.header.', answered),
+        'http.response.body.content':
+          sent === undefined
+            ? undefined
+            : sent.stream === undefined
+              ? capturedBody(sent.response.body, headerValue(answered?.['content-type']))
+              : capturedBody(reply.raw, 'text/event-stream'),
+      };
+    });
+    return exchange;
   }
 
   // Starts the span of a block of the script that the listener tries, the
@@ -1018,13 +1174,17 @@ export class HttpListener implements IListener, IInjectable {
   // answered: its status, none for a response that wasn't sent, and the
   // handler that answered, if it has an id. A 5xx fails the span, and its
   // route's, which mirrors it (OBS-011); a 4xx is the client's, so it doesn't
-  // (OBS-003).
+  // (OBS-003), but one to a request that a route took is a refusal, which
+  // the span captures as a failure (OBS-014). A request that no route takes,
+  // which anyone can send, is captured only under `always`. `sent` is the
+  // response that was sent, for what the span captures.
   private answered(
     spans: RequestSpans,
     request: FastifyRequest,
     route: Route | undefined,
     statusCode: number | undefined,
     data: Readonly<Record<string, unknown>>,
+    sent?: Answer,
   ): void {
     if (!this.telemetry.enabled) {
       return;
@@ -1034,9 +1194,15 @@ export class HttpListener implements IListener, IInjectable {
       'http.response.status_code': statusCode,
       'tessere.handler.id': typeof data.handler === 'string' ? data.handler : undefined,
     });
+    if (spans.exchange !== undefined) {
+      spans.exchange.sent = sent;
+    }
     if (failed) {
       spans.request.fail(String(statusCode));
       spans.route.fail(String(statusCode));
+    } else if (route !== undefined && statusCode !== undefined && statusCode >= 400) {
+      refuse(spans.request);
+      refuse(spans.route);
     }
     this.durations.record(durationOf(request), {
       'http.request.method': request.method,
@@ -1349,6 +1515,11 @@ export class HttpListener implements IListener, IInjectable {
     }
     if (span.isRecording()) {
       span.setAttributes({ 'tessere.validator.passed': result.passed });
+    }
+    // A request it refuses is the client's fault, so it fails nothing, but
+    // is captured as a failure is (OBS-014).
+    if (!result.passed) {
+      refuse(span);
     }
     if (result.passed) {
       span.end();

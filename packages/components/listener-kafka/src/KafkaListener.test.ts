@@ -5,6 +5,7 @@ import type {
   IEventEmitter,
   ILogger,
   IResolver,
+  IWorkflow,
   ListenerContext,
   LogInput,
   RecordedSpan,
@@ -228,7 +229,8 @@ function contextOf(resolve: WorkflowResolver, failures = 0): ListenerContext & {
     return fn({
       session: session as Session,
       ...(sessionError === undefined ? {} : { sessionError }),
-      values: () => run.values,
+      // What the run sets is read back, as the runtime's executions give it.
+      values: () => ({ ...run.values, ...run.set }),
       set: (name, value) => {
         if (left > 0) {
           left -= 1;
@@ -324,7 +326,7 @@ function listener(
   config: Partial<Config> = {},
   routes = [route('placed', { condition: ofType('OrderPlaced') })],
   session?: IResolver,
-  traced?: readonly string[],
+  traced?: readonly string[] | Readonly<Record<string, IResolver>>,
 ) {
   const made = new KafkaListener('shop', { brokers: 'kafka:9092', groupId: 'fulfilment', ...config }, logs, events, {
     description: "The shop's orders",
@@ -1751,5 +1753,291 @@ describe('debug points (DBG-011)', () => {
       value: { orderId: 'o' },
     });
     expect(recording.points).toEqual([]);
+  });
+});
+
+// A resolver of a traced map, which says what it reads, as the builder's do.
+function tracing(read: (context: ExecutionValues) => unknown, reads?: readonly string[]): IResolver {
+  return {
+    resolve: (context) => Promise.resolve(read(context)),
+    ...(reads === undefined ? {} : { reads, readsComplete: true }),
+  };
+}
+
+describe('detail in traces (OBS-012 to OBS-014)', () => {
+  // What a message carries that its span may capture: a header the operator
+  // names, and one that holds credentials.
+  const HEADERS = { type: 'OrderPlaced', 'x-request-id': 'r-1', authorization: 'Bearer s3cret' };
+  const refusing = () =>
+    resolverOf(() => Promise.reject(new WorkflowParamsError('w', [{ path: '/orderId', message: 'must be a string' }])));
+
+  it("captures the key, the value and the headers of a message that its route rejects, under 'failed', and refuses its spans", async () => {
+    telemetry = new RecordingTelemetry(true, { capture: ['requests'], headers: ['X-Request-Id', 'authorization'] });
+    const reply = await listener().inject(contextOf(refusing().resolve), {
+      topic: 'shop.orders',
+      key: 'o-7',
+      value: { orderId: 7 },
+      headers: HEADERS,
+    });
+    expect(reply.outcome).toBe('rejected');
+
+    const [span] = telemetry.named('KafkaListener(shop)');
+    expect(span?.refused).toBe(true);
+    expect(telemetry.named('Route(placed)')[0]?.refused).toBe(true);
+    expect(span?.attributes).toMatchObject({
+      'messaging.kafka.message.key': 'o-7',
+      'tessere.messaging.message.body': '{"orderId":7}',
+      'tessere.messaging.header.x-request-id': ['r-1'],
+    });
+    // Credentials never, even when the operator names them (OBS-012).
+    expect(JSON.stringify(span?.attributes)).not.toMatch(/s3cret|authorization/);
+    // The route's span captures nothing of its own.
+    expect(telemetry.named('Route(placed)')[0]?.captured).toEqual([]);
+  });
+
+  it("captures a key or a value that can't be read, or that is read in Base64, by the size of its bytes", async () => {
+    telemetry = new RecordingTelemetry(true, { capture: ['requests'] });
+    await listener().inject(contextOf(resolverOf().resolve), {
+      topic: 'shop.orders',
+      key: 'o-7',
+      value: 'not json',
+      headers: { type: 'OrderPlaced' },
+    });
+    expect(telemetry.spans[0]?.attributes).toMatchObject({
+      'messaging.kafka.message.key': 'o-7',
+      'tessere.messaging.message.body': '‹binary 8 bytes›',
+    });
+
+    telemetry = new RecordingTelemetry(true, { capture: ['requests'] });
+    await listener({}, [route('placed', { format: 'base64', onFailure: 'skip', retryCount: 0 })]).inject(
+      contextOf(resolverOf(() => Promise.reject(new Error('down'))).resolve),
+      { topic: 'shop.orders', bytes: 'AAEC' },
+    );
+    const [span] = telemetry.spans;
+    expect(span?.failure).toBeDefined();
+    expect(span?.refused).toBe(false);
+    expect(span?.attributes['tessere.messaging.message.body']).toBe('‹binary 3 bytes›');
+    expect(span?.attributes).not.toHaveProperty(['messaging.kafka.message.key']);
+  });
+
+  it("captures nothing of a message that is handled under 'failed', and builds nothing for it", async () => {
+    telemetry = new RecordingTelemetry(true, { capture: 'all' });
+    await listener().inject(contextOf(resolverOf().resolve), {
+      topic: 'shop.orders',
+      key: 'o-7',
+      value: { orderId: 'o-7' },
+      headers: HEADERS,
+    });
+
+    expect(telemetry.spans[0]?.refused).toBe(false);
+    expect(telemetry.captureCalls).toBe(1);
+    expect(telemetry.capturesBuilt).toBe(0);
+  });
+
+  it("captures a message that is handled, under 'always'", async () => {
+    telemetry = new RecordingTelemetry(true, { capture: ['requests'], when: 'always', headers: ['type'] });
+    await listener().inject(contextOf(resolverOf().resolve), {
+      topic: 'shop.orders',
+      value: { orderId: 'o-7' },
+      headers: HEADERS,
+    });
+    expect(telemetry.spans[0]?.attributes).toMatchObject({
+      'tessere.messaging.message.body': '{"orderId":"o-7"}',
+      'tessere.messaging.header.type': ['OrderPlaced'],
+    });
+    expect(telemetry.spans[0]?.attributes).not.toHaveProperty(['messaging.kafka.message.key']);
+  });
+
+  it("captures a message that no route takes only under 'always', and never refuses it", async () => {
+    for (const when of ['failed', 'always'] as const) {
+      telemetry = new RecordingTelemetry(true, { capture: ['requests'], when });
+      const reply = await listener().inject(contextOf(resolverOf().resolve), {
+        topic: 'shop.orders',
+        value: { orderId: 'o-7' },
+        headers: { type: 'OrderShipped' },
+      });
+      expect(reply.outcome).toBe('skipped');
+
+      const [span] = telemetry.named('KafkaListener(shop)');
+      expect(span?.refused).toBe(false);
+      if (when === 'failed') {
+        expect(telemetry.capturesBuilt).toBe(0);
+      } else {
+        expect(span?.attributes['tessere.messaging.message.body']).toBe('{"orderId":"o-7"}');
+      }
+    }
+  });
+
+  it("keeps nothing, and makes no function, while it doesn't capture requests, or telemetry is off", async () => {
+    for (const recording of [
+      new RecordingTelemetry(true, { capture: ['params', 'calls'] }),
+      new RecordingTelemetry(false, { capture: 'all' }),
+    ]) {
+      telemetry = recording;
+      await listener().inject(contextOf(refusing().resolve), {
+        topic: 'shop.orders',
+        value: { orderId: 7 },
+        headers: HEADERS,
+      });
+      expect(recording.captureCalls).toBe(0);
+    }
+  });
+
+  it("puts the values of the listener's map on its span, from the message and the session, and of a route's on the route's span", async () => {
+    const session: IResolver = { resolve: () => Promise.resolve({ correlationId: 'c-1' }) };
+    const shop = listener(
+      {},
+      [
+        route('placed', {
+          condition: ofType('OrderPlaced'),
+          traced: {
+            order: tracing(
+              ({ message }) => (message as { value: { orderId: string } }).value.orderId,
+              ['message.value.orderId'],
+            ),
+            status: tracing(({ workflow }) => (workflow as { status: string }).status, ['workflow.status']),
+            keys: tracing((context) => Object.keys(context).sort().join(','), ['config', 'session', 'workflow']),
+          },
+        }),
+      ],
+      session,
+      {
+        type: tracing(
+          ({ message }) => (message as { headers: Record<string, string> }).headers.type,
+          ['message.headers.type'],
+        ),
+        correlationId: tracing(
+          ({ session: values }) => (values as { correlationId: string }).correlationId,
+          ['session.correlationId'],
+        ),
+        keys: tracing((context) => Object.keys(context).sort().join(','), ['config', 'session']),
+      },
+    );
+    const context = contextOf(resolverOf(() => Promise.resolve({ status: 'fulfilled' })).resolve);
+    await shop.inject(context, { topic: 'shop.orders', value: { orderId: 'o-7' }, headers: { type: 'OrderPlaced' } });
+    await shop.inject(context, { topic: 'shop.orders', value: { orderId: 'o-8' }, headers: { type: 'OrderShipped' } });
+
+    const [taken, skipped] = telemetry.named('KafkaListener(shop)');
+    expect(taken?.attributes).toMatchObject({
+      'tessere.traced.type': 'OrderPlaced',
+      'tessere.traced.correlationId': 'c-1',
+      'tessere.traced.keys': 'config,message,session',
+    });
+    // No list, so no session values but its id.
+    expect(taken?.attributes).not.toHaveProperty(['tessere.session.correlationId']);
+    expect(telemetry.named('Route(placed)')[0]?.attributes).toMatchObject({
+      'tessere.traced.order': 'o-7',
+      'tessere.traced.status': 'fulfilled',
+      'tessere.traced.keys': 'config,message,session,vars,workflow',
+    });
+    // A message no route takes has the listener's values, and its route,
+    // whose condition is false, none.
+    expect(skipped?.attributes['tessere.traced.type']).toBe('OrderShipped');
+    expect(Object.keys(telemetry.named('Route(placed)')[1]?.attributes ?? {})).not.toContain('tessere.traced.order');
+    expect(events.names()).not.toContain('traced.failed');
+  });
+
+  it('records a header that holds credentials, or all of them, that a value of a map reads as REDACTED', async () => {
+    const header = (name: string) =>
+      tracing(
+        ({ message }) => (message as { headers: Record<string, string> }).headers[name],
+        [`message.headers.${name}`],
+      );
+    await listener({}, [route('placed')], undefined, {
+      auth: header('Authorization'),
+      all: tracing(({ message }) => (message as { headers: unknown }).headers, ['message.headers']),
+      client: header('x-client'),
+    }).inject(contextOf(resolverOf().resolve), {
+      topic: 'shop.orders',
+      value: { orderId: 'o-7' },
+      headers: { Authorization: 'Bearer s3cret', 'x-client': 'shop' },
+    });
+
+    expect(telemetry.spans[0]?.attributes).toMatchObject({
+      'tessere.traced.auth': 'REDACTED',
+      'tessere.traced.all': 'REDACTED',
+      'tessere.traced.client': 'shop',
+    });
+  });
+
+  it("records as ‹sensitive› what a route's map reads of the result that the Result of what it calls marks sensitive (OBS-013)", async () => {
+    const result = {
+      type: 'object' as const,
+      properties: [
+        { name: 'status', schema: { type: 'string' as const } },
+        { name: 'card', schema: { type: 'string' as const, sensitive: true } },
+      ],
+    };
+    const target = (id: string): IWorkflow => ({
+      getId: () => id,
+      getDescription: () => undefined,
+      getSignature: () => ({ id, result }),
+      run: () => Promise.resolve({}),
+    });
+    const read = (path: string) =>
+      tracing(
+        ({ workflow, agent }) => ((workflow ?? agent) as Record<string, string>)[path.split('.')[1] ?? ''],
+        [path],
+      );
+    const shop = listener({}, [
+      route('placed', {
+        workflow: new WorkflowCall('pay', order, undefined, target('pay')),
+        traced: { card: read('workflow.card'), status: read('workflow.status') },
+      }),
+      route(
+        'asked',
+        {
+          workflow: undefined,
+          agent: new AgentCall('clerk', undefined, undefined, target('clerk')),
+          traced: { card: read('agent.card') },
+        },
+        'shop.questions',
+      ),
+    ]);
+    const context = contextOf(resolverOf(() => Promise.resolve({ status: 'paid', card: '4111' })).resolve);
+    for (const topic of ['shop.orders', 'shop.questions']) {
+      await shop.inject(context, { topic, value: { orderId: 'o-7' } });
+    }
+
+    const [placed] = telemetry.named('Route(placed)');
+    expect(placed?.attributes).toMatchObject({ 'tessere.traced.card': '‹sensitive›', 'tessere.traced.status': 'paid' });
+    expect(telemetry.named('Route(asked)')[0]?.attributes['tessere.traced.card']).toBe('‹sensitive›');
+  });
+
+  it('records nothing for a value that fails, fails nothing, and reports it once for each block and name', async () => {
+    const failing = tracing(() => {
+      throw new Error('no such header');
+    });
+    const shop = listener({}, [route('placed', { traced: { order: failing } })], undefined, { client: failing });
+    for (let count = 0; count < 2; count += 1) {
+      const reply = await shop.inject(contextOf(resolverOf().resolve), {
+        topic: 'shop.orders',
+        value: { orderId: 'o' },
+      });
+      expect(reply.outcome).toBe('completed');
+    }
+
+    // Its data is built only if the event is written.
+    expect(events.data('traced.failed').map((data) => (data as unknown as () => unknown)())).toEqual([
+      { block: 'Route(placed)', name: 'order', error: { message: 'no such header' } },
+      { block: 'KafkaListener(shop)', name: 'client', error: { message: 'no such header' } },
+    ]);
+    expect(telemetry.values('tessere.traced.failures')).toHaveLength(4);
+    expect(telemetry.spans.every(({ failure }) => failure === undefined)).toBe(true);
+  });
+
+  it('evaluates no map while telemetry is off (OBS-006)', async () => {
+    telemetry = new RecordingTelemetry(false);
+    let evaluated = 0;
+    const counting = tracing(() => {
+      evaluated += 1;
+      return 1;
+    });
+    await listener({}, [route('placed', { traced: { order: counting } })], undefined, { client: counting }).inject(
+      contextOf(resolverOf().resolve),
+      { topic: 'shop.orders', value: { orderId: 'o' } },
+    );
+    expect(evaluated).toBe(0);
+    expect(telemetry.spans).toEqual([]);
   });
 });

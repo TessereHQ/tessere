@@ -3,6 +3,7 @@ import type {
   IApp,
   IInjectable,
   IResolver,
+  IWorkflow,
   ListenerContext,
   SourceLocation,
   TextStream,
@@ -28,12 +29,21 @@ export class WorkflowCall {
    * @param params Produces the parameters from the execution's values:
    *   `config`, `command` and `session`. Undefined for none.
    * @param source Where the call is written, `$source`.
+   * @param target What it calls, `$target`, whose `Result` says what of its
+   *   result a `traced` map masks (OBS-013). Undefined for a call written in
+   *   code without it, whose result nothing masks.
    */
   constructor(
     private readonly workflowId: string,
     private readonly params: IResolver | undefined,
     private readonly source?: SourceLocation,
+    private readonly target?: IWorkflow,
   ) {}
+
+  /** What it calls. Undefined for a call written in code without it. */
+  getTarget(): IWorkflow | undefined {
+    return this.target;
+  }
 
   getWorkflowId(): string {
     return this.workflowId;
@@ -67,11 +77,14 @@ export type CommandOptions = {
   /** The session mapping (EXC-004). Undefined for none. */
   session?: IResolver | undefined;
   /**
-   * The names of the session's values that also go on the span of the
-   * command's run, as `tessere.session.<name>`, beside its id (LSN-011).
-   * Undefined for none.
+   * What also goes on the span of the command's run (LSN-011, OBS-013): a
+   * list of the names of the session's values, each as
+   * `tessere.session.<name>`, beside its id; or a map of values, by name,
+   * each as `tessere.traced.<name>`, resolved once the run is done, from
+   * `command`, `session`, `workflow` or `agent`, and `error`. Undefined for
+   * none.
    */
-  traced?: readonly string[] | undefined;
+  traced?: readonly string[] | Readonly<Record<string, IResolver>> | undefined;
   /** Exactly one of `workflow` and `agent`. */
   workflow?: WorkflowCall | undefined;
   agent?: WorkflowCall | undefined;
@@ -118,7 +131,9 @@ export class Command implements IInjectable {
   private readonly arguments: readonly Argument[];
   private readonly options: readonly Option[];
   private readonly session: IResolver | undefined;
+  // What `traced` gives: the session's names, as a list, or values, as a map.
   private readonly traced: readonly string[];
+  private readonly tracedMap: Readonly<Record<string, IResolver>> | undefined;
   private readonly call: WorkflowCall;
   private readonly outputs: readonly Output[];
   private readonly failed: Output | undefined;
@@ -141,7 +156,8 @@ export class Command implements IInjectable {
     this.arguments = options.arguments ?? [];
     this.options = options.options ?? [];
     this.session = options.session;
-    this.traced = options.traced ?? [];
+    this.traced = isList(options.traced) ? options.traced : [];
+    this.tracedMap = isList(options.traced) ? undefined : options.traced;
     this.call = call;
     const outputs = options.outputs ?? [];
     this.outputs = outputs.filter((output) => output.getId() !== FAILED);
@@ -171,9 +187,14 @@ export class Command implements IInjectable {
     return this.session;
   }
 
-  /** The names of the session's values that also go on the span of its run (LSN-011). */
+  /** The names of the session's values that also go on the span of its run, if its `traced` is a list (LSN-011). */
   getTraced(): readonly string[] {
     return this.traced;
+  }
+
+  /** The values that go on the span of its run, if its `traced` is a map (OBS-013). */
+  getTracedMap(): Readonly<Record<string, IResolver>> | undefined {
+    return this.tracedMap;
   }
 
   getCall(): WorkflowCall {
@@ -234,6 +255,12 @@ export class Command implements IInjectable {
       options: this.options.map((option) => option.definition),
     };
   }
+}
+
+// Whether a command's `traced` is a list of the session's names, rather
+// than a map of values.
+function isList(traced: CommandOptions['traced']): traced is readonly string[] {
+  return Array.isArray(traced);
 }
 
 // The args of a command's event: undefined unless the event is an object

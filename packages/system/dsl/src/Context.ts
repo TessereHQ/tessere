@@ -70,6 +70,24 @@ export type Place = {
    * value that a schema marks `sensitive`.
    */
   traced?: boolean;
+  /**
+   * Inside a `traced` map, the paths of its scope that hold an event's
+   * headers (`x-tessere.headers`), whose headers of OBS-012 its expressions
+   * may not read, nor all of them.
+   */
+  tracedHeaders?: readonly string[];
+  /**
+   * Inside a `traced` map, the paths of its scope that hold an event's query
+   * parameters (`x-tessere.query`), whose parameters of OBS-012 its
+   * expressions may not read, nor all of them.
+   */
+  tracedQuery?: readonly string[];
+  /**
+   * Inside a `traced` map, the paths of its scope whose every value holds
+   * credentials (`x-tessere.credentials`), such as `request.cookies`, which
+   * its expressions may not read, nor what holds them.
+   */
+  tracedCredentials?: readonly string[];
 };
 
 /** What the checks of `traced` maps know of a name that a manifest's `schemas` gives (DSL-140). */
@@ -170,6 +188,9 @@ export function enter(place: Place, schema: ManifestSchema | undefined): Place {
     fixed: place.fixed || options.events === true,
     deterministic: options.deterministic ?? place.deterministic,
     ...(options.traced === true || place.traced === true ? { traced: true } : {}),
+    ...(options.headers === undefined ? {} : { tracedHeaders: options.headers }),
+    ...(options.query === undefined ? {} : { tracedQuery: options.query }),
+    ...(options.credentials === undefined ? {} : { tracedCredentials: options.credentials }),
   };
 }
 

@@ -39,6 +39,7 @@ describe('readMessage', () => {
       {
         value: expect.objectContaining({ key: null, value: null }) as unknown,
         problem: "its key can't be read as text: it is not UTF-8 text; its value can't be read as json: it is not JSON",
+        unread: ['key', 'value'],
       },
     );
   });

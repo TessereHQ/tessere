@@ -1,4 +1,4 @@
-import type { SourceLocation } from '@tessere/core';
+import type { IResolver, SourceLocation } from '@tessere/core';
 import type { Handler } from './Handler';
 import type { IRouteCheck } from './Http';
 import { toRoutePattern } from './Path';
@@ -27,6 +27,12 @@ export type RouteExtension = {
    * listener's for an operation without a `Route`, which no block is.
    */
   block?: boolean | undefined;
+  /**
+   * The route's `traced` map: values, by name, that the span of each request
+   * it takes records as `tessere.traced.<name>`, once the request is
+   * answered (OBS-013). Undefined for none.
+   */
+  traced?: Readonly<Record<string, IResolver>> | undefined;
 };
 
 /**
@@ -40,7 +46,7 @@ export class Route {
    * @param path The path, with parameters written as `{name}` (LHTTP-002).
    * @param handlers Run in order until one answers (LHTTP-012).
    * @param extension What a listener built on the HTTP listener adds. Scripts
-   *   give only where the route is written.
+   *   give only where the route is written, and its `traced` map.
    * @throws Error if the path is not valid.
    */
   constructor(
@@ -87,6 +93,11 @@ export class Route {
   /** Whether the route is a block of the script, which has a span of its own, unless its extension says otherwise. */
   isBlock(): boolean {
     return this.extension.block ?? true;
+  }
+
+  /** The route's `traced` map, if it has one (OBS-013). */
+  getTraced(): Readonly<Record<string, IResolver>> | undefined {
+    return this.extension.traced;
   }
 
   /** What every event that names the route says of it: its id, as `route`, unless its extension says otherwise. */

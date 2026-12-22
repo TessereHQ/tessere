@@ -35,15 +35,15 @@ Nobody waits for a scheduled run, so there are no responders: how each run ended
 
 ## The listener
 
-| Entry                 | Default | Meaning                                                                                                                                 |
-| --------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `description`         |         | A description                                                                                                                           |
-| `enabled`             | `true`  | Whether any of its schedules runs. Evaluated when the service starts                                                                    |
-| `Config.timezone`     | `UTC`   | The time zone of the schedules that name none, such as `Europe/Amsterdam`                                                               |
-| `Config.drainTimeout` | `10000` | Milliseconds that runs in flight get to finish when the service stops                                                                   |
-| `Session`             |         | Attributes of each run's session, from `schedule`                                                                                       |
-| `traced`              |         | Names of `Session` values that also go on the span of each run, as `tessere.session.<name>`, while telemetry is on. Never personal data |
-| `Schedules`           |         | Required: one or more `Schedule` blocks                                                                                                 |
+| Entry                 | Default | Meaning                                                                                                                                                                                             |
+| --------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `description`         |         | A description                                                                                                                                                                                       |
+| `enabled`             | `true`  | Whether any of its schedules runs. Evaluated when the service starts                                                                                                                                |
+| `Config.timezone`     | `UTC`   | The time zone of the schedules that name none, such as `Europe/Amsterdam`                                                                                                                           |
+| `Config.drainTimeout` | `10000` | Milliseconds that runs in flight get to finish when the service stops                                                                                                                               |
+| `Session`             |         | Attributes of each run's session, from `schedule`                                                                                                                                                   |
+| `traced`              |         | Names of `Session` values that also go on the span of each run, as `tessere.session.<name>`, while telemetry is on, or a map of values of your own, as `tessere.traced.<name>`. Never personal data |
+| `Schedules`           |         | Required: one or more `Schedule` blocks                                                                                                                                                             |
 
 ## A schedule
 

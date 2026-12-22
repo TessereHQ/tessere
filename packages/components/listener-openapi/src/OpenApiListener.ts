@@ -302,6 +302,7 @@ export class OpenApiListener implements IListener, IInjectable {
               fields: route === undefined ? named : { route: route.getId(), ...named },
               source: route?.getSource(),
               block: route !== undefined,
+              traced: route?.getTraced(),
             },
           ),
         );

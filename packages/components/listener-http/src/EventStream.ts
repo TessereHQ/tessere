@@ -18,6 +18,8 @@ export class EventStream {
   private ended = false;
   private closed = false;
   private lastWrite = 0;
+  // The headers it was sent with, once it has started.
+  private headers: Readonly<Record<string, string>> | undefined;
   private timer: NodeJS.Timeout | undefined;
   private readonly channels = new Set<ProgressChannel>();
 
@@ -75,12 +77,13 @@ export class EventStream {
     }
     this.opened = true;
     this.reply.hijack();
-    this.reply.raw.writeHead(200, {
+    this.headers = {
       'content-type': 'text/event-stream; charset=utf-8',
       'cache-control': 'no-cache',
       connection: this.stopping() ? 'close' : 'keep-alive',
       'x-accel-buffering': 'no',
-    });
+    };
+    this.reply.raw.writeHead(200, this.headers);
     this.lastWrite = performance.now();
     this.timer = setInterval(
       () => {
@@ -91,6 +94,11 @@ export class EventStream {
       Math.max(1, Math.floor(this.keepAlive / 2)),
     );
     this.timer.unref();
+  }
+
+  /** The headers the stream was sent with, once it has started, for what its request's span captures (OBS-014). */
+  getHeaders(): Readonly<Record<string, string>> | undefined {
+    return this.headers;
   }
 
   /** Sends one event, if the stream is open and the client still there. */

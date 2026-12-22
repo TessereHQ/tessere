@@ -966,6 +966,196 @@ describe('App', () => {
   });
 });
 
+describe('detail in traces (OBS-013, OBS-014)', () => {
+  const refusing = () =>
+    resolverOf(() =>
+      Promise.reject(new WorkflowParamsError('quote-shipping', [{ path: '/weight', message: 'must be a number' }])),
+    );
+
+  it("captures what a line gave and what the run wrote, of a command whose arguments are refused, under 'failed', and refuses its span", async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['params', 'results'] });
+    const { app } = appOf([new Command('quote', quoteOptions())], { telemetry });
+    const { code, stderr } = await run(app, ['quote', '--country', 'NL', '-w', 'heavy'], contextOf(refusing().resolve));
+    expect(code).toBe(1);
+
+    const [span] = telemetry.named('Command(quote)');
+    expect(span?.refused).toBe(true);
+    expect(span?.attributes).toMatchObject({
+      'tessere.params': '{"arguments":{"country":"NL"},"options":{"weight":"heavy"}}',
+      'tessere.result': JSON.stringify({ stderr: stderr.replace(/\n$/, ''), exitCode: 1 }),
+    });
+  });
+
+  it("doesn't refuse a command that fails for another reason, which it captures as a failure", async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['params'] });
+    const { app } = appOf([new Command('quote', quoteOptions())], { telemetry });
+    await run(
+      app,
+      ['quote', '--country', 'DE'],
+      contextOf(resolverOf(() => Promise.reject(new Error('down'))).resolve),
+    );
+
+    const [span] = telemetry.spans;
+    expect(span?.refused).toBe(false);
+    expect(span?.failure).toBeDefined();
+    expect(span?.attributes['tessere.params']).toBe('{"arguments":{"country":"DE"},"options":{"weight":"1"}}');
+  });
+
+  it("captures nothing of a command that completes under 'failed', and builds nothing for it", async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: 'all' });
+    const { app } = appOf([new Command('quote', quoteOptions([new Output({ stdout: expr(() => 'Done') })]))], {
+      telemetry,
+    });
+    await run(app, ['quote', '--country', 'NL']);
+
+    expect(telemetry.spans[0]?.refused).toBe(false);
+    expect(telemetry.captureCalls).toBe(2);
+    expect(telemetry.capturesBuilt).toBe(0);
+  });
+
+  it("captures a command that completes under 'always', without the stdout that --quiet keeps from being written", async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['params', 'results'], when: 'always' });
+    const outputs = [new Output({ stdout: expr(() => ({ cost: 9.85 })), stderr: expr(() => 'Quoted') })];
+    const { app } = appOf([new Command('quote', quoteOptions(outputs))], { telemetry });
+    await run(app, ['quote', '--country', 'NL']);
+    await run(app, ['quote', '--country', 'NL', '--quiet']);
+
+    const [loud, quiet] = telemetry.named('Command(quote)').map(({ attributes }) => attributes);
+    expect(loud).toMatchObject({
+      'tessere.params': '{"arguments":{"country":"NL"},"options":{"weight":"1"}}',
+      'tessere.result': '{"stdout":{"cost":9.85},"stderr":"Quoted","exitCode":0}',
+    });
+    expect(quiet?.['tessere.result']).toBe('{"stderr":"Quoted","exitCode":0}');
+  });
+
+  it("keeps nothing, and makes no function, while it doesn't capture params or results, or telemetry is off", async () => {
+    for (const telemetry of [
+      new RecordingTelemetry(true, { capture: ['requests', 'calls'] }),
+      new RecordingTelemetry(false, { capture: 'all' }),
+    ]) {
+      const { app } = appOf([new Command('quote', quoteOptions())], { telemetry });
+      await run(app, ['quote', '--country', 'NL', '-w', 'heavy'], contextOf(refusing().resolve));
+      expect(telemetry.captureCalls).toBe(0);
+    }
+  });
+
+  it('puts the values of a map on the span of the run, from what its outputs read, and no session value but its id', async () => {
+    const command = new Command('quote', {
+      ...quoteOptions(),
+      session: expr(() => ({ customer: 'Ada' })),
+      traced: {
+        country: expr((context) => (context.command as Value).arguments?.country),
+        cost: expr((context) => (context.workflow as { cost: number }).cost),
+        customer: expr((context) => (context.session as { customer: string }).customer),
+        keys: expr((context) => Object.keys(context).sort().join(',')),
+      },
+    });
+    const { app, telemetry, events } = appOf([command]);
+    await run(app, ['quote', '--country', 'NL']);
+
+    const [span] = telemetry.spans;
+    expect(span?.attributes).toMatchObject({
+      'tessere.traced.country': 'NL',
+      'tessere.traced.cost': 9.85,
+      'tessere.traced.customer': 'Ada',
+      'tessere.traced.keys': 'command,config,error,session,vars,workflow',
+    });
+    expect(span?.attributes).not.toHaveProperty(['tessere.session.customer']);
+    expect(events.names()).not.toContain('traced.failed');
+  });
+
+  it('records as ‹sensitive› what a map reads of the result that the Result of what it calls marks sensitive (OBS-013)', async () => {
+    const quote: IWorkflow = {
+      getId: () => 'quote-shipping',
+      getDescription: () => undefined,
+      getSignature: () => ({
+        id: 'quote-shipping',
+        result: {
+          type: 'object',
+          properties: [
+            { name: 'cost', schema: { type: 'number' } },
+            { name: 'account', schema: { type: 'string', sensitive: true } },
+          ],
+        },
+      }),
+      run: () => Promise.resolve({}),
+    };
+    const read = (name: string): IResolver => ({
+      ...expr((context) => (context.workflow as Record<string, unknown>)[name]),
+      reads: [`workflow.${name}`],
+      readsComplete: true,
+    });
+    const command = new Command('quote', {
+      ...quoteOptions(),
+      workflow: new WorkflowCall('quote-shipping', undefined, undefined, quote),
+      traced: { cost: read('cost'), account: read('account') },
+    });
+    const { app, telemetry } = appOf([command]);
+    await run(
+      app,
+      ['quote', '--country', 'NL'],
+      contextOf(resolverOf(() => Promise.resolve({ cost: 9.85, account: 'NL91' })).resolve),
+    );
+    expect(telemetry.spans[0]?.attributes).toMatchObject({
+      'tessere.traced.cost': 9.85,
+      'tessere.traced.account': '‹sensitive›',
+    });
+  });
+
+  it('evaluates a map when the run failed too, with the error', async () => {
+    const command = new Command('quote', {
+      ...quoteOptions(),
+      traced: { code: expr((context) => (context.error as { code?: string }).code) },
+    });
+    const { app, telemetry } = appOf([command]);
+    await run(app, ['quote', '--country', 'NL', '-w', 'heavy'], contextOf(refusing().resolve));
+    expect(telemetry.spans[0]?.attributes['tessere.traced.code']).toBe('WORKFLOW_INVALID_PARAMS');
+  });
+
+  it('records nothing for a value that fails, fails nothing, and reports it once for each command and name', async () => {
+    const command = new Command('quote', {
+      ...quoteOptions(),
+      traced: {
+        broken: expr(() => {
+          throw new Error('no such value');
+        }),
+      },
+    });
+    const { app, telemetry, events } = appOf([command]);
+    for (let count = 0; count < 2; count += 1) {
+      expect((await run(app, ['quote', '--country', 'NL'])).code).toBe(0);
+    }
+
+    // Its data is built only if the event is written.
+    expect(events.data('traced.failed').map((data) => (data as unknown as () => unknown)())).toEqual([
+      { block: 'Command(quote)', name: 'broken', error: { message: 'no such value' } },
+    ]);
+    expect(telemetry.values('tessere.traced.failures').map(({ attributes }) => attributes)).toEqual([
+      { 'tessere.block.type': 'Command', 'tessere.block.id': 'quote', 'tessere.traced.name': 'broken' },
+      { 'tessere.block.type': 'Command', 'tessere.block.id': 'quote', 'tessere.traced.name': 'broken' },
+    ]);
+    expect(telemetry.spans.every(({ failure }) => failure === undefined)).toBe(true);
+  });
+
+  it('evaluates no map while telemetry is off (OBS-006)', async () => {
+    const telemetry = new RecordingTelemetry(false);
+    let evaluated = 0;
+    const command = new Command('quote', {
+      ...quoteOptions(),
+      traced: {
+        country: expr(() => {
+          evaluated += 1;
+          return 'NL';
+        }),
+      },
+    });
+    const { app } = appOf([command], { telemetry });
+    await run(app, ['quote', '--country', 'NL']);
+    expect(evaluated).toBe(0);
+    expect(telemetry.spans).toEqual([]);
+  });
+});
+
 describe('Command.inject (APP-017, CORE-048)', () => {
   // A command that writes in color, with the app's option and its failed
   // output.

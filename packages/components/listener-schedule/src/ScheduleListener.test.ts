@@ -95,7 +95,8 @@ function contextOf(resolve: WorkflowResolver, fail = false): ListenerContext & {
     return fn({
       session: session as Session,
       ...(sessionError === undefined ? {} : { sessionError }),
-      values: () => run.values,
+      // What the run sets is read back, as the runtime's executions give it.
+      values: () => ({ ...run.values, ...run.set }),
       set: (name, value) => {
         if (fail) {
           throw new Error('The store is gone');
@@ -143,6 +144,7 @@ function scheduleOf(
     params?: IResolver;
     agent?: boolean;
     source?: SourceLocation;
+    traced?: Readonly<Record<string, IResolver>>;
   } = {},
 ): Schedule {
   const workflow = options.agent === true ? undefined : new WorkflowCall('send-report', options.params);
@@ -157,6 +159,7 @@ function scheduleOf(
     workflow,
     agent,
     options.source,
+    options.traced,
   );
 }
 
@@ -168,7 +171,7 @@ function listenerOf(
     enabled?: boolean;
     config?: ScheduleListenerConfig;
     session?: IResolver;
-    traced?: readonly string[];
+    traced?: readonly string[] | Readonly<Record<string, IResolver>>;
     telemetry?: ITelemetry;
     debug?: IDebugger;
     source?: SourceLocation;
@@ -966,5 +969,124 @@ describe('debug points (DBG-011)', () => {
     const recording = new RecordingDebugger(false);
     await debugged(recording, fromSchedule).inject(contextOf(resolverOf().resolve), time);
     expect(recording.points).toEqual([]);
+  });
+});
+
+// A resolver of a traced map.
+function tracing(read: (context: ExecutionValues) => unknown): IResolver {
+  return { resolve: (context) => Promise.resolve(read(context)) };
+}
+
+describe('detail in traces (OBS-013, OBS-014)', () => {
+  const time = '2026-11-24T06:00:00Z';
+
+  it("puts the values of the listener's map on its span, from the schedule and the session, and of a schedule's on the schedule's span", async () => {
+    const telemetry = new RecordingTelemetry();
+    const { listener, events } = listenerOf(
+      [
+        scheduleOf('daily', '0 6 * * *', {
+          traced: {
+            day: tracing(({ schedule }) => (schedule as ScheduleValue).date),
+            sent: tracing(({ workflow }) => (workflow as { sent: boolean }).sent),
+            keys: tracing((context) => Object.keys(context).sort().join(',')),
+          },
+        }),
+      ],
+      {
+        session: { resolve: () => Promise.resolve({ job: 'reports' }) },
+        traced: {
+          job: tracing(({ session }) => (session as { job: string }).job),
+          cron: tracing(({ schedule }) => (schedule as ScheduleValue).cron),
+          keys: tracing((context) => Object.keys(context).sort().join(',')),
+        },
+        telemetry: telemetry.handle('ScheduleListener', 'jobs'),
+      },
+    );
+    await listener.inject(contextOf(resolverOf(() => Promise.resolve({ sent: true })).resolve), {
+      schedule: 'daily',
+      time,
+    });
+
+    const [run] = telemetry.named('ScheduleListener(jobs)');
+    expect(run?.attributes).toMatchObject({
+      'tessere.traced.job': 'reports',
+      'tessere.traced.cron': '0 6 * * *',
+      'tessere.traced.keys': 'config,schedule,session',
+    });
+    // No list, so no session values but its id.
+    expect(run?.attributes).not.toHaveProperty(['tessere.session.job']);
+    expect(telemetry.named('Schedule(daily)')[0]?.attributes).toMatchObject({
+      'tessere.traced.day': '2026-11-24',
+      'tessere.traced.sent': true,
+      'tessere.traced.keys': 'config,schedule,session,vars,workflow',
+    });
+    expect(events.emitted.map(({ name }) => name)).not.toContain('traced.failed');
+  });
+
+  it('evaluates the maps of a run that failed too, with what there is', async () => {
+    const telemetry = new RecordingTelemetry();
+    const { listener } = listenerOf(
+      [scheduleOf('daily', '0 6 * * *', { traced: { sent: tracing(({ workflow }) => workflow === undefined) } })],
+      { telemetry: telemetry.handle('ScheduleListener', 'jobs') },
+    );
+    const reply = await listener.inject(contextOf(resolverOf(() => Promise.reject(new Error('down'))).resolve), {
+      schedule: 'daily',
+      time,
+    });
+    expect(reply.outcome).toBe('failed');
+    expect(telemetry.named('Schedule(daily)')[0]?.attributes['tessere.traced.sent']).toBe(true);
+  });
+
+  it('records nothing for a value that fails, fails nothing, and reports it once for each block and name', async () => {
+    const telemetry = new RecordingTelemetry();
+    const failing = tracing(() => {
+      throw new Error('no such value');
+    });
+    const { listener, events } = listenerOf([scheduleOf('daily', '0 6 * * *', { traced: { day: failing } })], {
+      traced: { job: failing },
+      telemetry: telemetry.handle('ScheduleListener', 'jobs'),
+    });
+    for (let count = 0; count < 2; count += 1) {
+      const reply = await listener.inject(contextOf(resolverOf().resolve), { schedule: 'daily', time });
+      expect(reply.outcome).toBe('completed');
+    }
+
+    // Its data is built only if the event is written.
+    const failed = events.emitted.filter(({ name }) => name === 'traced.failed');
+    expect(failed.map(({ data }) => (data as unknown as () => unknown)())).toEqual([
+      { block: 'Schedule(daily)', name: 'day', error: { message: 'no such value' } },
+      { block: 'ScheduleListener(jobs)', name: 'job', error: { message: 'no such value' } },
+    ]);
+    expect(telemetry.values('tessere.traced.failures')).toHaveLength(4);
+    expect(telemetry.spans.every(({ failure }) => failure === undefined)).toBe(true);
+  });
+
+  it('evaluates no map while telemetry is off (OBS-006)', async () => {
+    const telemetry = new RecordingTelemetry(false);
+    let evaluated = 0;
+    const counting = tracing(() => {
+      evaluated += 1;
+      return 1;
+    });
+    const { listener } = listenerOf([scheduleOf('daily', '0 6 * * *', { traced: { day: counting } })], {
+      traced: { job: counting },
+      telemetry: telemetry.handle('ScheduleListener', 'jobs'),
+    });
+    await listener.inject(contextOf(resolverOf().resolve), { schedule: 'daily', time });
+    expect(evaluated).toBe(0);
+    expect(telemetry.spans).toEqual([]);
+  });
+
+  it('captures nothing, since a run receives nothing from outside, and refuses nothing', async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: 'all', when: 'always' });
+    const { listener } = listenerOf([scheduleOf('daily', '0 6 * * *')], {
+      telemetry: telemetry.handle('ScheduleListener', 'jobs'),
+    });
+    await listener.inject(contextOf(resolverOf(() => Promise.reject(new Error('down'))).resolve), {
+      schedule: 'daily',
+      time,
+    });
+    expect(telemetry.captureCalls).toBe(0);
+    expect(telemetry.spans.some(({ refused }) => refused)).toBe(false);
   });
 });

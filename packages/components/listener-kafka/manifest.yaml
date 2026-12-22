@@ -32,15 +32,23 @@ types:
             its `session`, beside the `id`, which only the runtime sets: `tessere validate` refuses one named `id`, and
             one that is undefined is left out.
           x-tessere: { expression: runtime, scope: [message], reservedKeys: [id] }
-        # The names of the session values that also go on spans (LSN-011).
+        # A list of the session values that also go on spans (LSN-011), or a
+        # map of values, which the listener evaluates once each message is
+        # handled, while its span records (OBS-013). `headers` says where the
+        # headers are, whose credentials no value may read (OBS-012).
         traced:
-          type: array
+          type: [array, object]
           items: { type: string, minLength: 1 }
+          additionalProperties: { x-tessere: { expression: runtime } }
           description: >-
-            Names of `Session` values that also go on the span of each message, as `tessere.session.<name>` beside
-            `tessere.session.id`, while telemetry is on, such as `traced = ["correlationId"]`, so that a trace can be
-            found by them. Name only what a trace is found by, never personal data. A name the `Session` doesn't give
-            adds nothing.
+            What also goes on the span of each message, while telemetry is on: a list of names of `Session` values,
+            each as `tessere.session.<name>` beside `tessere.session.id`, such as `traced = ["correlationId"]`; or a
+            map of values, each an expression, as `tessere.traced.<name>`, such as `type = {{ message.headers.type
+            }}`, which reads `message` and `session`, once the message is handled. Name what a trace is found by, or
+            what explains it, never personal data. A value never reads a header that holds credentials, such as
+            `authorization`. Give a name the same type everywhere, and no dot. An expression that fails records
+            nothing, and is reported once, as a warning; a name the `Session` doesn't give adds nothing.
+          x-tessere: { traced: true, scope: [message, session], headers: [message.headers] }
         Config:
           type: object
           description: >-
@@ -274,6 +282,25 @@ types:
             action: { enum: [skip, dead-letter] }
             deadLetter: { type: string, description: 'The topic it was sent to, for dead-letter' }
             duration: { type: number, description: Milliseconds }
+      # A traced value that fails is told once for each block and name, so
+      # that a mistake shows without a record for each message. The metric
+      # tessere.traced.failures counts every failure.
+      traced.failed:
+        level: warn
+        message: A traced value failed
+        description: >-
+          An expression of the listener's or a route's `traced` failed, so its span doesn't hold the value. It is
+          written the first time that block's value fails, and not again. The message isn't affected.
+        data:
+          type: object
+          properties:
+            block: { type: string, description: 'The block, as its span is named, such as `Route(placed)`' }
+            name: { type: string, description: The name of the value in its `traced` }
+            location: { type: string, description: 'Where the expression is in the script: file:line:column' }
+            error:
+              type: object
+              properties:
+                message: { type: string }
     # What a test sends the listener: one message, which it handles as one it
     # reads, without being started (IInjectable), running its workflow or
     # agent once; and what it did with the message, and would do next.
@@ -395,6 +422,26 @@ types:
             Agent:
               description: The agent the route calls for each message it takes. A route has exactly one of `Workflow` and `Agent`.
               x-tessere: { component: { type: Agent } }
+            # Evaluated once the message is handled, while the route's span
+            # records (OBS-013).
+            traced:
+              type: object
+              additionalProperties: { x-tessere: { expression: runtime } }
+              description: >-
+                Values that identify or explain the message, each an expression, which go on the route's span in a
+                trace as `tessere.traced.<name>`, such as `order = {{ message.value.orderId }}`. They read what the
+                route's call reads, `message` and `session`, and `workflow` or `agent`, the result of what it called,
+                once the message is handled, while telemetry is on and the trace is sampled. A value never reads a
+                header that holds credentials, such as `authorization`. Give a name the same type everywhere, so that a
+                trace view finds it, and no dot. An expression that fails records nothing, and is reported once, as a
+                warning.
+              x-tessere:
+                traced: true
+                scope: [workflow, agent]
+                headers: [message.headers]
+                schemas:
+                  workflow: { child: Workflow, of: Result }
+                  agent: { child: Agent, of: Result }
           required: [topic]
           additionalProperties: false
           x-tessere:
@@ -422,6 +469,7 @@ types:
                 workflow: Workflow,
                 agent: Agent,
                 source: $source,
+                traced,
               }
         types:
           # Its result is kept as workflow.
@@ -446,7 +494,7 @@ types:
                     keysOf: { reference: $id, schema: Params }
               additionalProperties: false
             construct:
-              args: [$id, params, $source]
+              args: [$id, params, $source, $target]
           # Its result is kept as agent.
           Agent:
             kind: call
@@ -469,4 +517,4 @@ types:
                     keysOf: { reference: $id, schema: Params }
               additionalProperties: false
             construct:
-              args: [$id, params, $source]
+              args: [$id, params, $source, $target]

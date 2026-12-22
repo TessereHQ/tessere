@@ -490,6 +490,23 @@ describe('the spans of a stream (OBS-011)', () => {
     expect(handler?.endTime).toBeGreaterThanOrEqual(answer?.endTime ?? Infinity);
   });
 
+  it('captures a response sent as a stream by its type and headers, never reading the stream (OBS-014)', async () => {
+    const telemetry = new RecordingTelemetry(true, {
+      capture: ['requests'],
+      when: 'always',
+      headers: ['content-type'],
+    });
+    const { url } = await serve(shippingAssistant, { telemetry: telemetry.handle('HttpListener', 'api') });
+    const text = await (await ask(url, { question: 'How much?' })).text();
+    expect(eventsOf(text).at(-1)).toMatchObject({ event: 'result' });
+
+    expect(telemetry.named('HttpListener(api)')[0]?.attributes).toMatchObject({
+      'http.request.body.content': '{"question":"How much?"}',
+      'http.response.header.content-type': ['text/event-stream; charset=utf-8'],
+      'http.response.body.content': '‹stream text/event-stream›',
+    });
+  });
+
   it("emits the listener's own events in the request's span, a form's failure among them", async () => {
     const telemetry = new RecordingTelemetry();
     const failing = new ProgressEventForm('failing', 'tool.started', undefined, {

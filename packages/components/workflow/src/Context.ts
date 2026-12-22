@@ -7,6 +7,7 @@ import type {
   Schema,
   SourceLocation,
   WorkflowRequest,
+  WorkflowSignature,
 } from '@tessere/core';
 
 /** What an expression in a step reads (DSL-092): exactly these names. */
@@ -237,6 +238,13 @@ export interface IStep {
    * no schema.
    */
   getCalledResult?(): Schema | undefined;
+  /**
+   * The signature of what the step calls, a workflow or an agent, which says
+   * whether it holds anything `sensitive` that its result may hold a copy
+   * of, where its `Result` doesn't say what a part holds (OBS-013).
+   * Undefined, or not implemented, for a step that calls neither.
+   */
+  getCalledSignature?(): WorkflowSignature | undefined;
   /**
    * Where the step is written in the script, which its span names (OBS-003).
    * Undefined, or not implemented, for a step written in code.

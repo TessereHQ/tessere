@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from '@jest/globals';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import type {
   ExecutionScope,
+  ExpressionContext,
   ExecutionStarter,
   ExecutionValues,
   IDebugger,
@@ -127,7 +128,7 @@ async function serve(
   resolve: WorkflowResolver,
   options: {
     session?: IResolver;
-    traced?: readonly string[];
+    traced?: readonly string[] | Readonly<Record<string, IResolver>>;
     path?: string;
     context?: IExecutionContext;
     telemetry?: ITelemetry;
@@ -167,10 +168,16 @@ async function serve(
   const base = `http://127.0.0.1:${listener.getPort() ?? 0}`;
   let id = 0;
   // One JSON-RPC request, as an MCP client of the 2025-06-18 revision sends
-  // it, with the result or error its server-sent event holds.
-  const rpc = async (method: string, params: Record<string, unknown> = {}, headers: Record<string, string> = {}) => {
+  // it, with the result or error its server-sent event holds; `query` is the
+  // URL's, with its `?`.
+  const rpc = async (
+    method: string,
+    params: Record<string, unknown> = {},
+    headers: Record<string, string> = {},
+    query = '',
+  ) => {
     id += 1;
-    const response = await fetch(`${base}${options.path ?? '/mcp'}`, {
+    const response = await fetch(`${base}${options.path ?? '/mcp'}${query}`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -1180,6 +1187,288 @@ describe('telemetry (OBS-003, OBS-004, OBS-011)', () => {
       ['session.unmapped', server?.spanId],
       ['tool.completed', server?.spanId],
     ]);
+  });
+});
+
+describe('detail in traces (OBS-012 to OBS-014)', () => {
+  // A tool whose parameters all come from the client.
+  const plain = new McpTool('find-orders', workflow('find-orders', orders), 'Lists the orders', undefined);
+  const ORDERS = { status: 'open', customerId: 'c-42' };
+  // What a request carries that its span may capture: a header the operator
+  // names, and one that holds credentials.
+  const HEADERS = { 'x-request-id': 'r-1', authorization: 'Bearer s3cret' };
+  // A resolver of a traced map, which says what it reads, as the builder's do.
+  const value = (resolve: (context: ExpressionContext) => unknown, reads?: readonly string[]): IResolver => ({
+    resolve: (context) => Promise.resolve(resolve(context)),
+    ...(reads === undefined ? {} : { reads, readsComplete: true }),
+  });
+  // A workflow whose arguments the client gets wrong without a status.
+  const refusing = (_id: string, params: unknown) =>
+    (params as { status?: string }).status === undefined
+      ? Promise.reject(new WorkflowParamsError('find-orders', [{ message: 'status is required' }]))
+      : Promise.resolve({ orders: [{ id: 'o-7', note: 'deliver to the back door' }] });
+
+  it("captures the query and the headers named of a call whose result has isError, under 'failed', on its span, which it refuses and doesn't fail", async () => {
+    const telemetry = new RecordingTelemetry(true, {
+      capture: ['requests'],
+      headers: ['X-Request-Id', 'authorization'],
+    });
+    const { rpc } = await serve([plain], refusing, { telemetry: telemetry.handle('McpListener', 'order-tools') });
+    const reply = await rpc(
+      'tools/call',
+      { name: 'find-orders', arguments: { customerId: 'c-42' } },
+      HEADERS,
+      '?token=abc&page=2',
+    );
+    expect(reply.result).toMatchObject({ isError: true });
+
+    const [span] = telemetry.spans;
+    expect(span?.failure).toBeUndefined();
+    expect(span?.refused).toBe(true);
+    expect(span?.attributes).toMatchObject({
+      'url.query': 'token=REDACTED&page=2',
+      'http.request.header.x-request-id': ['r-1'],
+    });
+    // Credentials never, even when the operator names them (OBS-012).
+    expect(JSON.stringify(span?.attributes)).not.toMatch(/s3cret|authorization/);
+    // A tool's arguments and result aren't requests'.
+    expect(JSON.stringify(span?.attributes)).not.toContain('c-42');
+  });
+
+  it("captures nothing of a call that succeeds under 'failed', and builds nothing for it", async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: 'all', headers: ['x-request-id'] });
+    const { rpc } = await serve([plain], refusing, { telemetry: telemetry.handle('McpListener', 'order-tools') });
+    await rpc('tools/call', { name: 'find-orders', arguments: ORDERS }, HEADERS);
+
+    expect(telemetry.spans[0]?.refused).toBe(false);
+    expect(telemetry.captureCalls).toBe(1);
+    expect(telemetry.capturesBuilt).toBe(0);
+    expect(telemetry.spans[0]?.attributes).not.toHaveProperty(['http.request.header.x-request-id']);
+  });
+
+  it("captures a call whose workflow fails under 'failed', and no tool's arguments or result under 'always'", async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['requests'], headers: ['x-request-id'] });
+    const { rpc } = await serve([plain], () => Promise.reject(new Error('the database is down')), {
+      telemetry: telemetry.handle('McpListener', 'order-tools'),
+    });
+    await rpc('tools/call', { name: 'find-orders', arguments: ORDERS }, HEADERS);
+    expect(telemetry.spans[0]?.attributes).toMatchObject({ 'http.request.header.x-request-id': ['r-1'] });
+
+    const always = new RecordingTelemetry(true, { capture: ['requests'], when: 'always', headers: ['x-request-id'] });
+    const served = await serve([plain], refusing, { telemetry: always.handle('McpListener', 'order-tools') });
+    await served.rpc('tools/call', { name: 'find-orders', arguments: ORDERS }, HEADERS);
+    const [span] = always.spans;
+    expect(span?.attributes).toMatchObject({ 'http.request.header.x-request-id': ['r-1'] });
+    expect(span?.attributes).not.toHaveProperty(['url.query']);
+    expect(JSON.stringify(span?.attributes)).not.toMatch(/c-42|back door|gen_ai\.tool\.call/);
+  });
+
+  it("captures a listing, which no tool takes, only under 'always', and never refuses it", async () => {
+    for (const when of ['failed', 'always'] as const) {
+      const telemetry = new RecordingTelemetry(true, { capture: ['requests'], when, headers: ['x-request-id'] });
+      const { rpc } = await serve([plain], refusing, { telemetry: telemetry.handle('McpListener', 'order-tools') });
+      await rpc('tools/list', {}, HEADERS, '?key=k');
+
+      const [span] = telemetry.spans;
+      expect(span?.refused).toBe(false);
+      if (when === 'failed') {
+        expect(telemetry.capturesBuilt).toBe(0);
+      } else {
+        expect(span?.attributes).toMatchObject({
+          'url.query': 'key=REDACTED',
+          'http.request.header.x-request-id': ['r-1'],
+        });
+        // The tools a listing gives aren't captured either.
+        expect(JSON.stringify(span?.attributes)).not.toContain('Lists the orders');
+      }
+    }
+  });
+
+  it("keeps nothing, and makes no closure, while it doesn't capture requests, or telemetry is off", async () => {
+    for (const telemetry of [
+      new RecordingTelemetry(true, { capture: ['params', 'calls'] }),
+      new RecordingTelemetry(false, { capture: 'all' }),
+    ]) {
+      const { rpc } = await serve([plain], refusing, { telemetry: telemetry.handle('McpListener', 'order-tools') });
+      await rpc('tools/call', { name: 'find-orders', arguments: {} }, HEADERS, '?token=abc');
+      await rpc('tools/list', {}, HEADERS);
+      expect(telemetry.captureCalls).toBe(0);
+    }
+  });
+
+  it('keeps putting the session values that a list names on the span, as tessere.session.<name> (LSN-011)', async () => {
+    const telemetry = new RecordingTelemetry();
+    const { rpc } = await serve([plain], refusing, {
+      session: value(() => ({ requestId: 'r-1' })),
+      traced: ['requestId'],
+      telemetry: telemetry.handle('McpListener', 'order-tools'),
+    });
+    await rpc('tools/list');
+
+    expect(telemetry.spans[0]?.attributes).toMatchObject({ 'tessere.session.requestId': 'r-1' });
+    expect(Object.keys(telemetry.spans[0]?.attributes ?? {}).some((name) => name.startsWith('tessere.traced.'))).toBe(
+      false,
+    );
+  });
+
+  it("puts the values of the listener's map, from the request as it came in and the session, and of a tool's on the span of each request", async () => {
+    const telemetry = new RecordingTelemetry();
+    const tool = new McpTool(
+      'find-orders',
+      workflow('find-orders', orders),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        tenant: value(({ request }) => (request as McpRequest).headers['x-tenant'], ['request.headers.x-tenant']),
+        client: value(() => 'the tool', []),
+        keys: value((context) => Object.keys(context).sort().join(','), ['config', 'session', 'vars']),
+      },
+    );
+    const { rpc, events } = await serve([tool], refusing, {
+      session: value(() => ({ requestId: 'r-1' })),
+      traced: {
+        requestId: value(({ session }) => (session as Session).requestId, ['session.requestId']),
+        client: value(({ request }) => (request as McpRequest).headers['x-client'], ['request.headers.x-client']),
+        path: value(({ request }) => (request as McpRequest).path, ['request.path']),
+      },
+      telemetry: telemetry.handle('McpListener', 'order-tools'),
+    });
+    const headers = { 'x-client': 'claude', 'x-tenant': 'acme' };
+    await rpc('tools/call', { name: 'find-orders', arguments: ORDERS }, headers);
+    await rpc('tools/list', {}, headers);
+
+    const [call, listing] = telemetry.spans;
+    expect(call?.attributes).toMatchObject({
+      'tessere.traced.requestId': 'r-1',
+      'tessere.traced.path': '/mcp',
+      'tessere.traced.tenant': 'acme',
+      // The tool's value wins over the listener's of the same name.
+      'tessere.traced.client': 'the tool',
+      // What the tool's params read, without what vars would hold.
+      'tessere.traced.keys': 'config,request,session,vars',
+    });
+    // No list, so no session values but its id.
+    expect(call?.attributes).not.toHaveProperty(['tessere.session.requestId']);
+    // A listing has the listener's values alone.
+    expect(listing?.attributes).toMatchObject({ 'tessere.traced.client': 'claude', 'tessere.traced.requestId': 'r-1' });
+    expect(listing?.attributes).not.toHaveProperty(['tessere.traced.tenant']);
+    expect(events.emitted.map(({ name }) => name)).not.toContain('traced.failed');
+  });
+
+  it("puts a tool's values on the span of a call it is given to handle", async () => {
+    const telemetry = new RecordingTelemetry();
+    const tool = new McpTool(
+      'find-orders',
+      workflow('find-orders', orders),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        tenant: value(({ request }) => (request as McpRequest).headers['x-tenant'], ['request.headers.x-tenant']),
+      },
+    );
+    const listener = new McpListener('order-tools', { port: 0 }, new Logs(), new Events(), undefined, {
+      telemetry: telemetry.handle('McpListener', 'order-tools'),
+    });
+    listener.setTools([tool]);
+    await listener.inject(
+      contextOf(() => Promise.resolve({})),
+      { tool: 'find-orders', arguments: ORDERS, headers: { 'X-Tenant': 'acme' } },
+    );
+    expect(telemetry.spans[0]?.attributes).toMatchObject({ 'tessere.traced.tenant': 'acme' });
+  });
+
+  it('records a header that holds credentials, or all of them, that a value of a map reads as REDACTED', async () => {
+    const telemetry = new RecordingTelemetry();
+    const header = (name: string) => (context: ExpressionContext) => (context.request as McpRequest).headers[name];
+    const { rpc } = await serve([plain], refusing, {
+      traced: {
+        auth: value(header('authorization'), ['request.headers.Authorization']),
+        all: value(({ request }) => (request as McpRequest).headers, ['request.headers']),
+        client: value(header('x-client'), ['request.headers.x-client']),
+      },
+      telemetry: telemetry.handle('McpListener', 'order-tools'),
+    });
+    await rpc('tools/list', {}, { authorization: 'Bearer s3cret', 'x-client': 'claude' });
+
+    expect(telemetry.spans[0]?.attributes).toMatchObject({
+      'tessere.traced.auth': 'REDACTED',
+      'tessere.traced.all': 'REDACTED',
+      'tessere.traced.client': 'claude',
+    });
+  });
+
+  it('records nothing for a value that fails, fails nothing, and reports it once for each block and name, counting each', async () => {
+    const telemetry = new RecordingTelemetry();
+    const failing = value(() => {
+      throw new Error('no such header');
+    });
+    const tool = new McpTool(
+      'find-orders',
+      workflow('find-orders', orders),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        order: failing,
+      },
+    );
+    const { rpc, events } = await serve([tool], refusing, {
+      traced: { client: failing },
+      telemetry: telemetry.handle('McpListener', 'order-tools'),
+    });
+    for (let count = 0; count < 2; count += 1) {
+      expect((await rpc('tools/call', { name: 'find-orders', arguments: ORDERS })).result).not.toHaveProperty([
+        'isError',
+      ]);
+    }
+
+    const failed = events.emitted.filter(({ name }) => name === 'traced.failed');
+    expect(failed.map(({ data }) => data)).toEqual([
+      { block: 'McpListener(order-tools)', name: 'client', error: { message: 'no such header' } },
+      { block: 'Workflow(@find-orders)', name: 'order', error: { message: 'no such header' } },
+    ]);
+    const counted = { 'tessere.block.type': 'McpListener', 'tessere.block.id': 'order-tools' };
+    const tools = { 'tessere.block.type': 'Workflow', 'tessere.block.id': 'find-orders' };
+    expect(telemetry.values('tessere.traced.failures').map(({ attributes }) => attributes)).toEqual([
+      { ...counted, 'tessere.traced.name': 'client' },
+      { ...tools, 'tessere.traced.name': 'order' },
+      { ...counted, 'tessere.traced.name': 'client' },
+      { ...tools, 'tessere.traced.name': 'order' },
+    ]);
+    expect(telemetry.spans.every(({ failure }) => failure === undefined)).toBe(true);
+  });
+
+  it('evaluates no map while telemetry is off (OBS-006)', async () => {
+    const telemetry = new RecordingTelemetry(false);
+    let evaluated = 0;
+    const counting = value(() => {
+      evaluated += 1;
+      return 1;
+    });
+    const tool = new McpTool(
+      'find-orders',
+      workflow('find-orders', orders),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        order: counting,
+      },
+    );
+    const { rpc } = await serve([tool], refusing, {
+      traced: { client: counting },
+      telemetry: telemetry.handle('McpListener', 'order-tools'),
+    });
+    await rpc('tools/call', { name: 'find-orders', arguments: ORDERS });
+    await rpc('tools/list');
+    expect(evaluated).toBe(0);
+    expect(telemetry.spans).toEqual([]);
   });
 });
 

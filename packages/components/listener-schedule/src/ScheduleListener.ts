@@ -7,13 +7,14 @@ import type {
   IEventEmitter,
   IHistogram,
   IInjectable,
-  ILogger,
   IListener,
+  ILogger,
   IResolver,
   ISpan,
   ITelemetry,
   ListenerContext,
   SourceLocation,
+  TracedBlock,
   WorkflowRequest,
   WorkflowResult,
 } from '@tessere/core';
@@ -24,8 +25,11 @@ import {
   NOOP_SPAN,
   NOOP_TELEMETRY,
   sessionAttributes,
+  TracedMaps,
   WorkflowParamsError,
 } from '@tessere/core';
+import { calledMask, callees } from '@tessere/schema';
+import type { Callees } from '@tessere/schema';
 import type { Schedule } from './Schedule';
 import { checkTimezone } from './Timetable';
 import type { Timetable } from './Timetable';
@@ -52,11 +56,13 @@ export type ScheduleListenerOptions = {
   /** The `Session` block: the session's attributes, from `schedule` (EXC-004). Undefined for none. */
   session?: IResolver | undefined;
   /**
-   * The names of the session's values that also go on the span of each run,
-   * as `tessere.session.<name>`, beside its id (LSN-011). Undefined for
-   * none.
+   * What also goes on the span of each run (LSN-011, OBS-013): a list of the
+   * names of the session's values, each as `tessere.session.<name>`, beside
+   * its id; or a map of values, by name, each as `tessere.traced.<name>`,
+   * resolved once the run has ended, from `schedule` and `session`.
+   * Undefined for none.
    */
-  traced?: readonly string[] | undefined;
+  traced?: readonly string[] | Readonly<Record<string, IResolver>> | undefined;
   /**
    * The listener's `$telemetry`: for each run, a span of the listener's
    * that starts a trace, with its schedule's inside it, and the durations of
@@ -96,7 +102,8 @@ export type ScheduleValue = {
 };
 
 /** The events a schedule listener emits. */
-export type ScheduleListenerEvent = 'session.unmapped' | 'run.started' | 'run.completed' | 'run.skipped' | 'run.failed';
+export type ScheduleListenerEvent =
+  'session.unmapped' | 'run.started' | 'run.completed' | 'run.skipped' | 'run.failed' | 'traced.failed';
 
 const DEFAULT_TIMEZONE = 'UTC';
 const DEFAULT_DRAIN_TIMEOUT = 10_000;
@@ -107,6 +114,12 @@ const MAX_WAIT = 60_000;
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+// Whether a listener's `traced` is a list of the session's names, rather
+// than a map of values.
+function isList(traced: ScheduleListenerOptions['traced']): traced is readonly string[] {
+  return Array.isArray(traced);
 }
 
 // Milliseconds since `start`, to a tenth.
@@ -165,7 +178,11 @@ export class ScheduleListener implements IListener, IInjectable {
   private readonly description: string | undefined;
   private readonly config: ScheduleListenerConfig | undefined;
   private readonly session: IResolver | undefined;
+  // What `traced` gives: the session's names, as a list, or values, as a map.
   private readonly traced: readonly string[];
+  private readonly tracedMap: Readonly<Record<string, IResolver>> | undefined;
+  // Evaluates the traced maps of the listener and of its schedules (OBS-013).
+  private readonly tracedMaps: TracedMaps<TracedBlock & { readonly called?: Callees }>;
   private readonly telemetry: ITelemetry;
   private readonly debug: IDebugger;
   private readonly source: SourceLocation | undefined;
@@ -188,7 +205,8 @@ export class ScheduleListener implements IListener, IInjectable {
     this.enabled = options.enabled ?? true;
     this.config = options.config;
     this.session = options.session;
-    this.traced = options.traced ?? [];
+    this.traced = isList(options.traced) ? options.traced : [];
+    this.tracedMap = isList(options.traced) ? undefined : options.traced;
     this.telemetry = options.telemetry ?? NOOP_TELEMETRY;
     this.debug = options.debug ?? NOOP_DEBUGGER;
     this.source = options.source;
@@ -202,6 +220,16 @@ export class ScheduleListener implements IListener, IInjectable {
     this.skipped = telemetry.counter('tessere.schedule.runs.skipped', {
       description: 'Times a schedule was due and did not run',
       unit: '{run}',
+    });
+    // A run reads no headers, nor anything else from outside: a schedule's
+    // map masks only what the Result of the workflow or agent it calls marks
+    // sensitive. What a span must not hold, the script's secrets, the engine
+    // masks.
+    this.tracedMaps = new TracedMaps(telemetry, {
+      failed: (data) => {
+        this.events.emit('traced.failed', data);
+      },
+      mask: (resolver, block) => (block.called === undefined ? undefined : calledMask(resolver, block.called)),
     });
   }
 
@@ -459,11 +487,54 @@ export class ScheduleListener implements IListener, IInjectable {
           'tessere.schedule.id': value.id,
           'tessere.outcome': reply.outcome,
         });
+        await this.trace(entry, span, scheduled, execution, value);
       }
       scheduled.end();
       span.end();
       return reply;
     });
+  }
+
+  // Gives the spans of a run the values of the traced maps (OBS-013), once
+  // the run has ended, before the spans end: the schedule's, in the scope of
+  // its call, `schedule`, `session` and `config`, with `workflow` or `agent`,
+  // the result of what it called, once it has one, and `vars` undefined, as
+  // no scope of `traced` has it; and the listener's, with `schedule`,
+  // `session` and `config`. Nothing is evaluated for a span that isn't
+  // recording.
+  private async trace(
+    entry: Entry,
+    span: ISpan,
+    scheduled: ISpan,
+    execution: Execution,
+    value: ScheduleValue,
+  ): Promise<void> {
+    const { schedule } = entry;
+    const map = schedule.getTraced();
+    if (map !== undefined) {
+      const named = entry.named ?? blockSpan('Schedule', value.id);
+      await this.tracedMaps.record(
+        scheduled,
+        {
+          key: schedule,
+          type: 'Schedule',
+          id: value.id,
+          name: named.name,
+          traced: map,
+          called: callees([schedule.getCall()]),
+        },
+        { ...execution.values(), vars: undefined },
+      );
+    }
+    if (this.tracedMap !== undefined) {
+      const named = this.named ?? blockSpan(this.getType(), this.id);
+      const { config, session } = execution.values();
+      await this.tracedMaps.record(
+        span,
+        { key: this, type: this.getType(), id: this.id, name: named.name, traced: this.tracedMap },
+        { config, session, schedule: value },
+      );
+    }
   }
 
   /**

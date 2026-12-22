@@ -304,7 +304,7 @@ function listenerOf(
     responders?: GrpcResponder[];
     handlers?: GrpcHandler[];
     session?: IResolver;
-    traced?: readonly string[];
+    traced?: readonly string[] | Readonly<Record<string, IResolver>>;
     debug?: RecordingDebugger;
     source?: SourceLocation;
   } = {},
@@ -1791,6 +1791,253 @@ describe('spans that mirror the script (OBS-011)', () => {
     listener.setRoutes([placeRoute()]);
     expect(await listener.inject(context, PLACE)).toMatchObject({ code: 'INTERNAL' });
     expect(logged).toEqual([telemetry.named('GrpcListener(orders)')[0]?.spanId]);
+  });
+});
+
+// A resolver that says what it reads, as the builder's do, for a traced map
+// whose masks depend on it.
+const reading = (reads: readonly string[], fn: (values: Record<string, unknown>) => unknown): IResolver => ({
+  ...expr(fn),
+  reads,
+  readsComplete: true,
+});
+
+describe('detail in traces (OBS-012 to OBS-014)', () => {
+  const PLACE = { method: 'shop.v1.Orders/PlaceOrder', body: ORDER };
+  // What a call carries that its span may capture: metadata the operator
+  // names, and metadata that holds credentials.
+  const METADATA = { 'x-request-id': 'r-1', authorization: 'Bearer s3cret' };
+  const outOfStockRun = () => resolverOf(() => Promise.resolve({ outOfStock: true }));
+
+  it("captures what a call that its route refuses received and answered, under 'failed', on its span, which it doesn't fail", async () => {
+    telemetry = new RecordingTelemetry(true, {
+      capture: ['requests'],
+      headers: ['X-Request-Id', 'authorization', 'x-retry'],
+    });
+    const client = await startOf(listenerOf(), contextOf(outOfStockRun().resolve));
+
+    await expect(
+      call(client, 'shop.v1.Orders/PlaceOrder', ORDER, [
+        ['x-request-id', 'r-1'],
+        ['authorization', 'Bearer s3cret'],
+      ]),
+    ).rejects.toMatchObject({ code: 'GRPC_FAILED_PRECONDITION' });
+
+    const [span] = telemetry.named('GrpcListener(orders)');
+    expect(span?.failure).toBeUndefined();
+    expect(span?.refused).toBe(true);
+    expect(telemetry.named('Route(place)')[0]?.refused).toBe(true);
+    expect(span?.attributes).toMatchObject({
+      'rpc.grpc.request.metadata.x-request-id': ['r-1'],
+      'rpc.grpc.response.metadata.x-retry': ['never'],
+      'tessere.rpc.status_message': 'Some items are out of stock',
+    });
+    expect(JSON.parse(String(span?.attributes['tessere.rpc.request.body']))).toEqual(ORDER);
+    expect(span?.attributes).not.toHaveProperty(['tessere.rpc.response.body']);
+    // Credentials never, even when the operator names them (OBS-012).
+    expect(JSON.stringify(span?.attributes)).not.toMatch(/s3cret|authorization/);
+    // The route's span captures nothing of its own.
+    expect(telemetry.named('Route(place)')[0]?.captured).toEqual([]);
+  });
+
+  it("captures nothing of a call answered OK under 'failed', and builds nothing for it", async () => {
+    telemetry = new RecordingTelemetry(true, { capture: 'all' });
+    const listener = listenerOf();
+    const reply = await listener.inject(contextOf(resolverOf(() => Promise.resolve({ orderId: 'o-1' })).resolve), {
+      ...PLACE,
+      metadata: METADATA,
+    });
+
+    expect(reply.code).toBe('OK');
+    expect(telemetry.spans.map(({ refused }) => refused)).not.toContain(true);
+    expect(telemetry.captureCalls).toBe(1);
+    expect(telemetry.capturesBuilt).toBe(0);
+  });
+
+  it("captures a call answered OK under 'always', with its response message and metadata as they were sent", async () => {
+    telemetry = new RecordingTelemetry(true, { capture: ['requests'], when: 'always', headers: ['x-served-by'] });
+    const listener = listenerOf();
+    await listener.inject(contextOf(resolverOf(() => Promise.resolve({ orderId: 'o-1' })).resolve), PLACE);
+
+    const [span] = telemetry.spans;
+    expect(span?.attributes).toMatchObject({ 'rpc.grpc.response.metadata.x-served-by': ['orders-1'] });
+    expect(JSON.parse(String(span?.attributes['tessere.rpc.response.body']))).toMatchObject({
+      orderId: 'o-1',
+      status: 'ORDER_STATUS_PLACED',
+    });
+    expect(span?.attributes).not.toHaveProperty(['tessere.rpc.status_message']);
+  });
+
+  it('refuses a call whose request message it cannot read, and captures the message by its size', async () => {
+    telemetry = new RecordingTelemetry(true, { capture: ['requests'] });
+    const client = await startOf(listenerOf(), contextOf(resolverOf(() => Promise.resolve({})).resolve));
+    const method = schema.method('shop.v1.Orders/PlaceOrder', 'The test');
+    await expect(client.call(method, new Uint8Array([0x0a, 0xff]), [], 5_000)).rejects.toMatchObject({
+      code: 'GRPC_INVALID_ARGUMENT',
+    });
+
+    const [span] = telemetry.spans;
+    expect(span?.refused).toBe(true);
+    expect(span?.attributes).toMatchObject({
+      'tessere.rpc.request.body': '‹binary 2 bytes›',
+      'tessere.rpc.status_message': 'Invalid argument',
+    });
+  });
+
+  it('never refuses a call that no route takes, nor one answered with a fault of its own', async () => {
+    telemetry = new RecordingTelemetry(true, { capture: ['requests'] });
+    const listener = listenerOf();
+    const context = contextOf(resolverOf(() => Promise.reject(new Error('down'))).resolve);
+    expect(await listener.inject(context, { method: 'shop.v1.Orders/CancelOrder' })).toMatchObject({
+      code: 'UNIMPLEMENTED',
+    });
+    expect(await listener.inject(context, PLACE)).toMatchObject({ code: 'INTERNAL' });
+
+    expect(telemetry.spans.some(({ refused }) => refused)).toBe(false);
+    // UNIMPLEMENTED is the server's fault, by OpenTelemetry's conventions, so
+    // a call that no route takes fails its span, as it always has.
+    expect(telemetry.named('GrpcListener(orders)').map(({ failure }) => failure?.type)).toEqual([
+      'UNIMPLEMENTED',
+      'INTERNAL',
+    ]);
+  });
+
+  it("keeps nothing, and makes no closure, while it doesn't capture requests, or telemetry is off", async () => {
+    for (const recording of [
+      new RecordingTelemetry(true, { capture: ['params', 'calls'] }),
+      new RecordingTelemetry(false, { capture: 'all' }),
+    ]) {
+      telemetry = recording;
+      const listener = listenerOf();
+      await listener.inject(contextOf(outOfStockRun().resolve), { ...PLACE, metadata: METADATA });
+      expect(recording.captureCalls).toBe(0);
+    }
+  });
+
+  it('keeps putting the session values that a list names on the span, as tessere.session.<name> (LSN-011)', async () => {
+    const session = expr((values) => ({ requestId: (values as Values).metadata?.['x-request-id'] }));
+    const listener = listenerOf({}, undefined, { session, traced: ['requestId'] });
+    await listener.inject(contextOf(outOfStockRun().resolve), { ...PLACE, metadata: METADATA });
+
+    expect(telemetry.spans[0]?.attributes).toMatchObject({ 'tessere.session.requestId': 'r-1' });
+    expect(Object.keys(telemetry.spans[0]?.attributes ?? {}).some((name) => name.startsWith('tessere.traced.'))).toBe(
+      false,
+    );
+  });
+
+  it("puts the values of the listener's map on its span, from the call as it came in and the session, and of a route's on the route's span", async () => {
+    const route = new GrpcRoute(
+      'place',
+      'shop.v1.Orders/PlaceOrder',
+      [new GrpcHandler({ workflow: placeOrder(), responders: [outOfStock(), placed()] })],
+      {
+        traced: {
+          customer: reading(['request.customerId'], ({ request }) => (request as { customerId: string }).customerId),
+          order: reading(['workflow.orderId'], ({ workflow }) => (workflow as { orderId: string }).orderId),
+          keys: reading(['config', 'session', 'vars', 'workflow'], (context) => Object.keys(context).sort().join(',')),
+          vars: reading(['vars'], ({ vars }) => vars === undefined),
+        },
+      },
+    );
+    const listener = listenerOf({}, [route], {
+      session: expr((values) => ({ requestId: (values as Values).metadata?.['x-request-id'] })),
+      traced: {
+        client: reading(['metadata.x-client'], ({ metadata }) => (metadata as Record<string, string>)['x-client']),
+        requestId: reading(['session.requestId'], ({ session }) => (session as Session).requestId),
+        method: reading(['request'], ({ request }) => Object.keys(request as object).join(',')),
+      },
+    });
+    const context = contextOf(resolverOf(() => Promise.resolve({ orderId: 'o-1' })).resolve);
+    await listener.inject(context, { ...PLACE, metadata: { 'x-request-id': 'r-1', 'x-client': 'shop' } });
+    await listener.inject(context, { method: 'shop.v1.Orders/CancelOrder', metadata: { 'x-client': 'app' } });
+
+    const [placedCall, unmatched] = telemetry.named('GrpcListener(orders)');
+    expect(placedCall?.attributes).toMatchObject({
+      'tessere.traced.client': 'shop',
+      'tessere.traced.requestId': 'r-1',
+      'tessere.traced.method': 'customerId,items',
+    });
+    // No list, so no session values but its id.
+    expect(placedCall?.attributes).not.toHaveProperty(['tessere.session.requestId']);
+    expect(telemetry.named('Route(place)')[0]?.attributes).toMatchObject({
+      'tessere.traced.customer': 'c-1',
+      'tessere.traced.order': 'o-1',
+      // What a route's responders read, without what vars holds.
+      'tessere.traced.keys': 'config,metadata,request,session,vars,workflow',
+      'tessere.traced.vars': true,
+    });
+    // A call that no route takes has the listener's values too.
+    expect(unmatched?.attributes['tessere.traced.client']).toBe('app');
+    expect(events.names()).not.toContain('traced.failed');
+  });
+
+  it('records metadata that holds credentials, or all of it, that a value of a map reads as REDACTED', async () => {
+    const header = (name: string) => (values: Record<string, unknown>) => (values as Values).metadata?.[name];
+    const listener = listenerOf({}, undefined, {
+      traced: {
+        auth: reading(['metadata.Authorization'], header('authorization')),
+        all: reading(['metadata'], ({ metadata }) => metadata),
+        client: reading(['metadata.x-client'], header('x-client')),
+      },
+    });
+    await listener.inject(contextOf(outOfStockRun().resolve), {
+      ...PLACE,
+      metadata: { authorization: 'Bearer s3cret', 'x-client': 'shop' },
+    });
+
+    expect(telemetry.spans[0]?.attributes).toMatchObject({
+      'tessere.traced.auth': 'REDACTED',
+      'tessere.traced.all': 'REDACTED',
+      'tessere.traced.client': 'shop',
+    });
+  });
+
+  it('records nothing for a value that fails, fails nothing, and reports it once for each block and name, counting each', async () => {
+    const broken = failing('no such metadata');
+    const route = new GrpcRoute(
+      'place',
+      'shop.v1.Orders/PlaceOrder',
+      [new GrpcHandler({ workflow: placeOrder(), responders: [placed()] })],
+      { traced: { order: broken } },
+    );
+    const listener = listenerOf({}, [route], { traced: { client: broken } });
+    const context = contextOf(resolverOf(() => Promise.resolve({ orderId: 'o-1' })).resolve);
+    for (let count = 0; count < 2; count += 1) {
+      expect(await listener.inject(context, PLACE)).toMatchObject({ code: 'OK' });
+    }
+
+    // Its data is built only if the event is written.
+    expect(events.data('traced.failed').map((data) => (data as unknown as () => unknown)())).toEqual([
+      { block: 'Route(place)', name: 'order', error: { message: 'no such metadata' } },
+      { block: 'GrpcListener(orders)', name: 'client', error: { message: 'no such metadata' } },
+    ]);
+    expect(telemetry.values('tessere.traced.failures').map(({ attributes }) => attributes)).toEqual([
+      { 'tessere.block.type': 'Route', 'tessere.block.id': 'place', 'tessere.traced.name': 'order' },
+      { 'tessere.block.type': 'GrpcListener', 'tessere.block.id': 'orders', 'tessere.traced.name': 'client' },
+      { 'tessere.block.type': 'Route', 'tessere.block.id': 'place', 'tessere.traced.name': 'order' },
+      { 'tessere.block.type': 'GrpcListener', 'tessere.block.id': 'orders', 'tessere.traced.name': 'client' },
+    ]);
+    expect(telemetry.spans.every(({ failure }) => failure === undefined)).toBe(true);
+  });
+
+  it('evaluates no map while telemetry is off (OBS-006)', async () => {
+    telemetry = new RecordingTelemetry(false);
+    let evaluated = 0;
+    const counting = expr(() => {
+      evaluated += 1;
+      return 1;
+    });
+    const route = new GrpcRoute(
+      'place',
+      'shop.v1.Orders/PlaceOrder',
+      [new GrpcHandler({ workflow: placeOrder(), responders: [placed()] })],
+      { traced: { order: counting } },
+    );
+    const listener = listenerOf({}, [route], { traced: { client: counting } });
+    await listener.inject(contextOf(resolverOf(() => Promise.resolve({ orderId: 'o-1' })).resolve), PLACE);
+
+    expect(evaluated).toBe(0);
+    expect(telemetry.spans).toEqual([]);
   });
 });
 
