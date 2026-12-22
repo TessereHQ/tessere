@@ -58,7 +58,7 @@ export type WorkflowEvent =
   | 'step.completed'
   | 'step.failed'
   | 'step.skipped'
-  | 'traced.failed';
+  | 'telemetry.failed';
 
 /** Milliseconds since `start`, to a tenth. */
 export function since(start: number): number {
@@ -203,7 +203,7 @@ export class StepRunner implements IStepRunner {
    *   its point, and a failure (DBG-011). Undefined for none.
    * @param values What the points expose, with what the workflow's schemas
    *   mark sensitive masked (WF-024). Undefined to mask nothing.
-   * @param traced Evaluates the steps' `traced` maps for their spans
+   * @param traced Evaluates the steps' `Telemetry` for their spans
    *   (OBS-013). Undefined to evaluate none.
    */
   constructor(
@@ -411,7 +411,7 @@ export class StepRunner implements IStepRunner {
     return undefined;
   }
 
-  // Gives a step's span the values its traced map names (OBS-013), once it
+  // Gives a step's span the values its Telemetry names (OBS-013), once it
   // has run, or failed, in its scope: its own value under its id, if it has
   // one and gave one, as the steps after it read it. Only while the span is
   // recording.
@@ -479,9 +479,9 @@ export class StepRunner implements IStepRunner {
   }
 
   // The mask of what a step's expressions read, as its span captures it
-  // under conditions: as its traced values are masked, ‹sensitive› where a
+  // under conditions: as its Telemetry values are masked, ‹sensitive› where a
   // schema marks what they read sensitive (OBS-015). None without the
-  // workflow's traced values, which know its schemas.
+  // workflow's Telemetry values, which know its schemas.
   private readsMask(step: IStep): ReadsMask | undefined {
     return this.traced?.readsMask(step);
   }

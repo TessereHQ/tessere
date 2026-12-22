@@ -138,7 +138,7 @@ function listenerOf(
   options: {
     logs?: Logs;
     session?: IResolver;
-    traced?: readonly string[] | Readonly<Record<string, IResolver>>;
+    traced?: Readonly<Record<string, IResolver>>;
     listener?: HttpListenerExtension;
     telemetry?: ITelemetry;
     debug?: IDebugger;
@@ -319,7 +319,7 @@ async function serve(
     drainTimeout?: number;
     port?: number;
     session?: IResolver;
-    traced?: readonly string[] | Readonly<Record<string, IResolver>>;
+    traced?: Readonly<Record<string, IResolver>>;
     responders?: HttpResponder[];
     handlers?: Handler[];
     validators?: Validator[];
@@ -2331,7 +2331,7 @@ describe('telemetry (OBS-003, OBS-004, OBS-011)', () => {
     expect(request?.endTime).toBeGreaterThanOrEqual(taken?.endTime ?? Infinity);
   });
 
-  it('puts the session values traced names on the span, and only those (LSN-011)', async () => {
+  it("gives the span the session's id, and leaves its values to the provider (LSN-011, OBS-017)", async () => {
     const telemetry = new RecordingTelemetry();
     const session = resolver(({ request }) => ({
       correlationId: (request as { headers: Record<string, string> }).headers['x-correlation-id'],
@@ -2339,13 +2339,13 @@ describe('telemetry (OBS-003, OBS-004, OBS-011)', () => {
     }));
     const { url } = await serve([route()], () => ({}), {
       session,
-      traced: ['correlationId'],
       telemetry: telemetry.handle('HttpListener', 'my-listener'),
     });
     await fetch(`${url}/things`, { method: 'POST', headers: { 'x-correlation-id': 'c-1' } });
 
     const [span] = telemetry.spans;
-    expect(span?.attributes).toMatchObject({ 'tessere.session.id': 's1', 'tessere.session.correlationId': 'c-1' });
+    expect(span?.attributes).toMatchObject({ 'tessere.session.id': 's1' });
+    expect(span?.attributes).not.toHaveProperty(['tessere.session.correlationId']);
     expect(span?.attributes).not.toHaveProperty(['tessere.session.customer']);
     // Metrics never carry them (OBS-009).
     for (const { attributes } of telemetry.values('http.server.request.duration')) {
@@ -2501,7 +2501,7 @@ describe('telemetry (OBS-003, OBS-004, OBS-011)', () => {
   });
 });
 
-// A resolver that says what it reads, as the builder's do, for a traced map
+// A resolver that says what it reads, as the builder's do, for a Telemetry value
 // whose masks depend on it.
 function reading(reads: readonly string[], read: Read): IResolver {
   return { ...resolver(read), reads, readsComplete: true };
@@ -2701,22 +2701,7 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
     }
   });
 
-  it('keeps putting the session values that a list names on the span, as tessere.session.<name> (LSN-011)', async () => {
-    const telemetry = new RecordingTelemetry();
-    const { url } = await serve([route()], () => ({}), {
-      session: resolver(() => ({ requestId: 'r-1' })),
-      traced: ['requestId'],
-      telemetry: telemetry.handle('HttpListener', 'my-listener'),
-    });
-    await fetch(`${url}/things`, { method: 'POST' });
-
-    expect(telemetry.spans[0]?.attributes).toMatchObject({ 'tessere.session.requestId': 'r-1' });
-    expect(Object.keys(telemetry.spans[0]?.attributes ?? {}).some((name) => name.startsWith('tessere.traced.'))).toBe(
-      false,
-    );
-  });
-
-  it("puts the values of the listener's map on its span, from the request as it came in and the session, and of a route's on the route's span", async () => {
+  it("puts the values of the listener's Telemetry on its span, from the request as it came in and the session, and of a route's on the route's span", async () => {
     const telemetry = new RecordingTelemetry();
     const seen: string[] = [];
     const { url, events } = await serve(
@@ -2762,26 +2747,26 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
 
     const [request, unmatched] = telemetry.named('HttpListener(my-listener)');
     expect(request?.attributes).toMatchObject({
-      'tessere.traced.client': 'shop',
-      'tessere.traced.requestId': 'r-1',
-      'tessere.traced.path': '/things/3',
+      'tessere.telemetry.client': 'shop',
+      'tessere.telemetry.requestId': 'r-1',
+      'tessere.telemetry.path': '/things/3',
     });
-    // No list, so no session values but its id.
+    // The session's values are the provider's to add (OBS-017).
     expect(request?.attributes).not.toHaveProperty(['tessere.session.requestId']);
     expect(telemetry.named('Route(my-route)')[0]?.attributes).toMatchObject({
-      'tessere.traced.id': 3,
-      'tessere.traced.done': true,
+      'tessere.telemetry.id': 3,
+      'tessere.telemetry.done': true,
       // What a route's responders read, without what vars holds.
-      'tessere.traced.keys': 'config,request,session,vars,workflow',
-      'tessere.traced.vars': true,
+      'tessere.telemetry.keys': 'config,request,session,vars,workflow',
+      'tessere.telemetry.vars': true,
     });
     // A request that no route takes has the listener's values too.
-    expect(unmatched?.attributes['tessere.traced.path']).toBe('/nowhere');
+    expect(unmatched?.attributes['tessere.telemetry.path']).toBe('/nowhere');
     expect(seen).toEqual(['/things/3', '/nowhere']);
-    expect(events.emitted.map(({ name }) => name)).not.toContain('traced.failed');
+    expect(events.emitted.map(({ name }) => name)).not.toContain('telemetry.failed');
   });
 
-  it('records a header that holds credentials, or all of them, that a value of a map reads as REDACTED', async () => {
+  it('records a header that holds credentials, or all of them, that a Telemetry value reads as REDACTED', async () => {
     const telemetry = new RecordingTelemetry();
     const header = (name: string) => (context: ExpressionContext) => (context.request as HttpRequest).headers[name];
     const { url } = await serve([route()], () => ({}), {
@@ -2795,13 +2780,13 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
     await fetch(`${url}/things`, { method: 'POST', headers: { authorization: 'Bearer s3cret', 'x-client': 'shop' } });
 
     expect(telemetry.spans[0]?.attributes).toMatchObject({
-      'tessere.traced.auth': 'REDACTED',
-      'tessere.traced.all': 'REDACTED',
-      'tessere.traced.client': 'shop',
+      'tessere.telemetry.auth': 'REDACTED',
+      'tessere.telemetry.all': 'REDACTED',
+      'tessere.telemetry.client': 'shop',
     });
   });
 
-  it('records a query parameter that holds credentials, in any case, or all of them, that a value of a map reads as REDACTED', async () => {
+  it('records a query parameter that holds credentials, in any case, or all of them, that a Telemetry value reads as REDACTED', async () => {
     const telemetry = new RecordingTelemetry();
     const parameter = (name: string) => (context: ExpressionContext) => (context.request as HttpRequest).query[name];
     const { url } = await serve(
@@ -2826,13 +2811,13 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
     await fetch(`${url}/things?token=s3cret&access_token=s3cret&page=2`, { method: 'POST' });
 
     expect(telemetry.named('HttpListener(my-listener)')[0]?.attributes).toMatchObject({
-      'tessere.traced.token': 'REDACTED',
-      'tessere.traced.all': 'REDACTED',
-      'tessere.traced.page': '2',
+      'tessere.telemetry.token': 'REDACTED',
+      'tessere.telemetry.all': 'REDACTED',
+      'tessere.telemetry.page': '2',
     });
     expect(telemetry.named('Route(my-route)')[0]?.attributes).toMatchObject({
-      'tessere.traced.token': 'REDACTED',
-      'tessere.traced.page': '2',
+      'tessere.telemetry.token': 'REDACTED',
+      'tessere.telemetry.page': '2',
     });
   });
 
@@ -2850,12 +2835,12 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
     await fetch(`${url}/things`, { method: 'POST', headers: { authorization: 'Bearer s3cret' } });
 
     expect(telemetry.spans[0]?.attributes).toMatchObject({
-      'tessere.traced.section': 'REDACTED',
-      'tessere.traced.code': 'REDACTED',
+      'tessere.telemetry.section': 'REDACTED',
+      'tessere.telemetry.code': 'REDACTED',
     });
   });
 
-  describe("masks what a route's map reads of a result that its callee's Result marks sensitive (OBS-013, OBS-015)", () => {
+  describe("masks what a route's Telemetry reads of a result that its callee's Result marks sensitive (OBS-013, OBS-015)", () => {
     const RESULT = { id: 'p-1', card: { number: '4111', brand: 'visa' }, details: { note: 'n' } };
     const read = (path: string) =>
       reading([path], ({ workflow, agent }) =>
@@ -2883,11 +2868,11 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
         id: read('workflow.id'),
       });
       expect(attributes).toMatchObject({
-        'tessere.traced.number': '‹sensitive›',
-        'tessere.traced.card': '‹sensitive›',
-        'tessere.traced.all': '‹sensitive›',
-        'tessere.traced.brand': 'visa',
-        'tessere.traced.id': 'p-1',
+        'tessere.telemetry.number': '‹sensitive›',
+        'tessere.telemetry.card': '‹sensitive›',
+        'tessere.telemetry.all': '‹sensitive›',
+        'tessere.telemetry.brand': 'visa',
+        'tessere.telemetry.id': 'p-1',
       });
     });
 
@@ -2896,7 +2881,7 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
         number: reading(['agent.card.number'], ({ agent }) => (agent as typeof RESULT).card.number),
         id: reading(['agent.id'], ({ agent }) => (agent as typeof RESULT).id),
       });
-      expect(attributes).toMatchObject({ 'tessere.traced.number': '‹sensitive›', 'tessere.traced.id': 'p-1' });
+      expect(attributes).toMatchObject({ 'tessere.telemetry.number': '‹sensitive›', 'tessere.telemetry.id': 'p-1' });
     });
 
     it('by the Result of any of the handlers that may have called, each its own name', async () => {
@@ -2908,7 +2893,7 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
         ],
         { number: read('workflow.card.number'), id: read('workflow.id') },
       );
-      expect(attributes).toMatchObject({ 'tessere.traced.number': '‹sensitive›', 'tessere.traced.id': 'p-1' });
+      expect(attributes).toMatchObject({ 'tessere.telemetry.number': '‹sensitive›', 'tessere.telemetry.id': 'p-1' });
     });
 
     it('where the Result says nothing of what it holds, any or none, when the callee holds anything sensitive', async () => {
@@ -2922,7 +2907,10 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
           answer: reading(['agent.text'], () => 'hello'),
         },
       );
-      expect(masked).toMatchObject({ 'tessere.traced.details': '‹sensitive›', 'tessere.traced.answer': '‹sensitive›' });
+      expect(masked).toMatchObject({
+        'tessere.telemetry.details': '‹sensitive›',
+        'tessere.telemetry.answer': '‹sensitive›',
+      });
 
       const kept = await traced(
         [
@@ -2936,7 +2924,7 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
         ],
         { details: read('workflow.details.note') },
       );
-      expect(kept['tessere.traced.details']).toBe('n');
+      expect(kept['tessere.telemetry.details']).toBe('n');
     });
 
     it("whose engine can't tell all it reads, when a callee holds anything sensitive", async () => {
@@ -2948,13 +2936,13 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
         },
       });
       // It may read a header or a query parameter of OBS-012 too, so it is
-      // REDACTED, which no value of a listener's maps can tell apart.
-      expect(attributes['tessere.traced.id']).toBe('REDACTED');
+      // REDACTED, which no Telemetry value of a listener can tell apart.
+      expect(attributes['tessere.telemetry.id']).toBe('REDACTED');
     });
 
     it('nothing for a call made in code without its target, which says nothing', async () => {
       const attributes = await traced([handler('pay')], { number: read('workflow.card.number') });
-      expect(attributes['tessere.traced.number']).toBe('4111');
+      expect(attributes['tessere.telemetry.number']).toBe('4111');
     });
   });
 
@@ -2972,21 +2960,21 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
     }
 
     // Its data is built only if the event is written.
-    const failed = events.emitted.filter(({ name }) => name === 'traced.failed');
+    const failed = events.emitted.filter(({ name }) => name === 'telemetry.failed');
     expect(failed.map(({ data }) => (data as () => unknown)())).toEqual([
       { block: 'Route(my-route)', name: 'order', error: { message: 'no such header' } },
       { block: 'HttpListener(my-listener)', name: 'client', error: { message: 'no such header' } },
     ]);
-    expect(telemetry.values('tessere.traced.failures').map(({ attributes }) => attributes)).toEqual([
-      { 'tessere.block.type': 'Route', 'tessere.block.id': 'my-route', 'tessere.traced.name': 'order' },
-      { 'tessere.block.type': 'HttpListener', 'tessere.block.id': 'my-listener', 'tessere.traced.name': 'client' },
-      { 'tessere.block.type': 'Route', 'tessere.block.id': 'my-route', 'tessere.traced.name': 'order' },
-      { 'tessere.block.type': 'HttpListener', 'tessere.block.id': 'my-listener', 'tessere.traced.name': 'client' },
+    expect(telemetry.values('tessere.telemetry.failures').map(({ attributes }) => attributes)).toEqual([
+      { 'tessere.block.type': 'Route', 'tessere.block.id': 'my-route', 'tessere.telemetry_name': 'order' },
+      { 'tessere.block.type': 'HttpListener', 'tessere.block.id': 'my-listener', 'tessere.telemetry_name': 'client' },
+      { 'tessere.block.type': 'Route', 'tessere.block.id': 'my-route', 'tessere.telemetry_name': 'order' },
+      { 'tessere.block.type': 'HttpListener', 'tessere.block.id': 'my-listener', 'tessere.telemetry_name': 'client' },
     ]);
     expect(telemetry.spans.every(({ failure }) => failure === undefined)).toBe(true);
   });
 
-  it('evaluates no map while telemetry is off (OBS-006)', async () => {
+  it('evaluates no Telemetry while telemetry is off (OBS-006)', async () => {
     const telemetry = new RecordingTelemetry(false);
     let evaluated = 0;
     const counting = resolver(() => {
@@ -3575,7 +3563,7 @@ describe('conditions (OBS-014)', () => {
       body: JSON.stringify({ n: 3 }),
     });
 
-  it("captures what a responder's condition read under 'always', masked as the listener's traced values are", async () => {
+  it("captures what a responder's condition read under 'always', masked as the listener's Telemetry values are", async () => {
     const telemetry = new RecordingTelemetry(true, { capture: ['conditions'], when: 'always' });
     const condition = reads(
       'workflow.id',

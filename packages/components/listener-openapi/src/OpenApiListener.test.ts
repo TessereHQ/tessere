@@ -83,7 +83,7 @@ function resolver(read: Read): IResolver {
   return { resolve: (context) => Promise.resolve(read(context)) };
 }
 
-// A resolver that says what it reads, as the builder's do, for a traced map,
+// A resolver that says what it reads, as the builder's do, for a Telemetry value,
 // whose mask records one that doesn't say as REDACTED.
 function reading(reads: readonly string[], read: Read): IResolver {
   return { ...resolver(read), reads, readsComplete: true };
@@ -295,7 +295,7 @@ function listenerOf(
     responders?: HttpResponder[];
     handlers?: Handler[];
     session?: IResolver;
-    traced?: readonly string[] | Readonly<Record<string, IResolver>>;
+    traced?: Readonly<Record<string, IResolver>>;
     telemetry?: ITelemetry;
     debug?: IDebugger;
     source?: SourceLocation;
@@ -333,7 +333,7 @@ async function serve(
     handlers?: Handler[];
     workflow?: (id: string, params: WorkflowRequest) => unknown;
     session?: IResolver;
-    traced?: readonly string[] | Readonly<Record<string, IResolver>>;
+    traced?: Readonly<Record<string, IResolver>>;
     telemetry?: ITelemetry;
     debug?: IDebugger;
     source?: SourceLocation;
@@ -1255,8 +1255,8 @@ describe('telemetry (OBS-003, OBS-011)', () => {
   });
 });
 
-describe('session values on spans (LSN-011)', () => {
-  it('puts the session values traced names on the span, and only those', async () => {
+describe('the session on spans (LSN-011)', () => {
+  it("gives the span the session's id, and leaves its values to the provider (OBS-017)", async () => {
     const telemetry = new RecordingTelemetry();
     const session = resolver(({ request }) => ({
       correlationId: (request as { headers: Record<string, string> }).headers['x-correlation-id'],
@@ -1264,13 +1264,13 @@ describe('session values on spans (LSN-011)', () => {
     }));
     const { url } = await serve(ordersSpec(), ordersRoutes(), {
       session,
-      traced: ['correlationId'],
       telemetry: telemetry.handle('OpenApiListener', 'orders-api'),
     });
     expect((await postOrder(url, ORDER, { 'x-correlation-id': 'c-1' })).status).toBe(201);
 
     const [span] = telemetry.spans;
-    expect(span?.attributes).toMatchObject({ 'tessere.session.id': 's1', 'tessere.session.correlationId': 'c-1' });
+    expect(span?.attributes).toMatchObject({ 'tessere.session.id': 's1' });
+    expect(span?.attributes).not.toHaveProperty(['tessere.session.correlationId']);
     expect(span?.attributes).not.toHaveProperty(['tessere.session.customer']);
   });
 });
@@ -1315,7 +1315,7 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
     });
   });
 
-  it("puts the values of the listener's map and of a route's on their spans, the route's from the request as the document's check gives it", async () => {
+  it("puts the values of the listener's Telemetry and of a route's on their spans, the route's from the request as the document's check gives it", async () => {
     const telemetry = new RecordingTelemetry();
     const [, getOrder] = ordersRoutes();
     const routes = [
@@ -1337,12 +1337,12 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
     expect((await fetch(`${url}/orders/7`)).status).toBe(200);
 
     expect(telemetry.spans[0]?.attributes).toMatchObject({
-      'tessere.traced.requestId': 'r-1',
-      'tessere.traced.path': '/orders/7',
+      'tessere.telemetry.requestId': 'r-1',
+      'tessere.telemetry.path': '/orders/7',
     });
     // The document's check converts the path parameter to its integer.
-    expect(telemetry.named('Route(get-order)')[0]?.attributes).toMatchObject({ 'tessere.traced.order': 7 });
-    expect(events.emitted.map(({ name }) => name)).not.toContain('traced.failed');
+    expect(telemetry.named('Route(get-order)')[0]?.attributes).toMatchObject({ 'tessere.telemetry.order': 7 });
+    expect(events.emitted.map(({ name }) => name)).not.toContain('telemetry.failed');
   });
 
   it("records a route's value that reads a cookie, or all of them, which the document's check parsed, as REDACTED", async () => {
@@ -1363,9 +1363,9 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
     expect((await fetch(`${url}/orders/7`, { headers: { cookie: 'session=s3cret' } })).status).toBe(200);
 
     expect(telemetry.named('Route(get-order)')[0]?.attributes).toMatchObject({
-      'tessere.traced.sid': 'REDACTED',
-      'tessere.traced.all': 'REDACTED',
-      'tessere.traced.order': 7,
+      'tessere.telemetry.sid': 'REDACTED',
+      'tessere.telemetry.all': 'REDACTED',
+      'tessere.telemetry.order': 7,
     });
     expect(JSON.stringify(telemetry.spans)).not.toContain('s3cret');
   });
@@ -1385,10 +1385,10 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
     await fetch(`${url}/orders/7?api_key=s3cret&verbose=1`);
 
     expect(telemetry.spans[0]?.attributes).toMatchObject({
-      'tessere.traced.token': 'REDACTED',
-      'tessere.traced.all': 'REDACTED',
-      'tessere.traced.section': 'REDACTED',
-      'tessere.traced.verbose': '1',
+      'tessere.telemetry.token': 'REDACTED',
+      'tessere.telemetry.all': 'REDACTED',
+      'tessere.telemetry.section': 'REDACTED',
+      'tessere.telemetry.verbose': '1',
     });
   });
 });

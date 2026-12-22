@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from '@jest/globals';
+import { completeManifest } from '@tessere/manifest';
 import type { Manifest, ManifestSchema, ManifestType } from '@tessere/manifest';
 import type { ScriptDefinition } from './Definitions';
 import { LanguageService } from './LanguageService';
@@ -217,6 +218,31 @@ describe('completing an entry', () => {
     expect(await complete('Service\n  Unknown\n    |')).toEqual([]);
     expect(await complete('Service\n  name = {{\n    |\n  }}')).toEqual([]);
     expect(await complete('Service\n  /*\n  |\n  */')).toEqual([]);
+  });
+});
+
+describe('completing Telemetry (CORE-056)', () => {
+  // The distribution's manifest as a reader completes it, whose workflows
+  // are marked span.
+  const marked = completeManifest(
+    {
+      types: {
+        ...manifest.types,
+        Workflow: { ...manifest.types.Workflow, span: { scope: ['params'] } } as ManifestType,
+      },
+    },
+    '@acme/web',
+  );
+  const traced = new LanguageService({ components: [{ package: '@acme/web', manifest: marked }], roots: ['Service'] });
+
+  it('offers it as a data child where a type is marked span, with its description, and not elsewhere', async () => {
+    const completions = await traced.complete('Service\n  Workflow(w)\n    ', { line: 2, column: 4 });
+    expect(labels(completions)).toEqual(['description', 'Telemetry']);
+    expect(find(completions, 'Telemetry')).toMatchObject({ insert: 'Telemetry\n  $1' });
+    expect(find(completions, 'Telemetry').documentation()).toContain('tessere.telemetry.<name>');
+    expect(labels(await traced.complete('Service\n  HttpListener(api)\n    ', { line: 2, column: 4 }))).not.toContain(
+      'Telemetry',
+    );
   });
 });
 

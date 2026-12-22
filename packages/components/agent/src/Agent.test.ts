@@ -1742,7 +1742,7 @@ describe('debug points (DBG-011)', () => {
   });
 });
 
-describe('capture and traced values (OBS-013 to OBS-016)', () => {
+describe('capture and Telemetry values (OBS-013 to OBS-016)', () => {
   const card: Schema = { type: 'string', sensitive: true };
   // An agent's parameters with a sensitive card, and an answer with a
   // sensitive token.
@@ -1819,7 +1819,7 @@ describe('capture and traced values (OBS-013 to OBS-016)', () => {
     }
   });
 
-  it('records its traced values once a run is done, reading params and result, masked where they read what is sensitive', async () => {
+  it('records its Telemetry values once a run is done, reading params and result, masked where they read what is sensitive', async () => {
     const telemetry = new RecordingTelemetry();
     const traced = {
       order: reading(['params.order'], ({ params }) => (params as { order: string }).order),
@@ -1831,31 +1831,31 @@ describe('capture and traced values (OBS-013 to OBS-016)', () => {
     await agent(model, { telemetry, params: paying, result: paid, traced }).run({ order: 'o-1', card: '4111' }, {});
 
     expect(telemetry.spans[0]?.attributes).toMatchObject({
-      'tessere.traced.order': 'o-1',
-      'tessere.traced.card': SENSITIVE_MASK,
-      'tessere.traced.answer': 'Paid',
-      'tessere.traced.token': SENSITIVE_MASK,
+      'tessere.telemetry.order': 'o-1',
+      'tessere.telemetry.card': SENSITIVE_MASK,
+      'tessere.telemetry.answer': 'Paid',
+      'tessere.telemetry.token': SENSITIVE_MASK,
     });
   });
 
-  it('masks a traced value that reads a text answer when a tool returns what is sensitive, which the model may repeat', async () => {
+  it('masks a Telemetry value that reads a text answer when a tool returns what is sensitive, which the model may repeat', async () => {
     const telemetry = new RecordingTelemetry();
     const traced = { said: reading(['result'], ({ result }) => result) };
     const model = scripted({ calls: [call('charge', { order: 'o-1', card: '4111' })] }, { text: 'Charged 4111' });
     const run = agent(model, { telemetry, params: undefined, result: undefined, tools: [charging(telemetry)], traced });
     expect(run.getSignature().holdsSensitive).toBe(true);
     await run.run({}, {});
-    expect(telemetry.named('Agent(@shipping-assistant)')[0]?.attributes['tessere.traced.said']).toBe(SENSITIVE_MASK);
+    expect(telemetry.named('Agent(@shipping-assistant)')[0]?.attributes['tessere.telemetry.said']).toBe(SENSITIVE_MASK);
 
     // Without anything sensitive, the answer is recorded.
     const plain = new RecordingTelemetry();
     const open = agent(scripted({ text: 'Hello' }), { telemetry: plain, params: undefined, result: undefined, traced });
     expect(open.getSignature().holdsSensitive).toBe(false);
     await open.run({}, {});
-    expect(plain.spans[0]?.attributes['tessere.traced.said']).toBe('Hello');
+    expect(plain.spans[0]?.attributes['tessere.telemetry.said']).toBe('Hello');
   });
 
-  it('evaluates no traced value for refused params, nor while telemetry is off, and warns once of one that fails', async () => {
+  it('evaluates no Telemetry value for refused params, nor while telemetry is off, and warns once of one that fails', async () => {
     const events = new Events();
     const telemetry = new RecordingTelemetry();
     const traced = { token: reading(['result.token'], ({ result }) => (result as { token: string }).token) };
@@ -1867,14 +1867,14 @@ describe('capture and traced values (OBS-013 to OBS-016)', () => {
       traced,
     });
     await expect(pay.run({ card: 1 }, {})).rejects.toBeInstanceOf(WorkflowParamsError);
-    expect(events.named('traced.failed')).toEqual([]);
+    expect(events.named('telemetry.failed')).toEqual([]);
     // The run fails, without an answer, so result is undefined, twice: told once.
     await expect(pay.run({ order: 'o-1', card: '4111' }, {})).rejects.toBeInstanceOf(WorkflowResultError);
     await expect(pay.run({ order: 'o-1', card: '4111' }, {})).rejects.toBeInstanceOf(WorkflowResultError);
-    expect(events.named('traced.failed').map(({ data }) => data)).toEqual([
+    expect(events.named('telemetry.failed').map(({ data }) => data)).toEqual([
       expect.objectContaining({ block: 'Agent(@shipping-assistant)', name: 'token' }),
     ]);
-    expect(telemetry.values('tessere.traced.failures')).toHaveLength(2);
+    expect(telemetry.values('tessere.telemetry.failures')).toHaveLength(2);
 
     let evaluated = 0;
     const off = new RecordingTelemetry(false);

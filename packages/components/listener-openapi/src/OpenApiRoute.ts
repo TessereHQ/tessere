@@ -16,8 +16,8 @@ export class OpenApiRoute {
    *   (LHTTP-012).
    * @param source Where the route is written, which the debug points of the
    *   requests it takes are at (`$source`).
-   * @param traced Its `traced` map: values, by name, that the span of each
-   *   request it takes records as `tessere.traced.<name>` (OBS-013).
+   * @param traced Its `Telemetry`: values, by name, that the span of each
+   *   request it takes records as `tessere.telemetry.<name>` (OBS-013).
    */
   constructor(
     private readonly id: string,
@@ -40,7 +40,7 @@ export class OpenApiRoute {
     return this.operation ?? this.id;
   }
 
-  /** Its `traced` map, if it has one (OBS-013). */
+  /** Its `Telemetry`, if it has one (OBS-013). */
   getTraced(): Readonly<Record<string, IResolver>> | undefined {
     return this.traced;
   }

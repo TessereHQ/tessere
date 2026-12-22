@@ -17,8 +17,8 @@ export const TYPE = 'AgentStep';
 export class AgentStep extends AbstractStep {
   /**
    * @param params Produces the agent's parameters. Undefined for none.
-   * @param traced Values, by name, that the step's span records once it is
-   *   done (OBS-013), which the workflow's runner evaluates, with the step's
+   * @param traced Its `Telemetry`: values, by name, that the step's span
+   *   records once it is done (OBS-013), which the workflow's runner evaluates, with the step's
    *   value under its id, as the steps after it read it. Undefined for none.
    */
   constructor(

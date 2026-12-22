@@ -649,13 +649,12 @@ Service
       correlationId = {{ request.headers['x-request-id'] }}
       traceId = {{ util.uuid() }}
 
-    // The session's values that also go on the span of each request, as
-    // tessere.session.<name> beside tessere.session.id, while the
-    // distribution's telemetry is on, so that a trace backend finds a
-    // request's trace by its correlation id. Without traced, a span holds
-    // only the session's id. Name only what a trace is found by: a session's
-    // values may be personal data.
-    traced = ["correlationId"]
+    // While the distribution's telemetry is on, every span of the request's
+    // run carries the session's values, as tessere.session.<name> beside
+    // tessere.session.id, and so does every record that the OpenTelemetrySink
+    // exports, so that a trace backend finds a request's trace by its
+    // correlation id. A session's values may be personal data, and leave the
+    // process: keep credentials out of the session.
 
     // A list of handlers that are inert unless they are referrenced specifically
     // inside the route handlers. For this reason, handlers defined at a listener 

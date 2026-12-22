@@ -109,8 +109,8 @@ Service
         include = ["find-disease"]
         prefix = "herbarium_"
 
-    // On the span of each run, as tessere.traced.<name>. A run that failed has no result.
-    traced
+    // On the span of each run, as tessere.telemetry.<name>. A run that failed has no result.
+    Telemetry
       plant = {{ result?.plant }}
 
   Workflow(find-care)
@@ -191,7 +191,7 @@ Service
         Result
           about: "plant" | "bill" | "other"
         // A step reads its own value under its id.
-        traced
+        Telemetry
           about = {{ state.topic?.about }}
 
       HaltStep(passed_on)

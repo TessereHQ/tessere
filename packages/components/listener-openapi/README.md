@@ -18,7 +18,7 @@ Requires Node.js 24 or later.
 
 ## Usage
 
-An `OpenApiListener` reads an OpenAPI 3.0 or 3.1 document, a file of the project, and its routes implement the document's operations, each by its `operationId`. A route's method and path are the document's, so they aren't written again. Everything else is written as in an [`HttpListener`](../listener-http/README.md), which the OpenAPI listener runs: `Session` and `traced`, `Handlers`, `Responders`, a route's handlers and their responders, aliases, `store` and streaming.
+An `OpenApiListener` reads an OpenAPI 3.0 or 3.1 document, a file of the project, and its routes implement the document's operations, each by its `operationId`. A route's method and path are the document's, so they aren't written again. Everything else is written as in an [`HttpListener`](../listener-http/README.md), which the OpenAPI listener runs: `Session` and `Telemetry`, `Handlers`, `Responders`, a route's handlers and their responders, aliases, `store` and streaming.
 
 ```text
 OpenApiListener(api)

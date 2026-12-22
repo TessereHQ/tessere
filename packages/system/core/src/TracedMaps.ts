@@ -5,8 +5,10 @@ import { traced } from './Telemetry';
 import { readsCredentialHeader, readsCredentials, readsRedactedQueryParameter, REDACTED } from './TelemetryCapture';
 
 /**
- * A block whose `traced` map its span records (OBS-013), such as a workflow,
- * a step, a listener or a route.
+ * A block whose `Telemetry` its span records (OBS-013), such as a workflow,
+ * a step, a listener or a route. Its values are those its type's constructor
+ * receives under the key its `construct.args` give, `traced: Telemetry` by
+ * convention (CORE-056), hence the names of this module.
  */
 export type TracedBlock = {
   /** What the block is, by which its failures are told once, such as its instance. */
@@ -17,12 +19,12 @@ export type TracedBlock = {
   readonly id?: string | undefined;
   /** It, as its span is named, such as `Route(order)` or `Workflow(@order)`. */
   readonly name: string;
-  /** Its map: what each name's value is resolved from. */
+  /** Its `Telemetry`: what each name's value is resolved from. */
   readonly traced: Readonly<Record<string, IResolver>>;
 };
 
 /**
- * What a component's `traced.failed` event says, a `warn` that its manifest
+ * What a component's `telemetry.failed` event says, a `warn` that its manifest
  * declares: the block, as its span is named, the name of the value, where
  * its expression is in the script, as `file:line:column`, counted from one,
  * and the error's message.
@@ -37,9 +39,9 @@ export type TracedFailure = {
 /** How a component's `TracedMaps` reports and masks. */
 export type TracedMapsOptions<B extends TracedBlock> = {
   /**
-   * Emits the component's `traced.failed` event with what the function gives,
-   * the first time a block's value fails, such as
-   * `(data) => events.emit('traced.failed', data)`.
+   * Emits the component's `telemetry.failed` event with what the function
+   * gives, the first time a block's value fails, such as
+   * `(data) => events.emit('telemetry.failed', data)`.
    */
   readonly failed: (data: () => TracedFailure) => void;
   /**
@@ -54,18 +56,18 @@ export type TracedMapsOptions<B extends TracedBlock> = {
 };
 
 /**
- * Evaluates the `traced` maps of a component's blocks for their spans
+ * Evaluates the `Telemetry` of a component's blocks for their spans
  * (OBS-013), the same way for every component: once the block's work is
  * done, only while its span is recording, so that nothing is evaluated while
  * telemetry is off or the trace isn't sampled (OBS-006). A component makes
- * one, with its handle, and calls `record` for each block with a map, in the
+ * one, with its handle, and calls `record` for each block with values, in the
  * block's scope, before the block's span ends.
  *
  * A value that is undefined or null adds nothing. One whose expression the
  * component's `mask` says must not be recorded is given as that mask, whole.
  * An expression that fails gives nothing, never fails the block, is counted
- * in `tessere.traced.failures`, by `tessere.block.type`, `tessere.block.id`
- * and `tessere.traced.name`, every time, and is reported through `failed`
+ * in `tessere.telemetry.failures`, by `tessere.block.type`,
+ * `tessere.block.id` and `tessere.telemetry_name`, every time, and is reported through `failed`
  * the first time it fails in its block, with where it is in the script.
  */
 export class TracedMaps<B extends TracedBlock = TracedBlock> {
@@ -79,14 +81,14 @@ export class TracedMaps<B extends TracedBlock = TracedBlock> {
     telemetry: ITelemetry,
     private readonly options: TracedMapsOptions<B>,
   ) {
-    this.failures = telemetry.counter('tessere.traced.failures', {
-      description: "The values of blocks' traced maps that couldn't be evaluated",
+    this.failures = telemetry.counter('tessere.telemetry.failures', {
+      description: "The values of blocks' Telemetry that couldn't be evaluated",
       unit: '{failure}',
     });
   }
 
   /**
-   * Evaluates a block's map, in `context`, which is what its expressions
+   * Evaluates a block's values, in `context`, which is what its expressions
    * read, and gives its span the values, once the block's work is done. It
    * does nothing for a span that isn't recording, and never throws.
    */
@@ -115,7 +117,9 @@ export class TracedMaps<B extends TracedBlock = TracedBlock> {
     const attributes: TelemetryAttributes = {
       'tessere.block.type': block.type,
       ...(block.id === undefined || block.id === '' ? {} : { 'tessere.block.id': block.id }),
-      'tessere.traced.name': name,
+      // Outside tessere.telemetry.*, where a value of a block could have
+      // the name `name`.
+      'tessere.telemetry_name': name,
     };
     this.failures.add(1, attributes);
     let names = this.warned.get(block.key);
@@ -157,7 +161,7 @@ function placeOf({ file, line, column }: SourceLocation): string {
 }
 
 /**
- * The mask of a listener's `traced` maps (OBS-012): `REDACTED` for an
+ * The mask of the `Telemetry` of a listener's blocks (OBS-012): `REDACTED` for an
  * expression that reads a header of OBS-012, or all of the headers, at one of
  * `headers`, such as `request.headers`, as `readsCredentialHeader` tells, a
  * query parameter of OBS-012, or all of the query, at one of `query`, such

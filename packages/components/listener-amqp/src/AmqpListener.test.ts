@@ -255,7 +255,7 @@ function listener(
   config: Partial<Config> = {},
   routes = [route('placed', { condition: ofSubject('OrderPlaced') })],
   session?: IResolver,
-  traced?: readonly string[] | Readonly<Record<string, IResolver>>,
+  traced?: Readonly<Record<string, IResolver>>,
 ) {
   const made = new AmqpListener('shop', { brokers: 'rabbit:5672', ...config }, logs, events, {
     description: "The shop's orders",
@@ -482,7 +482,7 @@ describe('AmqpListener', () => {
     await shop.stop();
   });
 
-  it('puts the session values traced names on the span, and only those (LSN-011)', async () => {
+  it("puts the session's id on the span, and none of its values, which the engine gives every span (LSN-011)", async () => {
     const session: IResolver = {
       resolve: (values) =>
         Promise.resolve({
@@ -490,17 +490,15 @@ describe('AmqpListener', () => {
           customer: 'Ada',
         }),
     };
-    const shop = listener(undefined, undefined, session, ['correlationId']);
+    const shop = listener(undefined, undefined, session);
     await shop.start(contextOf(resolverOf().resolve));
     const delivery = deliver(message('m-7', { orderId: 'o-7' }, { correlationId: 'c-1' }));
     await until(() => delivery.settled.length === 1);
 
     const [span] = telemetry.named('AmqpListener(shop)');
-    expect(span?.attributes).toMatchObject({ 'tessere.session.id': 's1', 'tessere.session.correlationId': 'c-1' });
+    expect(span?.attributes).toMatchObject({ 'tessere.session.id': 's1' });
+    expect(span?.attributes).not.toHaveProperty(['tessere.session.correlationId']);
     expect(span?.attributes).not.toHaveProperty(['tessere.session.customer']);
-    expect(telemetry.measurements.flatMap(({ attributes }) => Object.keys(attributes))).not.toContain(
-      'tessere.session.correlationId',
-    );
     await shop.stop();
   });
 
@@ -1208,7 +1206,7 @@ describe('debug points (DBG-011)', () => {
   });
 });
 
-// A resolver of a traced map, which says what it reads, as the builder's do.
+// A resolver of a Telemetry, which says what it reads, as the builder's do.
 function tracing(read: (context: ExecutionValues) => unknown, reads?: readonly string[]): IResolver {
   return {
     resolve: (context) => Promise.resolve(read(context)),
@@ -1395,7 +1393,7 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
     }
   });
 
-  it("puts the values of the listener's map on its span, from the message and the session, and of a route's on the route's span", async () => {
+  it("puts the values of the listener's Telemetry on its span, from the message and the session, and of a route's on the route's span", async () => {
     const session: IResolver = { resolve: () => Promise.resolve({ correlationId: 'c-1' }) };
     const shop = listener(
       {},
@@ -1428,36 +1426,23 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
 
     const [taken, unmatched] = telemetry.named('AmqpListener(shop)');
     expect(taken?.attributes).toMatchObject({
-      'tessere.traced.subject': 'OrderPlaced',
-      'tessere.traced.correlationId': 'c-1',
-      'tessere.traced.keys': 'config,message,session',
+      'tessere.telemetry.subject': 'OrderPlaced',
+      'tessere.telemetry.correlationId': 'c-1',
+      'tessere.telemetry.keys': 'config,message,session',
     });
-    // No list, so no session values but its id.
-    expect(taken?.attributes).not.toHaveProperty(['tessere.session.correlationId']);
     expect(telemetry.named('Route(placed)')[0]?.attributes).toMatchObject({
-      'tessere.traced.order': 'o-7',
-      'tessere.traced.status': 'fulfilled',
-      'tessere.traced.keys': 'config,message,session,vars,workflow',
+      'tessere.telemetry.order': 'o-7',
+      'tessere.telemetry.status': 'fulfilled',
+      'tessere.telemetry.keys': 'config,message,session,vars,workflow',
     });
     // A message no route takes has the listener's values, and its route,
     // whose condition is false, none.
-    expect(unmatched?.attributes['tessere.traced.subject']).toBe('OrderShipped');
-    expect(Object.keys(telemetry.named('Route(placed)')[1]?.attributes ?? {})).not.toContain('tessere.traced.order');
-    expect(events.names()).not.toContain('traced.failed');
+    expect(unmatched?.attributes['tessere.telemetry.subject']).toBe('OrderShipped');
+    expect(Object.keys(telemetry.named('Route(placed)')[1]?.attributes ?? {})).not.toContain('tessere.telemetry.order');
+    expect(events.names()).not.toContain('telemetry.failed');
   });
 
-  it('keeps putting the session values that a list names on the span, as tessere.session.<name> (LSN-011)', async () => {
-    const session: IResolver = { resolve: () => Promise.resolve({ correlationId: 'c-1' }) };
-    await listener({}, [route('placed')], session, ['correlationId']).inject(contextOf(resolverOf().resolve), {
-      address: '/queues/orders',
-      value: { orderId: 'o-7' },
-    });
-    const attributes = telemetry.spans[0]?.attributes ?? {};
-    expect(attributes['tessere.session.correlationId']).toBe('c-1');
-    expect(Object.keys(attributes).some((name) => name.startsWith('tessere.traced.'))).toBe(false);
-  });
-
-  it('records an application property that holds credentials, or all of them, that a value of a map reads as REDACTED', async () => {
+  it('records an application property that holds credentials, or all of them, that a value of a Telemetry reads as REDACTED', async () => {
     const property = (name: string) =>
       tracing(
         ({ message }) => (message as { properties: Record<string, unknown> }).properties[name],
@@ -1474,9 +1459,9 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
     });
 
     expect(telemetry.spans[0]?.attributes).toMatchObject({
-      'tessere.traced.auth': 'REDACTED',
-      'tessere.traced.all': 'REDACTED',
-      'tessere.traced.client': 'shop',
+      'tessere.telemetry.auth': 'REDACTED',
+      'tessere.telemetry.all': 'REDACTED',
+      'tessere.telemetry.client': 'shop',
     });
   });
 
@@ -1494,15 +1479,15 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
     }
 
     // Its data is built only if the event is written.
-    expect(events.data('traced.failed').map((data) => (data as unknown as () => unknown)())).toEqual([
+    expect(events.data('telemetry.failed').map((data) => (data as unknown as () => unknown)())).toEqual([
       { block: 'Route(placed)', name: 'order', error: { message: 'no such property' } },
       { block: 'AmqpListener(shop)', name: 'client', error: { message: 'no such property' } },
     ]);
-    expect(telemetry.values('tessere.traced.failures')).toHaveLength(4);
+    expect(telemetry.values('tessere.telemetry.failures')).toHaveLength(4);
     expect(telemetry.spans.every(({ failure }) => failure === undefined)).toBe(true);
   });
 
-  it('evaluates no map while telemetry is off (OBS-006)', async () => {
+  it('evaluates no Telemetry while telemetry is off (OBS-006)', async () => {
     telemetry = new RecordingTelemetry(false);
     let evaluated = 0;
     const counting = tracing(() => {

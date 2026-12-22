@@ -326,7 +326,7 @@ function listener(
   config: Partial<Config> = {},
   routes = [route('placed', { condition: ofType('OrderPlaced') })],
   session?: IResolver,
-  traced?: readonly string[] | Readonly<Record<string, IResolver>>,
+  traced?: Readonly<Record<string, IResolver>>,
 ) {
   const made = new KafkaListener('shop', { brokers: 'kafka:9092', groupId: 'fulfilment', ...config }, logs, events, {
     description: "The shop's orders",
@@ -614,7 +614,7 @@ describe('KafkaListener', () => {
     await shop.stop();
   });
 
-  it('puts the session values traced names on the span, and only those (LSN-011)', async () => {
+  it("puts the session's id on the span, and none of its values, which the engine gives every span (LSN-011)", async () => {
     const session: IResolver = {
       resolve: (values) =>
         Promise.resolve({
@@ -622,17 +622,15 @@ describe('KafkaListener', () => {
           customer: 'Ada',
         }),
     };
-    const shop = listener({}, undefined, session, ['correlationId']);
+    const shop = listener({}, undefined, session);
     await shop.start(contextOf(resolverOf().resolve));
     handlers().message(message(0, 7, { orderId: 'o-7' }, { type: 'OrderPlaced', 'correlation-id': 'c-1' }));
     await until(() => events.names().includes('message.completed'));
 
     const [span] = telemetry.named('KafkaListener(shop)');
-    expect(span?.attributes).toMatchObject({ 'tessere.session.id': 's1', 'tessere.session.correlationId': 'c-1' });
+    expect(span?.attributes).toMatchObject({ 'tessere.session.id': 's1' });
+    expect(span?.attributes).not.toHaveProperty(['tessere.session.correlationId']);
     expect(span?.attributes).not.toHaveProperty(['tessere.session.customer']);
-    expect(telemetry.measurements.flatMap(({ attributes }) => Object.keys(attributes))).not.toContain(
-      'tessere.session.correlationId',
-    );
     await shop.stop();
   });
 
@@ -1756,7 +1754,7 @@ describe('debug points (DBG-011)', () => {
   });
 });
 
-// A resolver of a traced map, which says what it reads, as the builder's do.
+// A resolver of a Telemetry, which says what it reads, as the builder's do.
 function tracing(read: (context: ExecutionValues) => unknown, reads?: readonly string[]): IResolver {
   return {
     resolve: (context) => Promise.resolve(read(context)),
@@ -1947,7 +1945,7 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
     });
   });
 
-  it("puts the values of the listener's map on its span, from the message and the session, and of a route's on the route's span", async () => {
+  it("puts the values of the listener's Telemetry on its span, from the message and the session, and of a route's on the route's span", async () => {
     const session: IResolver = { resolve: () => Promise.resolve({ correlationId: 'c-1' }) };
     const shop = listener(
       {},
@@ -1983,25 +1981,23 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
 
     const [taken, skipped] = telemetry.named('KafkaListener(shop)');
     expect(taken?.attributes).toMatchObject({
-      'tessere.traced.type': 'OrderPlaced',
-      'tessere.traced.correlationId': 'c-1',
-      'tessere.traced.keys': 'config,message,session',
+      'tessere.telemetry.type': 'OrderPlaced',
+      'tessere.telemetry.correlationId': 'c-1',
+      'tessere.telemetry.keys': 'config,message,session',
     });
-    // No list, so no session values but its id.
-    expect(taken?.attributes).not.toHaveProperty(['tessere.session.correlationId']);
     expect(telemetry.named('Route(placed)')[0]?.attributes).toMatchObject({
-      'tessere.traced.order': 'o-7',
-      'tessere.traced.status': 'fulfilled',
-      'tessere.traced.keys': 'config,message,session,vars,workflow',
+      'tessere.telemetry.order': 'o-7',
+      'tessere.telemetry.status': 'fulfilled',
+      'tessere.telemetry.keys': 'config,message,session,vars,workflow',
     });
     // A message no route takes has the listener's values, and its route,
     // whose condition is false, none.
-    expect(skipped?.attributes['tessere.traced.type']).toBe('OrderShipped');
-    expect(Object.keys(telemetry.named('Route(placed)')[1]?.attributes ?? {})).not.toContain('tessere.traced.order');
-    expect(events.names()).not.toContain('traced.failed');
+    expect(skipped?.attributes['tessere.telemetry.type']).toBe('OrderShipped');
+    expect(Object.keys(telemetry.named('Route(placed)')[1]?.attributes ?? {})).not.toContain('tessere.telemetry.order');
+    expect(events.names()).not.toContain('telemetry.failed');
   });
 
-  it('records a header that holds credentials, or all of them, that a value of a map reads as REDACTED', async () => {
+  it('records a header that holds credentials, or all of them, that a value of a Telemetry reads as REDACTED', async () => {
     const header = (name: string) =>
       tracing(
         ({ message }) => (message as { headers: Record<string, string> }).headers[name],
@@ -2018,13 +2014,13 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
     });
 
     expect(telemetry.spans[0]?.attributes).toMatchObject({
-      'tessere.traced.auth': 'REDACTED',
-      'tessere.traced.all': 'REDACTED',
-      'tessere.traced.client': 'shop',
+      'tessere.telemetry.auth': 'REDACTED',
+      'tessere.telemetry.all': 'REDACTED',
+      'tessere.telemetry.client': 'shop',
     });
   });
 
-  it("records as ‹sensitive› what a route's map reads of the result that the Result of what it calls marks sensitive (OBS-013)", async () => {
+  it("records as ‹sensitive› what a route's Telemetry reads of the result that the Result of what it calls marks sensitive (OBS-013)", async () => {
     const result = {
       type: 'object' as const,
       properties: [
@@ -2064,8 +2060,11 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
     }
 
     const [placed] = telemetry.named('Route(placed)');
-    expect(placed?.attributes).toMatchObject({ 'tessere.traced.card': '‹sensitive›', 'tessere.traced.status': 'paid' });
-    expect(telemetry.named('Route(asked)')[0]?.attributes['tessere.traced.card']).toBe('‹sensitive›');
+    expect(placed?.attributes).toMatchObject({
+      'tessere.telemetry.card': '‹sensitive›',
+      'tessere.telemetry.status': 'paid',
+    });
+    expect(telemetry.named('Route(asked)')[0]?.attributes['tessere.telemetry.card']).toBe('‹sensitive›');
   });
 
   it('records nothing for a value that fails, fails nothing, and reports it once for each block and name', async () => {
@@ -2082,15 +2081,15 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
     }
 
     // Its data is built only if the event is written.
-    expect(events.data('traced.failed').map((data) => (data as unknown as () => unknown)())).toEqual([
+    expect(events.data('telemetry.failed').map((data) => (data as unknown as () => unknown)())).toEqual([
       { block: 'Route(placed)', name: 'order', error: { message: 'no such header' } },
       { block: 'KafkaListener(shop)', name: 'client', error: { message: 'no such header' } },
     ]);
-    expect(telemetry.values('tessere.traced.failures')).toHaveLength(4);
+    expect(telemetry.values('tessere.telemetry.failures')).toHaveLength(4);
     expect(telemetry.spans.every(({ failure }) => failure === undefined)).toBe(true);
   });
 
-  it('evaluates no map while telemetry is off (OBS-006)', async () => {
+  it('evaluates no Telemetry while telemetry is off (OBS-006)', async () => {
     telemetry = new RecordingTelemetry(false);
     let evaluated = 0;
     const counting = tracing(() => {

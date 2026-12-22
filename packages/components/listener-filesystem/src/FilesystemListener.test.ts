@@ -234,7 +234,7 @@ function listenerOf(
     enabled?: boolean;
     config?: Partial<FilesystemListenerConfig>;
     session?: IResolver;
-    traced?: readonly string[] | Readonly<Record<string, IResolver>>;
+    traced?: Readonly<Record<string, IResolver>>;
     telemetry?: ITelemetry;
     debug?: IDebugger;
     source?: SourceLocation;
@@ -874,7 +874,7 @@ describe('telemetry (OBS-003, OBS-004, OBS-011)', () => {
     ]);
   });
 
-  it('puts the session values traced names on the span, and only those (LSN-011)', async () => {
+  it("puts the session's id on the span, and none of its values, which the engine gives every span (LSN-011)", async () => {
     const telemetry = new RecordingTelemetry();
     const { context } = contextOf(resolverOf(() => Promise.resolve('done')).resolve);
     const session: IResolver = {
@@ -883,7 +883,6 @@ describe('telemetry (OBS-003, OBS-004, OBS-011)', () => {
     };
     const { listener, fileWatcher } = listenerOf([watcherOf('orders', ['inbox/*.json'])], {
       session,
-      traced: ['kind'],
       telemetry: telemetry.handle('FilesystemListener', 'inbox'),
     });
     await listener.start(context);
@@ -891,14 +890,11 @@ describe('telemetry (OBS-003, OBS-004, OBS-011)', () => {
     await flush();
 
     const [span, watcher] = telemetry.spans;
-    expect(span?.attributes).toMatchObject({ 'tessere.session.id': 's1', 'tessere.session.kind': '.json' });
-    // The path is a value of the session, which only traced puts on the span.
+    expect(span?.attributes).toMatchObject({ 'tessere.session.id': 's1' });
+    expect(span?.attributes).not.toHaveProperty(['tessere.session.kind']);
     expect(span?.attributes).not.toHaveProperty(['tessere.session.file']);
-    // The session's attributes are the event's, on the listener's span alone.
+    // The session's id is the event's, on the listener's span alone.
     expect(watcher?.attributes).not.toHaveProperty(['tessere.session.id']);
-    expect(telemetry.measurements.flatMap(({ attributes }) => Object.keys(attributes))).not.toContain(
-      'tessere.session.kind',
-    );
   });
 
   it("emits its events in the listener's span, and maps the call's parameters and runs it in the watcher's", async () => {
@@ -1064,7 +1060,7 @@ describe('debug points (DBG-011)', () => {
   });
 });
 
-// A resolver of a traced map.
+// A resolver of a Telemetry.
 function tracing(read: (context: ExecutionValues) => unknown): IResolver {
   return { resolve: (context) => Promise.resolve(read(context)) };
 }
@@ -1149,7 +1145,7 @@ describe('detail in traces (OBS-013, OBS-014)', () => {
     }
   });
 
-  it("puts the values of the listener's map on its span, from the change and the session, and of a watcher's on the watcher's span", async () => {
+  it("puts the values of the listener's Telemetry on its span, from the change and the session, and of a watcher's on the watcher's span", async () => {
     const telemetry = new RecordingTelemetry();
     const { listener, events } = listenerOf(
       [
@@ -1174,32 +1170,15 @@ describe('detail in traces (OBS-013, OBS-014)', () => {
 
     const [span, watcher] = telemetry.spans;
     expect(span?.attributes).toMatchObject({
-      'tessere.traced.kind': '.json',
-      'tessere.traced.batch': 'b-1',
-      'tessere.traced.keys': 'config,file,session',
+      'tessere.telemetry.kind': '.json',
+      'tessere.telemetry.batch': 'b-1',
+      'tessere.telemetry.keys': 'config,file,session',
     });
-    // No list, so no session values but its id.
-    expect(span?.attributes).not.toHaveProperty(['tessere.session.batch']);
     expect(watcher?.attributes).toMatchObject({
-      'tessere.traced.order': 7,
-      'tessere.traced.keys': 'config,file,session,vars,workflow',
+      'tessere.telemetry.order': 7,
+      'tessere.telemetry.keys': 'config,file,session,vars,workflow',
     });
-    expect(events.names()).not.toContain('traced.failed');
-  });
-
-  it('keeps putting the session values that a list names on the span, as tessere.session.<name> (LSN-011)', async () => {
-    const telemetry = new RecordingTelemetry();
-    const { listener } = listenerOf([watcherOf('orders', ['inbox/*.json'])], {
-      session: { resolve: () => Promise.resolve({ batch: 'b-1' }) },
-      traced: ['batch'],
-      telemetry: telemetry.handle('FilesystemListener', 'inbox'),
-    });
-    await listener.inject(contextOf(resolverOf().resolve).context, change);
-
-    expect(telemetry.spans[0]?.attributes).toMatchObject({ 'tessere.session.batch': 'b-1' });
-    expect(Object.keys(telemetry.spans[0]?.attributes ?? {}).some((name) => name.startsWith('tessere.traced.'))).toBe(
-      false,
-    );
+    expect(events.names()).not.toContain('telemetry.failed');
   });
 
   it('records nothing for a value that fails, fails nothing, and reports it once for each block and name', async () => {
@@ -1216,15 +1195,15 @@ describe('detail in traces (OBS-013, OBS-014)', () => {
     }
 
     // Its data is built only if the event is written.
-    expect(events.data('traced.failed').map((data) => (data as unknown as () => unknown)())).toEqual([
+    expect(events.data('telemetry.failed').map((data) => (data as unknown as () => unknown)())).toEqual([
       { block: 'Watcher(orders)', name: 'order', error: { message: 'no such value' } },
       { block: 'FilesystemListener(inbox)', name: 'kind', error: { message: 'no such value' } },
     ]);
-    expect(telemetry.values('tessere.traced.failures')).toHaveLength(4);
+    expect(telemetry.values('tessere.telemetry.failures')).toHaveLength(4);
     expect(telemetry.spans.every(({ failure }) => failure === undefined)).toBe(true);
   });
 
-  it('evaluates no map while telemetry is off (OBS-006)', async () => {
+  it('evaluates no Telemetry while telemetry is off (OBS-006)', async () => {
     const telemetry = new RecordingTelemetry(false);
     let evaluated = 0;
     const counting = tracing(() => {

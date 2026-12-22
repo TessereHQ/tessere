@@ -72,7 +72,7 @@ export function isRedactedQueryParameter(name: string): boolean {
  * header of OBS-012, in any case, or all of an event's headers, or what holds
  * them, such as `request.headers` or `request`, which hold those too. A path
  * stops at the first part known only at run time, so `request.headers[name]`
- * reads `request.headers`. `tessere validate` refuses a `traced` expression
+ * reads `request.headers`. `tessere validate` refuses a `Telemetry` expression
  * that reads one (DSL-140), and a listener records its value as `REDACTED`.
  *
  * @param headers The paths that hold an event's headers by name, such as
@@ -89,7 +89,7 @@ export function readsCredentialHeader(read: string, headers: readonly string[]):
  * event's query, or what holds it, such as `request.query` or `request`,
  * which hold those too. A path stops at the first part known only at run
  * time, so `request.query[name]` reads `request.query`. `tessere validate`
- * refuses a `traced` expression that reads one (DSL-140), and a listener
+ * refuses a `Telemetry` expression that reads one (DSL-140), and a listener
  * records its value as `REDACTED`.
  *
  * @param query The paths that hold an event's query parameters by name, such
@@ -105,7 +105,7 @@ export function readsRedactedQueryParameter(read: string, query: readonly string
  * credentials, such as an OpenAPI request's parsed `request.cookies`, or
  * all of them, or what holds them, such as `request`. A method of such a
  * value, such as `request.cookies.session.trim`, reads it too. `tessere
- * validate` refuses a `traced` expression that reads one (DSL-140), and a
+ * validate` refuses a `Telemetry` expression that reads one (DSL-140), and a
  * listener records its value as `REDACTED`.
  *
  * @param credentials The paths whose every value holds credentials, as a

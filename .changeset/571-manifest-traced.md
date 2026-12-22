@@ -2,4 +2,4 @@
 '@tessere/manifest': minor
 ---
 
-A component's manifest can mark an object as a block's `traced` map with `x-tessere: { traced: true }`, so that the DSL checks the values a script names for the block's span.
+A component's manifest can mark a type with `span`, beside `kind`, so that its blocks take `Telemetry`, the values a script writes for the block's span, which the DSL checks.

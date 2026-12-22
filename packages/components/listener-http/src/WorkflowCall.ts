@@ -20,7 +20,7 @@ export type WorkflowCallOptions = {
   source?: SourceLocation | undefined;
   /**
    * What it calls, `$target`, whose `Result` says what of its result a
-   * route's `traced` map masks (OBS-013). Undefined for a call written in
+   * route's `Telemetry` masks (OBS-013). Undefined for a call written in
    * code without it, whose result nothing masks.
    */
   target?: IWorkflow | undefined;

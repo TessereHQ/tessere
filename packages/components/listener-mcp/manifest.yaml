@@ -19,19 +19,6 @@ $defs:
       Progress:
         description: What a client that asks for progress on a call is told of the run. Without it, nothing.
         x-tessere: { component: { type: Progress } }
-      # Evaluated once each call is answered, while the span of the call
-      # records (OBS-013): the tool has no span of its own.
-      traced:
-        type: object
-        additionalProperties: { x-tessere: { expression: runtime } }
-        description: >-
-          Values that identify or explain a call of the tool, each an expression, which go on the span of the call in a
-          trace as `tessere.traced.<name>`, such as `tenant = {{ request.headers["x-tenant"] }}`. They read what the
-          tool's `params` read, `request` and `session`, once the call is answered, while telemetry is on and the trace
-          is sampled, and win over the listener's values of the same name. A value never reads a header that holds
-          credentials, such as `authorization`, nor the call's arguments. Give a name the same type everywhere, and no
-          dot. An expression that fails records nothing, and is reported once, as a warning.
-        x-tessere: { traced: true, headers: [request.headers] }
     additionalProperties: false
 
 types:
@@ -43,6 +30,16 @@ types:
     # It runs in every worker of a service that runs on several: it serves MCP
     # over HTTP statelessly (LMCP-001), so each request can reach any of them.
     workers: all
+    # Its Telemetry is evaluated once each MCP request is answered, while its
+    # span records (OBS-013, CORE-056). `headers` says where the headers are,
+    # whose credentials no value may read (OBS-012).
+    span:
+      scope: [request, session]
+      headers: [request.headers]
+      description: >-
+        They read the request as it came in, and `session`, once the request, a listing of tools or a call of one, is
+        answered, such as `client = {{ request.headers["x-client"] }}`. A value never reads a header that holds
+        credentials, such as `authorization`.
     schema:
       type: object
       properties:
@@ -56,24 +53,6 @@ types:
             `tessere validate` refuses one named `id`, which only the runtime sets. While telemetry is on, every span of
             the request's run holds them too, each as `tessere.session.<name>`, so keep credentials out of them.
           x-tessere: { expression: runtime, scope: [request], reservedKeys: [id] }
-        # A list of the session values that also go on spans (LSN-011), or a
-        # map of values, which the listener evaluates once each MCP request is
-        # answered, while its span records (OBS-013). `headers` says where the
-        # headers are, whose credentials no value may read (OBS-012).
-        traced:
-          type: [array, object]
-          items: { type: string, minLength: 1 }
-          additionalProperties: { x-tessere: { expression: runtime } }
-          description: >-
-            What also goes on the span of each MCP request, a listing of tools or a call of one, while telemetry is on:
-            a list of names of `Session` values, each as `tessere.session.<name>` beside `tessere.session.id`, such as
-            `traced = ["correlationId"]`; or a map of values, each an expression, as `tessere.traced.<name>`, such as
-            `client = {{ request.headers["x-client"] }}`, which reads the request as it came in, and `session`, once the
-            request is answered. Name what a trace is found by, or what explains it. A value never reads a header that
-            holds credentials, such as `authorization`. Give a name the same type everywhere, and no dot. An expression
-            that fails records nothing, and is reported once, as a warning; a name the `Session` doesn't give adds
-            nothing.
-          x-tessere: { traced: true, scope: [request, session], headers: [request.headers] }
         Config:
           type: object
           description: "The listener's settings: where it serves MCP, and how it stops."
@@ -198,20 +177,20 @@ types:
             form: { type: string, description: The id of the Event block }
             event: { type: string }
             error: { type: string }
-      # A traced value that fails is told once for each block and name, so
+      # A Telemetry value that fails is told once for each block and name, so
       # that a mistake shows without a record for each request. The metric
-      # tessere.traced.failures counts every failure.
-      traced.failed:
+      # tessere.telemetry.failures counts every failure.
+      telemetry.failed:
         level: warn
-        message: A traced value failed
+        message: A Telemetry value failed
         description: >-
-          An expression of the listener's or a tool's `traced` failed, so the span of the request doesn't hold the
+          An expression of the listener's or a tool's `Telemetry` failed, so the span of the request doesn't hold the
           value. It is written the first time that block's value fails, and not again. The request isn't affected.
         data:
           type: object
           properties:
             block: { type: string, description: 'The block, as its span is named, such as `Workflow(@find-orders)`' }
-            name: { type: string, description: The name of the value in its `traced` }
+            name: { type: string, description: The name of the value in its `Telemetry` }
             location: { type: string, description: 'Where the expression is in the script: file:line:column' }
             error:
               type: object
@@ -249,7 +228,7 @@ types:
           '@Logger',
           $events,
           $context,
-          { description, session: Session, traced, telemetry: $telemetry, debug: $debug, source: $source },
+          { description, session: Session, traced: Telemetry, telemetry: $telemetry, debug: $debug, source: $source },
         ]
       calls:
         - method: setTools
@@ -263,9 +242,19 @@ types:
           A workflow that clients may call as a tool. Clients see its id, `description` and `Params` as the tool's
           name, description and input, and a `Result` that is an object, and isn't nullable, as its output schema.
         id: { reference: workflow }
+        # Its Telemetry is evaluated once each call is answered, while the span
+        # of the call records (OBS-013, CORE-056): the tool has no span of its
+        # own.
+        span:
+          headers: [request.headers]
+          description: >-
+            They read what the tool's `params` read, `request` and `session`, once the call is answered, such as
+            `tenant = {{ request.headers["x-tenant"] }}`. They go on the span of the call, since a tool has no span of
+            its own, and win over the listener's values of the same name. A value never reads a header that holds
+            credentials, such as `authorization`, nor the call's arguments.
         schema: { $ref: '#/$defs/tool' }
         construct:
-          args: [$id, $target, description, params, Progress, $source, traced]
+          args: [$id, $target, description, params, Progress, $source, Telemetry]
       # And Agent means the call of an agent.
       Agent:
         kind: call
@@ -274,9 +263,19 @@ types:
           An agent that clients may call as a tool. Clients see its id, `description` and `Params` as the tool's name,
           description and input, and a `Result` that is an object, and isn't nullable, as its output schema.
         id: { reference: agent }
+        # Its Telemetry is evaluated once each call is answered, while the span
+        # of the call records (OBS-013, CORE-056): the tool has no span of its
+        # own.
+        span:
+          headers: [request.headers]
+          description: >-
+            They read what the tool's `params` read, `request` and `session`, once the call is answered, such as
+            `tenant = {{ request.headers["x-tenant"] }}`. They go on the span of the call, since a tool has no span of
+            its own, and win over the listener's values of the same name. A value never reads a header that holds
+            credentials, such as `authorization`, nor the call's arguments.
         schema: { $ref: '#/$defs/tool' }
         construct:
-          args: [$id, $target, description, params, Progress, $source, traced]
+          args: [$id, $target, description, params, Progress, $source, Telemetry]
 
       Progress:
         kind: stream

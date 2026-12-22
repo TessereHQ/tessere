@@ -85,14 +85,12 @@ export type GrpcListenerOptions = {
   /** The session mapping (EXC-004), from `request` and `metadata`. Undefined for none. */
   readonly session?: IResolver | undefined;
   /**
-   * What also goes on the span of each call (LSN-011, OBS-013): a list of
-   * the names of the session's values, each as `tessere.session.<name>`,
-   * beside its id; or a map of values, by name, each as
-   * `tessere.traced.<name>`, resolved once the call is answered, from the
-   * call as it came in, `request` and `metadata`, and `session`. Undefined
-   * for none.
+   * The listener's `Telemetry`: values, by name, that the span of each call
+   * records as `tessere.telemetry.<name>` (OBS-013), resolved once the call
+   * is answered, from the call as it came in, `request` and `metadata`, and
+   * `session`. Undefined for none.
    */
-  readonly traced?: readonly string[] | Readonly<Record<string, IResolver>> | undefined;
+  readonly traced?: Readonly<Record<string, IResolver>> | undefined;
   /** A server span for each call, and its duration (OBS-003, OBS-004). Undefined to record nothing. */
   readonly telemetry?: ITelemetry | undefined;
   /**
@@ -119,7 +117,7 @@ export type GrpcListenerEvent =
   | 'request.rejected'
   | 'request.failed'
   | 'request.cancelled'
-  | 'traced.failed';
+  | 'telemetry.failed';
 
 /** What `inject` gives: the answer the call got. */
 export type GrpcReply = {
@@ -153,7 +151,7 @@ const MESSAGES: Readonly<Partial<Record<StatusName, string>>> = {
 const TYPE = 'GrpcListener';
 
 // Where a call's metadata is, for its expressions, whose headers of OBS-012
-// no traced value records.
+// no Telemetry value records.
 const HEADERS = ['metadata'];
 const headerMasked = headerMask(HEADERS);
 const DEFAULT_HOST = '0.0.0.0';
@@ -182,12 +180,6 @@ type Answered = { readonly answer: ServerAnswer; readonly response: Readonly<Rec
 // captures `requests` and qualifies (OBS-014): the answer as the reply's
 // debug point shows it, unless none was sent, as to a client that went away.
 type Exchange = { sent?: Readonly<Record<string, unknown>> | undefined };
-
-// Whether a listener's `traced` is a list of the session's names, rather
-// than a map of values.
-function isList(traced: GrpcListenerOptions['traced']): traced is readonly string[] {
-  return Array.isArray(traced);
-}
 
 // Whether a call that a route took was refused by gRPC's standards: answered
 // with a status other than OK that is the client's to handle, such as
@@ -257,10 +249,9 @@ export class GrpcListener implements IListener, IInjectable {
   private named: BlockSpan | undefined;
   private readonly blocks = new WeakMap<object, BlockSpan>();
   private readonly aliases = new WeakMap<object, BlockSpan>();
-  // What `traced` gives: the session's names, as a list, or values, as a map.
-  private readonly traced: readonly string[];
+  // Its `Telemetry`, whose values go on the span of each event (OBS-013).
   private readonly tracedMap: Readonly<Record<string, IResolver>> | undefined;
-  // Evaluates the traced maps of the listener and of its routes (OBS-013).
+  // Evaluates the Telemetry of the listener and of its routes (OBS-013).
   private readonly tracedMaps: TracedMaps<TracedBlock & { readonly called?: Callees }>;
 
   /**
@@ -295,14 +286,13 @@ export class GrpcListener implements IListener, IInjectable {
       description: 'How long answering a gRPC call takes',
       duration: true,
     });
-    this.traced = isList(options.traced) ? options.traced : [];
-    this.tracedMap = isList(options.traced) ? undefined : options.traced;
+    this.tracedMap = options.traced;
     this.tracedMaps = new TracedMaps(this.telemetry, {
       failed: (data) => {
-        this.events.emit('traced.failed', data);
+        this.events.emit('telemetry.failed', data);
       },
-      // What reads a header of OBS-012, and, in a map that reads what a
-      // call gave back, what the Result of its workflow or agent marks
+      // What reads a header of OBS-012, and, in a Telemetry that reads
+      // what a call gave back, what the Result of its workflow or agent marks
       // sensitive.
       mask: (resolver, block) =>
         headerMasked(resolver) ?? (block.called === undefined ? undefined : calledMask(resolver, block.called)),
@@ -524,7 +514,7 @@ export class GrpcListener implements IListener, IInjectable {
   // attributes give the service and the method, which OpenTelemetry's name
   // for it, `shop.v1.Orders/PlaceOrder`, is made of. Everything the execution
   // does runs in it, the listener's own events included. Once the call is
-  // answered, it gets the values of the listener's traced map (OBS-013), and
+  // answered, it gets the values of the listener's Telemetry (OBS-013), and
   // what it captures of `requests` (OBS-014).
   private async handle(context: ListenerContext, call: ServerCall): Promise<ServerAnswer> {
     const { method, metadata, signal, arrivedAt } = call;
@@ -554,7 +544,7 @@ export class GrpcListener implements IListener, IInjectable {
             'rpc.service': method.service,
             'rpc.method': method.name,
             'server.port': this.port,
-            ...sessionAttributes(execution.session, this.traced),
+            ...sessionAttributes(execution.session),
             'tessere.route.id': route?.getId(),
           },
         });
@@ -633,7 +623,7 @@ export class GrpcListener implements IListener, IInjectable {
           span.fail(error);
           throw error;
         } finally {
-          // The listener's map reads the call as it came in, as its Session
+          // The listener's Telemetry reads the call as it came in, as its Session
           // does, whatever route took it.
           if (named !== undefined && this.tracedMap !== undefined) {
             const { config, session } = execution.values();
@@ -689,7 +679,7 @@ export class GrpcListener implements IListener, IInjectable {
   // call's outcome: a status that is the server's fault fails it, with the
   // status's name, as it fails the call's span, and one that is the client's
   // refuses it (OBS-014). Once the call is answered, it gets the values of
-  // the route's traced map (OBS-013).
+  // the route's Telemetry (OBS-013).
   private async inRoute(route: GrpcRoute, execution: Execution, fn: () => Promise<Outcome>): Promise<Outcome> {
     const span = this.startBlock(route, 'Route', route.getId(), route.getSource(), false);
     try {
@@ -709,7 +699,7 @@ export class GrpcListener implements IListener, IInjectable {
     }
   }
 
-  // Gives a route's span the values of its traced map (OBS-013), once the
+  // Gives a route's span the values of its Telemetry (OBS-013), once the
   // call is answered, in the scope of its responders without what `vars`
   // holds: `request`, `metadata`, `session`, and what the handler that
   // answered called. `vars` is there, undefined, since its expressions are
@@ -764,7 +754,7 @@ export class GrpcListener implements IListener, IInjectable {
   // Gives a responder's span what its condition read, which it captures
   // when it ends, if the operator captures conditions and it qualifies
   // (OBS-014), before the condition is evaluated, so that one that fails is
-  // captured too: masked as a traced value is, REDACTED for what reads a
+  // captured too: masked as a Telemetry value is, REDACTED for what reads a
   // header of OBS-012 and, for a handler's responder, ‹sensitive› for what
   // the Result of what the handler called marks sensitive, and for a
   // listener-level responder, what any route's handlers call. Nothing is

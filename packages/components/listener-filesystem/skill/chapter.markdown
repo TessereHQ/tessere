@@ -76,7 +76,7 @@ FilesystemListener(partner)
 
 ## When a run fails
 
-The listener writes `run.failed`, with the file's `path` and a `reason`. Each record of the run has the `Session` above, and while telemetry is on, so has every span of the run, each value as `tessere.session.<name>`. Keep credentials out of it, and `file`, since a file's name can be personal data. Written as a map, `traced` puts values of your own on the span instead, as `tessere.traced.<name>`, such as `kind = {{ file.ext }}`, and a `Watcher` takes one for its own span, which reads `workflow` too, such as `order = {{ workflow.orderId }}`. A workflow that failed writes `workflow.failed` too, with the error. One whose `Params` refused what the `params` gave wrote nothing: `run.failed` has the `problems`. Nothing else happens: the next change runs as usual. What the workflow gives goes nowhere, since nobody waits for it: only a test sees it.
+The listener writes `run.failed`, with the file's `path` and a `reason`. Each record of the run has the `Session` above, and while telemetry is on, so has every span of the run, each value as `tessere.session.<name>`. Keep credentials out of it, and `file`, since a file's name can be personal data. A `Telemetry` block puts values of your own on the run's span, as `tessere.telemetry.<name>`, such as `kind = {{ file.ext }}` below it, and a `Watcher` takes one for its own span, which reads `workflow` too, such as `order = {{ workflow.orderId }}`. A workflow that failed writes `workflow.failed` too, with the error. One whose `Params` refused what the `params` gave wrote nothing: `run.failed` has the `problems`. Nothing else happens: the next change runs as usual. What the workflow gives goes nowhere, since nobody waits for it: only a test sees it.
 
 ## In tests
 

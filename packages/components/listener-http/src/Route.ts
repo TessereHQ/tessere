@@ -28,8 +28,8 @@ export type RouteExtension = {
    */
   block?: boolean | undefined;
   /**
-   * The route's `traced` map: values, by name, that the span of each request
-   * it takes records as `tessere.traced.<name>`, once the request is
+   * The route's `Telemetry`: values, by name, that the span of each request
+   * it takes records as `tessere.telemetry.<name>`, once the request is
    * answered (OBS-013). Undefined for none.
    */
   traced?: Readonly<Record<string, IResolver>> | undefined;
@@ -46,7 +46,7 @@ export class Route {
    * @param path The path, with parameters written as `{name}` (LHTTP-002).
    * @param handlers Run in order until one answers (LHTTP-012).
    * @param extension What a listener built on the HTTP listener adds. Scripts
-   *   give only where the route is written, and its `traced` map.
+   *   give only where the route is written, and its `Telemetry`.
    * @throws Error if the path is not valid.
    */
   constructor(
@@ -95,7 +95,7 @@ export class Route {
     return this.extension.block ?? true;
   }
 
-  /** The route's `traced` map, if it has one (OBS-013). */
+  /** The route's `Telemetry`, if it has one (OBS-013). */
   getTraced(): Readonly<Record<string, IResolver>> | undefined {
     return this.extension.traced;
   }

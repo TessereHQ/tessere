@@ -1508,7 +1508,7 @@ describe('the telemetry of a service (FW-017)', () => {
   describe("a provider that can't capture (OBS-013, OBS-014)", () => {
     const TRACED = HELLO.replace(
       '  Workflow(greet)\n    Params\n      name: string\n',
-      '  Workflow(greet)\n    Params\n      name: string\n    traced\n      name = {{ params.name }}\n',
+      '  Workflow(greet)\n    Params\n      name: string\n    Telemetry\n      name = {{ params.name }}\n',
     );
 
     // The system log of a start of the telemetry of a script, with a
@@ -1543,10 +1543,10 @@ describe('the telemetry of a service (FW-017)', () => {
     }
 
     const WARNING =
-      "The telemetry provider can't record the values of events, so spans hold none of those the operator captures or the script names in traced";
+      "The telemetry provider can't record the values of events, so spans hold none of those the operator captures or the script names in Telemetry";
 
-    it('warns once at start when the script has a traced map, or the operator captures values', async () => {
-      expect(await warnings(TRACED)).toMatchObject([{ message: WARNING, event: { asked: ['traced'] } }]);
+    it('warns once at start when the script has Telemetry, or the operator captures values', async () => {
+      expect(await warnings(TRACED)).toMatchObject([{ message: WARNING, event: { asked: ['Telemetry'] } }]);
       expect(await warnings(HELLO, { env: { TESSERE_TELEMETRY_CAPTURE: 'params' } })).toMatchObject([
         { message: WARNING, event: { asked: ['TESSERE_TELEMETRY_CAPTURE'] } },
       ]);

@@ -1345,7 +1345,7 @@ describe('OpenTelemetry', () => {
 
       const attributes = attributesOf(receiver.span('run').attributes);
       expect(JSON.parse(attributes['tessere.params'] as string)).toEqual({ password: SECRET_MASK, note: SECRET_MASK });
-      expect(attributes['tessere.traced.login']).toBe(SECRET_MASK);
+      expect(attributes['tessere.telemetry.login']).toBe(SECRET_MASK);
       expect(JSON.stringify(receiver.spans())).not.toMatch(/hunter2|pa\\+"ss/);
     });
 
@@ -1388,7 +1388,7 @@ describe('OpenTelemetry', () => {
       expect((JSON.parse(output) as { items: string[] }).items.at(-1)).toMatch(/^… \d+ more$/);
     });
 
-    it('records the values the script names at once, as tessere.traced.<name>, cut', async () => {
+    it('records the values the script names at once, as tessere.telemetry.<name>, cut', async () => {
       const telemetry = await started();
       await telemetry.forComponent(WORKFLOW).span('run', {}, (span) => {
         traced(span, { order: 3, stage: 'awaiting stock', items: ['kettle'], note: 'x'.repeat(5000), none: null });
@@ -1397,12 +1397,12 @@ describe('OpenTelemetry', () => {
 
       const attributes = attributesOf(receiver.span('run').attributes);
       expect(attributes).toMatchObject({
-        'tessere.traced.order': 3,
-        'tessere.traced.stage': 'awaiting stock',
-        'tessere.traced.items': ['kettle'],
+        'tessere.telemetry.order': 3,
+        'tessere.telemetry.stage': 'awaiting stock',
+        'tessere.telemetry.items': ['kettle'],
       });
-      expect(attributes['tessere.traced.note']).toHaveLength(4096);
-      expect(attributes).not.toHaveProperty(['tessere.traced.none']);
+      expect(attributes['tessere.telemetry.note']).toHaveLength(4096);
+      expect(attributes).not.toHaveProperty(['tessere.telemetry.none']);
     });
 
     it("builds nothing for a span that isn't sampled", async () => {
@@ -1547,13 +1547,17 @@ describe('OpenTelemetry', () => {
       expect(attributes['tessere.session_dropped']).toBe(4);
     });
 
-    it("keeps what a span started with, such as the values a listener's traced list names, and counts nothing twice", async () => {
+    it('keeps what a span started with under the names of the session, and counts nothing twice', async () => {
       const { service, run } = withSessions();
       const telemetry = await started(service);
       const values = Object.fromEntries(Array.from({ length: 20 }, (_, index) => [`v${index}`, index]));
       const session = Object.freeze({ id: 'f3c1', note: 'from the session', ...values });
       // A component's own value, under a name the engine would set too.
-      const given = { ...sessionAttributes(session, ['v18']), 'tessere.session.note': 'as the component gave it' };
+      const given = {
+        ...sessionAttributes(session),
+        'tessere.session.v18': 18,
+        'tessere.session.note': 'as the component gave it',
+      };
       await run(session, () =>
         telemetry.forComponent(WORKFLOW).span('listener', { attributes: given }, () => undefined),
       );
@@ -1575,13 +1579,11 @@ describe('OpenTelemetry', () => {
       const telemetry = await started(service, systemLog().log, { capture: 'all', captureWhen: 'always' });
       const session = Object.freeze({ id: 'f3c1', requestId: 'r-1', tenant: 'acme' });
       await run(session, () =>
-        telemetry
-          .forComponent(WORKFLOW)
-          .span('listener', { attributes: sessionAttributes(session, ['requestId']) }, (span) => {
-            capture(span, 'outputs', () =>
-              Object.fromEntries(Array.from({ length: 40 }, (_, index) => [`tessere.output.${index}`, index])),
-            );
-          }),
+        telemetry.forComponent(WORKFLOW).span('listener', { attributes: sessionAttributes(session) }, (span) => {
+          capture(span, 'outputs', () =>
+            Object.fromEntries(Array.from({ length: 40 }, (_, index) => [`tessere.output.${index}`, index])),
+          );
+        }),
       );
       await telemetry.flush();
 

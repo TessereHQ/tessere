@@ -355,16 +355,16 @@ describe('RecordingTelemetry', () => {
       expect(recording.handle('Workflow').captures?.('params')).toBe(false);
     });
 
-    it('records the values the script names at once, as tessere.traced.<name>', async () => {
+    it('records the values the script names at once, as tessere.telemetry.<name>', async () => {
       const recording = new RecordingTelemetry();
       await recording.handle('Workflow', 'order').span('run', {}, (span) => {
         span.traced?.({ order: 3, stage: 'awaiting stock', none: null });
       });
       expect(recording.spans[0]?.attributes).toMatchObject({
-        'tessere.traced.order': 3,
-        'tessere.traced.stage': 'awaiting stock',
+        'tessere.telemetry.order': 3,
+        'tessere.telemetry.stage': 'awaiting stock',
       });
-      expect(recording.spans[0]?.attributes).not.toHaveProperty(['tessere.traced.none']);
+      expect(recording.spans[0]?.attributes).not.toHaveProperty(['tessere.telemetry.none']);
     });
   });
 

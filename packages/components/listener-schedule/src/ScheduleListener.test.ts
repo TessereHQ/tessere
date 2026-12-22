@@ -171,7 +171,7 @@ function listenerOf(
     enabled?: boolean;
     config?: ScheduleListenerConfig;
     session?: IResolver;
-    traced?: readonly string[] | Readonly<Record<string, IResolver>>;
+    traced?: Readonly<Record<string, IResolver>>;
     telemetry?: ITelemetry;
     debug?: IDebugger;
     source?: SourceLocation;
@@ -722,27 +722,24 @@ describe('telemetry (OBS-003, OBS-004, OBS-011)', () => {
     ]);
   });
 
-  it('puts the session values traced names on the span, and only those (LSN-011)', async () => {
+  it("puts the session's id on the span, and none of its values, which the engine gives every span (LSN-011)", async () => {
     const telemetry = new RecordingTelemetry();
     const session: IResolver = {
       resolve: (values) => Promise.resolve({ job: (values.schedule as { id: string }).id, customer: 'Ada' }),
     };
     const { listener } = listenerOf([scheduleOf('nightly', '0 1 * * *')], {
       session,
-      traced: ['job'],
       telemetry: telemetry.handle('ScheduleListener', 'jobs'),
     });
     await listener.start(contextOf(resolverOf(() => Promise.resolve('done')).resolve));
     await jest.advanceTimersByTimeAsync(60_000);
 
     const [run] = telemetry.named('ScheduleListener(jobs)');
-    expect(run?.attributes).toMatchObject({ 'tessere.session.id': 's1', 'tessere.session.job': 'nightly' });
+    expect(run?.attributes).toMatchObject({ 'tessere.session.id': 's1' });
+    expect(run?.attributes).not.toHaveProperty(['tessere.session.job']);
     expect(run?.attributes).not.toHaveProperty(['tessere.session.customer']);
-    // The session's attributes are the event's, on the listener's span alone.
+    // The session's id is the event's, on the listener's span alone.
     expect(telemetry.named('Schedule(nightly)')[0]?.attributes).not.toHaveProperty(['tessere.session.id']);
-    expect(telemetry.measurements.flatMap(({ attributes }) => Object.keys(attributes))).not.toContain(
-      'tessere.session.job',
-    );
   });
 
   it("fails the listener's and the schedule's spans of a run that fails, or whose parameters are refused or can't be mapped", async () => {
@@ -972,7 +969,7 @@ describe('debug points (DBG-011)', () => {
   });
 });
 
-// A resolver of a traced map.
+// A resolver of a Telemetry.
 function tracing(read: (context: ExecutionValues) => unknown): IResolver {
   return { resolve: (context) => Promise.resolve(read(context)) };
 }
@@ -980,7 +977,7 @@ function tracing(read: (context: ExecutionValues) => unknown): IResolver {
 describe('detail in traces (OBS-013, OBS-014)', () => {
   const time = '2026-11-24T06:00:00Z';
 
-  it("puts the values of the listener's map on its span, from the schedule and the session, and of a schedule's on the schedule's span", async () => {
+  it("puts the values of the listener's Telemetry on its span, from the schedule and the session, and of a schedule's on the schedule's span", async () => {
     const telemetry = new RecordingTelemetry();
     const { listener, events } = listenerOf(
       [
@@ -1009,18 +1006,16 @@ describe('detail in traces (OBS-013, OBS-014)', () => {
 
     const [run] = telemetry.named('ScheduleListener(jobs)');
     expect(run?.attributes).toMatchObject({
-      'tessere.traced.job': 'reports',
-      'tessere.traced.cron': '0 6 * * *',
-      'tessere.traced.keys': 'config,schedule,session',
+      'tessere.telemetry.job': 'reports',
+      'tessere.telemetry.cron': '0 6 * * *',
+      'tessere.telemetry.keys': 'config,schedule,session',
     });
-    // No list, so no session values but its id.
-    expect(run?.attributes).not.toHaveProperty(['tessere.session.job']);
     expect(telemetry.named('Schedule(daily)')[0]?.attributes).toMatchObject({
-      'tessere.traced.day': '2026-11-24',
-      'tessere.traced.sent': true,
-      'tessere.traced.keys': 'config,schedule,session,vars,workflow',
+      'tessere.telemetry.day': '2026-11-24',
+      'tessere.telemetry.sent': true,
+      'tessere.telemetry.keys': 'config,schedule,session,vars,workflow',
     });
-    expect(events.emitted.map(({ name }) => name)).not.toContain('traced.failed');
+    expect(events.emitted.map(({ name }) => name)).not.toContain('telemetry.failed');
   });
 
   it('evaluates the maps of a run that failed too, with what there is', async () => {
@@ -1034,7 +1029,7 @@ describe('detail in traces (OBS-013, OBS-014)', () => {
       time,
     });
     expect(reply.outcome).toBe('failed');
-    expect(telemetry.named('Schedule(daily)')[0]?.attributes['tessere.traced.sent']).toBe(true);
+    expect(telemetry.named('Schedule(daily)')[0]?.attributes['tessere.telemetry.sent']).toBe(true);
   });
 
   it('records nothing for a value that fails, fails nothing, and reports it once for each block and name', async () => {
@@ -1052,16 +1047,16 @@ describe('detail in traces (OBS-013, OBS-014)', () => {
     }
 
     // Its data is built only if the event is written.
-    const failed = events.emitted.filter(({ name }) => name === 'traced.failed');
+    const failed = events.emitted.filter(({ name }) => name === 'telemetry.failed');
     expect(failed.map(({ data }) => (data as unknown as () => unknown)())).toEqual([
       { block: 'Schedule(daily)', name: 'day', error: { message: 'no such value' } },
       { block: 'ScheduleListener(jobs)', name: 'job', error: { message: 'no such value' } },
     ]);
-    expect(telemetry.values('tessere.traced.failures')).toHaveLength(4);
+    expect(telemetry.values('tessere.telemetry.failures')).toHaveLength(4);
     expect(telemetry.spans.every(({ failure }) => failure === undefined)).toBe(true);
   });
 
-  it('evaluates no map while telemetry is off (OBS-006)', async () => {
+  it('evaluates no Telemetry while telemetry is off (OBS-006)', async () => {
     const telemetry = new RecordingTelemetry(false);
     let evaluated = 0;
     const counting = tracing(() => {

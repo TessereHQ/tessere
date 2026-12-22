@@ -128,7 +128,7 @@ async function serve(
   resolve: WorkflowResolver,
   options: {
     session?: IResolver;
-    traced?: readonly string[] | Readonly<Record<string, IResolver>>;
+    traced?: Readonly<Record<string, IResolver>>;
     path?: string;
     context?: IExecutionContext;
     telemetry?: ITelemetry;
@@ -1063,7 +1063,7 @@ describe('telemetry (OBS-003, OBS-004, OBS-011)', () => {
     }
   });
 
-  it('puts the session values traced names on the span, and only those, never on the duration (LSN-011)', async () => {
+  it("gives the span the session's id, never the duration, and leaves its values to the provider (LSN-011, OBS-017)", async () => {
     const telemetry = new RecordingTelemetry();
     const session: IResolver = {
       resolve: (context) =>
@@ -1074,13 +1074,13 @@ describe('telemetry (OBS-003, OBS-004, OBS-011)', () => {
     };
     const { rpc } = await serve([plain], () => Promise.resolve({ orders: [] }), {
       session,
-      traced: ['correlationId'],
       telemetry: telemetry.handle('McpListener', 'order-tools'),
     });
     await rpc('tools/call', { name: 'find-orders', arguments: ORDERS }, { 'x-correlation-id': 'c-1' });
 
     const [span] = telemetry.spans;
-    expect(span?.attributes).toMatchObject({ 'tessere.session.id': 's1', 'tessere.session.correlationId': 'c-1' });
+    expect(span?.attributes).toMatchObject({ 'tessere.session.id': 's1' });
+    expect(span?.attributes).not.toHaveProperty(['tessere.session.correlationId']);
     expect(span?.attributes).not.toHaveProperty(['tessere.session.customer']);
     expect(telemetry.values('mcp.server.operation.duration').map(({ attributes }) => attributes)).toEqual([
       { 'mcp.method.name': 'tools/call', 'gen_ai.tool.name': 'find-orders' },
@@ -1197,7 +1197,7 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
   // What a request carries that its span may capture: a header the operator
   // names, and one that holds credentials.
   const HEADERS = { 'x-request-id': 'r-1', authorization: 'Bearer s3cret' };
-  // A resolver of a traced map, which says what it reads, as the builder's do.
+  // A resolver of a Telemetry, which says what it reads, as the builder's do.
   const value = (resolve: (context: ExpressionContext) => unknown, reads?: readonly string[]): IResolver => ({
     resolve: (context) => Promise.resolve(resolve(context)),
     ...(reads === undefined ? {} : { reads, readsComplete: true }),
@@ -1423,22 +1423,7 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
     });
   });
 
-  it('keeps putting the session values that a list names on the span, as tessere.session.<name> (LSN-011)', async () => {
-    const telemetry = new RecordingTelemetry();
-    const { rpc } = await serve([plain], refusing, {
-      session: value(() => ({ requestId: 'r-1' })),
-      traced: ['requestId'],
-      telemetry: telemetry.handle('McpListener', 'order-tools'),
-    });
-    await rpc('tools/list');
-
-    expect(telemetry.spans[0]?.attributes).toMatchObject({ 'tessere.session.requestId': 'r-1' });
-    expect(Object.keys(telemetry.spans[0]?.attributes ?? {}).some((name) => name.startsWith('tessere.traced.'))).toBe(
-      false,
-    );
-  });
-
-  it("puts the values of the listener's map, from the request as it came in and the session, and of a tool's on the span of each request", async () => {
+  it("puts the values of the listener's Telemetry, from the request as it came in and the session, and of a tool's on the span of each request", async () => {
     const telemetry = new RecordingTelemetry();
     const tool = new McpTool(
       'find-orders',
@@ -1468,20 +1453,23 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
 
     const [call, listing] = telemetry.spans;
     expect(call?.attributes).toMatchObject({
-      'tessere.traced.requestId': 'r-1',
-      'tessere.traced.path': '/mcp',
-      'tessere.traced.tenant': 'acme',
+      'tessere.telemetry.requestId': 'r-1',
+      'tessere.telemetry.path': '/mcp',
+      'tessere.telemetry.tenant': 'acme',
       // The tool's value wins over the listener's of the same name.
-      'tessere.traced.client': 'the tool',
+      'tessere.telemetry.client': 'the tool',
       // What the tool's params read, without what vars would hold.
-      'tessere.traced.keys': 'config,request,session,vars',
+      'tessere.telemetry.keys': 'config,request,session,vars',
     });
-    // No list, so no session values but its id.
+    // The session's values are the provider's to add (OBS-017).
     expect(call?.attributes).not.toHaveProperty(['tessere.session.requestId']);
     // A listing has the listener's values alone.
-    expect(listing?.attributes).toMatchObject({ 'tessere.traced.client': 'claude', 'tessere.traced.requestId': 'r-1' });
-    expect(listing?.attributes).not.toHaveProperty(['tessere.traced.tenant']);
-    expect(events.emitted.map(({ name }) => name)).not.toContain('traced.failed');
+    expect(listing?.attributes).toMatchObject({
+      'tessere.telemetry.client': 'claude',
+      'tessere.telemetry.requestId': 'r-1',
+    });
+    expect(listing?.attributes).not.toHaveProperty(['tessere.telemetry.tenant']);
+    expect(events.emitted.map(({ name }) => name)).not.toContain('telemetry.failed');
   });
 
   it("puts a tool's values on the span of a call it is given to handle", async () => {
@@ -1505,10 +1493,10 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
       contextOf(() => Promise.resolve({})),
       { tool: 'find-orders', arguments: ORDERS, headers: { 'X-Tenant': 'acme' } },
     );
-    expect(telemetry.spans[0]?.attributes).toMatchObject({ 'tessere.traced.tenant': 'acme' });
+    expect(telemetry.spans[0]?.attributes).toMatchObject({ 'tessere.telemetry.tenant': 'acme' });
   });
 
-  it('records a header that holds credentials, or all of them, that a value of a map reads as REDACTED', async () => {
+  it('records a header that holds credentials, or all of them, that a value of a Telemetry reads as REDACTED', async () => {
     const telemetry = new RecordingTelemetry();
     const header = (name: string) => (context: ExpressionContext) => (context.request as McpRequest).headers[name];
     const { rpc } = await serve([plain], refusing, {
@@ -1522,9 +1510,9 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
     await rpc('tools/list', {}, { authorization: 'Bearer s3cret', 'x-client': 'claude' });
 
     expect(telemetry.spans[0]?.attributes).toMatchObject({
-      'tessere.traced.auth': 'REDACTED',
-      'tessere.traced.all': 'REDACTED',
-      'tessere.traced.client': 'claude',
+      'tessere.telemetry.auth': 'REDACTED',
+      'tessere.telemetry.all': 'REDACTED',
+      'tessere.telemetry.client': 'claude',
     });
   });
 
@@ -1554,23 +1542,23 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
       ]);
     }
 
-    const failed = events.emitted.filter(({ name }) => name === 'traced.failed');
+    const failed = events.emitted.filter(({ name }) => name === 'telemetry.failed');
     expect(failed.map(({ data }) => data)).toEqual([
       { block: 'McpListener(order-tools)', name: 'client', error: { message: 'no such header' } },
       { block: 'Workflow(@find-orders)', name: 'order', error: { message: 'no such header' } },
     ]);
     const counted = { 'tessere.block.type': 'McpListener', 'tessere.block.id': 'order-tools' };
     const tools = { 'tessere.block.type': 'Workflow', 'tessere.block.id': 'find-orders' };
-    expect(telemetry.values('tessere.traced.failures').map(({ attributes }) => attributes)).toEqual([
-      { ...counted, 'tessere.traced.name': 'client' },
-      { ...tools, 'tessere.traced.name': 'order' },
-      { ...counted, 'tessere.traced.name': 'client' },
-      { ...tools, 'tessere.traced.name': 'order' },
+    expect(telemetry.values('tessere.telemetry.failures').map(({ attributes }) => attributes)).toEqual([
+      { ...counted, 'tessere.telemetry_name': 'client' },
+      { ...tools, 'tessere.telemetry_name': 'order' },
+      { ...counted, 'tessere.telemetry_name': 'client' },
+      { ...tools, 'tessere.telemetry_name': 'order' },
     ]);
     expect(telemetry.spans.every(({ failure }) => failure === undefined)).toBe(true);
   });
 
-  it('evaluates no map while telemetry is off (OBS-006)', async () => {
+  it('evaluates no Telemetry while telemetry is off (OBS-006)', async () => {
     const telemetry = new RecordingTelemetry(false);
     let evaluated = 0;
     const counting = value(() => {

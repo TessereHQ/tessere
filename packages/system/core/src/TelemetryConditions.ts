@@ -6,7 +6,7 @@ import { REDACTED } from './TelemetryCapture';
 
 // Why a branch was taken, as a span captures it under `conditions`
 // (OBS-014): the values of the paths that a block's condition read, and the
-// value a switch switched on, each masked as the block's `traced` values
+// value a switch switched on, each masked as the values of the block's `Telemetry`
 // are, by the paths its expression reads (OBS-012, OBS-015).
 
 /** The attribute that gives what a block's condition read (OBS-014). */
@@ -17,7 +17,7 @@ export const SWITCH_VALUE = 'tessere.switch.value';
 
 /**
  * What a value is recorded as in place of its own, by what its expression
- * reads, as a component's `traced` maps mask it (`TracedMapsOptions.mask`):
+ * reads, as `TracedMaps` masks a block's `Telemetry` (`TracedMapsOptions.mask`):
  * `SENSITIVE_MASK` for what a schema marks `sensitive`, `REDACTED` for a
  * header, a query parameter or a credential of OBS-012, which `headerMask`
  * tells; undefined to record it.

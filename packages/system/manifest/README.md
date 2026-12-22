@@ -36,6 +36,8 @@ checker.check(types.HttpListener, { Config: { port: 'abc' }, Routes: [route] });
 // throws InvalidValuesError: Config.port must be an integer, not 'abc'
 ```
 
+`readManifest` gives the manifest completed: each type marked `span` has `Telemetry`, the block whose values go on its span, which Tessere gives it. A tool that reads a `manifest.yaml` itself completes it with `completeManifest(manifest, packageName)`, which also refuses a manifest that declares `Telemetry` itself.
+
 A string where the schema expects a number, an integer or a boolean is converted if it is written exactly as that value, such as `"8080"` or `"true"`, so values read from environment variables can be used where numbers are expected. Child blocks and run-time values accept anything, since they are instances and resolvers by then.
 
 The manifest format is specified in [SPEC.md](SPEC.md).

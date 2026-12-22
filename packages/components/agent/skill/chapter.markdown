@@ -124,13 +124,13 @@ When this step fails, or an `AgentStep`, so does its workflow, and nothing can c
 ```tess
 Agent(plant-doctor)
   // ...
-  // On the span of each run, as tessere.traced.<name>. A run that failed has no result.
-  traced
+  // On the span of each run, as tessere.telemetry.<name>. A run that failed has no result.
+  Telemetry
     plant = {{ result?.plant }}
 ```
 
-- `traced` goes on an `Agent`, an `AgentStep` and a `PromptStep`, as on a workflow and its steps, and gives the span `tessere.traced.<name>`. It is evaluated only while telemetry is on and the span records, once the run or the step is done, also when it failed, but not for parameters that the agent refused, nor for a step whose `condition` is false.
-- An agent's `traced` reads `config`, `params` and `result`, its answer, which a run that failed doesn't have: write `result?.plant`. A step's reads `config`, `params` and `state`, with its own value under its id. Never `vars`.
+- `Telemetry` goes on an `Agent`, an `AgentStep` and a `PromptStep`, as on a workflow and its steps, and gives the span `tessere.telemetry.<name>`. It is evaluated only while telemetry is on and the span records, once the run or the step is done, also when it failed, but not for parameters that the agent refused, nor for a step whose `condition` is false.
+- An agent's `Telemetry` reads `config`, `params` and `result`, its answer, which a run that failed doesn't have: write `result?.plant`. A step's reads `config`, `params` and `state`, with its own value under its id. Never `vars`.
 - **The model may repeat what it read.** While the agent's `Params`, its `Result`, or a workflow or an agent among its `Tools` marks anything `sensitive`, a part of the answer that the `Result` doesn't describe, a text answer included, is recorded as `‹sensitive›`, here and wherever a step or a route reads what the agent gave. Describe in the `Result` what you name. `tessere validate` doesn't know what the tools give, so it warns of fewer than are masked.
 
 ## In tests

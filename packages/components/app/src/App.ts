@@ -73,7 +73,7 @@ export type AppEvent =
   | 'command.completed'
   | 'command.rejected'
   | 'command.failed'
-  | 'traced.failed';
+  | 'telemetry.failed';
 
 /** A run's command, as expressions read it, as `command` (APP-008). */
 export type CommandValue = {
@@ -204,7 +204,7 @@ export class App implements IApp {
   private readonly authors: readonly AppAuthor[] | undefined;
   private readonly license: string | undefined;
   private readonly durations: IHistogram;
-  // Evaluates the traced maps of its commands (OBS-013).
+  // Evaluates the Telemetry of its commands (OBS-013).
   private readonly tracedMaps: TracedMaps<TracedBlock & { readonly called?: Callees }>;
   private logger: unknown;
   private models: readonly unknown[] = [];
@@ -247,12 +247,12 @@ export class App implements IApp {
       description: 'How long the commands of an app take',
       duration: true,
     });
-    // A command has no headers: its map masks what the Result of the
+    // A command has no headers: its Telemetry masks what the Result of the
     // workflow or agent it calls marks sensitive, and the engine the
     // script's secrets.
     this.tracedMaps = new TracedMaps(telemetry, {
       failed: (data) => {
-        this.events.emit('traced.failed', data);
+        this.events.emit('telemetry.failed', data);
       },
       mask: (resolver, block) => (block.called === undefined ? undefined : calledMask(resolver, block.called)),
     });
@@ -493,7 +493,7 @@ export class App implements IApp {
         attributes: {
           ...named.attributes,
           'tessere.command.id': name,
-          ...sessionAttributes(execution.session, command.getTraced()),
+          ...sessionAttributes(execution.session),
         },
       });
       this.capturing(span, value, writer);
@@ -532,12 +532,12 @@ export class App implements IApp {
     return outcome.exitCode;
   }
 
-  // Gives the span of a command's run the values of its traced map
+  // Gives the span of a command's run the values of its Telemetry
   // (OBS-013), once the run is done, also when it failed, in the scope of
   // its outputs: `command`, `session`, `workflow` or `agent`, `error`, and
-  // `config`. `vars` is there, undefined, as no scope of `traced` has it.
+  // `config`. `vars` is there, undefined, as no scope of `Telemetry` has it.
   private async traceRun(command: Command, span: ISpan, execution: Execution): Promise<void> {
-    const map = command.getTracedMap();
+    const map = command.getTraced();
     if (map === undefined || !span.isRecording()) {
       return;
     }

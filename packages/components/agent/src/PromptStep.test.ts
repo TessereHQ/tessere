@@ -162,7 +162,7 @@ describe('PromptStep', () => {
   });
 });
 
-describe('PromptStep, traced (OBS-013) and captured (OBS-014)', () => {
+describe('PromptStep, its Telemetry (OBS-013) and captured (OBS-014)', () => {
   const secret: { schema: Schema } = {
     schema: {
       type: 'object',
@@ -203,7 +203,7 @@ describe('PromptStep, traced (OBS-013) and captured (OBS-014)', () => {
     withValue: (_key, _value, fn) => fn(),
   };
 
-  it("records its traced values, captures its output, and shows its answers on the model's span masked by its Result", async () => {
+  it("records its Telemetry values, captures its output, and shows its answers on the model's span masked by its Result", async () => {
     const telemetry = new RecordingTelemetry(true, { capture: ['outputs', 'prompts'], when: 'always' });
     const model = new Recorded(scripted('{"team":"orders","code":"c-7"}'), telemetry);
     const step = new PromptStep(
@@ -237,7 +237,7 @@ describe('PromptStep, traced (OBS-013) and captured (OBS-014)', () => {
     ).run({}, {});
 
     const [span] = telemetry.named('PromptStep(triage)');
-    expect(span?.attributes['tessere.traced.team']).toBe('orders');
+    expect(span?.attributes['tessere.telemetry.team']).toBe('orders');
     expect(JSON.parse(String(span?.attributes['tessere.output']))).toEqual({ team: 'orders', code: SENSITIVE_MASK });
     const [call] = telemetry.named('AnthropicModel(@claude)');
     expect(call?.parentSpanId).toBe(span?.spanId);

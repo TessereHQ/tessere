@@ -948,21 +948,23 @@ describe('App', () => {
     });
   });
 
-  it('puts the session values traced names on the span of a run, and only those (LSN-011)', async () => {
+  it("gives the span of a run the session's id, and leaves its values to the provider (LSN-011, OBS-017)", async () => {
     const command = new Command('quote', {
       ...quoteOptions(),
       session: expr((context) => ({ country: (context.command as Value).arguments?.country, customer: 'Ada' })),
-      traced: ['country'],
     });
     const { app, telemetry } = appOf([command]);
     await run(app, ['quote', '--country', 'NL']);
 
     const [span] = telemetry.spans;
-    expect(span?.attributes).toMatchObject({ 'tessere.session.id': 's1', 'tessere.session.country': 'NL' });
+    expect(span?.attributes).toMatchObject({ 'tessere.session.id': 's1' });
+    expect(span?.attributes).not.toHaveProperty(['tessere.session.country']);
     expect(span?.attributes).not.toHaveProperty(['tessere.session.customer']);
-    expect(telemetry.measurements.flatMap(({ attributes }) => Object.keys(attributes))).not.toContain(
-      'tessere.session.country',
-    );
+    expect(
+      telemetry.measurements
+        .flatMap(({ attributes }) => Object.keys(attributes))
+        .filter((name) => name.startsWith('tessere.session.')),
+    ).toEqual([]);
   });
 });
 
@@ -1039,7 +1041,7 @@ describe('detail in traces (OBS-013, OBS-014)', () => {
     }
   });
 
-  it('puts the values of a map on the span of the run, from what its outputs read, and no session value but its id', async () => {
+  it('puts the values of its Telemetry on the span of the run, from what its outputs read, and no session value but its id', async () => {
     const command = new Command('quote', {
       ...quoteOptions(),
       session: expr(() => ({ customer: 'Ada' })),
@@ -1055,16 +1057,16 @@ describe('detail in traces (OBS-013, OBS-014)', () => {
 
     const [span] = telemetry.spans;
     expect(span?.attributes).toMatchObject({
-      'tessere.traced.country': 'NL',
-      'tessere.traced.cost': 9.85,
-      'tessere.traced.customer': 'Ada',
-      'tessere.traced.keys': 'command,config,error,session,vars,workflow',
+      'tessere.telemetry.country': 'NL',
+      'tessere.telemetry.cost': 9.85,
+      'tessere.telemetry.customer': 'Ada',
+      'tessere.telemetry.keys': 'command,config,error,session,vars,workflow',
     });
     expect(span?.attributes).not.toHaveProperty(['tessere.session.customer']);
-    expect(events.names()).not.toContain('traced.failed');
+    expect(events.names()).not.toContain('telemetry.failed');
   });
 
-  it('records as ‹sensitive› what a map reads of the result that the Result of what it calls marks sensitive (OBS-013)', async () => {
+  it('records as ‹sensitive› what a Telemetry value reads of the result that the Result of what it calls marks sensitive (OBS-013)', async () => {
     const quote: IWorkflow = {
       getId: () => 'quote-shipping',
       getDescription: () => undefined,
@@ -1097,8 +1099,8 @@ describe('detail in traces (OBS-013, OBS-014)', () => {
       contextOf(resolverOf(() => Promise.resolve({ cost: 9.85, account: 'NL91' })).resolve),
     );
     expect(telemetry.spans[0]?.attributes).toMatchObject({
-      'tessere.traced.cost': 9.85,
-      'tessere.traced.account': '‹sensitive›',
+      'tessere.telemetry.cost': 9.85,
+      'tessere.telemetry.account': '‹sensitive›',
     });
   });
 
@@ -1239,14 +1241,14 @@ describe('detail in traces (OBS-013, OBS-014)', () => {
     });
   });
 
-  it('evaluates a map when the run failed too, with the error', async () => {
+  it('evaluates its Telemetry when the run failed too, with the error', async () => {
     const command = new Command('quote', {
       ...quoteOptions(),
       traced: { code: expr((context) => (context.error as { code?: string }).code) },
     });
     const { app, telemetry } = appOf([command]);
     await run(app, ['quote', '--country', 'NL', '-w', 'heavy'], contextOf(refusing().resolve));
-    expect(telemetry.spans[0]?.attributes['tessere.traced.code']).toBe('WORKFLOW_INVALID_PARAMS');
+    expect(telemetry.spans[0]?.attributes['tessere.telemetry.code']).toBe('WORKFLOW_INVALID_PARAMS');
   });
 
   it('records nothing for a value that fails, fails nothing, and reports it once for each command and name', async () => {
@@ -1264,17 +1266,17 @@ describe('detail in traces (OBS-013, OBS-014)', () => {
     }
 
     // Its data is built only if the event is written.
-    expect(events.data('traced.failed').map((data) => (data as unknown as () => unknown)())).toEqual([
+    expect(events.data('telemetry.failed').map((data) => (data as unknown as () => unknown)())).toEqual([
       { block: 'Command(quote)', name: 'broken', error: { message: 'no such value' } },
     ]);
-    expect(telemetry.values('tessere.traced.failures').map(({ attributes }) => attributes)).toEqual([
-      { 'tessere.block.type': 'Command', 'tessere.block.id': 'quote', 'tessere.traced.name': 'broken' },
-      { 'tessere.block.type': 'Command', 'tessere.block.id': 'quote', 'tessere.traced.name': 'broken' },
+    expect(telemetry.values('tessere.telemetry.failures').map(({ attributes }) => attributes)).toEqual([
+      { 'tessere.block.type': 'Command', 'tessere.block.id': 'quote', 'tessere.telemetry_name': 'broken' },
+      { 'tessere.block.type': 'Command', 'tessere.block.id': 'quote', 'tessere.telemetry_name': 'broken' },
     ]);
     expect(telemetry.spans.every(({ failure }) => failure === undefined)).toBe(true);
   });
 
-  it('evaluates no map while telemetry is off (OBS-006)', async () => {
+  it('evaluates no Telemetry while telemetry is off (OBS-006)', async () => {
     const telemetry = new RecordingTelemetry(false);
     let evaluated = 0;
     const command = new Command('quote', {

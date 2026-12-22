@@ -113,9 +113,9 @@ export interface ISpan {
    */
   capture?(kind: CaptureKind, values: () => CapturedValues): void;
   /**
-   * Values that the script names for the span (OBS-013), by name, already
-   * masked where they read what a schema marks `sensitive`, which the span
-   * records now, as `tessere.traced.<name>`, with the script's secrets
+   * Values that the script names for the span in its block's `Telemetry`
+   * (OBS-013), by name, already masked where they read what a schema marks
+   * `sensitive`, which the span records now, as `tessere.telemetry.<name>`, with the script's secrets
    * masked, and cut. Optional, for a provider that records none: components
    * call it through Core's `traced`.
    */
@@ -358,78 +358,15 @@ export function errorType(error: unknown): string {
   return '_OTHER';
 }
 
-// Writes a BigInt as its digits, which JSON can't write.
-function digitsOfBigInt(_key: string, value: unknown): unknown {
-  return typeof value === 'bigint' ? value.toString() : value;
-}
-
-// A session's value as an attribute's (LSN-011), as JSON writes it, with a
-// BigInt as its digits and a date as its ISO text: a string, a number or a
-// boolean as it is, a list of one of them as a list, and anything else, such
-// as an object or a list that mixes them, as its JSON text. A value that JSON
-// writes as nothing or as null, such as a function, null itself or NaN, and
-// one it can't write, such as one that holds itself, is left out.
-function telemetryValueOf(value: unknown): TelemetryValue | undefined {
-  let json: unknown;
-  try {
-    // JSON.stringify gives undefined, which its type leaves out, for a
-    // value it writes as nothing.
-    const text = JSON.stringify(value, digitsOfBigInt) as string | undefined;
-    if (text === undefined) {
-      return undefined;
-    }
-    json = JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-  if (typeof json === 'string' || typeof json === 'number' || typeof json === 'boolean') {
-    return json;
-  }
-  if (json === null) {
-    return undefined;
-  }
-  if (Array.isArray(json)) {
-    const items: readonly unknown[] = json;
-    if (items.every((item) => typeof item === 'string')) {
-      return items;
-    }
-    if (items.every((item) => typeof item === 'number')) {
-      return items;
-    }
-    if (items.every((item) => typeof item === 'boolean')) {
-      return items;
-    }
-  }
-  return JSON.stringify(json);
-}
-
 /**
  * The attributes of a session that a listener puts on the span of an event
- * (LSN-011): its id, as `tessere.session.id`, and each of its values that
- * `traced` names, as `tessere.session.<name>`. A value is converted as JSON
- * writes it: a string, a number or a boolean as it is, a list of one of them
- * as a list, and anything else, such as an object, as its JSON text. A name
- * the session doesn't have, a value that converts to nothing, such as null,
- * and `id`, which stays the runtime's, add nothing. None without a session.
+ * (LSN-011): its id, as `tessere.session.id`, so that a provider that doesn't
+ * give spans the session (OBS-017) still has it there. Its values go on every
+ * span of its run from the provider, not from a component. None without a
+ * session.
  */
-export function sessionAttributes(
-  session: Session | undefined,
-  traced: readonly string[] = [],
-): Record<string, TelemetryValue> {
-  if (session === undefined) {
-    return {};
-  }
-  const attributes: Record<string, TelemetryValue> = { 'tessere.session.id': session.id };
-  for (const name of traced) {
-    if (name === 'id' || !Object.hasOwn(session, name)) {
-      continue;
-    }
-    const value = telemetryValueOf(session[name]);
-    if (value !== undefined) {
-      attributes[`tessere.session.${name}`] = value;
-    }
-  }
-  return attributes;
+export function sessionAttributes(session: Session | undefined): Record<string, TelemetryValue> {
+  return session === undefined ? {} : { 'tessere.session.id': session.id };
 }
 
 /** The name and attributes of a block's span, as `blockSpan` gives them. */

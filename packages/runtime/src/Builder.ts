@@ -107,7 +107,7 @@ function expressionsIn(value: ServiceModelValue): ServiceModelExpression[] {
 // What a value of the script reads at run time, from its expressions'
 // engines' `check`: nothing for a literal, and what its expressions read
 // together, complete only if each engine can tell all its expression reads.
-// Few components ask what a value reads, such as a block's `traced` values,
+// Few components ask what a value reads, such as a block's `Telemetry` values,
 // so it is checked the first time one does, once, and kept: checking every
 // expression of the script at the build would add half of what compiling it
 // costs, or more, for one that compiles to JavaScript first. An engine whose
@@ -246,7 +246,7 @@ export type BuildOptions = {
   /**
    * Subscribers that receive the events of each instance built too, beside
    * the distribution's, whatever the level of each event and of its block,
-   * such as a test's, which fails on a `traced.failed` warning (TEST-016).
+   * such as a test's, which fails on a `telemetry.failed` warning (TEST-016).
    */
   subscribers?: readonly IEventSubscriber[] | undefined;
 };

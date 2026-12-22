@@ -3,6 +3,7 @@ import { describe, expect, it } from '@jest/globals';
 import { parse } from 'yaml';
 
 type Type = {
+  span?: unknown;
   schema: { properties: Record<string, { properties?: Record<string, unknown> }> };
   events: Record<string, { level: string; message: string; data: { properties: Record<string, unknown> } }>;
   types: Record<string, unknown>;
@@ -46,9 +47,12 @@ describe("the OpenAPI listener's manifest", () => {
     for (const name of ['Stream', 'Event', 'Responder']) {
       expect([name, openapi.types[name]]).toEqual([name, http.types[name]]);
     }
-    for (const name of ['Session', 'traced', 'Handlers']) {
+    for (const name of ['Session', 'Handlers']) {
       expect([name, openapi.schema.properties[name]]).toEqual([name, http.schema.properties[name]]);
     }
+    // Its Telemetry, which Tessere gives it (CORE-056), reads what the HTTP
+    // listener's does.
+    expect(openapi.span).toEqual(http.span);
   });
 
   it("has none of the HTTP listener's validators, in its handlers or of its own", async () => {

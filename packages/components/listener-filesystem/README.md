@@ -35,32 +35,32 @@ The listener says what changed; a workflow reads the file, if it needs to, with 
 
 ## The listener
 
-| Entry                 | Default | Meaning                                                                                                                                                                                                                         |
-| --------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `description`         |         | A description                                                                                                                                                                                                                   |
-| `enabled`             | `true`  | Whether it watches anything. Evaluated when the service starts                                                                                                                                                                  |
-| `Config.root`         |         | Required: the directory it watches. Absolute, or relative to the working directory                                                                                                                                              |
-| `Config.createRoot`   | `false` | Whether to create the root when it doesn't exist                                                                                                                                                                                |
-| `Config.settle`       | `2000`  | Milliseconds a file's size must stay the same before a change counts; 0 for at once                                                                                                                                             |
-| `Config.poll`         | `0`     | Milliseconds between looks at the files, for shares that send no notifications; 0 to use them                                                                                                                                   |
-| `Config.concurrency`  | `4`     | How many runs happen at the same time                                                                                                                                                                                           |
-| `Config.drainTimeout` | `10000` | Milliseconds that runs in flight get to finish when the service stops                                                                                                                                                           |
-| `Session`             |         | Attributes of each run's session, from `file`                                                                                                                                                                                   |
-| `traced`              |         | Names of `Session` values that also go on the span of each run, as `tessere.session.<name>`, while telemetry is on; or a map of values for it, as `tessere.traced.<name>`, such as `kind = {{ file.ext }}`. Never personal data |
-| `Watchers`            |         | Required: one or more `Watcher` blocks                                                                                                                                                                                          |
+| Entry                 | Default | Meaning                                                                                                                                                       |
+| --------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `description`         |         | A description                                                                                                                                                 |
+| `enabled`             | `true`  | Whether it watches anything. Evaluated when the service starts                                                                                                |
+| `Config.root`         |         | Required: the directory it watches. Absolute, or relative to the working directory                                                                            |
+| `Config.createRoot`   | `false` | Whether to create the root when it doesn't exist                                                                                                              |
+| `Config.settle`       | `2000`  | Milliseconds a file's size must stay the same before a change counts; 0 for at once                                                                           |
+| `Config.poll`         | `0`     | Milliseconds between looks at the files, for shares that send no notifications; 0 to use them                                                                 |
+| `Config.concurrency`  | `4`     | How many runs happen at the same time                                                                                                                         |
+| `Config.drainTimeout` | `10000` | Milliseconds that runs in flight get to finish when the service stops                                                                                         |
+| `Session`             |         | Attributes of each run's session, from `file`. While telemetry is on, every span of the run holds them too, as `tessere.session.<name>`: keep credentials out |
+| `Telemetry`           |         | Values for the span of each run, as `tessere.telemetry.<name>`, such as `kind = {{ file.ext }}`. Never personal data                                          |
+| `Watchers`            |         | Required: one or more `Watcher` blocks                                                                                                                        |
 
 ## A watcher
 
-| Entry                           | Default              | Meaning                                                                                                   |
-| ------------------------------- | -------------------- | --------------------------------------------------------------------------------------------------------- |
-| `description`                   |                      | A description                                                                                             |
-| `paths`                         |                      | Required: patterns of the files it matches, relative to the root                                          |
-| `ignore`                        |                      | Patterns of the files it leaves out                                                                       |
-| `on`                            | `[created, changed]` | The kinds of change it takes: `created`, `changed` and `deleted`                                          |
-| `existing`                      | `false`              | Whether the files there when the listener starts are `created`                                            |
-| `enabled`                       | `true`               | Whether it matches anything. Evaluated when the service starts                                            |
-| `Workflow(@id)` or `Agent(@id)` |                      | Required, exactly one: what it runs, with `params`                                                        |
-| `traced`                        |                      | A map of values for the watcher's span, as `tessere.traced.<name>`, which also read `workflow` or `agent` |
+| Entry                           | Default              | Meaning                                                                                             |
+| ------------------------------- | -------------------- | --------------------------------------------------------------------------------------------------- |
+| `description`                   |                      | A description                                                                                       |
+| `paths`                         |                      | Required: patterns of the files it matches, relative to the root                                    |
+| `ignore`                        |                      | Patterns of the files it leaves out                                                                 |
+| `on`                            | `[created, changed]` | The kinds of change it takes: `created`, `changed` and `deleted`                                    |
+| `existing`                      | `false`              | Whether the files there when the listener starts are `created`                                      |
+| `enabled`                       | `true`               | Whether it matches anything. Evaluated when the service starts                                      |
+| `Workflow(@id)` or `Agent(@id)` |                      | Required, exactly one: what it runs, with `params`                                                  |
+| `Telemetry`                     |                      | Values for the watcher's span, as `tessere.telemetry.<name>`, which also read `workflow` or `agent` |
 
 The first watcher, in order, whose `paths` match a file, whose `ignore` doesn't, and whose `on` takes the change, handles it. A call's `params` read `config`, `file` and `session`. `Session` reads `config` and `file`.
 

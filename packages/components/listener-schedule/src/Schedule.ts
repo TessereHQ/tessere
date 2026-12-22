@@ -31,7 +31,7 @@ export class Schedule {
    * @param source Where the schedule is written, which the debug points of
    *   the times it runs are at (`$source`).
    * @param traced Values, by name, that the schedule's span records as
-   *   `tessere.traced.<name>`, once a run has ended (OBS-013). Undefined for
+   *   `tessere.telemetry.<name>`, once a run has ended (OBS-013). Undefined for
    *   none.
    * @throws Error unless exactly one of `workflow` and `agent` is given, or
    *   if the cron expression or the time zone is not valid.
@@ -74,7 +74,7 @@ export class Schedule {
     return this.cron;
   }
 
-  /** Its `traced` map, if it has one (OBS-013). */
+  /** Its `Telemetry`, if it has one (OBS-013). */
   getTraced(): Readonly<Record<string, IResolver>> | undefined {
     return this.traced;
   }

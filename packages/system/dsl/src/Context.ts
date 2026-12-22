@@ -36,7 +36,7 @@ export type Place = {
   /** The names whose shape a schema gives here, such as `params` (DSL-094). */
   shapes: ReadonlyMap<string, Schema>;
   /**
-   * What the checks of `traced` maps know of the names that a manifest's
+   * What the checks of `Telemetry` know of the names that a manifest's
    * `schemas` gives here (DSL-140), by name, whose shape may be left out.
    */
   traceShapes?: ReadonlyMap<string, TraceShape>;
@@ -65,32 +65,32 @@ export type Place = {
    */
   opaque: boolean;
   /**
-   * Inside a block's `traced` map (`x-tessere.traced`, DSL-140), whose
+   * Inside a block's `Telemetry` (`x-tessere.telemetry`, DSL-140), whose
    * expressions may not read `vars`, and are warned of where they read a
    * value that a schema marks `sensitive`.
    */
   traced?: boolean;
   /**
-   * Inside a `traced` map, the paths of its scope that hold an event's
+   * Inside a `Telemetry`, the paths of its scope that hold an event's
    * headers (`x-tessere.headers`), whose headers of OBS-012 its expressions
    * may not read, nor all of them.
    */
   tracedHeaders?: readonly string[];
   /**
-   * Inside a `traced` map, the paths of its scope that hold an event's query
+   * Inside a `Telemetry`, the paths of its scope that hold an event's query
    * parameters (`x-tessere.query`), whose parameters of OBS-012 its
    * expressions may not read, nor all of them.
    */
   tracedQuery?: readonly string[];
   /**
-   * Inside a `traced` map, the paths of its scope whose every value holds
+   * Inside a `Telemetry`, the paths of its scope whose every value holds
    * credentials (`x-tessere.credentials`), such as `request.cookies`, which
    * its expressions may not read, nor what holds them.
    */
   tracedCredentials?: readonly string[];
 };
 
-/** What the checks of `traced` maps know of a name that a manifest's `schemas` gives (DSL-140). */
+/** What the checks of `Telemetry` know of a name that a manifest's `schemas` gives (DSL-140). */
 export type TraceShape = {
   /** Its shape, undefined where its schema block is left out. */
   readonly schema?: Schema | undefined;
@@ -187,7 +187,7 @@ export function enter(place: Place, schema: ManifestSchema | undefined): Place {
     placeholders: options.placeholders ?? place.placeholders,
     fixed: place.fixed || options.events === true,
     deterministic: options.deterministic ?? place.deterministic,
-    ...(options.traced === true || place.traced === true ? { traced: true } : {}),
+    ...(options.telemetry === true || place.traced === true ? { traced: true } : {}),
     ...(options.headers === undefined ? {} : { tracedHeaders: options.headers }),
     ...(options.query === undefined ? {} : { tracedQuery: options.query }),
     ...(options.credentials === undefined ? {} : { tracedCredentials: options.credentials }),

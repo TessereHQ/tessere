@@ -3,7 +3,7 @@ import type { Secrets } from './Secrets';
 import type { TelemetryValue } from './Telemetry';
 
 /**
- * The most characters a value that a span holds by `traced` or by capture
+ * The most characters a value that a span holds by `Telemetry` or by capture
  * is cut to (OBS-016), unless the provider's own limit on an attribute's
  * length is smaller, which it gives as `length`.
  */
@@ -326,8 +326,9 @@ export function capturedValue(value: unknown, options: TelemetryValueOptions = {
 }
 
 /**
- * The attributes of the values that the script names for a span (OBS-013):
- * each as `tessere.traced.<name>`, written by `tracedValue`. A value that
+ * The attributes of the values that the script names for a span in its
+ * block's `Telemetry` (OBS-013): each as `tessere.telemetry.<name>`, written
+ * by `tracedValue`. A value that
  * writes nothing adds nothing.
  */
 export function tracedAttributes(
@@ -338,7 +339,7 @@ export function tracedAttributes(
   for (const [name, value] of Object.entries(values)) {
     const written = tracedValue(value, options);
     if (written !== undefined) {
-      attributes[`tessere.traced.${name}`] = written;
+      attributes[`tessere.telemetry.${name}`] = written;
     }
   }
   return attributes;

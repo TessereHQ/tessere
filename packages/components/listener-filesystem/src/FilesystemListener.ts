@@ -73,13 +73,11 @@ export type FilesystemListenerOptions = {
   /** The `Session` block: the session's attributes, from `file` (EXC-004). Undefined for none. */
   session?: IResolver | undefined;
   /**
-   * What also goes on the span of each change (LSN-011, OBS-013): a list of
-   * the names of the session's values, each as `tessere.session.<name>`,
-   * beside its id; or a map of values, by name, each as
-   * `tessere.traced.<name>`, resolved once the change is handled, from `file`
-   * and `session`. Undefined for none.
+   * The listener's `Telemetry`: values, by name, that the span of each change
+   * records as `tessere.telemetry.<name>` (OBS-013), resolved once the change
+   * is handled, from `file` and `session`. Undefined for none.
    */
-  traced?: readonly string[] | Readonly<Record<string, IResolver>> | undefined;
+  traced?: Readonly<Record<string, IResolver>> | undefined;
   /**
    * The listener's `$telemetry`: for each change it handles, a span of the
    * listener's that starts a trace, with its watcher's inside it, and the
@@ -127,7 +125,7 @@ export type FileValue = {
 
 /** The events a filesystem listener emits. */
 export type FilesystemListenerEvent =
-  'session.unmapped' | 'run.started' | 'run.completed' | 'run.failed' | 'traced.failed';
+  'session.unmapped' | 'run.started' | 'run.completed' | 'run.failed' | 'telemetry.failed';
 
 const DEFAULT_SETTLE = 2000;
 const DEFAULT_CONCURRENCY = 4;
@@ -162,12 +160,6 @@ function messageOf(error: unknown): string {
 // values, without the service's config, which the debugger shows beside them.
 function executionValues(execution: Execution): Record<string, unknown> {
   return Object.fromEntries(Object.entries(execution.values()).filter(([name]) => name !== 'config'));
-}
-
-// Whether a listener's `traced` is a list of the session's names, rather
-// than a map of values.
-function isList(traced: FilesystemListenerOptions['traced']): traced is readonly string[] {
-  return Array.isArray(traced);
 }
 
 function since(start: number): number {
@@ -217,10 +209,9 @@ export class FilesystemListener implements IListener, IInjectable {
   private queue: Queue<Task> | undefined;
   private readonly description: string | undefined;
   private readonly session: IResolver | undefined;
-  // What `traced` gives: the session's names, as a list, or values, as a map.
-  private readonly traced: readonly string[];
+  // Its `Telemetry`, whose values go on the span of each event (OBS-013).
   private readonly tracedMap: Readonly<Record<string, IResolver>> | undefined;
-  // Evaluates the traced maps of the listener and of its watchers (OBS-013).
+  // Evaluates the Telemetry of the listener and of its watchers (OBS-013).
   private readonly tracedMaps: TracedMaps<TracedBlock & { readonly called?: Callees }>;
   private readonly telemetry: ITelemetry;
   private readonly debug: IDebugger;
@@ -246,15 +237,14 @@ export class FilesystemListener implements IListener, IInjectable {
   ) {
     this.description = options.description;
     this.session = options.session;
-    this.traced = isList(options.traced) ? options.traced : [];
-    this.tracedMap = isList(options.traced) ? undefined : options.traced;
+    this.tracedMap = options.traced;
     this.telemetry = options.telemetry ?? NOOP_TELEMETRY;
     // No schema describes a change, nor does it have headers, so nothing of
-    // it is masked; a watcher's map masks what the Result of the workflow or
+    // it is masked; a watcher's Telemetry masks what the Result of the workflow or
     // agent it calls marks sensitive.
     this.tracedMaps = new TracedMaps(this.telemetry, {
       failed: (data) => {
-        this.events.emit('traced.failed', data);
+        this.events.emit('telemetry.failed', data);
       },
       mask: (resolver, block) => (block.called === undefined ? undefined : calledMask(resolver, block.called)),
     });
@@ -512,7 +502,7 @@ export class FilesystemListener implements IListener, IInjectable {
   // The file's path isn't on them, a name can be personal data, unless the
   // listener's span captures `requests` and qualifies (OBS-014). Once the
   // change is handled, the spans get the values of the listener's and the
-  // watcher's traced maps (OBS-013).
+  // watcher's Telemetry (OBS-013).
   private async handle(context: ListenerContext, { watcher, file }: Task): Promise<FilesystemOutcome> {
     try {
       return await context.execute({ values: { file }, session: this.session }, async (execution) => {
@@ -528,7 +518,7 @@ export class FilesystemListener implements IListener, IInjectable {
               ...listener.attributes,
               'tessere.watcher.id': file.watcher,
               'tessere.file.event': file.event,
-              ...sessionAttributes(execution.session, this.traced),
+              ...sessionAttributes(execution.session),
             },
           });
           this.capturing(span, file);
@@ -596,10 +586,10 @@ export class FilesystemListener implements IListener, IInjectable {
     }
   }
 
-  // Gives the listener's span the values of its traced map, from `file`, as
+  // Gives the listener's span the values of its Telemetry, from `file`, as
   // it was told, and `session`, and the watcher's span those of its own, in
   // the scope of its call, with `workflow` or `agent`, once there is one;
-  // `vars` is there, undefined, as no scope of `traced` has it (OBS-013).
+  // `vars` is there, undefined, as no scope of `Telemetry` has it (OBS-013).
   // Neither is evaluated for a span that isn't recording.
   private async trace(
     watcher: Watcher,

@@ -16,8 +16,8 @@ export type GraphqlResolverOptions = {
   /** Produces the field's value. Undefined for the result of its call. */
   readonly value?: IResolver | undefined;
   /**
-   * Its `traced` map: values, by name, that the span of the field it resolves
-   * records as `tessere.traced.<name>`, once the field's first value in a
+   * Its `Telemetry`: values, by name, that the span of the field it resolves
+   * records as `tessere.telemetry.<name>`, once the field's first value in a
    * request is resolved (OBS-013). Undefined for none.
    */
   readonly traced?: Readonly<Record<string, IResolver>> | undefined;
@@ -75,7 +75,7 @@ export class GraphqlResolver {
     return this.options.description;
   }
 
-  /** Its `traced` map, if it has one (OBS-013). */
+  /** Its `Telemetry`, if it has one (OBS-013). */
   getTraced(): Readonly<Record<string, IResolver>> | undefined {
     return this.options.traced;
   }
