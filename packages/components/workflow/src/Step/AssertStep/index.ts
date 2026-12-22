@@ -108,6 +108,11 @@ export class AssertStep extends AbstractStep {
     this.data = options.data;
   }
 
+  /** Its `condition`, the assertion, which it evaluates itself. */
+  getAssertion(): IResolver {
+    return this.assertion;
+  }
+
   /** An assert step never stores a value. */
   override storesValue(): boolean {
     return false;

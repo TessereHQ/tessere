@@ -22,6 +22,7 @@ import type {
 import {
   blockSpan,
   capture,
+  captureConditionReads,
   captures,
   debugName,
   NOOP_DEBUGGER,
@@ -635,7 +636,7 @@ export class App implements IApp {
         refuse(span);
         await this.failurePoint(call.getSource(), execution, error, { params });
         const failure = { message: error.message, code: error.code, problems: error.problems };
-        const exitCode = await this.fail(command, execution, writer, failure, error.message);
+        const exitCode = await this.fail(command, execution, writer, failure, error.message, true);
         this.events.emit('command.failed', { ...fields, reason: 'parameters', problems: error.problems, exitCode });
         return { outcome: 'failed', exitCode };
       }
@@ -679,7 +680,7 @@ export class App implements IApp {
   ): Promise<{ id: string | undefined; exitCode: number }> {
     const values = execution.values();
     for (const output of command.getOutputs()) {
-      const written = await this.tryOutput(output, this.outputs.includes(output), values, async () => {
+      const written = await this.tryOutput(command, output, this.outputs.includes(output), values, async () => {
         const given = await output.write(values);
         await this.replyPoint(output.getSource() ?? command.getSource(), { ...result, ...given });
         writer.write(given);
@@ -698,20 +699,40 @@ export class App implements IApp {
   // reached through a reference: evaluates its condition, which the span
   // gives as `tessere.condition`, if it has one, and, if it holds, writes it
   // with `write`, in the span. A span whose condition is false ends at once;
-  // one whose expressions fail fails. Undefined when the condition doesn't
-  // hold.
+  // one whose expressions fail fails. What its condition read, what the
+  // Result of the workflow or agent the command calls marks sensitive as
+  // ‹sensitive›, its span captures when it ends, if the operator captures
+  // conditions and it qualifies (OBS-014). An output written for a command
+  // that refused its arguments, `refused`, has its span refused, as the
+  // command's is, so that it captures under `failed` too. Undefined when the
+  // condition doesn't hold.
   private tryOutput(
+    command: Command,
     output: Output,
     reference: boolean,
     values: ExpressionContext,
     write: () => Promise<Written>,
+    refused = false,
   ): Promise<Written | undefined> {
     const tried = async (span: ISpan): Promise<Written | undefined> => {
+      const condition = output.getCondition();
+      if (condition !== undefined && captures(this.telemetry, 'conditions')) {
+        captureConditionReads(this.telemetry, span, condition, values, (resolver) =>
+          calledMask(resolver, callees([command.getCall()])),
+        );
+      }
       const holds = await output.matches(values);
       if (output.hasCondition() && span.isRecording()) {
         span.setAttributes({ 'tessere.condition': holds });
       }
-      return holds ? write() : undefined;
+      if (!holds) {
+        return undefined;
+      }
+      const written = await write();
+      if (refused) {
+        refuse(span);
+      }
+      return written;
     };
     // While telemetry is off, nothing is built for it (OBS-006).
     if (!this.telemetry.enabled) {
@@ -752,13 +773,16 @@ export class App implements IApp {
   // the `@` if it is the app's reached through a reference, and the app's,
   // which replaces the default, without it. Each is tried once: the app's
   // isn't tried again when the command's is that output, reached through a
-  // reference. The default has none.
+  // reference. The default has none. For a command that refused its
+  // arguments, `refused`, the output written has its span refused, as the
+  // command's is (OBS-014).
   private async fail(
     command: Command,
     execution: Execution,
     writer: Writer,
     error: CommandError,
     message?: string,
+    refused = false,
   ): Promise<number> {
     const own = command.getFailedOutput();
     const shared = this.outputs.find((output) => output.getId() === FAILED);
@@ -773,12 +797,19 @@ export class App implements IApp {
         if (output === undefined) {
           continue;
         }
-        const written = await this.tryOutput(output, reference, values, async () => {
-          const given = await output.write(values, true);
-          await this.replyPoint(output.getSource(), { error, ...given });
-          writer.write(given);
-          return given;
-        });
+        const written = await this.tryOutput(
+          command,
+          output,
+          reference,
+          values,
+          async () => {
+            const given = await output.write(values, true);
+            await this.replyPoint(output.getSource(), { error, ...given });
+            writer.write(given);
+            return given;
+          },
+          refused,
+        );
         if (written !== undefined) {
           return written.exitCode;
         }

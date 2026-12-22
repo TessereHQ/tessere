@@ -74,6 +74,14 @@ export class SoapResponder {
     return this.options.condition !== undefined;
   }
 
+  /**
+   * Its condition, if it has one, whose reads its span captures under
+   * `conditions` (OBS-014).
+   */
+  getCondition(): IResolver | undefined {
+    return this.options.condition;
+  }
+
   /** Whether it answers, with the execution's values. */
   async matches(context: ExpressionContext): Promise<boolean> {
     return this.options.condition === undefined ? true : Boolean(await this.options.condition.resolve(context));

@@ -32,7 +32,7 @@ OTEL_TRACES_SAMPLER_ARG=0.1
 
 When a service starts, the engine writes one record to the system log: which signals it exports, and where, and what its spans capture.
 
-Spans hold no values of the requests they trace unless the operator names the kinds to capture, for an incident: `params`, `results` and `outputs` of workflows, agents and steps, `calls` of connectors, `requests` of listeners, `prompts`, experimental, of models and tool calls, or `all`, and the headers that `calls` and `requests` capture, never those that hold credentials. By default they are captured only on spans that failed, or that their protocol refused, such as a request answered with a 4xx; `always` captures them on every span. Values are masked, as the script's schemas and secrets say, and cut to a size. A kind the engine doesn't capture stops the service from starting:
+Spans hold no values of the requests they trace unless the operator names the kinds to capture, for an incident: `params`, `results` and `outputs` of workflows, agents and steps, `calls` of connectors, `requests` of listeners, `conditions`, what the conditions of steps, routes, responders and outputs read and the value a switch switched on, `prompts`, experimental, of models and tool calls, or `all`, and the headers that `calls` and `requests` capture, never those that hold credentials. By default they are captured only on spans that failed, or that their protocol refused, such as a request answered with a 4xx; `always` captures them on every span. Values are masked, as the script's schemas and secrets say, and cut to a size. A kind the engine doesn't capture stops the service from starting:
 
 ```sh
 TESSERE_TELEMETRY_CAPTURE=params,outputs,calls

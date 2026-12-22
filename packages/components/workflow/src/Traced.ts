@@ -2,6 +2,7 @@ import type {
   IEventEmitter,
   IResolver,
   ISpan,
+  ReadsMask,
   ITelemetry,
   Schema,
   TracedBlock as CoreTracedBlock,
@@ -96,6 +97,17 @@ export class TracedValues {
    */
   record(span: ISpan, block: TracedBlock, context: Readonly<Record<string, unknown>>): Promise<void> {
     return this.maps.record(span, block, context);
+  }
+
+  /**
+   * The mask of what a step's condition read, and of the value a switch
+   * switched on, as its span captures them under `conditions` (OBS-014):
+   * `‹sensitive›` for an expression that reads, or may read, what a schema
+   * marks sensitive, as a `traced` value of the step is masked.
+   */
+  readsMask(step: IStep): ReadsMask {
+    const item = this.items.get(step);
+    return (resolver) => (this.readsSensitive(resolver, item) ? SENSITIVE_MASK : undefined);
   }
 
   // Whether a value is recorded as ‹sensitive›: its expression reads, or may

@@ -84,6 +84,14 @@ export type StepStart = {
   fields?: Readonly<Record<string, string>>;
   /** What the step's point exposes besides `params` and `state` (DBG-011). */
   values?: Readonly<Record<string, unknown>>;
+  /**
+   * The value a switch switched on, and the expression that gave it, which
+   * only its span takes, as `tessere.switch.value`, when the operator
+   * captures `conditions` and the span qualifies (OBS-014), masked by what
+   * the expression reads. Never one of `fields`, which go on `step.started`
+   * too, and so in the app's log.
+   */
+  switched?: { readonly value: unknown; readonly by: IResolver };
 };
 
 /**
@@ -211,6 +219,13 @@ export interface IStep {
    * the step every time.
    */
   getCondition?(): IResolver | undefined;
+  /**
+   * A `condition` that the step evaluates itself, rather than whether it
+   * runs, such as an `AssertStep`'s assertion, in the context the step is
+   * run in: what it read is captured on the step's span as a condition's is,
+   * under `conditions` (OBS-014). Undefined, or not implemented, for none.
+   */
+  getAssertion?(): IResolver | undefined;
   /**
    * The values, by name, that the step's span records once the step is done
    * (OBS-013), from its `traced` attribute; the runner evaluates them, only

@@ -6,6 +6,7 @@ import type {
   Config,
   Execution,
   ExecutionStarter,
+  ExpressionContext,
   IDebugger,
   IEventEmitter,
   IExecutionContext,
@@ -27,6 +28,7 @@ import type {
 import {
   blockSpan,
   capture,
+  captureConditionReads,
   capturedBody,
   captures,
   debugName,
@@ -247,6 +249,16 @@ function statusResponse(statusCode: number, errors?: readonly CheckError[], mess
   };
 }
 
+// Marks the span of the responder that answered a request that a route took
+// refused, when it answered with a status from 400 to 499, the client's
+// fault, as the route's span is (OBS-014): it fails nothing, but what it
+// captures, such as what its condition read, is recorded under `failed`.
+function refuseClientFault(span: ISpan, statusCode: number): void {
+  if (statusCode >= 400 && statusCode < 500) {
+    refuse(span);
+  }
+}
+
 // Whether the server refused a request for a body it can't read, such as
 // JSON that isn't valid or a JSON body that is empty: the errors of its
 // content-type parsers, which say 400. The code is read by its shape, since
@@ -465,6 +477,10 @@ export class HttpListener implements IListener, IInjectable {
   // Evaluates the traced maps of the listener and of its routes (OBS-013).
   private readonly tracedMaps: TracedMaps<TracedBlock & { readonly called?: Callees }>;
   private routes: readonly Route[] = [];
+  // What any route's handlers call, by the name it is read as, whose
+  // Results mask what a listener-level responder's condition reads of it,
+  // once known.
+  private everyCalled: Callees | undefined;
   private overrides = new Map<number, IHttpResponder>();
   // The listener-level handlers, validators and responders (LHTTP-013,
   // LHTTP-015): a block of a route that is one of them is reached through an
@@ -554,6 +570,7 @@ export class HttpListener implements IListener, IInjectable {
   /** Sets the routes, which take effect on the next start. */
   setRoutes(routes: readonly Route[] | undefined): void {
     this.routes = routes ?? [];
+    this.everyCalled = undefined;
   }
 
   getRoutes(): readonly Route[] {
@@ -830,7 +847,14 @@ export class HttpListener implements IListener, IInjectable {
         );
         const allow = allowed.includes('GET') ? [...allowed, 'HEAD'] : allowed;
         const unmatched = allow.length === 0 ? {} : { allow };
-        const outcome = await this.builtIn(allow.length === 0 ? 404 : 405, execution, 'request.unmatched', unmatched);
+        const outcome = await this.builtIn(
+          allow.length === 0 ? 404 : 405,
+          execution,
+          'request.unmatched',
+          unmatched,
+          undefined,
+          false,
+        );
         const response =
           allow.length === 0
             ? outcome.response
@@ -878,7 +902,7 @@ export class HttpListener implements IListener, IInjectable {
         let outcome: Outcome;
         if (statusCode === 500) {
           this.failedUnexpectedly(undefined, fields, error);
-          outcome = await this.builtIn(500, execution, 'request.failed', { reason: 'internal' });
+          outcome = await this.builtIn(500, execution, 'request.failed', { reason: 'internal' }, undefined, false);
         } else if (isMalformedBody(error, statusCode) && this.extension.malformedBodyMessage !== undefined) {
           // A body that can't be read gets the listener's own answer, which
           // no responder replaces.
@@ -888,7 +912,14 @@ export class HttpListener implements IListener, IInjectable {
             response: statusResponse(400, undefined, this.extension.malformedBodyMessage),
           };
         } else {
-          outcome = await this.builtIn(statusCode, execution, 'request.malformed', { error: messageOf(error) });
+          outcome = await this.builtIn(
+            statusCode,
+            execution,
+            'request.malformed',
+            { error: messageOf(error) },
+            undefined,
+            false,
+          );
         }
         this.answered(spans, request, undefined, outcome.response.statusCode, outcome.data, {
           response: outcome.response,
@@ -1146,6 +1177,42 @@ export class HttpListener implements IListener, IInjectable {
     spans.request.run(() => {
       this.events.emit(name, data);
     });
+  }
+
+  // Gives a responder's or a validator's span what its condition read, as
+  // `tessere.condition.reads`, which it builds when it ends, if the operator
+  // captures conditions and it qualifies (OBS-014), before the condition is
+  // evaluated, so that one that fails is captured too. Masked as the
+  // listener's traced values are: a header, a query parameter or a cookie of
+  // OBS-012 as REDACTED, and what the Result of a workflow or an agent that
+  // `called` names marks sensitive as ‹sensitive›: those that a route's
+  // handlers call, or, for a listener-level responder, which may answer for
+  // any route, those of every route. Nothing is kept, nor any closure made,
+  // while conditions aren't captured.
+  private conditionRead(
+    span: ISpan,
+    condition: IResolver | undefined,
+    context: ExpressionContext,
+    called?: Route | 'every',
+  ): void {
+    if (condition === undefined || !captures(this.telemetry, 'conditions')) {
+      return;
+    }
+    captureConditionReads(this.telemetry, span, condition, context, (resolver) => {
+      const masked = headerMasked(resolver);
+      if (masked !== undefined || called === undefined) {
+        return masked;
+      }
+      return calledMask(resolver, called === 'every' ? this.calledByAny() : calledOf(called));
+    });
+  }
+
+  // What any route's handlers call, by the name it is read as.
+  private calledByAny(): Callees {
+    this.everyCalled ??= callees(
+      this.routes.flatMap((route) => route.getHandlers().map((handler) => handler.getCall())),
+    );
+    return this.everyCalled;
   }
 
   // Gives the result of a responder's condition on its span, as
@@ -1441,10 +1508,12 @@ export class HttpListener implements IListener, IInjectable {
       );
       try {
         const values = execution.values();
+        this.conditionRead(span, responder.getCondition?.(), values, route);
         const holds = await span.run(() => responder.matches(values));
         this.conditionOf(span, responder, holds);
         if (holds) {
           const response = await span.run(() => responder.respond(values));
+          refuseClientFault(span, response.statusCode);
           // The span of a responder whose response ends a stream ends with
           // the stream.
           const streamed = stream?.isOpen() === true;
@@ -1501,7 +1570,12 @@ export class HttpListener implements IListener, IInjectable {
     const span = this.startBlock(validator, 'Validator', validator.getId(), validator.getSource(), reference);
     let result: ValidatorResult;
     try {
-      result = await span.run(() => validator.check(execution.values()));
+      const evaluating = captures(this.telemetry, 'conditions')
+        ? (condition: IResolver, scope: ExpressionContext) => {
+            this.conditionRead(span, condition, scope);
+          }
+        : undefined;
+      result = await span.run(() => validator.check(execution.values(), evaluating));
     } catch (error) {
       span.fail(error);
       span.end();
@@ -1683,13 +1757,16 @@ export class HttpListener implements IListener, IInjectable {
   // here (OBS-011): the block that tried what failed, or the route's, or the
   // request's for a request that no route takes. It is named as the
   // responder, without `@`, with the result of its condition. A response the
-  // listener builds itself, with no block, has none.
+  // listener builds itself, with no block, has none. For a request that a
+  // route took, `routed`, a replacement that answers with a status from 400
+  // to 499 has its span refused, as the route's is (OBS-014).
   private async builtIn(
     statusCode: number,
     execution: Execution,
     event: Outcome['event'],
     data: Record<string, unknown>,
     errors?: readonly CheckError[],
+    routed = true,
   ): Promise<Outcome> {
     const plain = statusResponse(statusCode, this.extension.errorsInBody === true ? errors : undefined);
     const override = this.overrides.get(statusCode);
@@ -1700,6 +1777,7 @@ export class HttpListener implements IListener, IInjectable {
     const responder = override.getId();
     const span = this.startBlock(override, 'Responder', responder, override.getSource?.(), false);
     try {
+      this.conditionRead(span, override.getCondition?.(), values, 'every');
       const holds = await span.run(() => override.matches(values));
       this.conditionOf(span, override, holds);
       if (!holds) {
@@ -1707,6 +1785,9 @@ export class HttpListener implements IListener, IInjectable {
         return { event, data, response: plain };
       }
       const response = await span.run(() => override.respond(values, statusCode));
+      if (routed) {
+        refuseClientFault(span, response.statusCode);
+      }
       span.end();
       return {
         event,

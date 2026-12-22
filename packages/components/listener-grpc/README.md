@@ -94,7 +94,7 @@ When the service stops, the listener takes no more calls, and lets those in prog
 | `request.cancelled` | info  | The client went away, or the deadline passed, before it was answered    |
 | `traced.failed`     | warn  | A value of a `traced` map failed, the first time for its block and name |
 
-None holds a message or metadata. While the operator captures `requests`, a call answered with a status that is the client's, such as `NOT_FOUND`, or one that failed, carries the metadata the operator names and the messages of the call and the answer on its span. The [Reference](../../../docs/reference.md#grpclistener-events) lists their data.
+None holds a message or metadata. While the operator captures `requests`, a call answered with a status that is the client's, such as `NOT_FOUND`, or one that failed, carries the metadata the operator names and the messages of the call and the answer on its span. While the operator captures `conditions`, a responder's span carries what its condition read, masked. The [Reference](../../../docs/reference.md#grpclistener-events) lists their data.
 
 ## Installation
 

@@ -62,6 +62,14 @@ export class Output {
     return this.source;
   }
 
+  /**
+   * Its condition, whose reads its span captures under `conditions`
+   * (OBS-014). Undefined for one without, which is always written.
+   */
+  getCondition(): IResolver | undefined {
+    return this.condition;
+  }
+
   /** Whether it has a condition, whose result its span gives as `tessere.condition` (OBS-011). */
   hasCondition(): boolean {
     return this.condition !== undefined;

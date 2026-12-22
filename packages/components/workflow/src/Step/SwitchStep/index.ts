@@ -106,7 +106,9 @@ type Branch = { part: SwitchCase; label: string; frame: DebugFrame; block: StepB
  *
  * Its `step.started` and its span say which case runs, as `case`: the case's
  * id, else its position among the cases, from 0, as text, or `default`; never
- * the value. Its span holds the span of the case that runs, named as the
+ * the value, which its span captures only as `tessere.switch.value`, when
+ * the operator captures `conditions` (OBS-014). Its span holds the span of
+ * the case that runs, named as the
  * script writes it, `Case(premium)`, `Case` for one without an id, or
  * `Default`, which holds the span of the case's step (OBS-011). The step of
  * the case has no events of its own: it runs in the scope of the switch. In
@@ -168,9 +170,14 @@ export class SwitchStep extends AbstractStep {
     const value = (await this.value.resolve(context)) ?? null;
     const branch = this.branches.find(({ part }) => part.matches(value)) ?? this.fallback;
     if (branch === undefined) {
-      return {};
+      return { switched: { value, by: this.value } };
     }
-    return { choice: branch, fields: { case: branch.label }, values: { case: branch.label } };
+    return {
+      choice: branch,
+      fields: { case: branch.label },
+      values: { case: branch.label },
+      switched: { value, by: this.value },
+    };
   }
 
   async run(context: StepContext, runner: IStepRunner, start?: StepStart): Promise<StepOutcome> {

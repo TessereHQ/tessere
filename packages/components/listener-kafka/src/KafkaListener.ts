@@ -21,6 +21,7 @@ import type {
 import {
   blockSpan,
   capture,
+  captureConditionReads,
   capturedBody,
   captures,
   debugName,
@@ -879,14 +880,18 @@ export class KafkaListener implements IListener, IInjectable {
   // message, and its span stays open for its work; the routes after it are
   // never tried, and have none. A route whose condition is false ends its
   // span at once. One whose condition throws rejects the message, and its
-  // span fails with the error, which occurred there (OBS-011). Undefined for
-  // a message no route takes.
+  // span fails with the error, which occurred there (OBS-011). What a
+  // route's condition read, a header of OBS-012 and `vars` as `REDACTED`,
+  // its span captures when it ends, if the operator captures conditions and
+  // it qualifies (OBS-014). Undefined for a message no route takes.
   private async match(routes: readonly KafkaRoute[], execution: Execution): Promise<Taken | undefined> {
     for (const route of routes) {
       const span = this.startRoute(route);
+      const values = execution.values();
+      captureConditionReads(this.telemetry, span, route.getCondition(), values, headerMasked);
       let holds: boolean;
       try {
-        holds = await span.run(() => route.takes(execution.values()));
+        holds = await span.run(() => route.takes(values));
       } catch (error) {
         span.fail(error);
         return { route, span, rejection: { reason: 'condition', problems: [messageOf(error)], error, recorded: true } };

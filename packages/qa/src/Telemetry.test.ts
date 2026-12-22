@@ -960,6 +960,13 @@ describe('telemetry', () => {
     // records nothing.
     expect(finds[1]).not.toHaveProperty('tessere.output');
     expect(finds[1]).not.toHaveProperty('tessere.traced.name');
+    // The assertion that failed captures what its condition read, and the
+    // one that held nothing, under failed.
+    const known = spans
+      .filter(({ name }) => name === 'AssertStep(known)')
+      .map(({ attributes }) => attributesOf(attributes));
+    expect(known[0]).not.toHaveProperty('tessere.condition.reads');
+    expect(known[1]).toMatchObject({ 'tessere.condition.reads': '{"state.find":null}' });
     expect(JSON.stringify(spans)).not.toContain('4111-1111');
   });
 

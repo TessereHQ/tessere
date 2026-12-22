@@ -1090,7 +1090,7 @@ describe('OpenTelemetry', () => {
     it.each([
       ['params, RESULTS', 'params, results'],
       [['outputs', 'params'], 'outputs, params'],
-      ['all', 'params, results, outputs, calls, requests, prompts'],
+      ['all', 'params, results, outputs, calls, requests, conditions, prompts'],
       ['Prompts', 'prompts'],
       ['', 'none'],
     ])('names the kinds of %p in the record of its start, and when', async (capture, named) => {
@@ -1103,13 +1103,13 @@ describe('OpenTelemetry', () => {
       });
     });
 
-    it.each([['param'], ['params,conditions'], ['conditions'], [['prompt']]])(
+    it.each([['param'], ['params,condition'], ['condition'], [['prompt']]])(
       'fails the start, not the construction, on a kind it does not capture: %p',
       async (capture) => {
         engine = new OpenTelemetry('true', { capture });
 
         await expect(engine.start(SERVICE, systemLog().log)).rejects.toThrow(
-          /^'\w+' is not a kind of value to capture: use params, results, outputs, calls, requests, prompts or all, as in TESSERE_TELEMETRY_CAPTURE=params,results$/,
+          /^'\w+' is not a kind of value to capture: use params, results, outputs, calls, requests, conditions, prompts or all, as in TESSERE_TELEMETRY_CAPTURE=params,results$/,
         );
       },
     );
@@ -1252,7 +1252,7 @@ describe('OpenTelemetry', () => {
     });
 
     it("records what a span that failed captured, when it ends, under 'failed', and builds nothing for one that succeeded", async () => {
-      const telemetry = await started(SERVICE, systemLog().log, { capture: 'all' });
+      const telemetry = await started(SERVICE, systemLog().log, { capture: 'params,results' });
       const handle = telemetry.forComponent(WORKFLOW);
       const built: string[] = [];
 
@@ -1269,7 +1269,7 @@ describe('OpenTelemetry', () => {
             return { 'tessere.params': { id: 3, card: SENSITIVE_MASK } };
           });
           capture(span, 'results', () => ({ 'tessere.result': null }));
-          // A kind that the engine doesn't capture keeps nothing.
+          // A kind that the operator doesn't capture keeps nothing.
           capture(span, 'conditions', () => {
             built.push('conditions');
             return { 'http.request.body.content': 'x' };
