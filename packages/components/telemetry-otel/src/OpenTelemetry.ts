@@ -71,7 +71,9 @@ export type OpenTelemetryOptions = {
    * The kinds of values that spans capture (OBS-014): their names, separated
    * by commas, as `%env(TESSERE_TELEMETRY_CAPTURE)%` gives them, or a list,
    * in any case, with `all` for every kind the engine implements: `params`,
-   * `results`, `outputs`, `calls` and `requests`. None by default. A kind the engine
+   * `results`, `outputs`, `calls`, `requests` and `prompts`, which is
+   * experimental, as OpenTelemetry's conventions for generative AI are. None
+   * by default. A kind the engine
    * doesn't implement fails the start.
    */
   readonly capture?: string | readonly string[] | undefined;
@@ -211,7 +213,15 @@ const NO_SECRETS = new Secrets([]);
 // The kinds of values the engine captures, which `all` means: those whose
 // components capture them. A kind is added once components capture it, so
 // that one that captures nothing yet is refused, not silently empty.
-const CAPTURED_KINDS: readonly CaptureKind[] = ['params', 'results', 'outputs', 'calls', 'requests'];
+const CAPTURED_KINDS: readonly CaptureKind[] = ['params', 'results', 'outputs', 'calls', 'requests', 'prompts'];
+
+// The variables by which OpenTelemetry's instrumentations for generative AI
+// capture a model's messages, which Tessere's spans don't read: they capture
+// them only as `prompts`, so that one setting says what they hold.
+const GENAI_CAPTURE_VARIABLES = [
+  'OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT',
+  'OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT',
+] as const;
 
 // The most attributes a span keeps, unless OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT
 // or OTEL_ATTRIBUTE_COUNT_LIMIT says otherwise: the SDK's default.
@@ -850,6 +860,7 @@ export class OpenTelemetry implements ITelemetryProvider {
       this.state = 'off';
       throw capture;
     }
+    this.warnOfGenAi(log);
     if (!this.on) {
       this.state = 'off';
       log.debug('Telemetry is off');
@@ -919,6 +930,18 @@ export class OpenTelemetry implements ITelemetryProvider {
     if (this.captureSet) {
       log.warn(
         'Telemetry is off, so TESSERE_TELEMETRY_CAPTURE, TESSERE_TELEMETRY_CAPTURE_WHEN and TESSERE_TELEMETRY_CAPTURE_HEADERS capture nothing: set TESSERE_TELEMETRY=true to capture values',
+      );
+    }
+  }
+
+  // Warns that OpenTelemetry's variables for capturing a model's messages
+  // are set, which Tessere's spans ignore: they capture them only as
+  // `prompts` (OBS-014).
+  private warnOfGenAi(log: ILogger): void {
+    const set = GENAI_CAPTURE_VARIABLES.filter((name) => isSet(process.env[name]));
+    if (set.length > 0) {
+      log.warn(
+        `Telemetry ignores ${set.join(' and ')}: Tessere's spans capture a model's messages, and the arguments and results of tool calls, only when TESSERE_TELEMETRY_CAPTURE names prompts`,
       );
     }
   }

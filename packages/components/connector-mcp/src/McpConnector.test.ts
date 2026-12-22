@@ -1022,3 +1022,85 @@ describe('capture of calls (OBS-012, OBS-014)', () => {
     );
   });
 });
+
+describe("capture of a tool call's arguments and result, under prompts (OBS-014 to OBS-016)", () => {
+  function capturing(url: string, telemetry: RecordingTelemetry): McpConnector {
+    return new McpConnector('remote', undefined, { url }, new Events(), telemetry.handle('McpConnector', 'remote'));
+  }
+  const json = (attribute: unknown): unknown => JSON.parse(attribute as string);
+
+  it("captures the arguments and the result of a call under 'always', a step's as an agent's, but nothing of a listing", async () => {
+    const server = await serve();
+    const telemetry = new RecordingTelemetry(true, { capture: ['prompts'], when: 'always' });
+    const remote = capturing(server.url, telemetry);
+    await remote.listTools();
+    await remote.callTool('weigh', { kg: 2 });
+    await remote.do({ tool: 'echo', arguments: { text: 'hi' } });
+
+    const [listing, weigh, echo] = telemetry.spans;
+    expect(listing?.captured).toEqual([]);
+    expect(json(weigh?.attributes['gen_ai.tool.call.arguments'])).toEqual({ kg: 2 });
+    expect(json(weigh?.attributes['gen_ai.tool.call.result'])).toEqual({
+      content: [{ type: 'text', text: 'Weighed' }],
+      structuredContent: { grams: 2000 },
+    });
+    expect(json(echo?.attributes['gen_ai.tool.call.arguments'])).toEqual({ text: 'hi' });
+    expect(json(echo?.attributes['gen_ai.tool.call.result'])).toEqual({ content: [{ type: 'text', text: 'hi' }] });
+    expect(weigh?.captured.map(({ kind }) => kind)).toEqual(['prompts']);
+  });
+
+  it("captures under 'failed' a result that reports a failure, and builds nothing for a call that succeeded", async () => {
+    const server = await serve();
+    const telemetry = new RecordingTelemetry(true, { capture: ['prompts'] });
+    const remote = capturing(server.url, telemetry);
+    await remote.callTool('echo', { text: 'hi' });
+    expect(telemetry.captureCalls).toBe(1);
+    expect(telemetry.capturesBuilt).toBe(0);
+    await remote.callTool('broken', { order: 'o-7' });
+
+    const [succeeded, broken] = telemetry.spans;
+    expect(succeeded?.attributes).not.toHaveProperty(['gen_ai.tool.call.arguments']);
+    expect(json(broken?.attributes['gen_ai.tool.call.arguments'])).toEqual({ order: 'o-7' });
+    expect(json(broken?.attributes['gen_ai.tool.call.result'])).toEqual({
+      content: [
+        { type: 'text', text: 'The order does not exist' },
+        { type: 'image', data: 'AA==', mimeType: 'image/png' },
+      ],
+      isError: true,
+    });
+  });
+
+  it('captures the arguments, and no result, of an attempt that failed with an error', async () => {
+    const server = await serve();
+    const url = server.url;
+    await server.close();
+    const telemetry = new RecordingTelemetry(true, { capture: ['prompts'] });
+    await expect(capturing(url, telemetry).callTool('echo', { text: 'hi' })).rejects.toThrow(McpConnectorRequestError);
+
+    const [attempt] = telemetry.spans;
+    expect(json(attempt?.attributes['gen_ai.tool.call.arguments'])).toEqual({ text: 'hi' });
+    expect(attempt?.attributes).not.toHaveProperty(['gen_ai.tool.call.result']);
+  });
+
+  it('cuts a long argument by its structure, so that what is recorded stays JSON', async () => {
+    const server = await serve();
+    const telemetry = new RecordingTelemetry(true, { capture: ['prompts'], when: 'always' });
+    await capturing(server.url, telemetry).callTool('refund', { note: 'n'.repeat(10_000), order: 'o-7' });
+
+    const recorded = telemetry.spans[0]?.attributes['gen_ai.tool.call.arguments'] as string;
+    expect(recorded.length).toBeLessThanOrEqual(4096);
+    expect((json(recorded) as Record<string, string>).note).toMatch(/^n+…$/);
+  });
+
+  it('keeps and builds nothing while prompts are not captured, or telemetry is off', async () => {
+    const server = await serve();
+    const other = new RecordingTelemetry(true, { capture: ['params', 'results', 'outputs'], when: 'always' });
+    await capturing(server.url, other).callTool('echo', { text: 'hi' });
+    expect(other.captureCalls).toBe(0);
+
+    const off = new RecordingTelemetry(false, { capture: ['prompts'], when: 'always' });
+    await capturing(server.url, off).callTool('echo', { text: 'hi' });
+    expect(off.captureCalls).toBe(0);
+    expect(off.spans).toEqual([]);
+  });
+});

@@ -480,3 +480,169 @@ describe('BedrockModel', () => {
     expect(bedrock.getDescription()).toBeUndefined();
   });
 });
+
+describe('prompts (OBS-014)', () => {
+  // What the provider answers next: a text, a call of a tool, or a text
+  // whose stream fails before it ends.
+  const answerText = (text: string) => answers.push({ events: reply([{ text }]) });
+  const answerCall = (id: string, name: string, input: unknown) =>
+    answers.push({ events: reply([{ toolUse: { toolUseId: id, name, input } }], 'tool_use') });
+  const answerBroken = (text: string) =>
+    answers.push({
+      events: reply([{ text }])
+        .slice(0, 1)
+        .concat([['contentBlockDelta', { contentBlockIndex: 0, delta: { text } }]]),
+      exception: 'throttlingException',
+    });
+  // A conversation that has been going on: the user's question, the model's
+  // call of a tool, and the tool's result.
+  const conversation: ModelRequest = {
+    instructions: 'Be brief.',
+    messages: [
+      { role: 'user', text: 'What does a parcel to Germany cost?' },
+      {
+        role: 'assistant',
+        text: 'Let me check.',
+        calls: [{ id: 'call_1', name: 'shipping-cost', input: { weight: 2, country: 'DE' } }],
+      },
+      { role: 'tool', results: [{ id: 'call_1', output: '{"cost":9.5}', isError: false }] },
+    ],
+    tools: [],
+  };
+
+  function traced(telemetry: RecordingTelemetry, timeout?: number): BedrockModel {
+    return new BedrockModel(
+      'bedrock',
+      undefined,
+      {
+        region: 'us-east-1',
+        model: 'anthropic.claude-test',
+        apiKey: 'test-key',
+        baseUrl,
+        retryCount: 0,
+        ...(timeout === undefined ? {} : { timeout }),
+      },
+      new Events(),
+      telemetry.handle('BedrockModel', 'bedrock'),
+    );
+  }
+
+  // A written attribute, which holds JSON text.
+  function written(telemetry: RecordingTelemetry, name: string): unknown {
+    const value = telemetry.spans[0]?.attributes[name];
+    return typeof value === 'string' ? JSON.parse(value) : value;
+  }
+
+  it("captures the call's instructions, the messages it sends and the reply, as OpenTelemetry's conventions give them", async () => {
+    answerText('It costs €9.50.');
+    const telemetry = new RecordingTelemetry(true, { capture: ['prompts'], when: 'always' });
+    await traced(telemetry).generate(conversation);
+
+    expect(written(telemetry, 'gen_ai.system_instructions')).toEqual([{ type: 'text', content: 'Be brief.' }]);
+    expect(written(telemetry, 'gen_ai.input.messages')).toEqual([
+      { role: 'user', parts: [{ type: 'text', content: 'What does a parcel to Germany cost?' }] },
+      {
+        role: 'assistant',
+        parts: [
+          { type: 'text', content: 'Let me check.' },
+          { type: 'tool_call', id: 'call_1', name: 'shipping-cost', arguments: { weight: 2, country: 'DE' } },
+        ],
+      },
+      // A tool's output that is JSON is given as the value it holds.
+      { role: 'tool', parts: [{ type: 'tool_call_response', id: 'call_1', response: { cost: 9.5 } }] },
+    ]);
+    expect(written(telemetry, 'gen_ai.output.messages')).toEqual([
+      { role: 'assistant', parts: [{ type: 'text', content: 'It costs €9.50.' }], finish_reason: 'stop' },
+    ]);
+    expect(telemetry.capturesBuilt).toBe(1);
+  });
+
+  it('captures a reply that calls a tool, with the arguments its caller shows, masked by its schemas', async () => {
+    answerCall('call_2', 'pay', { card: '4111 1111 1111 1111' });
+    const telemetry = new RecordingTelemetry(true, { capture: ['prompts'], when: 'always' });
+    await traced(telemetry).generate({
+      ...conversation,
+      instructions: '',
+      shown: {
+        arguments: (call) => (call.name === 'pay' ? { card: '‹sensitive›' } : call.input),
+        result: () => '‹sensitive›',
+      },
+    });
+
+    // Without instructions, there are none to capture.
+    expect(telemetry.spans[0]?.attributes).not.toHaveProperty('gen_ai.system_instructions');
+    expect(written(telemetry, 'gen_ai.input.messages')).toEqual([
+      expect.anything(),
+      expect.anything(),
+      { role: 'tool', parts: [{ type: 'tool_call_response', id: 'call_1', response: '‹sensitive›' }] },
+    ]);
+    expect(written(telemetry, 'gen_ai.output.messages')).toEqual([
+      {
+        role: 'assistant',
+        parts: [{ type: 'tool_call', id: 'call_2', name: 'pay', arguments: { card: '‹sensitive›' } }],
+        finish_reason: 'tool_call',
+      },
+    ]);
+    expect(JSON.stringify(telemetry.spans[0]?.attributes)).not.toContain('4111');
+  });
+
+  it('cuts a long prompt by its structure, so that what it captures stays valid JSON', async () => {
+    answerText('Noted.');
+    const telemetry = new RecordingTelemetry(true, { capture: ['prompts'], when: 'always' });
+    await traced(telemetry).generate({
+      instructions: '',
+      messages: [{ role: 'user', text: 'x'.repeat(5000) }],
+      tools: [],
+    });
+
+    const value = telemetry.spans[0]?.attributes['gen_ai.input.messages'];
+    expect(typeof value).toBe('string');
+    expect((value as string).length).toBeLessThanOrEqual(4096);
+    expect(JSON.parse(value as string)).toEqual([
+      { role: 'user', parts: [{ type: 'text', content: expect.stringMatching(/^x+…$/) }] },
+    ]);
+  });
+
+  it('builds nothing while prompts are not captured, or telemetry is off', async () => {
+    answerText('Hi');
+    answerText('Hi');
+    const other = new RecordingTelemetry(true, { capture: ['params', 'calls'], when: 'always' });
+    await traced(other).generate(conversation);
+    const off = new RecordingTelemetry(false, { capture: ['prompts'], when: 'always' });
+    await traced(off).generate(conversation);
+
+    for (const telemetry of [other, off]) {
+      expect(telemetry.captureCalls).toBe(0);
+      expect(telemetry.capturesBuilt).toBe(0);
+    }
+    expect(Object.keys(other.spans[0]?.attributes ?? {}).filter((name) => name.includes('messages'))).toEqual([]);
+  });
+
+  it('under failed, captures a call that failed in its stream without a reply, and builds nothing for one that succeeded', async () => {
+    answerText('Hi');
+    const telemetry = new RecordingTelemetry(true, { capture: ['prompts'], when: 'failed' });
+    await traced(telemetry).generate(conversation);
+    expect(telemetry.captureCalls).toBe(1);
+    expect(telemetry.capturesBuilt).toBe(0);
+    expect(telemetry.spans[0]?.captured).toEqual([]);
+
+    // Some of the reply's text arrives before the stream fails: nothing reads
+    // the stream for telemetry, so the span holds no reply.
+    answerBroken('It costs');
+    await expect(traced(telemetry, undefined).generate(conversation)).rejects.toMatchObject({
+      code: 'MODEL_CALL_FAILED',
+    });
+    const [, failed] = telemetry.spans;
+    expect(failed?.failure).toBeDefined();
+    expect(
+      Object.keys(failed?.attributes ?? {}).filter(
+        (name) =>
+          name.startsWith('gen_ai.') &&
+          name !== 'gen_ai.operation.name' &&
+          name !== 'gen_ai.provider.name' &&
+          name !== 'gen_ai.request.model',
+      ),
+    ).toEqual(['gen_ai.system_instructions', 'gen_ai.input.messages']);
+    expect(telemetry.capturesBuilt).toBe(1);
+  });
+});

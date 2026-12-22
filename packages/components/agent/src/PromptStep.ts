@@ -8,16 +8,17 @@ import type {
   SchemaFormats,
   SourceLocation,
 } from '@tessere/core';
-import { debugName, NOOP_DEBUGGER } from '@tessere/core';
-import { toJsonSchema } from '@tessere/schema';
+import { debugName, NOOP_DEBUGGER, SENSITIVE_MASK } from '@tessere/core';
+import { redact, toJsonSchema } from '@tessere/schema';
 import type { JsonSchema } from '@tessere/schema';
 import { AbstractStep, assertSchema } from '@tessere/workflow';
 import type { IStepRunner, StepContext, StepOutcome, StepResultSpec } from '@tessere/workflow';
 import { checkStop, readAnswer, repairText } from './Answer';
 import { replyValue, requestValue } from './Debug';
 import { AgentError } from './Errors';
-import type { IModel, ModelMessage, ModelReply, ModelRequest } from './Model';
+import type { IModel, ModelMessage, ModelReply, ModelRequest, ShownMessages } from './Model';
 import { RUN_SIGNAL, TOKEN_BUDGET, tokensOf } from './Run';
+import { parseJson } from './Schemas';
 
 export const TYPE = 'PromptStep';
 
@@ -36,12 +37,17 @@ export const TYPE = 'PromptStep';
  * before each call, exposing the `request`, and one after it, exposing the
  * `reply`, or the `error` of a call that failed, as a connector step's call
  * has (AGT-030, DBG-011). The model's span, which the model starts, is the
- * child of the step's (OBS-011).
+ * child of the step's (OBS-011), and shows the step's answers, while it
+ * captures `prompts`, masked by its `Result` (OBS-015).
  */
 export class PromptStep extends AbstractStep {
   private readonly output: Schema | undefined;
   // The shape of the answer, as the model is asked for it.
   private readonly format: JsonSchema | undefined;
+  // How the model's span shows the answers, the same for every call: the
+  // JSON of an answer masked by the Result. Undefined for an answer in text,
+  // which no schema describes.
+  private readonly shown: ShownMessages | undefined;
   private frame: DebugFrame | undefined;
 
   /**
@@ -53,6 +59,9 @@ export class PromptStep extends AbstractStep {
    * @param execution The execution context, in which the step finds the
    *   budget and the signal of an agent's run around it. Undefined for a
    *   step that never runs inside one.
+   * @param traced Values, by name, that the step's span records once it is
+   *   done (OBS-013), which the workflow's runner evaluates, with the step's
+   *   value under its id, as the steps after it read it. Undefined for none.
    * @throws Error if the Result schema is not valid.
    */
   constructor(
@@ -67,13 +76,26 @@ export class PromptStep extends AbstractStep {
     private readonly formats?: SchemaFormats,
     private readonly execution?: IExecutionContext,
     source?: SourceLocation,
+    traced?: Readonly<Record<string, IResolver>>,
   ) {
-    super(id, TYPE, { description, result, condition, logLevel, source });
+    super(id, TYPE, { description, result, condition, traced, logLevel, source });
     if (result !== undefined) {
       assertSchema(result.schema, `The Result schema of step '${id}'`, formats);
     }
-    this.output = result?.schema;
+    const output = result?.schema;
+    this.output = output;
     this.format = result === undefined ? undefined : toJsonSchema(result.schema, formats);
+    this.shown =
+      output === undefined
+        ? undefined
+        : {
+            text: (message) => {
+              const answer = message.role === 'assistant' ? parseJson(message.text) : undefined;
+              return answer === undefined
+                ? message.text
+                : JSON.stringify(redact(output, answer, { mask: SENSITIVE_MASK, strict: true }));
+            },
+          };
   }
 
   /** @param runner Gives the workflow's debugger handle. Without one, the calls report nothing. */
@@ -104,6 +126,7 @@ export class PromptStep extends AbstractStep {
         tools: [],
         output: this.format,
         signal,
+        shown: this.shown,
       };
       if (debug.enabled) {
         await debug.point({ name: 'call', values: { request: requestValue(request) } });

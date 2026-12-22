@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 import type { IExecutionContext, IWorkflow, LogInput, Schema, WorkflowRequest } from '@tessere/core';
-import { WorkflowParamsError } from '@tessere/core';
+import { RecordingTelemetry, SENSITIVE_MASK, WorkflowParamsError } from '@tessere/core';
 import { Workflow, WorkflowStepParamsError } from '@tessere/workflow';
 import { AgentStep } from './AgentStep';
 
@@ -134,5 +134,76 @@ describe('AgentStep', () => {
       output: { answer: 'yes' },
       duration: expect.any(Number),
     });
+  });
+});
+
+describe('AgentStep, traced (OBS-013) and captured (OBS-014)', () => {
+  const token: Schema = {
+    type: 'object',
+    properties: [
+      { name: 'answer', schema: { type: 'string' }, required: true },
+      { name: 'token', schema: { type: 'string', sensitive: true }, required: true },
+    ],
+  };
+  const reading = (reads: string[], read: (state: Record<string, { answer: string; token: string }>) => unknown) => ({
+    resolve: (scope: Record<string, unknown>) =>
+      Promise.resolve(read(scope.state as Record<string, { answer: string; token: string }>)),
+    reads,
+    readsComplete: true,
+  });
+
+  it("records its traced values, reading its own value, masked by its agent's Result, and captures its output", async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['outputs'], when: 'always' });
+    const step = new AgentStep(
+      'reply',
+      undefined,
+      agentThat(() => Promise.resolve({ answer: 'yes', token: 't-1' }), token),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        answer: reading(['state.reply.answer'], (state) => state.reply?.answer),
+        token: reading(['state.reply.token'], (state) => state.reply?.token),
+      },
+    );
+    const workflow = new Workflow(
+      'caller',
+      context,
+      { emit: () => undefined },
+      { steps: [step], telemetry: telemetry.handle('Workflow', 'caller') },
+    );
+    await workflow.run({}, {});
+
+    const [span] = telemetry.named('AgentStep(reply)');
+    expect(span?.attributes).toMatchObject({
+      'tessere.traced.answer': 'yes',
+      'tessere.traced.token': SENSITIVE_MASK,
+    });
+    expect(JSON.parse(String(span?.attributes['tessere.output']))).toEqual({ answer: 'yes', token: SENSITIVE_MASK });
+  });
+
+  it('masks a traced value that reads the text of an agent that holds something sensitive', async () => {
+    const telemetry = new RecordingTelemetry();
+    const holding: IWorkflow = {
+      getId: () => 'assistant',
+      getDescription: () => undefined,
+      getSignature: () => ({ id: 'assistant', holdsSensitive: true }),
+      run: () => Promise.resolve('Your token is t-1'),
+    };
+    const step = new AgentStep('reply', undefined, holding, undefined, undefined, undefined, undefined, undefined, {
+      said: reading(['state.reply'], (state) => state.reply),
+    });
+    await new Workflow(
+      'caller',
+      context,
+      { emit: () => undefined },
+      {
+        steps: [step],
+        telemetry: telemetry.handle('Workflow', 'caller'),
+      },
+    ).run({}, {});
+    expect(telemetry.named('AgentStep(reply)')[0]?.attributes['tessere.traced.said']).toBe(SENSITIVE_MASK);
   });
 });

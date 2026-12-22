@@ -32,8 +32,10 @@ export type WorkflowSignature = {
    * Whether a schema of the workflow marks a value `sensitive`: its
    * `Params`, its `Result`, or one of the values it holds while it runs,
    * such as a step's, which a part of its result that `result` doesn't
-   * describe, of type `any`, may hold a copy of (OBS-013). Undefined where
-   * only `params` and `result` say, as for an agent.
+   * describe, of type `any`, may hold a copy of (OBS-013); for an agent,
+   * also a value that a workflow or an agent among its tools holds, which
+   * its answer may repeat. Undefined where only `params` and `result` say,
+   * as for one written in code without it.
    */
   readonly holdsSensitive?: boolean | undefined;
 };

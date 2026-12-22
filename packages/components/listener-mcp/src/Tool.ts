@@ -91,6 +91,30 @@ export class McpTool {
     return redact(this.target.getSignature().result, result, { mask: SENSITIVE_MASK });
   }
 
+  /**
+   * A client's arguments, as the span of its call captures them under
+   * `prompts`, as `gen_ai.tool.call.arguments` (OBS-014, OBS-015): as the
+   * client gave them, without the parameters the script binds, masked where
+   * the target's `Params` mark them `sensitive`, and a part of another shape
+   * than they expect masked whole, since the client chose it.
+   */
+  capturedArguments(args: Readonly<Record<string, unknown>>): unknown {
+    const schema = this.target.getSignature().params;
+    const options = { mask: SENSITIVE_MASK, strict: true };
+    return this.isWrapped() && Object.hasOwn(args, 'value')
+      ? { ...args, value: redact(schema, args.value, options) }
+      : redact(schema, args, options);
+  }
+
+  /**
+   * The target's result, as the span of its call captures it under
+   * `prompts`, as `gen_ai.tool.call.result`: masked where its `Result`
+   * marks it `sensitive`, and a part of another shape masked whole.
+   */
+  capturedResult(result: unknown): unknown {
+    return redact(this.target.getSignature().result, result, { mask: SENSITIVE_MASK, strict: true });
+  }
+
   /** What a client that asks for progress is told. Undefined for nothing. */
   getProgress(): ProgressOptions | undefined {
     return this.progress;

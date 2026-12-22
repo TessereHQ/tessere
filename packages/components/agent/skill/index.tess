@@ -109,6 +109,10 @@ Service
         include = ["find-disease"]
         prefix = "herbarium_"
 
+    // On the span of each run, as tessere.traced.<name>. A run that failed has no result.
+    traced
+      plant = {{ result?.plant }}
+
   Workflow(find-care)
     description = "Says what light and water a houseplant needs. Call it for each plant that the customer names."
     Params
@@ -186,6 +190,9 @@ Service
         prompt = "What is this message about? {{ params.message }}"
         Result
           about: "plant" | "bill" | "other"
+        // A step reads its own value under its id.
+        traced
+          about = {{ state.topic?.about }}
 
       HaltStep(passed_on)
         condition = {{ state.topic.about !== "plant" }}

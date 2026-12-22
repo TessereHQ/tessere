@@ -7,9 +7,10 @@ import type {
   SourceLocation,
   TelemetryAttributes,
 } from '@tessere/core';
-import { blockSpan, errorType, NOOP_SPAN, NOOP_TELEMETRY } from '@tessere/core';
+import { blockSpan, capture, captures, errorType, NOOP_SPAN, NOOP_TELEMETRY } from '@tessere/core';
 import { AgentError } from './Errors';
 import type { IModel, ModelReply, ModelRequest } from './Model';
+import { inputMessages, outputMessages, systemInstructions } from './Prompts';
 
 /** The events every model type emits, one for each call (MDL-005). */
 export type ModelEvent = 'call.completed' | 'call.failed';
@@ -51,7 +52,8 @@ export abstract class AbstractModel implements IModel {
    *   `AnthropicModel(@claude)`, and the duration of calls and the tokens
    *   they used, as OpenTelemetry's conventions for generative AI name them,
    *   which are still in development (OBS-003, OBS-004, OBS-011). Neither
-   *   holds what was said. Undefined to record nothing.
+   *   holds what was said, unless the operator captures `prompts`
+   *   (OBS-014). Undefined to record nothing.
    * @param source Where the model is written, which its span names
    *   (`$source`). Undefined for a model written in code.
    */
@@ -107,7 +109,14 @@ export abstract class AbstractModel implements IModel {
   // it, through a reference, such as `AnthropicModel(@claude)`, the child of
   // the agent's run or the prompt step that calls it (OBS-011), with what it
   // was asked of and what it used, but nothing of what was said: neither the
-  // prompt nor the answer (OBS-007).
+  // prompt nor the answer (OBS-012), unless the operator captures `prompts`
+  // (OBS-014). Then it captures the instructions, the messages sent and the
+  // reply, as the conventions give them, `gen_ai.system_instructions`,
+  // `gen_ai.input.messages` and `gen_ai.output.messages`, shown as the
+  // request says, masked by its caller's schemas (OBS-015). The reply is the
+  // one the provider's stream was assembled into, which the model holds once
+  // the stream ends: nothing reads the stream for telemetry, so a call that
+  // fails during it captures no reply.
   async generate(request: ModelRequest): Promise<ModelReply> {
     const start = performance.now();
     const model = this.getModel();
@@ -128,6 +137,7 @@ export abstract class AbstractModel implements IModel {
         attributes: { ...this.named.attributes, ...attributes },
       });
     }
+    const sent = on ? this.capturing(span, request) : undefined;
     let reply: ModelReply;
     try {
       reply = await span.run(() => this.call(request));
@@ -145,6 +155,9 @@ export abstract class AbstractModel implements IModel {
         cause: error,
       });
     }
+    if (sent !== undefined) {
+      sent.reply = reply;
+    }
     const { stop, usage } = reply;
     const duration = since(start);
     this.events.emit('call.completed', { model, stop, tokens: { ...usage }, duration });
@@ -161,6 +174,26 @@ export abstract class AbstractModel implements IModel {
     }
     span.end();
     return reply;
+  }
+
+  // Gives a call's span what it captures of `prompts` when it ends, if it
+  // qualifies (OBS-014): the instructions and the messages sent, as many as
+  // the request holds now, since a conversation is only added to, and the
+  // reply, once there is one. Nothing is kept, nor any function made, unless
+  // the operator captures `prompts` and the span is recording.
+  private capturing(span: ISpan, request: ModelRequest): { reply?: ModelReply } | undefined {
+    if (!captures(this.telemetry, 'prompts') || !span.isRecording()) {
+      return undefined;
+    }
+    const { instructions, messages, shown } = request;
+    const count = messages.length;
+    const sent: { reply?: ModelReply } = {};
+    capture(span, 'prompts', () => ({
+      'gen_ai.system_instructions': systemInstructions(instructions),
+      'gen_ai.input.messages': inputMessages(messages.slice(0, count), shown),
+      'gen_ai.output.messages': sent.reply === undefined ? undefined : outputMessages(sent.reply, shown),
+    }));
+    return sent;
   }
 
   /** One call to the provider. Errors are reported, and wrapped, by `generate`. */

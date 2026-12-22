@@ -1,5 +1,8 @@
 import { describe, expect, it } from '@jest/globals';
 import type { IExecutionContext, Schema, ScopeKey } from '@tessere/core';
+import { RecordingTelemetry, SENSITIVE_MASK } from '@tessere/core';
+import { Workflow } from '@tessere/workflow';
+import { AbstractModel } from './AbstractModel';
 import { AgentError } from './Errors';
 import type { IModel, ModelReply, ModelRequest } from './Model';
 import { PromptStep } from './PromptStep';
@@ -156,5 +159,97 @@ describe('PromptStep', () => {
           schema: { type: 'nonsense' } as unknown as Schema,
         }),
     ).toThrow("The Result schema of step 'triage' is not valid");
+  });
+});
+
+describe('PromptStep, traced (OBS-013) and captured (OBS-014)', () => {
+  const secret: { schema: Schema } = {
+    schema: {
+      type: 'object',
+      properties: [
+        { name: 'team', schema: { type: 'string' }, required: true },
+        { name: 'code', schema: { type: 'string', sensitive: true }, required: true },
+      ],
+    },
+  };
+  // A model whose span its telemetry records.
+  class Recorded extends AbstractModel {
+    constructor(
+      private readonly played: IModel,
+      telemetry: RecordingTelemetry,
+    ) {
+      super('claude', undefined, { emit: () => undefined }, telemetry.handle('AnthropicModel', 'claude'));
+    }
+
+    getType(): string {
+      return 'AnthropicModel';
+    }
+
+    getModel(): string {
+      return 'claude-test';
+    }
+
+    protected call(request: ModelRequest): Promise<ModelReply> {
+      return this.played.generate(request);
+    }
+  }
+  const none: IExecutionContext = {
+    session: () => undefined,
+    values: () => ({ config: {} }),
+    scope: () => ({}),
+    get: () => undefined,
+    trace: () => undefined,
+    within: (_scope, fn) => fn(),
+    withValue: (_key, _value, fn) => fn(),
+  };
+
+  it("records its traced values, captures its output, and shows its answers on the model's span masked by its Result", async () => {
+    const telemetry = new RecordingTelemetry(true, { capture: ['outputs', 'prompts'], when: 'always' });
+    const model = new Recorded(scripted('{"team":"orders","code":"c-7"}'), telemetry);
+    const step = new PromptStep(
+      'triage',
+      undefined,
+      model,
+      'Route it.',
+      prompt,
+      secret,
+      undefined,
+      undefined,
+      undefined,
+      none,
+      undefined,
+      {
+        team: {
+          resolve: (scope) => Promise.resolve((scope.state as { triage?: { team: string } }).triage?.team),
+          reads: ['state.triage.team'],
+          readsComplete: true,
+        },
+      },
+    );
+    await new Workflow(
+      'caller',
+      none,
+      { emit: () => undefined },
+      {
+        steps: [step],
+        telemetry: telemetry.handle('Workflow', 'caller'),
+      },
+    ).run({}, {});
+
+    const [span] = telemetry.named('PromptStep(triage)');
+    expect(span?.attributes['tessere.traced.team']).toBe('orders');
+    expect(JSON.parse(String(span?.attributes['tessere.output']))).toEqual({ team: 'orders', code: SENSITIVE_MASK });
+    const [call] = telemetry.named('AnthropicModel(@claude)');
+    expect(call?.parentSpanId).toBe(span?.spanId);
+    expect(JSON.parse(String(call?.attributes['gen_ai.output.messages']))).toEqual([
+      {
+        role: 'assistant',
+        parts: [{ type: 'text', content: JSON.stringify({ team: 'orders', code: SENSITIVE_MASK }) }],
+        finish_reason: 'stop',
+      },
+    ]);
+    expect(JSON.parse(String(call?.attributes['gen_ai.input.messages']))).toEqual([
+      { role: 'user', parts: [{ type: 'text', content: 'Which team? My parcel is late' }] },
+    ]);
   });
 });
