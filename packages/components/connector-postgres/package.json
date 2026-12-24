@@ -54,7 +54,7 @@
     "postgres-array": "^3.0.4"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "^0.6.3",
+    "@electric-sql/pglite": "^0.6.4",
     "@electric-sql/pglite-socket": "^0.3.4",
     "@types/pg": "^8.23.1",
     "@types/pg-cursor": "^2.7.2"
