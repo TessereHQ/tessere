@@ -50,6 +50,6 @@
   "dependencies": {
     "@tessere/core": "^0",
     "@tessere/schema": "^0",
-    "croner": "^11.1.0"
+    "croner": "^11.2.0"
   }
 }

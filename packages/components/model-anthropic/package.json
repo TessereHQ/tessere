@@ -49,7 +49,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.22.0",
+    "@anthropic-ai/sdk": "^1.24.0",
     "@tessere/agent": "^0",
     "@tessere/core": "^0"
   }
