@@ -244,6 +244,91 @@ describe('docker/tessere', () => {
     expect(containerEnv(fromEnvironment).get('PORT')).toBe('8081');
   });
 
+  it('loads the .env when the shell exports SHELLOPTS and BASHOPTS, which bash makes read-only, so that restoring them would stop the script', async () => {
+    // Newer bash makes BASHOPTS read-only too, so that this covers it on CI.
+    const result = await run(['--version'], { SHELLOPTS: 'pipefail', BASHOPTS: 'extglob' }, { envFile: 'PORT=8080\n' });
+    expect(result.stderr).not.toContain('readonly variable');
+    expect(result.status).toBe(0);
+    expect(containerEnv(result).get('PORT')).toBe('8080');
+  });
+
+  it('loads the .env when the environment has a name that is not an identifier', async () => {
+    // Only bash 3.2 lists such names, as compgen -e, so this only fails on macOS.
+    const result = await run(['--version'], { 'a.b': '1' }, { envFile: 'PORT=8080\n' });
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(0);
+    expect(containerEnv(result).get('PORT')).toBe('8080');
+  });
+
+  it("uses none of the common syntax that is newer than the bash 3.2 of macOS, which CI's newer bash can't catch by running it", async () => {
+    // [what the syntax is, a pattern that finds it, samples that have it]
+    const newer: [string, RegExp, string[]][] = [
+      [
+        'declare, local, typeset or readonly with -A, -n, -g, -l or -u',
+        /\b(declare|local|typeset|readonly)\s+(-\w+\s+)*-\w*[Angul]/,
+        ['local -A map', 'local -r -A m', 'declare -a -g x', 'typeset -n ref=x', 'readonly -u X'],
+      ],
+      ['export with -A, -g, -l or -u', /\bexport\s+(-\w+\s+)*-\w*[Agul]/, ['export -g NAME', 'export -f -u NAME']],
+      ['mapfile or readarray', /\b(mapfile|readarray)\b/, ['mapfile -t lines < file', 'readarray lines']],
+      ['coproc', /\bcoproc\b/, ['coproc cat']],
+      [
+        'case conversion of an expansion',
+        /\$\{!?\w+(\[[^\]]*\])?(,|\^)/,
+        ['${x,,}', '${x,}', '${x^^}', '${x^}', '${x,,[A-Z]}', '${a[0],,}'],
+      ],
+      ['a parameter transformation', /\$\{!?\w+(\[[^\]]*\])?@[QEPAaKkULul]\}/, ['${x@Q}', '${a[@]@Q}', '${x@U}']],
+      ['&>>', /&>>/, ['run &>> log']],
+      ['|&', /\|&/, ['run |& tee log']],
+      ['case fall-through with ;& or ;;&', /;;?&/, ['a) echo 1 ;&', 'a) echo 1 ;;& ']],
+      [
+        'the -v test of a variable',
+        /(\[\[?|\btest|&&|\|\|)\s+(!\s+)?-v\s/,
+        ['[[ -v x ]]', '[ -v x ]', 'test -v x', '[[ ! -v x ]]', '[[ -n $a && -v x ]]'],
+      ],
+      ['a negative array subscript', /\w\[-\d+\]/, ['${a[-1]}', '${a[-1]:-x}', 'a[-1]=3']],
+      ['a negative length in a substring', /\$\{\w+:[\w$ ]+:-/, ['${x:0:-1}', '${x:$n:-2}']],
+      ['wait -n', /\bwait\s+(-\w+\s+)*-\w*n/, ['wait -n', 'wait -f -n']],
+      ['printf with a time format', /\bprintf\s[^\n]*%\([^)]*\)T/, ["printf '%(%F)T' -1", "printf -v now '%(%F)T' -1"]],
+      ['a file descriptor in a redirection', /(?<!\$)\{[A-Za-z_]\w*\}[<>]/, ['exec {fd}>file']],
+      [
+        'a shopt option of bash 4',
+        /\bshopt\s[^\n;]*\b(globstar|autocd|dirspell|checkjobs|lastpipe|direxpand)\b/,
+        ['shopt -s globstar', 'shopt -s nocaseglob lastpipe'],
+      ],
+    ];
+    // What bash 3.2 has, and that no pattern may find.
+    const valid = [
+      'export -n X',
+      'local -a x',
+      'local -a names=() values=()',
+      'for i in "${!names[@]}"; do',
+      'options+=("${extra[@]}")',
+      'run 2>&1',
+      'a) echo 1 ;;',
+      'home=${home%/}',
+      'echo "${x%,}" "${x/a/,}" "${x:-,}" "${x#^}" "${m:-user@Q}"',
+      'echo "${x:-a:-b}" "${x:0:2}" "${x: -1}" "${#x}"',
+      '[ -n "$x" ] && [ -z "$y" ] || [[ -d $z ]]',
+      'docker run -v "$a:$b" --env NAME',
+      'echo "<${name}>"',
+      'cat ${x}<<<y',
+    ];
+    const code = (await readFile(wrapper, 'utf8'))
+      .split('\n')
+      .filter((line) => !line.trimStart().startsWith('#'))
+      .join('\n');
+    // A pattern that never matches would let anything pass.
+    const missed = newer.flatMap(([what, pattern, samples]) =>
+      samples.filter((sample) => !pattern.test(sample)).map((sample) => `${what}: ${sample}`),
+    );
+    expect(missed).toEqual([]);
+    const wrong = newer.flatMap(([what, pattern]) =>
+      valid.filter((line) => pattern.test(line)).map((line) => `${what}: ${line}`),
+    );
+    expect(wrong).toEqual([]);
+    expect(newer.filter(([, pattern]) => pattern.test(code)).map(([what]) => what)).toEqual([]);
+  });
+
   it('passes the environment on, as an installed tessere would get it, with the values off the command line', async () => {
     const result = await run(['run', '--script', 'index.tess'], {
       PORT: '8081',
