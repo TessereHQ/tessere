@@ -63,6 +63,12 @@ load_project_env() {
   local name i
   local -a names=() values=()
   while IFS= read -r name; do
+    # SHELLOPTS and BASHOPTS are read-only in bash, so exporting them again
+    # would stop the script. The shell sets them itself.
+    case "$name" in SHELLOPTS | BASHOPTS) continue ;; esac
+    # Bash 3.2 lists names that aren't identifiers too, such as a.b. They can't
+    # be exported again, and a .env can't set them.
+    [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
     names+=("$name")
     values+=("${!name}")
   done < <(compgen -e)
