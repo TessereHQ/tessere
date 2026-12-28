@@ -23,7 +23,7 @@
  * - a service image whose script has errors exits with 1, naming them;
  * - `packages/tessere/docker/tessere`, the script that runs the image as the tessere command, runs
  *   it on the files of the folder it is run in, and gives the container the environment it is run
- *   in, but for the host's `PATH` (RT-017);
+ *   in, but for the host's `PATH`, while tessere reads the folder's `.env` in it (RT-017);
  * - `docker/tessere debug`, on a network of the container's own, publishes the debug session's
  *   port to the host's loopback only, where a debugger reaches the session with the token of
  *   `TESSERE_DEBUG_TOKEN`, which the container gets from the environment; the service starts
@@ -194,6 +194,9 @@ class Debugger {
 const HELLO = `Service
   name = "Image check"
 
+  Config
+    greeting = %env(IMAGE_CHECK_GREETING, "Hello")%
+
   HttpListener(api)
     Config
       port = 8080
@@ -218,7 +221,7 @@ const HELLO = `Service
       message: string
     Steps
       DataStep(message)
-        resolver = {{ ({ message: \`Hello, \${params.name}!\` }) }}
+        resolver = {{ ({ message: \`\${config.greeting}, \${params.name}!\` }) }}
 `;
 
 const BROKEN = `Service
@@ -340,6 +343,8 @@ try {
   assert.match(failed.stderr, /Nonsense/);
 
   step('docker/tessere runs the image on the files of the working folder (RT-017)');
+  // With a .env that a shell would stop at, and expand. The debugged service below greets with it.
+  writeFileSync(join(dir, '.env'), 'UID=501\nIMAGE_CHECK_GREETING=pa$HOME word\n');
   const wrapper = spawnSync(
     'bash',
     [join(root, 'packages/tessere/docker/tessere'), 'validate', '--script', 'service/index.tess'],
@@ -428,7 +433,12 @@ try {
   const launched = await attached.request('launch', { token });
   assert.equal(launched.success, true, `The session refused the launch: ${launched.message}`);
   assert.equal((await attached.request('configurationDone')).success, true);
-  assert.deepEqual(await hello(servicePort), { message: 'Hello, Ada!' }, `The service didn't answer:\n${logged}`);
+  // The value of the .env in the working folder, as it is written there (RT-017).
+  assert.deepEqual(
+    await hello(servicePort),
+    { message: 'pa$HOME word, Ada!' },
+    `The service didn't answer with the greeting of .env:\n${logged}`,
+  );
   assert.equal((await attached.request('disconnect')).success, true);
   const code = await Promise.race([
     exited,
