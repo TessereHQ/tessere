@@ -1,8 +1,9 @@
 import { spawnSync } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseEnv } from 'node:util';
 import { afterEach, describe, expect, it } from '@jest/globals';
 
 // docker/tessere, the script that runs the tessere command in the image, with
@@ -229,35 +230,103 @@ describe('docker/tessere', () => {
     ]);
   });
 
-  it('loads the working folder .env, with the environment taking precedence', async () => {
-    const envFile = 'TESSERE_IMAGE=acme/tessere:env\nPORT=8080\n';
+  it('takes its own settings from the working folder .env, unless the environment has them, and leaves the rest of the file to tessere', async () => {
+    const envFile =
+      'TESSERE_IMAGE=acme/tessere:env\nTESSERE_NETWORK=bridge\nTESSERE_DOCKER_OPTS="-p 8080:8080"\nPORT=8080\n';
     const fromFile = await run(['--version'], {}, { envFile });
-    expect(withoutEnv(runCall(fromFile))).toContain('acme/tessere:env');
-    expect(containerEnv(fromFile).get('PORT')).toBe('8080');
+    const call = withoutEnv(runCall(fromFile));
+    expect(call.slice(0, 4)).toEqual(['run', '--rm', '--network', 'bridge']);
+    expect(call.slice(-4)).toEqual(['-p', '8080:8080', 'acme/tessere:env', '--version']);
+    // The tessere in the container reads the file itself.
+    for (const name of ['PORT', 'TESSERE_IMAGE', 'TESSERE_NETWORK', 'TESSERE_DOCKER_OPTS']) {
+      expect(runCall(fromFile)).not.toContain(name);
+      expect(fromFile.dockerEnv.has(name)).toBe(false);
+    }
 
     const fromEnvironment = await run(
       ['--version'],
-      { TESSERE_IMAGE: 'acme/tessere:environment', PORT: '8081' },
+      {
+        TESSERE_IMAGE: 'acme/tessere:environment',
+        TESSERE_NETWORK: 'none',
+        TESSERE_DOCKER_OPTS: '--init',
+        PORT: '8081',
+      },
       { envFile },
     );
-    expect(withoutEnv(runCall(fromEnvironment))).toContain('acme/tessere:environment');
+    const overridden = withoutEnv(runCall(fromEnvironment));
+    expect(overridden.slice(0, 4)).toEqual(['run', '--rm', '--network', 'none']);
+    expect(overridden.slice(-3)).toEqual(['--init', 'acme/tessere:environment', '--version']);
     expect(containerEnv(fromEnvironment).get('PORT')).toBe('8081');
+
+    // A variable that is set but empty is set, as for tessere.
+    const empty = { TESSERE_IMAGE: '', TESSERE_NETWORK: '', TESSERE_DOCKER_OPTS: '' };
+    const emptied = withoutEnv(runCall(await run(['--version'], empty, { envFile })));
+    expect(emptied.slice(0, 4)).toEqual(['run', '--rm', '--network', 'host']);
+    expect(emptied.at(-2)).toBe('ghcr.io/tesserehq/tessere:latest');
+    expect(emptied).not.toContain('-p');
   });
 
-  it('loads the .env when the shell exports SHELLOPTS and BASHOPTS, which bash makes read-only, so that restoring them would stop the script', async () => {
-    // Newer bash makes BASHOPTS read-only too, so that this covers it on CI.
-    const result = await run(['--version'], { SHELLOPTS: 'pipefail', BASHOPTS: 'extglob' }, { envFile: 'PORT=8080\n' });
-    expect(result.stderr).not.toContain('readonly variable');
-    expect(result.status).toBe(0);
-    expect(containerEnv(result).get('PORT')).toBe('8080');
-  });
-
-  it('loads the .env when the environment has a name that is not an identifier', async () => {
-    // Only bash 3.2 lists such names, as compgen -e, so this only fails on macOS.
-    const result = await run(['--version'], { 'a.b': '1' }, { envFile: 'PORT=8080\n' });
+  it.each([
+    'UID=501',
+    'FOO=hello world',
+    'FOO=pa$HOME',
+    'FOO=$(touch ran)',
+    'FOO=1; touch ran',
+    'touch ran',
+    'TESSERE_NETWORK=$(touch ran)',
+  ])('runs and expands nothing in the .env: %s', async (line) => {
+    const envFile = `${line}\nTESSERE_IMAGE=acme/$HOME\`touch ran\`$(touch ran)\n`;
+    const result = await run(['--version'], {}, { envFile });
     expect(result.stderr).toBe('');
     expect(result.status).toBe(0);
-    expect(containerEnv(result).get('PORT')).toBe('8080');
+    expect(runCall(result).at(-2)).toBe('acme/$HOME`touch ran`$(touch ran)');
+    expect(await readdir(result.folder)).toEqual(['.env']);
+  });
+
+  it.each([
+    'TESSERE_IMAGE=acme',
+    'PORT=8080\r\n\r\nTESSERE_IMAGE=acme\r\n',
+    'TESSERE_IMAGE="acme"\r\n',
+    ' \t TESSERE_IMAGE \t= \t acme one \t \n',
+    'export TESSERE_IMAGE=acme\n',
+    '  export   TESSERE_IMAGE = acme\n',
+    'exportTESSERE_IMAGE=acme\n',
+    '#TESSERE_IMAGE=acme\n',
+    'MY_TESSERE_IMAGE=acme\nTESSERE_IMAGES=acme\n',
+    'TESSERE_IMAGE\n',
+    'TESSERE_IMAGE=acme#one\n',
+    'TESSERE_IMAGE=acme # one\n',
+    'TESSERE_IMAGE=# acme\n',
+    'TESSERE_IMAGE=acme=one\n',
+    'TESSERE_IMAGE=ac"me"\n',
+    'TESSERE_IMAGE=ac\\me\\\n',
+    'TESSERE_IMAGE=$HOME/${HOME}*\n',
+    ...['"', "'", '`'].flatMap((quote) => [
+      `TESSERE_IMAGE = ${quote} $HOME # one ${quote} # two\n`,
+      `TESSERE_IMAGE=${quote}ac\\${quote}me${quote}\n`,
+      `TESSERE_IMAGE=${quote}acme # one\n`,
+    ]),
+    'TESSERE_IMAGE=""\n',
+    'TESSERE_IMAGE="\n',
+    'TESSERE_IMAGE="it\'s `acme`"\n',
+    'TESSERE_IMAGE=one\nTESSERE_IMAGE=two\n',
+    'TESSERE_IMAGE=one\nTESSERE_IMAGE=\n',
+  ])('reads a setting in the .env as parseEnv does, for tessere: %j', async (envFile) => {
+    // Without a value, or with an empty one, the script runs its default image.
+    const { TESSERE_IMAGE: value = '' } = parseEnv(envFile);
+    const image = value === '' ? 'ghcr.io/tesserehq/tessere:latest' : value;
+    expect(runCall(await run(['--version'], {}, { envFile })).at(-2)).toBe(image);
+  });
+
+  it('runs with variables that bash makes read-only, and names that are not identifiers, in the environment', async () => {
+    // Bash 3.2, as on macOS, lists names such as a.b as variables too, and
+    // newer bash makes BASHOPTS read-only.
+    const env = { SHELLOPTS: 'pipefail', BASHOPTS: 'extglob', 'a.b': '1', PORT: '8081' };
+    const result = await run(['--version'], env, { envFile: 'TESSERE_IMAGE=acme/tessere:env\n' });
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(0);
+    expect(runCall(result).at(-2)).toBe('acme/tessere:env');
+    expect(containerEnv(result).get('PORT')).toBe('8081');
   });
 
   it("uses none of the common syntax that is newer than the bash 3.2 of macOS, which CI's newer bash can't catch by running it", async () => {

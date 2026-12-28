@@ -17,7 +17,7 @@
 # -v in TESSERE_DOCKER_OPTS. It pulls the image before its first run;
 # `docker pull` it again for a newer one.
 #
-# Environment:
+# Environment, or the .env file in the working folder:
 #   TESSERE_IMAGE        The image to run. ghcr.io/tesserehq/tessere:latest by
 #                        default, the latest release; :main is the latest
 #                        build of Tessere's main branch, and a version, such
@@ -35,10 +35,16 @@
 #                        such as "-v /srv/data:/srv/data -p 8080:8080".
 #
 # The command gets the environment it is run in, as an installed tessere
-# does, including the .env file in the working folder, so that
-# `PORT=8081 tessere run ...` works the same and a variable set in the
-# environment takes precedence over .env. Left out are the variables that set
-# up the host's own system, which the container has its own of:
+# does, so that `PORT=8081 tessere run ...` works the same. The tessere in the
+# container reads the .env file in the working folder itself, as an installed
+# one does. This script reads only the three settings above from it. Neither
+# runs or expands anything in it, and a variable set in the environment, even
+# to nothing, takes precedence over it. If .env is a link to a file outside
+# the mounted folders, the container can't read it, and its variables are
+# missing there without an error.
+#
+# Left out are the variables that set up the host's own system, which the
+# container has its own of:
 # PATH, HOSTNAME, TMPDIR, TMP and TEMP, NODE_OPTIONS and NODE_PATH, which are
 # for the host's Node.js, the LD_* variables of its libraries, and the three
 # above, which are for this script. To pass one on all the same, such as
@@ -56,33 +62,45 @@
 
 set -euo pipefail
 
-# The script runs on macOS's bash 3.2, so it uses no associative arrays.
-load_project_env() {
-  [ -f .env ] || return 0
+# The script runs on macOS's bash 3.2, so it uses nothing newer.
 
-  local name i
-  local -a names=() values=()
-  while IFS= read -r name; do
-    # SHELLOPTS and BASHOPTS are read-only in bash, so exporting them again
-    # would stop the script. The shell sets them itself.
-    case "$name" in SHELLOPTS | BASHOPTS) continue ;; esac
-    # Bash 3.2 lists names that aren't identifiers too, such as a.b. They can't
-    # be exported again, and a .env can't set them.
-    [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
-    names+=("$name")
-    values+=("${!name}")
-  done < <(compgen -e)
-
-  set -a
-  . ./.env
-  set +a
-
-  for i in "${!names[@]}"; do
-    export "${names[$i]}=${values[$i]}"
-  done
+# Sets a setting of the script from .env, unless the environment has it. It
+# reads a line as tessere does, with Node's parseEnv, but for \n in double
+# quotes, which no setting needs. It reads each line on its own, so it knows no
+# quoted values of several lines: a line in one, of any variable, that looks
+# like a setting is taken as one.
+read_setting() {
+  local name=$1 line value quote
+  local blank=$' \t'
+  local assignment="^[$blank]*(export [$blank]*)?$name[$blank]*=[$blank]*(.*)\$"
+  if [ -n "${!name+set}" ] || [ ! -f .env ]; then
+    return 0
+  fi
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=${line//$'\r'/}
+    [[ "$line" =~ $assignment ]] || continue
+    value=${BASH_REMATCH[2]}
+    quote=${value:0:1}
+    case "$value" in
+      \"*\"* | \'*\'* | \`*\`*)
+        value=${value:1}
+        value=${value%%"$quote"*}
+        ;;
+      # A quote that isn't closed is part of the value, as is a # after it.
+      \"* | \'* | \`*) ;;
+      *)
+        value=${value%%#*}
+        value=${value%"${value##*[!$blank]}"}
+        ;;
+    esac
+    # The last assignment wins.
+    printf -v "$name" '%s' "$value"
+  done <.env
 }
 
-load_project_env
+read_setting TESSERE_IMAGE
+read_setting TESSERE_NETWORK
+read_setting TESSERE_DOCKER_OPTS
 
 image=${TESSERE_IMAGE:-ghcr.io/tesserehq/tessere:latest}
 network=${TESSERE_NETWORK:-host}
