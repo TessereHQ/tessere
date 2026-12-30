@@ -306,6 +306,22 @@ describe('AnthropicModel', () => {
     expect(events.emitted).toMatchObject([{ name: 'call.failed', data: { model: 'claude-test' } }]);
   });
 
+  it('fails a call whose reply stopped because its output did not match the schema', async () => {
+    answers.push({
+      content: [{ type: 'tool_use', id: 'toolu_1', name: 'shipping-cost', input: { weight: 2 } }],
+      stop: 'schema_enforcement_failed',
+    });
+    const events = new Events();
+    await expect(
+      model({}, events).generate({ instructions: '', messages: [{ role: 'user', text: 'Hi' }], tools: [] }),
+    ).rejects.toMatchObject({
+      code: 'MODEL_CALL_FAILED',
+      message: "The model 'claude' could not be called: The reply didn't match the schema it was asked for",
+    });
+    expect(events.emitted).toMatchObject([{ name: 'call.failed', data: { model: 'claude-test' } }]);
+    expect(events.emitted).toHaveLength(1);
+  });
+
   it('passes the signal that ends a call', async () => {
     const controller = new AbortController();
     controller.abort();

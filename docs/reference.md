@@ -5037,11 +5037,11 @@ What holds for every model type:
 - **Structured output.** For an agent or a prompt step with a `Result`, the model is given the `Result` as JSON Schema, and the provider holds its answer to it. With `structuredOutput = false`, for a model or a gateway that doesn't offer it, the schema is added to the instructions instead, as text. So is a `Result` with a `map(...)` or an object with `additionalProperties = true`, for Anthropic and Bedrock, whose structured output takes only closed objects. Either way the answer is checked against the `Result` when it arrives.
 - **A reply the model couldn't finish** fails what asked for it:
 
-  | Code                | When                                                                                                                                    |
-  | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-  | `MODEL_CALL_FAILED` | The provider couldn't be called, or answered with an error, after the retries. The message is `The model '<id>' could not be called: …` |
-  | `MODEL_REFUSED`     | The model declined to answer                                                                                                            |
-  | `MODEL_TRUNCATED`   | The reply was cut off at `maxTokens`                                                                                                    |
+  | Code                | When                                                                                                                                                                                                                                            |
+  | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `MODEL_CALL_FAILED` | The provider couldn't be called, or answered with an error, after the retries; or Claude ended its reply because it didn't match the schema it was asked for, which isn't tried again. The message is `The model '<id>' could not be called: …` |
+  | `MODEL_REFUSED`     | The model declined to answer                                                                                                                                                                                                                    |
+  | `MODEL_TRUNCATED`   | The reply was cut off at `maxTokens`                                                                                                                                                                                                            |
 
 - **Nothing a model reads or writes is logged**, except in an agent's `message.generated`, at `trace`.
 
