@@ -1,4 +1,5 @@
-# Runs the same checks as the pre-commit hook (.githooks/pre-commit), and
+# Runs the same checks as the pre-commit hook (.githooks/pre-commit), split
+# into jobs that run side by side, whose results the check job gathers, and
 # five that only CI runs: on a pull request, a changeset for each package it
 # changes; the tea shop's tests through the tessere command; the VS Code
 # extension's .vsix; the Standard Distribution's Docker image, which needs a
@@ -27,7 +28,45 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  check:
+  # The checks of the pre-commit hook run in three jobs side by side, lint, test
+  # and packages, so that a run takes as long as the slowest of them rather
+  # than all of them together. Each builds the packages it needs itself.
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      # Node releases bundle different npm versions, which can read the lockfile differently.
+      # Use the npm version from package.json's packageManager field, as developers should.
+      - run: npm install -g "$(node -p "require('./package.json').packageManager")"
+      - run: npm ci
+      - run: npm run lint
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+
+  # The unit tests, with their coverage minimum.
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm install -g "$(node -p "require('./package.json').packageManager")"
+      - run: npm ci
+      - run: npm run test:cov
+
+  # What the packages publish: their changesets, their tarballs, the tessere
+  # command on an example, and the VS Code extension.
+  packages:
     runs-on: ubuntu-latest
     steps:
       # The whole history, so that the changeset check finds where a pull
@@ -41,8 +80,6 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
 
-      # Node releases bundle different npm versions, which can read the lockfile differently.
-      # Use the npm version from package.json's packageManager field, as developers should.
       - run: npm install -g "$(node -p "require('./package.json').packageManager")"
       - run: npm ci
 
@@ -52,14 +89,10 @@ jobs:
       - if: github.event_name == 'pull_request'
         run: npm run changeset:check -- --base "origin/$GITHUB_BASE_REF"
 
-      - run: npm run lint
-        env:
-          NODE_OPTIONS: --max-old-space-size=4096
-      - run: npm run test:cov
       - run: npm run test:packages
 
       # The tea shop's tests, run by the tessere command as its users run it,
-      # on the packages that lint built.
+      # on the packages that test:packages built.
       - run: ./tessere test --path examples/tea-shop
 
       # The VS Code extension, packaged as a .vsix with the Standard
@@ -69,6 +102,24 @@ jobs:
         with:
           name: tessere-vsix
           path: tessere.vsix
+
+  # Whether lint, test and packages all passed: one name for the jobs below and
+  # for branch protection to require, whichever jobs the checks are split into.
+  # It always runs, and fails unless each of them succeeded, because GitHub
+  # would skip it when one of them fails, and counts a skipped required check
+  # as passed.
+  check:
+    if: always()
+    needs: [lint, test, packages]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          LINT: ${{ needs.lint.result }}
+          TEST: ${{ needs.test.result }}
+          PACKAGES: ${{ needs.packages.result }}
+        run: |
+          echo "lint: $LINT, test: $TEST, packages: $PACKAGES"
+          [ "$LINT" = success ] && [ "$TEST" = success ] && [ "$PACKAGES" = success ]
 
   # The Standard Distribution's Docker image, built from its npm package and
   # checked as RT-001 to RT-004, RT-013 and RT-017 describe it.
@@ -214,13 +265,26 @@ jobs:
   # version, its line, and :latest, the image docker/tessere runs for the
   # Standard Distribution; from 1.0, with its major too. The names are the ones
   # npm run image gives them. A failed release publishes no image, until it is
-  # run again.
+  # run again. Each distribution has a job of its own, so that the two build
+  # side by side, and one that fails doesn't stop the other.
   publish-image:
     if: >-
       !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
       needs.check.result == 'success' && needs.image.result == 'success' &&
       needs.release.result != 'failure'
     needs: [check, image, release]
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each distribution's folder, its package, and the output of the
+        # release job that holds the version it released.
+        include:
+          - folder: tessere
+            package: '@tessere/tessere'
+            output: distribution
+          - folder: tessere-cli
+            package: '@tessere/tessere-cli'
+            output: cli-distribution
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -246,27 +310,24 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Each distribution's image, as the one npm run image builds of its
-      # package, installed from the registry for a release.
+      # The distribution's image, as the one npm run image builds of its
+      # package, installed from the registry for a release. The version is
+      # empty when this run doesn't release the distribution.
       - env:
-          STANDARD: ${{ needs.release.outputs.distribution }}
-          CLI: ${{ needs.release.outputs.cli-distribution }}
+          FOLDER: ${{ matrix.folder }}
+          PACKAGE: ${{ matrix.package }}
+          VERSION: ${{ needs.release.outputs[matrix.output] }}
         run: |
-          publish() {
-            local folder="$1" package="$2" version="$3"
-            local image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$folder"
-            local tags=(--tag "$image:main" --tag "$image:sha-${GITHUB_SHA::7}")
-            local install=()
-            if [ -n "$version" ]; then
-              tags+=(--tag "$image:$version" --tag "$image:${version%.*}" --tag "$image:latest")
-              if [ "${version%%.*}" -ge 1 ]; then
-                tags+=(--tag "$image:${version%%.*}")
-              fi
-              install=(--build-arg "DISTRIBUTION=$package@$version")
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$FOLDER"
+          tags=(--tag "$image:main" --tag "$image:sha-${GITHUB_SHA::7}")
+          install=()
+          if [ -n "$VERSION" ]; then
+            tags+=(--tag "$image:$VERSION" --tag "$image:${VERSION%.*}" --tag "$image:latest")
+            if [ "${VERSION%%.*}" -ge 1 ]; then
+              tags+=(--tag "$image:${VERSION%%.*}")
             fi
-            npm run image "$package" -- --platform linux/amd64,linux/arm64 --push \
-              "${tags[@]}" "${install[@]}" \
-              --label "org.opencontainers.image.revision=$GITHUB_SHA"
-          }
-          publish tessere @tessere/tessere "$STANDARD"
-          publish tessere-cli @tessere/tessere-cli "$CLI"
+            install=(--build-arg "DISTRIBUTION=$PACKAGE@$VERSION")
+          fi
+          npm run image "$PACKAGE" -- --platform linux/amd64,linux/arm64 --push \
+            "${tags[@]}" "${install[@]}" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA"
