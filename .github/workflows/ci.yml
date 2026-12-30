@@ -256,39 +256,54 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
-  # Publishes the images of the Standard Distribution and the CLI Distribution
-  # from each push to main whose checks pass, to GitHub's container registry,
-  # for amd64 and arm64 (RT-005), as ghcr.io/<owner>/tessere:main and
-  # ghcr.io/<owner>/tessere-cli:main, and :sha-<commit>, to pin. When the push
-  # releases a distribution, its image is installed from the registry, as npm
-  # installs the release, from its shrinkwrap, and also tagged with its
-  # version, its line, and :latest, the image docker/tessere runs for the
-  # Standard Distribution; from 1.0, with its major too. The names are the ones
-  # npm run image gives them. A failed release publishes no image, until it is
-  # run again. Each distribution has a job of its own, so that the two build
-  # side by side, and one that fails doesn't stop the other.
-  publish-image:
+  # Builds the images of the Standard Distribution and the CLI Distribution
+  # from each push to main whose checks pass, for amd64 and arm64 (RT-005), and
+  # pushes them to GitHub's container registry, for publish-image to tag. When
+  # the push releases a distribution, its image is installed from the registry,
+  # as npm installs the release, from its shrinkwrap. A failed release builds
+  # no image, until it is run again. Each architecture is built on a runner of
+  # its own, because npm install took several times as long under emulation.
+  # Each distribution and architecture has a job of its own, so that they build
+  # side by side, and one that fails doesn't stop the others.
+  build-image:
     if: >-
       !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
       needs.check.result == 'success' && needs.image.result == 'success' &&
       needs.release.result != 'failure'
     needs: [check, image, release]
+    name: build-image (${{ matrix.distribution.folder }}, ${{ matrix.platform.arch }})
     strategy:
       fail-fast: false
       matrix:
         # Each distribution's folder, its package, and the output of the
         # release job that holds the version it released.
-        include:
+        distribution:
           - folder: tessere
             package: '@tessere/tessere'
             output: distribution
           - folder: tessere-cli
             package: '@tessere/tessere-cli'
             output: cli-distribution
-    runs-on: ubuntu-latest
+        # Each architecture's native runner. The arm runner's label names its
+        # Ubuntu version, since arm has no -latest label: keep it at the
+        # version of ubuntu-latest.
+        platform:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.platform.runner }}
     permissions:
       contents: read
       packages: write
+    # The digest of each image, for publish-image. Each job sets only its own,
+    # under a name of its own, because the jobs of a matrix share their
+    # outputs, and one would replace another's of the same name.
+    outputs:
+      tessere-amd64: ${{ steps.build.outputs.tessere-amd64 }}
+      tessere-arm64: ${{ steps.build.outputs.tessere-arm64 }}
+      tessere-cli-amd64: ${{ steps.build.outputs.tessere-cli-amd64 }}
+      tessere-cli-arm64: ${{ steps.build.outputs.tessere-cli-arm64 }}
     steps:
       - uses: actions/checkout@v7
 
@@ -300,10 +315,8 @@ jobs:
       - run: npm install -g "$(node -p "require('./package.json').packageManager")"
       - run: npm ci
 
-      # arm64 is built under emulation, and the builder pushes one image for
-      # both architectures.
-      - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
+        id: buildx
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -312,22 +325,85 @@ jobs:
 
       # The distribution's image, as the one npm run image builds of its
       # package, installed from the registry for a release. The version is
-      # empty when this run doesn't release the distribution.
-      - env:
-          FOLDER: ${{ matrix.folder }}
-          PACKAGE: ${{ matrix.package }}
-          VERSION: ${{ needs.release.outputs[matrix.output] }}
+      # empty when this run doesn't release the distribution. The image is
+      # pushed by its digest, without a tag, so that no tag moves until both
+      # architectures are built, and one image then holds both. BUILDX_BUILDER
+      # names the builder that setup-buildx-action made, because docker build,
+      # which npm run image runs, otherwise uses Docker's default one.
+      - id: build
+        env:
+          BUILDX_BUILDER: ${{ steps.buildx.outputs.name }}
+          FOLDER: ${{ matrix.distribution.folder }}
+          PACKAGE: ${{ matrix.distribution.package }}
+          ARCH: ${{ matrix.platform.arch }}
+          VERSION: ${{ needs.release.outputs[matrix.distribution.output] }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$FOLDER"
-          tags=(--tag "$image:main" --tag "$image:sha-${GITHUB_SHA::7}")
           install=()
+          if [ -n "$VERSION" ]; then
+            install=(--build-arg "DISTRIBUTION=$PACKAGE@$VERSION")
+          fi
+          npm run image "$PACKAGE" -- --platform "linux/$ARCH" --tag "$image" \
+            --output type=image,push-by-digest=true,name-canonical=true,push=true \
+            --metadata-file "$RUNNER_TEMP/metadata.json" "${install[@]}" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA"
+          digest="$(jq --exit-status --raw-output '."containerimage.digest"' "$RUNNER_TEMP/metadata.json")"
+          echo "$FOLDER-$ARCH=$digest" >> "$GITHUB_OUTPUT"
+
+  # Publishes each distribution's image, which joins those that build-image
+  # pushed for amd64 and arm64, as ghcr.io/<owner>/tessere:main and
+  # ghcr.io/<owner>/tessere-cli:main, and :sha-<commit>, to pin. When the push
+  # releases a distribution, its image is also tagged with its version, its
+  # line, and :latest, the image docker/tessere runs for the Standard
+  # Distribution; from 1.0, with its major too. The names are the ones npm run
+  # image gives them. It also runs when build-image failed, because that result
+  # covers both distributions, and a failed build of one must not stop the
+  # other: the one whose build failed lacks a digest, which fails its own job.
+  publish-image:
+    if: >-
+      !cancelled() &&
+      (needs.build-image.result == 'success' || needs.build-image.result == 'failure')
+    needs: [release, build-image]
+    name: publish-image (${{ matrix.folder }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each distribution's folder, and the output of the release job that
+        # holds the version it released.
+        include:
+          - folder: tessere
+            output: distribution
+          - folder: tessere-cli
+            output: cli-distribution
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # The version is empty when this run doesn't release the distribution. A
+      # digest is empty when its build failed, which fails the job, rather than
+      # publish an image that lacks an architecture.
+      - env:
+          FOLDER: ${{ matrix.folder }}
+          AMD64: ${{ needs.build-image.outputs[format('{0}-amd64', matrix.folder)] }}
+          ARM64: ${{ needs.build-image.outputs[format('{0}-arm64', matrix.folder)] }}
+          VERSION: ${{ needs.release.outputs[matrix.output] }}
+        run: |
+          if [ -z "$AMD64" ] || [ -z "$ARM64" ]; then
+            echo "::error::The image of $FOLDER isn't built for both amd64 and arm64: see its build-image jobs."
+            exit 1
+          fi
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$FOLDER"
+          tags=(--tag "$image:main" --tag "$image:sha-${GITHUB_SHA::7}")
           if [ -n "$VERSION" ]; then
             tags+=(--tag "$image:$VERSION" --tag "$image:${VERSION%.*}" --tag "$image:latest")
             if [ "${VERSION%%.*}" -ge 1 ]; then
               tags+=(--tag "$image:${VERSION%%.*}")
             fi
-            install=(--build-arg "DISTRIBUTION=$PACKAGE@$VERSION")
           fi
-          npm run image "$PACKAGE" -- --platform linux/amd64,linux/arm64 --push \
-            "${tags[@]}" "${install[@]}" \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA"
+          docker buildx imagetools create "${tags[@]}" "$image@$AMD64" "$image@$ARM64"
