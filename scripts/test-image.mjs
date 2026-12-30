@@ -1,6 +1,6 @@
 /**
  * Builds the Standard Distribution's Docker image and checks that it works as the specification
- * says (RT-001 to RT-004, RT-013, RT-017, DIST-004, DBG-007).
+ * says (RT-001 to RT-004, RT-009, RT-013, RT-017, DIST-004, DBG-007).
  *
  * Usage:
  *   npm run test:image
@@ -14,6 +14,7 @@
  * - `export skills` writes the distribution's agent skill into a mounted folder, with the chapters
  *   of its packages, which the image must keep although it leaves out their other Markdown;
  * - the image doesn't run as root;
+ * - it has none of its base image's package managers for Node: npm, npx, corepack and yarn;
  * - it holds no type declarations or source maps, which Node doesn't load, but the licences of
  *   its packages;
  * - the install scripts its components name ran, and only those: Kafka's client loads, with its
@@ -304,6 +305,18 @@ try {
 
   step("The image doesn't run as root (RT-004)");
   assert.notEqual(dockerOk(['run', '--rm', '--entrypoint', 'id', image, '-u']), '0');
+
+  step('The image has no npm, npx, corepack or yarn (RT-009)');
+  // Prints where each is, on the PATH or among the global packages, or nothing.
+  const managers = `
+    for name in npm npx corepack yarn yarnpkg; do
+      command -v "$name"
+      ls -d "/usr/local/lib/node_modules/$name"
+    done 2>/dev/null
+    ls -d /opt/yarn* 2>/dev/null
+    true
+  `;
+  assert.equal(dockerOk(['run', '--rm', '--entrypoint', 'sh', image, '-c', managers]), '', 'The image has these');
 
   step("The image holds the licences of its packages, but none of the files Node doesn't load");
   const files = (...test) =>

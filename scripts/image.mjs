@@ -15,8 +15,11 @@
  * `Dockerfile` in its folder. The script packs the
  * package and the workspace packages it depends on, at any depth, as `npm run pack` does, into the
  * `packages/` directory of a build context under `.tmp/`, then runs `docker build` with that
- * context, the package's Dockerfile, the Node version of `.nvmrc`, and the tags `<image>:<version>`
- * and `<image>:latest`, unless the options give a tag. The image is named as GitHub's container
+ * context, the package's Dockerfile, the major version of Node in `.nvmrc`, and the tags
+ * `<image>:<version>` and `<image>:latest`, unless the options give a tag. The base image is the
+ * latest release of that major version, pulled even when Docker has an older one (`--pull`), so that
+ * the image has its fixes (RT-009): only `package-lock.json` depends on the minor version that
+ * `.nvmrc` pins, and the image doesn't use it. The image is named as GitHub's container
  * registry names one for the package's repository: `ghcr.io/<owner>/<name without scope>`, such as
  * `ghcr.io/tesserehq/tessere` for `@tessere/tessere`, the image `docker/tessere` runs by default. A
  * package whose repository isn't on GitHub gets its name without `@`, such as `acme/tessere`. The
@@ -83,7 +86,8 @@ function execute(command, commandArgs) {
 
 const metadata = metadataOf(distribution);
 const { name, version } = metadata;
-const nodeVersion = readFileSync(join(root, '.nvmrc'), 'utf8').trim();
+// The major version alone, whose base image is that of its latest release (RT-009).
+const nodeVersion = readFileSync(join(root, '.nvmrc'), 'utf8').trim().split('.')[0];
 const tagged = options.some((option) => option === '-t' || option === '--tag' || option.startsWith('--tag='));
 // The GitHub repository the package's package.json names, if it names one.
 const repositoryUrl = typeof metadata.repository === 'string' ? metadata.repository : metadata.repository?.url;
@@ -111,6 +115,7 @@ try {
   if (status === 0) {
     status = execute('docker', [
       'build',
+      '--pull',
       '--file',
       dockerfile,
       '--build-arg',
