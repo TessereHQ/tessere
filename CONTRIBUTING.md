@@ -116,7 +116,9 @@ Each package has the same shape:
 
 Requires the Node version in [.nvmrc](.nvmrc), with the npm it bundles.
 
-`.nvmrc` is the single source of the Node version in use. It pins a major and minor version on purpose. Each Node minor release bundles its own npm, and npm versions write `package-lock.json` differently, so `npm ci` in CI can reject a lockfile written with another npm. Pinning the minor version keeps developers and CI on the same npm while still picking up patch releases. When upgrading Node, keep the minor version: change `.nvmrc` to the new `major.minor`, never to a bare major version. Then run `nvm install` and `npm install`, and commit `.nvmrc` with the updated `package-lock.json`.
+`.nvmrc` is the single source of the Node version that developers and CI use. It pins a major and minor version on purpose. Each Node minor release bundles its own npm, and npm versions write `package-lock.json` differently, so `npm ci` in CI can reject a lockfile written with another npm. Pinning the minor version keeps developers and CI on the same npm while still picking up patch releases. When upgrading Node, keep the minor version: change `.nvmrc` to the new `major.minor`, never to a bare major version. Then run `nvm install` and `npm install`, and commit `.nvmrc` with the updated `package-lock.json`.
+
+The images take only the major version from `.nvmrc`: `npm run image` builds them on its latest release, for the fixes of Node.js and its base image (RT-009). They don't need the minor version, since they install a distribution's package without `package-lock.json`.
 
 For a new checkout, run these commands in order:
 

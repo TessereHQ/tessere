@@ -71,6 +71,13 @@ RUN find node_modules -type f \
       -delete
 
 FROM node:${NODE_VERSION}-slim
+# Without the base image's package managers for Node: npm, whose own packages have
+# known vulnerabilities, corepack and yarn (RT-009). Only the stage above needs
+# npm. An image built on this one that needs npm packages installs them in a
+# stage of its own, and copies them in.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+      /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+      /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-v*
 # tini runs as PID 1 and passes signals on, so that SIGTERM and Ctrl+C stop
 # every command, as they do on a host.
 RUN apt-get update \

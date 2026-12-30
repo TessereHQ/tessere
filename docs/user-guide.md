@@ -3941,6 +3941,8 @@ What works today:
   COPY ./service /app/script
   ```
 
+  The image has the latest release of Node.js 24 at the time it was built, and no npm. If yours needs npm packages, install them in a build stage of its own, from `node:24-slim`, and copy them in.
+
   Run it as any other image, with the environment variables its `Config` reads: `docker run -p 8080:8080 -e PG_PASS my-service`. `docker stop` sends `SIGTERM`, and the service stops as above.
 
 > **Not available yet.** Images of released versions, health and readiness endpoints, and secrets managers are planned.
