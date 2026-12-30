@@ -1,5 +1,11 @@
 # @tessere/model-bedrock
 
+## 0.4.1
+
+### Patch Changes
+
+- [#594](https://github.com/TessereHQ/tessere/pull/594) [`ec91e78`](https://github.com/TessereHQ/tessere/commit/ec91e78e8560874652031c7bfcb2a94455d8b2ab) Thanks [@dependabot](https://github.com/apps/dependabot)! - Updates `@aws-sdk/client-bedrock-runtime` to `^3.1195.0`.
+
 ## 0.4.0
 
 ### Minor Changes

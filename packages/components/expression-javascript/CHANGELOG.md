@@ -1,5 +1,11 @@
 # @tessere/expression-javascript
 
+## 0.4.2
+
+### Patch Changes
+
+- [#594](https://github.com/TessereHQ/tessere/pull/594) [`ec91e78`](https://github.com/TessereHQ/tessere/commit/ec91e78e8560874652031c7bfcb2a94455d8b2ab) Thanks [@dependabot](https://github.com/apps/dependabot)! - Updates `@babel/core` to `^8.1.9`.
+
 ## 0.4.1
 
 ### Patch Changes

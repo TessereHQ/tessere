@@ -1,5 +1,11 @@
 # @tessere/distro
 
+## 0.9.1
+
+### Patch Changes
+
+- [#611](https://github.com/TessereHQ/tessere/pull/611) [`57861c2`](https://github.com/TessereHQ/tessere/commit/57861c2585016d8d4a89b38b2f3d3c902ca9db42) Thanks [@northern](https://github.com/northern)! - The `Dockerfile` that `tessere distro init` writes leaves npm, whose own packages have known vulnerabilities, corepack and yarn out of the image. `init` keeps a `Dockerfile` that is there, so add the `RUN rm -rf` of its last stage to one you have.
+
 ## 0.9.0
 
 ### Minor Changes
