@@ -1,5 +1,19 @@
 # @tessere/tessere-cli
 
+## 0.5.1
+
+### Patch Changes
+
+- Released with:
+  - `@tessere/connector-mcp` 0.5.1
+  - `@tessere/distro` 0.9.1
+  - `@tessere/expression-javascript` 0.4.2
+  - `@tessere/model-anthropic` 0.5.1
+  - `@tessere/model-bedrock` 0.4.1
+  - `@tessere/model-openai` 0.5.1
+
+- [#611](https://github.com/TessereHQ/tessere/pull/611) [`57861c2`](https://github.com/TessereHQ/tessere/commit/57861c2585016d8d4a89b38b2f3d3c902ca9db42) Thanks [@northern](https://github.com/northern)! - The Docker image is built on the latest release of Node.js 24, with its security fixes, and no longer has npm, whose own packages have known vulnerabilities, corepack or yarn. An image built on it that needs npm packages installs them in a build stage of its own, from `node:24-slim`, and copies them in.
+
 ## 0.5.0
 
 ### Minor Changes

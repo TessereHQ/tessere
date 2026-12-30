@@ -1,5 +1,12 @@
 # tessere
 
+## 0.10.0
+
+### Minor Changes
+
+- Released with the Standard Distribution 0.10.0, whose export it bundles, and with:
+  - `@tessere/expression-javascript` 0.4.2
+
 ## 0.9.0
 
 ### Minor Changes

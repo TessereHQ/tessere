@@ -1,5 +1,11 @@
 # @tessere/listener-mcp
 
+## 0.5.1
+
+### Patch Changes
+
+- [#594](https://github.com/TessereHQ/tessere/pull/594) [`ec91e78`](https://github.com/TessereHQ/tessere/commit/ec91e78e8560874652031c7bfcb2a94455d8b2ab) Thanks [@dependabot](https://github.com/apps/dependabot)! - Updates `@modelcontextprotocol/node` to `^2.1.3`.
+
 ## 0.5.0
 
 ### Minor Changes

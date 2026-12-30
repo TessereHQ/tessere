@@ -1,5 +1,11 @@
 # @tessere/model-anthropic
 
+## 0.5.1
+
+### Patch Changes
+
+- [#594](https://github.com/TessereHQ/tessere/pull/594) [`ec91e78`](https://github.com/TessereHQ/tessere/commit/ec91e78e8560874652031c7bfcb2a94455d8b2ab) Thanks [@dependabot](https://github.com/apps/dependabot)! - Updates `@anthropic-ai/sdk` to `^1.24.0`. A reply that Claude ends because its output didn't match the schema asked for now fails the call with `MODEL_CALL_FAILED`, rather than being taken as an answer or having its tool calls run.
+
 ## 0.5.0
 
 ### Minor Changes
