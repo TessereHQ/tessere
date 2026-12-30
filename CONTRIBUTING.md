@@ -218,7 +218,7 @@ Options for TypeScript, Jest or npm pack go after `--`, as shown above. `npm run
 
 The scripts live in [scripts/](scripts) and find the packages through the `references` in the root `tsconfig.json`, so package manifests need no scripts of their own.
 
-The pre-commit hook runs the last three verification commands (`lint`, `test:cov`, and `test:packages`) in that order, and stops at the first that fails with a last line naming it. It checks formatting but does not rewrite files, so run `npm run format` yourself first. When tests fail, `test:cov` ends with Jest's failure summary and reports no coverage. `npm install` enables the hook by setting `core.hooksPath`. The [CI workflow](.github/workflows/ci.yml) runs the same commands on every push to `main` and every pull request, each in a job of its own, `lint`, `test` and `packages`, side by side, and its `check` job passes only when all three do. It also runs `npm run changeset:check` on a pull request, which the hook leaves out so that the first commits of a piece of work aren't held up, and `npm run test:image` in a job of its own, which the hook leaves out because it needs a Docker daemon and network access. For the same reason the hook leaves out `npm run test:systems`, which a job of its own runs before each release, on the Version Packages pull request, and on a pull request that changes those tests, `scripts/test-systems.mjs` or the workflow. On a push to `main` whose checks pass, further jobs publish the images, one for each distribution (see [Publishing](#publishing)).
+The pre-commit hook runs the last three verification commands (`lint`, `test:cov`, and `test:packages`) in that order, and stops at the first that fails with a last line naming it. It checks formatting but does not rewrite files, so run `npm run format` yourself first. When tests fail, `test:cov` ends with Jest's failure summary and reports no coverage. `npm install` enables the hook by setting `core.hooksPath`. The [CI workflow](.github/workflows/ci.yml) runs the same commands on every push to `main` and every pull request, each in a job of its own, `lint`, `test` and `packages`, side by side, and its `check` job passes only when all three do. It also runs `npm run changeset:check` on a pull request, which the hook leaves out so that the first commits of a piece of work aren't held up, and `npm run test:image` in a job of its own, which the hook leaves out because it needs a Docker daemon and network access. For the same reason the hook leaves out `npm run test:systems`, which a job of its own runs before each release, on the Version Packages pull request, and on a pull request that changes those tests, `scripts/test-systems.mjs` or the workflow. On a pull request, another job builds the images of both distributions and scans them for known vulnerabilities (see [Scanning the images](#scanning-the-images)). On a push to `main` whose checks pass, further jobs publish the images, one for each distribution (see [Publishing](#publishing)).
 
 ## TypeScript setup
 
@@ -382,6 +382,32 @@ A published version can never be changed, and its number never reused; Tessere n
 
    `-- --dry-run` after the message says what it would deprecate.
 
+### Scanning the images
+
+[Grype](https://github.com/anchore/grype) scans the images of both distributions for known vulnerabilities (RT-026), in their npm packages, in Node.js and in the Debian packages of the base image:
+
+- **On a pull request,** CI's `scan-image` job builds both images and scans them. It fails for a vulnerability of high or critical severity that has a fix, and prints a table of them. No other job needs it, since an advisory can appear at any time for something the pull request didn't change: such a finding is best fixed in a pull request of its own.
+- **Every day,** the [Scan images workflow](.github/workflows/scan-images.yml) scans the published `:latest` and `:main` of both. The findings that have a fix, of any severity, are under **Security → Code scanning**, as alerts, which should close once no scan finds them. `:latest` and `:main` can share the alert of a finding in Node.js or a Debian package. One in an npm package usually has an alert for each tag, since a release's packages are installed in another folder than those of a build of `main`. The run's summary has a table of all of them, those without a fix included. Findings don't fail the run. A maintainer can also start it by hand, from the **Actions** tab.
+
+What to do about a finding depends on where the package comes from:
+
+- **A Debian package or Node.js** comes with the base image, whose latest release every build uses (RT-009). So once the base image has the fix, building again is enough: run the job again, and `:main` gets the fix with the next push to `main`.
+- **An npm package** is a dependency. When the ranges of the packages that depend on it allow the fixed version, building again installs it. Otherwise, upgrade the package that asks for the old one.
+- **In `:latest`,** either needs a release, since a published image never changes: a release of the distribution, with a changeset for it if no package changes otherwise (see [Changesets](#changesets)).
+- **A finding that can't be fixed yet, and does no harm in the image,** can be accepted: add a rule to [.grype.yaml](.grype.yaml), as narrow as it can be, with the reason and the issue that tracks the fix, and remove it when that issue is closed. The file says how. Every scan leaves out what it accepts. Don't dismiss the alert instead: that doesn't make the pull request's scan pass, and leaves no reason in the repository.
+
+To scan by hand, [install Grype](https://oss.anchore.com/docs/installation/grype/), and run it from the repository root, so that it reads `.grype.yaml`:
+
+```bash
+# An image built from your checkout, as CI scans it. Needs Docker.
+npm run image -- --tag tessere:scan
+grype docker:tessere:scan --only-fixed --fail-on high
+
+# A published image. Leave out --only-fixed to see what has no fix too, and add
+# --show-suppressed to see what .grype.yaml accepts.
+grype registry:ghcr.io/tesserehq/tessere:latest --platform linux/amd64 --only-fixed
+```
+
 ### What's published
 
 - **What's published:** the JavaScript and the type declarations in `dist/`, `README.md`, `LICENSE`, `NOTICE` and `package.json`, set by the `"files"` field, and each distribution's `npm-shrinkwrap.json`, which only a release writes, and which Git ignores. The TypeScript sources in `src/` aren't published, nor the source maps and declaration maps the build writes for working in the repository, which would point to them; nor are test files. `npm run test:packages` fails for a package that packs one. Check a package with `npm run pack <name> -- --dry-run`.
@@ -450,5 +476,5 @@ Not needed yet, but worth doing as the project grows:
 - **The extension on the Marketplace:** CI releases the npm packages and the image (see [Releasing](#releasing)). Publishing the VS Code extension to the Visual Studio Marketplace follows [the release proposal](docs/proposals/release.md).
 - **A `check` script:** one command that runs lint and tests, used by both the pre-commit hook and CI so they can't drift apart. A single command script (`scripts/tessere.mjs <command>`) could replace the per-command scripts at the same time.
 - **Editor setup:** commit `.vscode/extensions.json` recommending the ESLint and Prettier extensions, and `.vscode/settings.json` turning on format-on-save.
-- **Dependency advisories:** `npm audit` reports only `tar` 7, which Kafka's client, `@confluentinc/kafka-javascript`, installs, and which is used only to unpack the client's native binary when the client is installed. An override to `tar` 8 clears the report, but breaks that install, so update the client once a release of it uses `tar` 8. See [#386](https://github.com/TessereHQ/tessere/issues/386).
+- **Dependency advisories:** `npm audit` reports only `tar` 7, which Kafka's client, `@confluentinc/kafka-javascript`, installs, and which is used only to unpack the client's native binary when the client is installed. An override to `tar` 8 clears the report, but breaks that install, so update the client once a release of it uses `tar` 8, and remove the rule of [.grype.yaml](.grype.yaml) that accepts `tar` in the images. See [#386](https://github.com/TessereHQ/tessere/issues/386).
 - **TypeScript 7:** the project stays on TypeScript 6.0, the last release with the JavaScript compiler API, which TypeScript 7 gets back only in 7.1. typescript-eslint, ts-jest and madge use that API, as do [scripts/test.mjs](scripts/test.mjs) and [scripts/workspace.mjs](scripts/workspace.mjs). `typescript` is pinned to `~6.0.3` because typescript-eslint supports only versions below 6.1, and the root `overrides` gives madge, whose peer range stops at TypeScript 5 but which runs on 6, the project's version; remove that override once madge's range includes it. Dependabot skips major TypeScript updates; upgrade by hand once these tools support 7.

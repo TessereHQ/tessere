@@ -1,14 +1,16 @@
 # Runs the same checks as the pre-commit hook (.githooks/pre-commit), split
 # into jobs that run side by side, whose results the check job gathers, and
-# five that only CI runs: on a pull request, a changeset for each package it
+# six that only CI runs: on a pull request, a changeset for each package it
 # changes; the tea shop's tests through the tessere command; the VS Code
 # extension's .vsix; the Standard Distribution's Docker image, which needs a
-# Docker daemon; and, on the pull requests that need them, the tests against
-# real systems, which need one too. On main, once they pass, it opens or
-# updates the Version Packages pull request, releases what that pull request
-# versioned when it is merged, and publishes the images of the Standard
-# Distribution and the CLI Distribution to GitHub's container registry
-# (CONTRIBUTING.md, "Releasing").
+# Docker daemon; on a pull request, a scan of both distributions' images for
+# known vulnerabilities, which needs one too; and, on the pull requests that
+# need them, the tests against real systems, which also do. On main, once they
+# pass, it opens or updates the Version Packages pull request, releases what
+# that pull request versioned when it is merged, and publishes the images of
+# the Standard Distribution and the CLI Distribution to GitHub's container
+# registry (CONTRIBUTING.md, "Releasing"). scan-images.yml scans the published
+# images every day.
 name: CI
 
 on:
@@ -122,7 +124,7 @@ jobs:
           [ "$LINT" = success ] && [ "$TEST" = success ] && [ "$PACKAGES" = success ]
 
   # The Standard Distribution's Docker image, built from its npm package and
-  # checked as RT-001 to RT-004, RT-013 and RT-017 describe it.
+  # checked as RT-001 to RT-004, RT-009, RT-013 and RT-017 describe it.
   image:
     runs-on: ubuntu-latest
     steps:
@@ -136,6 +138,58 @@ jobs:
       - run: npm install -g "$(node -p "require('./package.json').packageManager")"
       - run: npm ci
       - run: npm run test:image
+
+  # The images of the Standard Distribution and the CLI Distribution, built
+  # from the pull request and scanned for known vulnerabilities (RT-026;
+  # CONTRIBUTING.md, "Scanning the images"). It fails for one of high or
+  # critical severity that has a fix, unless .grype.yaml accepts it. It runs on
+  # pull requests only, and no job needs it: an advisory can appear at any
+  # time, for what hasn't changed, and must not stop a release, or the images
+  # of main, which may be what fixes it.
+  scan-image:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm install -g "$(node -p "require('./package.json').packageManager")"
+      - run: npm ci
+
+      - id: build
+        run: |
+          npm run image tessere -- --tag tessere:scan
+          npm run image tessere-cli -- --tag tessere-cli:scan
+
+      # Pinned to a commit, because a version's tag can be moved to other code,
+      # as those of another scanner's action were. That covers only the action's
+      # own code: it downloads Grype's install script and binary by a version's
+      # tag. Dependabot updates the commit and the version beside it. The first
+      # scan downloads Grype and its database, and the second uses them again.
+      - uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: docker:tessere:scan
+          config: .grype.yaml
+          only-fixed: true
+          severity-cutoff: high
+          fail-build: true
+          output-format: table
+
+      # Also when the first scan fails, so that one run shows the findings of
+      # both images.
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: docker:tessere-cli:scan
+          config: .grype.yaml
+          only-fixed: true
+          severity-cutoff: high
+          fail-build: true
+          output-format: table
 
   # The tests against real systems, such as databases and brokers (NFR-024):
   # before each release, on the Version Packages pull request, and on a pull
