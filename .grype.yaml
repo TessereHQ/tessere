@@ -1,0 +1,25 @@
+# What the scans of the images for known vulnerabilities accept (RT-026;
+# CONTRIBUTING.md, "Scanning the images"). Grype reads this file when it runs in
+# this folder, as CI's scans do.
+#
+# To accept a finding that can't be fixed yet, add a rule that is as narrow as
+# it can be, so that it hides nothing else: name the package, its type and where
+# it is, its exact version, unless a new patch would bring the same finding
+# back, and, when only one vulnerability is accepted, its ID, as
+# `vulnerability`. Give the `reason` it is accepted, with the issue that tracks
+# its fix. Remove the rule once that issue is closed.
+ignore:
+  # Without a version, because the images that a pull request builds are
+  # installed without the lockfile, so the next patch of tar 7 would bring the
+  # findings back. The rule therefore covers every version of tar in that
+  # folder, tar 8 too: remove it when #386 is closed.
+  - package:
+      name: tar
+      type: npm
+      location: /opt/tessere/**
+    reason: >-
+      Accepts every advisory for the tar that Kafka's client installs, of any
+      severity, future ones too. The client's install needs it, to unpack the
+      client's binary, and fails with tar 8. Nothing was found that uses it when
+      a service or an app runs, so the risk looks low:
+      https://github.com/TessereHQ/tessere/issues/386

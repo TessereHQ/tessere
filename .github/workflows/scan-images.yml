@@ -1,0 +1,87 @@
+# Scans the published images of the Standard Distribution and the CLI
+# Distribution, the latest release and the latest build of main, for known
+# vulnerabilities, every day (RT-026; CONTRIBUTING.md, "Scanning the images"):
+# a published image doesn't change, while new advisories keep appearing. CI's
+# scan-image job scans what a pull request builds.
+#
+# Findings that have a fix, of any severity, go to the repository's code
+# scanning, under Security, as alerts, which should close once no scan finds
+# them. :latest and :main can share the alert of a finding in Node.js or a
+# Debian package. One in an npm package usually has an alert for each tag,
+# because Grype tells findings apart by the package's path, and a release's
+# packages are installed in another folder than those of a build of main.
+#
+# Findings without a fix, mostly of Debian's packages, would be alerts that
+# nobody can act on, so they are only in the table in the run's summary, with
+# all the others. A finding doesn't fail the run: only a scan or an upload that
+# couldn't be done does.
+#
+# Only the images for amd64 are scanned: those for arm64 hold the same
+# packages, and a scan of both by hand, on 2026-12-30, found the same in them.
+name: Scan images
+
+on:
+  schedule:
+    # Not on the hour, when GitHub starts the most workflows, and delays or
+    # drops some.
+    - cron: '23 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: scan (${{ matrix.image }}:${{ matrix.tag }})
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [tessere, tessere-cli]
+        tag: [latest, main]
+    runs-on: ubuntu-latest
+    # The images are public, so pulling them needs no permission.
+    permissions:
+      contents: read
+      security-events: write
+    env:
+      IMAGE: registry:ghcr.io/tesserehq/${{ matrix.image }}:${{ matrix.tag }}
+      GRYPE_CHECK_FOR_APP_UPDATE: 'false'
+    steps:
+      # For .grype.yaml, which Grype reads from the working folder.
+      - uses: actions/checkout@v7
+
+      # Installs Grype, for the steps below to run it: the action itself writes
+      # one format in a scan, and warns of findings. Its cache-db isn't used:
+      # it saves the database under a key that never changes, which GitHub's
+      # cache can't replace, so each day would restore an old database and
+      # then download the new one as well. Both actions are pinned to a commit,
+      # as CI's scan-image job says. That covers only their own code: this one
+      # downloads Grype's install script and binary by a version's tag.
+      - uses: anchore/scan-action/download-grype@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        id: grype
+
+      # Before the upload, so that the table is there even when that fails. This
+      # scan downloads the database, and the next one uses it again.
+      - env:
+          GRYPE: ${{ steps.grype.outputs.cmd }}
+        run: |
+          {
+            echo "### ${IMAGE#registry:}"
+            echo
+            echo 'Every finding, but for those that .grype.yaml accepts:'
+            echo
+            echo '```'
+            "$GRYPE" "$IMAGE" --platform linux/amd64 --output table
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - env:
+          GRYPE: ${{ steps.grype.outputs.cmd }}
+        run: '"$GRYPE" "$IMAGE" --platform linux/amd64 --only-fixed --output sarif --file grype.sarif'
+
+      # A category for each image and tag, so that the results of one don't
+      # replace those of another.
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: grype.sarif
+          category: image-${{ matrix.image }}-${{ matrix.tag }}
