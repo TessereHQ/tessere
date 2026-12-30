@@ -4,7 +4,9 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default defineConfig(
-  globalIgnores(['**/dist/', '.tmp/', '.cache/', 'reports/', 'packages/vscode/out/']),
+  // Claude Code keeps git worktrees, whole copies of the repository, in .claude/worktrees/. Linting them too from the
+  // main checkout takes twice the memory, more than ESLint's heap limit.
+  globalIgnores(['**/dist/', '.tmp/', '.cache/', 'reports/', 'packages/vscode/out/', '.claude/worktrees/']),
 
   js.configs.recommended,
   tseslint.configs.strictTypeChecked,
