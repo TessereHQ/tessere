@@ -25,7 +25,7 @@
     }    
   },
   "enabledMcpjsonServers": [
-    "github"
+    "github_tessere"
   ],
   "statusLine": {
     "type": "command",
