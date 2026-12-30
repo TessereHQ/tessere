@@ -1,10 +1,18 @@
 {
   "mcpServers": {
-    "github": {
+    "github_tessere": {
       "type": "http",
       "url": "https://api.githubcopilot.com/mcp/",
       "headers": {
-        "Authorization": "Bearer ${GITHUB_PAT}",
+        "Authorization": "Bearer ${GITHUB_PAT_TESSERE}",
+        "X-MCP-Toolsets": "default,actions,dependabot,code_security,secret_protection"
+      }
+    },
+    "github_soulbahn": {
+      "type": "http",
+      "url": "https://api.githubcopilot.com/mcp/",
+      "headers": {
+        "Authorization": "Bearer ${GITHUB_PATH_SOULBAHN}",
         "X-MCP-Toolsets": "default,actions,dependabot,code_security,secret_protection"
       }
     }
