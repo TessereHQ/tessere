@@ -75,6 +75,10 @@ function stopOf(message: Anthropic.Message, calls: number): ModelStop {
     case 'max_tokens':
     case 'model_context_window_exceeded':
       return 'max_tokens';
+    // The API says to discard such a reply and to run none of its tool calls,
+    // so it is no answer: the call fails (MDL-005).
+    case 'schema_enforcement_failed':
+      throw new Error("The reply didn't match the schema it was asked for");
     case 'end_turn':
     case 'pause_turn':
     case 'stop_sequence':

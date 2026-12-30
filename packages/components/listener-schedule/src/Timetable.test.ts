@@ -140,6 +140,7 @@ describe('new Timetable', () => {
     ['@reboot', '@reboot', /a service can't tell when its host started/],
     ['an unknown nickname', '@sometimes', /a nickname is one of @yearly, @annually, @monthly/],
     ['words', 'a b c d e', /'a b c d e' is not valid/],
+    ['a stepped range that ends outside its field', '1-60/10 * * * *', /is not valid: Invalid value for minute: 60$/],
     ['a step of 0', '*/0 * * * *', /is not valid/],
     ['30 February', '0 0 30 2 *', /'0 0 30 2 \*' is never due/],
   ])('refuses %s', (_, expression, message) => {
