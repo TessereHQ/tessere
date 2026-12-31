@@ -51,7 +51,7 @@
     "@tessere/core": "^0",
     "pg": "^8.23.1",
     "pg-cursor": "^2.22.1",
-    "postgres-array": "^3.0.4"
+    "postgres-array": "^4.0.1"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.4",
