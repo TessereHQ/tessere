@@ -101,6 +101,7 @@ describe('mountUtil', () => {
     expect(() => mountUtil({ 'to-slug': entry(() => '') })).toThrow(
       "'to-slug' can't be the name of a helper: it must be a name that an expression writes after util.",
     );
+    // eslint-disable-next-line @typescript-eslint/no-base-to-string -- a helper's name here, not Object's constructor
     expect(() => mountUtil({ constructor: entry(() => '') })).toThrow("'constructor' can't be the name");
   });
 

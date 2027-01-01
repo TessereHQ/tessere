@@ -115,9 +115,9 @@ const QUIET = `<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" x
   </wsdl:service>
 </wsdl:definitions>`;
 
-const shop: Contract = readWsdl([SHOP]);
-const calc: Contract = readWsdl([CALC]);
-const quiet: Contract = readWsdl([QUIET]);
+const shop = readWsdl([SHOP]);
+const calc = readWsdl([CALC]);
+const quiet = readWsdl([QUIET]);
 
 function operation(contract: Contract, name: string): Operation {
   const found = contract.service.endpoints
@@ -350,7 +350,7 @@ describe('a body left out', () => {
         <wsdl:port name="FinderSoap" binding="tns:FinderSoap"><soap:address location="http://h/finder"/></wsdl:port>
       </wsdl:service>
     </wsdl:definitions>`;
-    const nil: Contract = readWsdl([NIL]);
+    const nil = readWsdl([NIL]);
     const nilDocument = new DocumentLiteralCodec(nil.schemas);
     const nilRpc = new RpcLiteralCodec(nil.schemas);
     const XSI = 'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"';

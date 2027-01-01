@@ -485,7 +485,7 @@ export class App implements IApp {
     // command (OBS-011). The app is the resource, and has none. While
     // telemetry is off, nothing is built for it (OBS-006).
     const on = this.telemetry.enabled;
-    let span: ISpan = NOOP_SPAN;
+    let span = NOOP_SPAN;
     if (on) {
       const named = this.spanOf(command, () => blockSpan('Command', name, { source: command.getSource() }));
       span = this.telemetry.startSpan(named.name, {

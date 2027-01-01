@@ -30,6 +30,7 @@ export type ExecutionScope = {
  * A key under which a component keeps a value for the code it runs (EXC-006),
  * such as the app log's level (LOG-014). `T` is the type of the value.
  */
+// eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- T tells keys for different types apart
 export class ScopeKey<T> {
   // Only tells keys for different types apart, at compile time.
   declare private readonly valueType: T;

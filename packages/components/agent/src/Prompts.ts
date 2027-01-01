@@ -1,4 +1,4 @@
-import type { ModelMessage, ModelReply, ModelStop, ShownMessages, ToolCallPart, ToolResultPart } from './Model';
+import type { ModelMessage, ModelReply, ModelStop, ShownMessages, ToolCallPart } from './Model';
 
 // What a model's span captures under `prompts` (OBS-014), in the shapes of
 // OpenTelemetry's semantic conventions for generative AI, v1.41.0, which
@@ -87,7 +87,7 @@ export function inputMessages(
       case 'tool':
         return {
           role: 'tool',
-          parts: message.results.map((result: ToolResultPart): Part => ({
+          parts: message.results.map((result): Part => ({
             type: 'tool_call_response',
             id: result.id,
             response: shown?.result?.(result, calls.get(result.id)) ?? outputValue(result.output),

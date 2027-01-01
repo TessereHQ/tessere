@@ -48,7 +48,7 @@ export type PathTarget =
 /** Finds the properties a path names, through the properties of objects only. */
 export function findPath(schema: Schema, keys: readonly string[]): PathTarget {
   const properties: SchemaProperty[] = [];
-  let current: Schema = schema;
+  let current = schema;
   for (const [index, key] of keys.entries()) {
     const at = formatPath(keys.slice(0, index));
     if (current.type !== 'object') {

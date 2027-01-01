@@ -508,8 +508,8 @@ export class FilesystemListener implements IListener, IInjectable {
       return await context.execute({ values: { file }, session: this.session }, async (execution) => {
         // While telemetry is off, nothing is built for it (OBS-006).
         const on = this.telemetry.enabled;
-        let span: ISpan = NOOP_SPAN;
-        let watching: ISpan = NOOP_SPAN;
+        let span = NOOP_SPAN;
+        let watching = NOOP_SPAN;
         if (on) {
           const listener = (this.named ??= blockSpan(this.getType(), this.id, { source: this.source }));
           span = this.telemetry.startSpan(listener.name, {

@@ -44,7 +44,7 @@ export const mergeHeaders = (
   originalHeaders: HttpConnectorHeaders,
   additionalHeaders?: HttpConnectorHeaders,
 ): HttpConnectorHeaders => {
-  const mergedHeaders: HttpConnectorHeaders = cloneHeaders(originalHeaders);
+  const mergedHeaders = cloneHeaders(originalHeaders);
 
   if (additionalHeaders) {
     for (const [key, value] of Object.entries(additionalHeaders)) {

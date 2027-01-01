@@ -9,7 +9,7 @@ import { passwordDigest } from './Processors';
 import { SoapServer } from './Server';
 import type { ISoapHandler, SoapCall, SoapReply, SoapServerOptions } from './Server';
 import { readWsdl } from './Wsdl';
-import type { Contract, Endpoint, SoapVersion } from './Wsdl';
+import type { Endpoint, SoapVersion } from './Wsdl';
 
 // The client's tests call a SoapServer, and servers of plain node:http that
 // answer as a test needs, on ports of the test's own (NFR-017).
@@ -100,7 +100,7 @@ const ORDERS = `<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" 
   </wsdl:service>
 </wsdl:definitions>`;
 
-const contract: Contract = readWsdl([ORDERS]);
+const contract = readWsdl([ORDERS]);
 const WSA = 'http://www.w3.org/2005/08/addressing';
 const ORDER: SoapRequest = {
   operation: 'PlaceOrder',

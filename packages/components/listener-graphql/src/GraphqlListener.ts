@@ -1027,7 +1027,7 @@ export class GraphqlListener implements IListener, IInjectable {
     return context.execute({ values: { request }, session: this.options.session }, (execution) => {
       // While telemetry is off, nothing is built for it (OBS-006).
       const on = this.telemetry.enabled;
-      let span: ISpan = NOOP_SPAN;
+      let span = NOOP_SPAN;
       if (on) {
         const named = (this.named ??= blockSpan(TYPE, this.id, { source: this.options.source }));
         span = this.telemetry.startSpan(named.name, {

@@ -303,8 +303,8 @@ export class KafkaConsumer {
           topic,
           partition,
           offset: Number(message.offset),
-          key: message.key ?? null,
-          value: message.value ?? null,
+          key: message.key,
+          value: message.value,
           headers: readHeaders(message.headers),
           timestamp: Number(message.timestamp),
         });

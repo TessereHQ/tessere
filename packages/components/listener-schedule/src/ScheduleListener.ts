@@ -423,8 +423,8 @@ export class ScheduleListener implements IListener, IInjectable {
       // of its call's parameters and the span of the run of what it calls
       // (OBS-011). While telemetry is off, nothing is built for it (OBS-006).
       const on = this.telemetry.enabled;
-      let span: ISpan = NOOP_SPAN;
-      let scheduled: ISpan = NOOP_SPAN;
+      let span = NOOP_SPAN;
+      let scheduled = NOOP_SPAN;
       if (on) {
         const listener = (this.named ??= blockSpan(this.getType(), this.id, { source: this.source }));
         span = this.telemetry.startSpan(listener.name, {

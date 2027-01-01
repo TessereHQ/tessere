@@ -289,11 +289,14 @@ export class ConnectorMock implements IConnector, IToolProvider, IMock {
   // arguments }, as an McpConnector takes it, and its response is read as an
   // McpConnector's.
   async callTool(name: string, args: Readonly<Record<string, unknown>>): Promise<ProvidedToolResult> {
-    const response = (await this.do({ tool: name, arguments: args })) as {
-      text?: unknown;
-      structuredContent?: unknown;
-      isError?: unknown;
-    } | null;
+    const response = (await this.do({ tool: name, arguments: args })) as
+      | {
+          text?: unknown;
+          structuredContent?: unknown;
+          isError?: unknown;
+        }
+      | null
+      | undefined;
     const structured = response?.structuredContent;
     const output =
       structured === undefined
