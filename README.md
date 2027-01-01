@@ -1,5 +1,5 @@
 <p align="center">
-  <img alt="Tessere" width="96" height="96" style="background-color: white;" src="./assets/logo-256.png" />
+  <img alt="Tessere" width="96" height="96" style="background-color: white;" src="https://raw.githubusercontent.com/TessereHQ/tessere/main/assets/logo-256.png" />
 </p>
 <h1 align="center">Tessere</h1>
 <p align="center">A runtime for microservices</p>
@@ -22,7 +22,7 @@ Out of the box, Tessere comes as the **Standard Distribution**, which includes:
 - **OpenTelemetry:** satisfy operational requirements with full OpenTelemetry integration; all you have to do is turn it on!
 - **VS Code extension:** full syntax highlighting, code completion and debugging.
 
-Tessere doesn't have a plugin system but works on a model of distributions instead. When an organization needs components other than those in the Standard Distribution, such as an integration with a system unique to its environment, or fewer of them, it builds a distribution of its own: see [Building a distribution](docs/distro.md).
+Tessere doesn't have a plugin system but works on a model of distributions instead. When an organization needs components other than those in the Standard Distribution, such as an integration with a system unique to its environment, or fewer of them, it builds a distribution of its own: see [Building a distribution](https://github.com/TessereHQ/tessere/blob/main/docs/distro.md).
 
 ## Installing
 
@@ -32,7 +32,7 @@ The preferred way of running Tessere is with Docker, but you can also install it
 
 ### With Docker
 
-The [`tessere`](packages/tessere/docker/tessere) script runs the Standard Distribution's image as the `tessere` command, with no Node.js to install. Download it into your project directory or a folder on your `PATH`, such as `/usr/local/bin`, and the `tessere` command pulls the image before its first run.
+The [`tessere`](https://github.com/TessereHQ/tessere/blob/main/packages/tessere/docker/tessere) script runs the Standard Distribution's image as the `tessere` command, with no Node.js to install. Download it into your project directory or a folder on your `PATH`, such as `/usr/local/bin`, and the `tessere` command pulls the image before its first run.
 
 Install in your project directory:
 
@@ -50,7 +50,7 @@ sudo chmod +x /usr/local/bin/tessere
 tessere
 ```
 
-Without `sudo`, put it in a folder of your own that is on your `PATH`, such as `~/.local/bin`, or in a project's folder, and run it there as `./tessere`. It runs on Linux, macOS, and WSL on Windows. The image it runs, `ghcr.io/tesserehq/tessere:latest`, is Tessere's latest release, published to GitHub's container registry; `:main` is the latest build of the `main` branch. The [User Guide](docs/user-guide.md#with-docker) says what the script passes on to the container, and how to change it.
+Without `sudo`, put it in a folder of your own that is on your `PATH`, such as `~/.local/bin`, or in a project's folder, and run it there as `./tessere`. It runs on Linux, macOS, and WSL on Windows. The image it runs, `ghcr.io/tesserehq/tessere:latest`, is Tessere's latest release, published to GitHub's container registry; `:main` is the latest build of the `main` branch. The [User Guide](https://github.com/TessereHQ/tessere/blob/main/docs/user-guide.md#with-docker) says what the script passes on to the container, and how to change it.
 
 ### With npm
 
@@ -74,7 +74,7 @@ tessere --version
 
 ### From a checkout
 
-With the Node.js version in [.nvmrc](.nvmrc), which `nvm use` selects:
+With the Node.js version in [.nvmrc](https://github.com/TessereHQ/tessere/blob/main/.nvmrc), which `nvm use` selects:
 
 ```bash
 git clone https://github.com/TessereHQ/tessere.git
@@ -85,11 +85,11 @@ npm run build
 ./tessere --version
 ```
 
-The [`tessere`](tessere) script in the repository's root runs the command from the build, so the examples run as `./tessere run --script examples/hello-workflow/index.tess`. The [`tessere-cli`](tessere-cli) script beside it does the same for the CLI Distribution, whose scripts are command-line apps: `./tessere-cli run --script examples/hello-app/index.tess -- hello --name Ada`.
+The [`tessere`](https://github.com/TessereHQ/tessere/blob/main/tessere) script in the repository's root runs the command from the build, so the examples run as `./tessere run --script examples/hello-workflow/index.tess`. The [`tessere-cli`](https://github.com/TessereHQ/tessere/blob/main/tessere-cli) script beside it does the same for the CLI Distribution, whose scripts are command-line apps: `./tessere-cli run --script examples/hello-app/index.tess -- hello --name Ada`.
 
 ## Example
 
-[examples/hello-workflow](examples/hello-workflow/index.tess) answers `POST /hello` with a greeting that a workflow builds:
+[examples/hello-workflow](https://github.com/TessereHQ/tessere/blob/main/examples/hello-workflow/index.tess) answers `POST /hello` with a greeting that a workflow builds:
 
 ```
 Service
@@ -159,18 +159,18 @@ A request without a `name` gets a 400, because the workflow's `Params` require o
 
 > **Not on the VS Code Marketplace yet.**
 
-The VS Code extension provides syntax highlighting for `.tess` and `.test.tess` files, checks scripts as you type, offers code completion, and gives you a full debugger, so you can set breakpoints and step through your code. Its [README](packages/vscode/README.md) says how to build and install it.
+The VS Code extension provides syntax highlighting for `.tess` and `.test.tess` files, checks scripts as you type, offers code completion, and gives you a full debugger, so you can set breakpoints and step through your code. Its [README](https://github.com/TessereHQ/tessere/blob/main/packages/vscode/README.md) says how to build and install it.
 
 ## Documentation
 
-- [Tutorial](docs/tutorial.md): build a first service step by step, check its requests, and test it.
-- [User Guide](docs/user-guide.md): how to write scripts and run the services they describe.
-- [Testing](docs/testing.md): how to test scripts, with mocks in place of the systems they call.
-- [Reference](docs/reference.md): every command, block, attribute and event.
-- [Building a distribution](docs/distro.md): how to set up a distribution of your own, choose its components, and publish it.
-- [Internals](docs/internals.md): how Tessere is built, and how to write components.
-- [Examples](examples): scripts to run and to start from.
-- [Specification](SPEC.md): the whole design, including what is planned, as requirements.
+- [Tutorial](https://github.com/TessereHQ/tessere/blob/main/docs/tutorial.md): build a first service step by step, check its requests, and test it.
+- [User Guide](https://github.com/TessereHQ/tessere/blob/main/docs/user-guide.md): how to write scripts and run the services they describe.
+- [Testing](https://github.com/TessereHQ/tessere/blob/main/docs/testing.md): how to test scripts, with mocks in place of the systems they call.
+- [Reference](https://github.com/TessereHQ/tessere/blob/main/docs/reference.md): every command, block, attribute and event.
+- [Building a distribution](https://github.com/TessereHQ/tessere/blob/main/docs/distro.md): how to set up a distribution of your own, choose its components, and publish it.
+- [Internals](https://github.com/TessereHQ/tessere/blob/main/docs/internals.md): how Tessere is built, and how to write components.
+- [Examples](https://github.com/TessereHQ/tessere/tree/main/examples): scripts to run and to start from.
+- [Specification](https://github.com/TessereHQ/tessere/blob/main/SPEC.md): the whole design, including what is planned, as requirements.
 
 ## Status
 
@@ -182,7 +182,7 @@ Tessere is implemented primarily through generative AI paired with human archite
 
 ## Contributing
 
-The project does currently not accept outside contributions, however, [CONTRIBUTING.md](CONTRIBUTING.md) describes the repository, how to set it up, the commands that build and check it, and how packages are published.
+The project does currently not accept outside contributions, however, [CONTRIBUTING.md](https://github.com/TessereHQ/tessere/blob/main/CONTRIBUTING.md) describes the repository, how to set it up, the commands that build and check it, and how packages are published.
 
 ## License
 
