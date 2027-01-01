@@ -167,7 +167,7 @@ npm run test:cov
 npm run test:packages
 ```
 
-`npm run lint`, `npm test`, `npm run test:cov`, and `npm run test:packages` each include the build work they require so every command is safe to run independently. Lint and test use TypeScript's incremental output; the package test intentionally starts from clean output to catch stale-file problems.
+`npm run lint`, `npm test`, `npm run test:cov`, `npm run test:types`, and `npm run test:packages` each include the build work they require so every command is safe to run independently. Lint and test use TypeScript's incremental output; the package test intentionally starts from clean output to catch stale-file problems.
 
 ### Cleaning stale output
 

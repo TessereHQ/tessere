@@ -87,7 +87,8 @@ jobs:
           cache: npm
 
       - run: npm install -g "$(node -p "require('./package.json').packageManager")"
-      - run: npm ci
+      - id: install
+        run: npm ci
 
       # A changeset for each package whose published files the pull request
       # changes (CONTRIBUTING.md, "Changesets"). The pre-commit hook leaves it
@@ -110,8 +111,11 @@ jobs:
           path: tessere.vsix
 
       # The tests' type-check, here because this job has time to spare. It is
-      # last, so that a type error doesn't keep the .vsix from being uploaded.
-      - run: npm run test:types
+      # last, so that a type error doesn't keep the .vsix from being uploaded,
+      # and runs also when a step before it fails, so that one run shows both
+      # failures.
+      - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run test:types
 
   # Whether lint, test and packages all passed: one name for the jobs below and
   # for branch protection to require, whichever jobs the checks are split into.

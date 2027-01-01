@@ -24,8 +24,7 @@
  *
  * `--types`, which `test:types` passes, stops after the type-check, without running Jest, and
  * `--no-types` skips the type-check. CI uses both to type-check the tests in its `packages` job,
- * which has time to spare, so that its `test` job, the slowest, only runs them. Neither option is
- * passed to Jest.
+ * which has time to spare, so that its `test` job only runs them. Neither option is passed to Jest.
  *
  * With `--coverage`, which `test:cov` passes, coverage is collected from every source file of the
  * selected packages, so that a module without tests counts as uncovered rather than being left out.
