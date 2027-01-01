@@ -43,6 +43,7 @@
     "image": "node scripts/image.mjs",
     "test": "node scripts/test.mjs",
     "test:cov": "node scripts/test.mjs --coverage",
+    "test:types": "node scripts/test.mjs --types",
     "test:packages": "node scripts/test-packages.mjs",
     "test:image": "node scripts/test-image.mjs",
     "test:systems": "node scripts/test-systems.mjs",
