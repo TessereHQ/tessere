@@ -3,6 +3,7 @@
  *
  * Usage:
  *   npm run lint [<package> ...] [eslint|prettier|circular|specs|examples|distributions|skills|changesets|licenses|readme ...]
+ *     [-- --no-eslint]
  *
  * Package selectors may be folder names, npm names, or repository-relative paths. With no package
  * selectors, checks cover the whole repository. With no step names, every step runs: `eslint`
@@ -19,8 +20,10 @@
  * is under a license they may use (see `check-licenses.mjs`), and `readme` checks that the README
  * of the Standard Distribution is the same as the root's, whose links are absolute (see
  * `sync-readme.mjs`). `examples`, `distributions`, `skills`, `changesets`, `licenses` and `readme`
- * cover the whole repository, so package selectors skip them unless they are named. Unknown
- * arguments fail the command.
+ * cover the whole repository, so package selectors skip them unless they are named.
+ *
+ * `--no-eslint` runs the steps that would otherwise run, without `eslint`: CI's `lint` job uses it,
+ * beside an `eslint` job. Unknown arguments fail the command.
  *
  * Examples:
  *   npm run lint
@@ -28,6 +31,7 @@
  *   npm run lint workflow runtime eslint prettier
  *   npm run lint listener-http specs
  *   npm run lint examples distributions
+ *   npm run lint -- --no-eslint
  *
  * The script builds before ESLint and the repository's checks, because type-aware rules need
  * current declarations from package dependencies, and the checks run the built packages. Selecting only
@@ -37,7 +41,9 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { build, fail, parseArgs, root, run } from './workspace.mjs';
 
-const { selected, rest } = parseArgs();
+const { selected, rest: args } = parseArgs();
+const skipEslint = args.includes('--no-eslint');
+const rest = args.filter((arg) => arg !== '--no-eslint');
 const paths = selected.map((pkg) => pkg.path);
 
 // ESLint's type-checked rules hold a program of every package's sources and tests, which for the
@@ -84,10 +90,10 @@ function script(path, args = []) {
 }
 
 // The steps that run: those named, or else all of them, without the repository's steps when
-// packages are named.
-const selectedSteps = Object.keys(steps).filter((name) =>
-  rest.length > 0 ? rest.includes(name) : !repositorySteps.includes(name) || selected.length === 0,
-);
+// packages are named, and without ESLint with --no-eslint.
+const selectedSteps = Object.keys(steps)
+  .filter((name) => (rest.length > 0 ? rest.includes(name) : !repositorySteps.includes(name) || selected.length === 0))
+  .filter((name) => name !== 'eslint' || !skipEslint);
 
 for (const name of rest) {
   if (!(name in steps)) {

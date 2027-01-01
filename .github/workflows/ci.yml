@@ -30,10 +30,12 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  # The checks of the pre-commit hook run in three jobs side by side, lint, test
-  # and packages, so that a run takes as long as the slowest of them rather
-  # than all of them together. Each builds the packages it needs itself.
-  lint:
+  # The checks of the pre-commit hook run in four jobs side by side, eslint,
+  # lint, test and packages, so that a run takes as long as the slowest of them
+  # rather than all of them together. Each builds the packages it needs itself.
+
+  # ESLint, the slowest step of npm run lint, on its own.
+  eslint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -47,9 +49,25 @@ jobs:
       # Use the npm version from package.json's packageManager field, as developers should.
       - run: npm install -g "$(node -p "require('./package.json').packageManager")"
       - run: npm ci
-      - run: npm run lint
+      - run: npm run lint eslint
         env:
           NODE_OPTIONS: --max-old-space-size=4096
+
+  # Every other step of npm run lint. It leaves ESLint out rather than naming
+  # the steps, so that a step added later runs here too.
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm install -g "$(node -p "require('./package.json').packageManager")"
+      - run: npm ci
+      - run: npm run lint -- --no-eslint
 
   # The unit tests, with their coverage minimum.
   test:
@@ -117,23 +135,25 @@ jobs:
       - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run test:types
 
-  # Whether lint, test and packages all passed: one name for the jobs below and
-  # for branch protection to require, whichever jobs the checks are split into.
-  # It always runs, and fails unless each of them succeeded, because GitHub
-  # would skip it when one of them fails, and counts a skipped required check
-  # as passed.
+  # Whether eslint, lint, test and packages all passed: one name for the jobs
+  # below and for branch protection to require, whichever jobs the checks are
+  # split into. It always runs, and fails unless each of them succeeded,
+  # because GitHub would skip it when one of them fails, and counts a skipped
+  # required check as passed.
   check:
     if: always()
-    needs: [lint, test, packages]
+    needs: [eslint, lint, test, packages]
     runs-on: ubuntu-latest
     steps:
       - env:
+          ESLINT: ${{ needs.eslint.result }}
           LINT: ${{ needs.lint.result }}
           TEST: ${{ needs.test.result }}
           PACKAGES: ${{ needs.packages.result }}
         run: |
-          echo "lint: $LINT, test: $TEST, packages: $PACKAGES"
-          [ "$LINT" = success ] && [ "$TEST" = success ] && [ "$PACKAGES" = success ]
+          echo "eslint: $ESLINT, lint: $LINT, test: $TEST, packages: $PACKAGES"
+          [ "$ESLINT" = success ] && [ "$LINT" = success ] &&
+            [ "$TEST" = success ] && [ "$PACKAGES" = success ]
 
   # The Standard Distribution's Docker image, built from its npm package and
   # checked as RT-001 to RT-004, RT-009, RT-013 and RT-017 describe it.
