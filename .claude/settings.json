@@ -1,4 +1,7 @@
 {
+  "env": {
+    "CLAUDE_CODE_TMPDIR": "/tmp/claude-scratch"
+  },
   "autoInstallIdeExtension": false,
   "permissions": {
     "deny": [
