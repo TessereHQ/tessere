@@ -3043,6 +3043,9 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
   });
 
   describe("what an error's condition read (OBS-014)", () => {
+    // The order, whose total has more decimals than a span's times, so that
+    // neither they nor its IDs hold it by chance.
+    const PRICED = { ...ORDER, total: 12.345678 };
     // get-order's result, the order, whose total is sensitive.
     const target: IWorkflow = {
       getId: () => 'get-order',
@@ -3065,9 +3068,9 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
       new GraphqlResolver('order', {
         workflow: new WorkflowCall('get-order', undefined, undefined, target),
         errors: [new GraphqlErrorForm({ id: 'found', condition, message: expr(() => 'Found'), code: 'FOUND' })],
-        value: expr(() => ORDER),
+        value: expr(() => PRICED),
       });
-    const order = () => contextOf(resolverOf(() => Promise.resolve(ORDER)).resolve);
+    const order = () => contextOf(resolverOf(() => Promise.resolve(PRICED)).resolve);
     const READS = [
       'workflow.total',
       'workflow.id',
@@ -3099,7 +3102,7 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
       });
       expect(found?.captured.map(({ kind }) => kind)).toEqual(['conditions']);
       expect(JSON.stringify(telemetry.spans)).not.toContain('s3cret');
-      expect(JSON.stringify(telemetry.spans)).not.toContain('12.5');
+      expect(JSON.stringify(telemetry.spans)).not.toContain('12.345678');
     });
 
     it('records REDACTED, whole, for a condition whose reads are incomplete', async () => {

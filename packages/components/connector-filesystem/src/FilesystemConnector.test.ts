@@ -865,7 +865,7 @@ describe('capture of calls (OBS-014)', () => {
   it('captures content in Base64 as the size of its bytes', async () => {
     const telemetry = new RecordingTelemetry(true, { capture: ['calls'], when: 'always' });
     const connector = capturing(telemetry);
-    await connector.do({ operation: 'write', path: 'logo.png', content: 'AAEC', format: 'base64' });
+    await connector.do({ operation: 'write', path: 'logo.png', content: 'R0lG', format: 'base64' });
     await connector.do({ operation: 'read', path: 'logo.png', format: 'base64' });
 
     const [written, read] = telemetry.spans;
@@ -877,7 +877,7 @@ describe('capture of calls (OBS-014)', () => {
     expect(JSON.parse(String(read?.attributes['tessere.file.response']))).toMatchObject({
       content: '‹binary 3 bytes›',
     });
-    expect(JSON.stringify(telemetry.spans)).not.toContain('AAEC');
+    expect(JSON.stringify(telemetry.spans)).not.toContain('R0lG');
   });
 
   it("captures under 'failed' only on an operation that failed, and never the system's messages, which name the host's path", async () => {
