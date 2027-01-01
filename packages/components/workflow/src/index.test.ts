@@ -4516,7 +4516,7 @@ describe('detail in traces (OBS-013, OBS-014)', () => {
       await traced(
         telemetry,
         conditioned(reads('params.id', 'params.card', 'state.login.user', 'state.login.password')),
-      ).run({ id: 3, card: '4111' }, {});
+      ).run({ id: 3, card: 'card-4111' }, {});
       expect(JSON.parse(String(attributesOf(telemetry, 'DataStep(checked)')['tessere.condition.reads']))).toEqual({
         'params.id': 3,
         'params.card': '‹sensitive›',
@@ -4529,7 +4529,7 @@ describe('detail in traces (OBS-013, OBS-014)', () => {
       // A step without a condition captures none.
       expect(attributesOf(telemetry, 'DataStep(login)')).not.toHaveProperty('tessere.condition.reads');
       expect(JSON.stringify(telemetry.spans)).not.toContain('hunter2');
-      expect(JSON.stringify(telemetry.spans)).not.toContain('4111');
+      expect(JSON.stringify(telemetry.spans)).not.toContain('card-4111');
     });
 
     it("masks a switch's value that reads what a schema marks sensitive, and one whose reads are incomplete", async () => {

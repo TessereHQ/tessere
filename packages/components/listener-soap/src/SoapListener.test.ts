@@ -2071,7 +2071,7 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
       ]);
     const reads = (...paths: string[]) =>
       reading(paths, (values) => (values as Values).workflow?.missing !== undefined);
-    const answer = () => answering({ missing: 'A', card: '4111' });
+    const answer = () => answering({ missing: 'A', card: 'card-4111' });
     const readsOf = (name: string) => {
       const value = telemetry.named(name)[0]?.attributes['tessere.condition.reads'];
       return typeof value === 'string' && value !== 'REDACTED' ? (JSON.parse(value) as unknown) : value;
@@ -2103,7 +2103,7 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
         'vars.token': 'REDACTED',
         'request.sku': 'A',
       });
-      expect(JSON.stringify(telemetry.spans)).not.toMatch(/s3cret|czNjcmV0|4111/);
+      expect(JSON.stringify(telemetry.spans)).not.toMatch(/s3cret|czNjcmV0|card-4111/);
     });
 
     it('records REDACTED, whole, for a condition whose reads are incomplete', async () => {
@@ -2116,7 +2116,7 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
 
     it("captures under 'failed' only on a responder's span that answered with the client's fault, or failed, also a listener's that replaces a fault", async () => {
       telemetry = new RecordingTelemetry(true, { capture: ['conditions'] });
-      await listenerOf({}, [checked(reads('workflow.missing'))]).inject(answering({ card: '4111' }), PLACING);
+      await listenerOf({}, [checked(reads('workflow.missing'))]).inject(answering({ card: 'card-4111' }), PLACING);
       expect(telemetry.captureCalls).toBe(1);
       expect(telemetry.capturesBuilt).toBe(0);
 
@@ -2141,7 +2141,7 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
       // The listener's responder may answer for any route: masked by what
       // every route's handlers call.
       expect(readsOf('Responder(receiver)')).toEqual({ 'request.sku': 'A', 'workflow.card': '‹sensitive›' });
-      expect(JSON.stringify(telemetry.spans)).not.toContain('4111');
+      expect(JSON.stringify(telemetry.spans)).not.toContain('card-4111');
     });
 
     it("keeps nothing while it doesn't capture conditions, or telemetry is off", async () => {

@@ -2054,7 +2054,7 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
         },
       );
     const reads = (...paths: string[]) => reading(paths, (values) => (values as Values).workflow?.outOfStock === true);
-    const answer = () => resolverOf(() => Promise.resolve({ outOfStock: true, card: '4111' }));
+    const answer = () => resolverOf(() => Promise.resolve({ outOfStock: true, card: 'card-4111' }));
     const readsOf = (name: string) => {
       const value = telemetry.named(name)[0]?.attributes['tessere.condition.reads'];
       return typeof value === 'string' && value !== 'REDACTED' ? (JSON.parse(value) as unknown) : value;
@@ -2084,7 +2084,7 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
         'vars.token': 'REDACTED',
         'request.customerId': 'c-1',
       });
-      expect(JSON.stringify(telemetry.spans)).not.toMatch(/s3cret|4111/);
+      expect(JSON.stringify(telemetry.spans)).not.toMatch(/s3cret|card-4111/);
       // A responder without a condition captures nothing.
       expect(telemetry.named('Responder(placed)')).toEqual([]);
     });
@@ -2099,7 +2099,7 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
 
     it("captures under 'failed' only on a responder's span that answered with the client's status, or failed, also a listener's that replaces an answer", async () => {
       telemetry = new RecordingTelemetry(true, { capture: ['conditions'] });
-      const inStock = resolverOf(() => Promise.resolve({ outOfStock: false, card: '4111' }));
+      const inStock = resolverOf(() => Promise.resolve({ outOfStock: false, card: 'card-4111' }));
       await listenerOf({}, [checked(reads('workflow.outOfStock'))]).inject(contextOf(inStock.resolve), PLACE);
       expect(telemetry.captureCalls).toBe(1);
       expect(telemetry.capturesBuilt).toBe(0);
@@ -2126,7 +2126,7 @@ describe('detail in traces (OBS-012 to OBS-014)', () => {
       // The listener's responder may answer for any route: masked by what
       // every route's handlers call.
       expect(readsOf('Responder(internal)')).toEqual({ 'metadata.x-client': 'shop', 'workflow.card': '‹sensitive›' });
-      expect(JSON.stringify(telemetry.spans)).not.toContain('4111');
+      expect(JSON.stringify(telemetry.spans)).not.toContain('card-4111');
     });
 
     it("keeps nothing while it doesn't capture conditions, or telemetry is off", async () => {

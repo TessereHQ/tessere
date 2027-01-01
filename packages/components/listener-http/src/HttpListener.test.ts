@@ -3536,7 +3536,7 @@ describe('conditions (OBS-014)', () => {
   }
 
   const reads = (...paths: string[]) => reading(paths, () => true);
-  const payment = { id: 'p1', card: { number: '4111', brand: 'visa' } };
+  const payment = { id: 'p1', card: { number: 'card-4111', brand: 'visa' } };
 
   async function paying(
     telemetry: RecordingTelemetry,
@@ -3592,7 +3592,7 @@ describe('conditions (OBS-014)', () => {
       'request.body.n': 3,
       'vars.user': 'REDACTED',
     });
-    expect(JSON.stringify(telemetry.spans)).not.toMatch(/s3cret|t0k|4111/);
+    expect(JSON.stringify(telemetry.spans)).not.toMatch(/s3cret|t0k|card-4111/);
   });
 
   it('records REDACTED, whole, for a condition whose reads are incomplete', async () => {
