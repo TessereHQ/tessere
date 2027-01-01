@@ -1,5 +1,4 @@
 import { ValueError } from './Errors';
-import type { MessageType } from './Values';
 import { loadProtos } from './Protos';
 
 const PROTO = `
@@ -68,7 +67,7 @@ service Test {
 }
 `;
 
-const type: MessageType = loadProtos(PROTO, 'The test').method('test.v1.Test/Echo', 'The test').requestType;
+const type = loadProtos(PROTO, 'The test').method('test.v1.Test/Echo', 'The test').requestType;
 
 // What reading the empty message gives: every field, at its default.
 const DEFAULTS = {
@@ -311,7 +310,7 @@ service Orders {
 `;
 
 describe('MessageType of proto2', () => {
-  const order: MessageType = loadProtos(PROTO2, 'The test').method('test.v2.Orders/Place', 'The test').requestType;
+  const order = loadProtos(PROTO2, 'The test').method('test.v2.Orders/Place', 'The test').requestType;
 
   function problemsOfOrder(value: unknown, path?: string): readonly string[] {
     try {

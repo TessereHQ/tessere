@@ -696,9 +696,7 @@ export class SoapServer {
           problems.push(`fault.detail must be XML, a text, without fault.name`);
         } else {
           try {
-            detail = readXmlFragment(reply.detail).filter(
-              (node: XmlNode): node is XmlElement => node.type === 'element',
-            );
+            detail = readXmlFragment(reply.detail).filter((node): node is XmlElement => node.type === 'element');
           } catch (error) {
             problems.push(
               `fault.detail must be well-formed XML: ${error instanceof Error ? error.message : String(error)}`,

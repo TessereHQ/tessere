@@ -568,7 +568,7 @@ describe('capture of calls (OBS-012, OBS-014)', () => {
 
   it("captures under 'failed' only on an attempt that failed, with the status's message and trailers", async () => {
     telemetry = new RecordingTelemetry(true, { capture: ['calls'], headers: HEADERS });
-    let answer: ServerAnswer = reservation('r-2');
+    let answer = reservation('r-2');
     const port = await serve(() => answer);
     const made_ = connector({ address: `localhost:${String(port)}` });
     await made_.do(RESERVE);

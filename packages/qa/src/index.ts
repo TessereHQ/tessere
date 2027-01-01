@@ -7,7 +7,7 @@ import type { Distribution } from '@tessere/runtime';
  * and version of this package, and its service definition, `services.yaml`,
  * which wires the components the tests use.
  */
-export const distribution: Distribution = readDistribution(fileURLToPath(new URL('..', import.meta.url)));
+export const distribution = readDistribution(fileURLToPath(new URL('..', import.meta.url)));
 
 /**
  * The distribution the end-to-end tests of apps run scripts on (NFR-019):

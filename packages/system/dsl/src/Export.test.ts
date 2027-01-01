@@ -2,7 +2,6 @@ import { describe, expect, it } from '@jest/globals';
 import type { IExpressionEngine } from '@tessere/core';
 import { Dsl } from './Dsl';
 import { dslOptionsOf, EXPORT_FORMAT, ExportError, readExport } from './Export';
-import type { DistributionExport } from './Export';
 
 // A distribution's export (DIST-005), as `tessere export components --json`
 // prints it, with manifests of the test's own (NFR-018), read back and turned
@@ -119,7 +118,7 @@ describe('readExport', () => {
 });
 
 describe('dslOptionsOf', () => {
-  const exported: DistributionExport = readExport(exportOf());
+  const exported = readExport(exportOf());
   const read = (): Promise<string> => Promise.resolve('');
 
   it("gives what the DSL takes for the distribution's scripts", () => {

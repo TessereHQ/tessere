@@ -129,7 +129,7 @@ export abstract class AbstractModel implements IModel {
           'gen_ai.request.model': model,
         }
       : {};
-    let span: ISpan = NOOP_SPAN;
+    let span = NOOP_SPAN;
     if (on) {
       this.named ??= blockSpan(this.getType(), this.id, { reference: true, source: this.source });
       span = this.telemetry.startSpan(this.named.name, {

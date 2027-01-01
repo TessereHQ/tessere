@@ -788,7 +788,7 @@ export class SoapListener implements IListener, IInjectable {
     fn: (span: ISpan, exchange: Exchange | undefined) => Promise<T>,
   ): Promise<T> {
     // While telemetry is off, nothing is built for it (OBS-006).
-    let span: ISpan = NOOP_SPAN;
+    let span = NOOP_SPAN;
     let named: BlockSpan | undefined;
     if (this.telemetry.enabled) {
       named = this.named ??= blockSpan(TYPE, this.id, { source: this.options.source });

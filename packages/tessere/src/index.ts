@@ -8,4 +8,5 @@ import type { Distribution } from '@tessere/distro';
  * components. Its `tessere` command runs scripts on it, and so can
  * `Runtime.create` from `@tessere/runtime`.
  */
+// eslint-disable-next-line @typescript-eslint/no-unnecessary-type-annotations -- without it, the published types import @tessere/runtime, which isn't a dependency
 export const distribution: Distribution = readDistribution(fileURLToPath(new URL('..', import.meta.url)));

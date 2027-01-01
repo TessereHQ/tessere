@@ -317,7 +317,7 @@ function queryOf(request: FastifyRequest): string | undefined {
 
 // The first value of a header, such as a body's content type.
 function headerValue(value: unknown): string | undefined {
-  const first: unknown = Array.isArray(value) ? (value as unknown[])[0] : value;
+  const first = Array.isArray(value) ? (value as unknown[])[0] : value;
   return typeof first === 'string' ? first : undefined;
 }
 

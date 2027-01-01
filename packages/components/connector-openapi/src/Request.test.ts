@@ -1,5 +1,4 @@
 import { describe, expect, it } from '@jest/globals';
-import type { CheckError } from '@tessere/openapi';
 import { Problem } from './Errors';
 import { Operations } from './Request';
 import type { OpenApiConnectorRequest, PreparedCall } from './Request';
@@ -121,7 +120,7 @@ function refused(request: OpenApiConnectorRequest): string[] {
   if (!('errors' in call)) {
     throw new Error('Accepted');
   }
-  return call.errors.flatMap((error: CheckError) =>
+  return call.errors.flatMap((error) =>
     error.problems.map(({ code, message }) => `${error.in} ${error.name ?? '-'} ${code}: ${message}`),
   );
 }

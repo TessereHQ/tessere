@@ -82,7 +82,7 @@ class Converter {
   }
 
   private list(value: readonly unknown[], copy: boolean): unknown[] {
-    let result: unknown[] | undefined = copy ? new Array<unknown>(value.length) : undefined;
+    let result = copy ? new Array<unknown>(value.length) : undefined;
     for (let index = 0; index < value.length; index++) {
       const item = value[index];
       const data = this.convert(item, String(index));

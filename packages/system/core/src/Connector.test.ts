@@ -27,7 +27,7 @@ describe('IConnector', () => {
 
   it('keeps the request and response of a connector type', async () => {
     const greeter: IConnector<Greeting, Reply> = new Greeter();
-    const reply: Reply = await greeter.do({ name: 'Ada' });
+    const reply = await greeter.do({ name: 'Ada' });
     expect(reply.text).toBe('Hello, Ada');
   });
 

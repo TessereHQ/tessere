@@ -531,7 +531,7 @@ export class GrpcListener implements IListener, IInjectable {
     return context.execute({ values: { request, metadata }, session: this.options.session }, (execution) => {
       // While telemetry is off, nothing is built for it (OBS-006).
       const on = this.telemetry.enabled;
-      let span: ISpan = NOOP_SPAN;
+      let span = NOOP_SPAN;
       const named = on ? (this.named ??= blockSpan(TYPE, this.id, { source: this.options.source })) : undefined;
       if (named !== undefined) {
         span = this.telemetry.startSpan(named.name, {

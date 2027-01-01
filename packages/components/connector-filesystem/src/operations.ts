@@ -1,6 +1,5 @@
 import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
-import type { Dirent } from 'node:fs';
 import { chmod, copyFile, link, lstat, open, readdir, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join, matchesGlob, posix } from 'node:path';
 import { Problem } from './Errors';
@@ -328,7 +327,7 @@ export async function list(
   // out, and not looked through.
   const walk = async (directory: string, below: string, level: number): Promise<boolean> => {
     signal.throwIfAborted();
-    const names = (await readdir(directory, { withFileTypes: true })).sort((a: Dirent, b: Dirent) =>
+    const names = (await readdir(directory, { withFileTypes: true })).sort((a, b) =>
       a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
     );
     for (const entry of names) {

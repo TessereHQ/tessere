@@ -2,7 +2,7 @@ import type { Compiler, CompileOptions, Validate } from './Compiler';
 import type { CheckError } from './Errors';
 import { errorsOf } from './Explain';
 import type { Place } from './Explain';
-import type { DocumentedResponse, MediaType, Operation, Parameter, ResponseHeader } from './Operations';
+import type { MediaType, Operation, Parameter, ResponseHeader } from './Operations';
 import { decode } from './Parameters';
 import type { RawValue } from './Parameters';
 import { isRecord } from './Pointer';
@@ -244,7 +244,7 @@ export function compileOperation(
         : { required: operation.body.required, content: media('request', operation.body.content) },
     responses:
       options.responses === true
-        ? operation.responses.map((response: DocumentedResponse) => ({
+        ? operation.responses.map((response) => ({
             key: response.key,
             headers: response.headers.map((header) => ({ header, ...place('response', header.schema) })),
             content: response.content === undefined ? undefined : media('response', response.content),
