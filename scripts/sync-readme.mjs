@@ -43,19 +43,36 @@ if (!check) {
   process.exit(0);
 }
 
+// The markers of the blockquotes and list items that a line may be in, before what it holds.
+const CONTAINERS = String.raw`(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t])))*[ \t]*`;
+// The start of a fenced code block. What follows a fence of backticks can't have one, or the line
+// starts with inline code.
+const FENCE = new RegExp(`^(${CONTAINERS})(\`{3,}(?![^\`]*\`)|~{3,})`);
+const REFERENCE = new RegExp(String.raw`^(?=[ \t]{0,3}\S)${CONTAINERS}\[(?!\^)[^\]\n]+\]:[ \t]*(<[^>\n]*>|\S+)`, 'gm');
+
 // The text with its code blanked, its line breaks kept, so that what is found has its line.
 function withoutCode(markdown) {
   const blank = (code) => code.replace(/[^\n]/g, ' ');
+  // The fence that is open, and the number of blockquotes it is in.
   let fence;
   const lines = markdown.split('\n').map((line) => {
-    const [, marker, after] = /^(?:\s*>)*\s*(`{3,}|~{3,})(.*)$/.exec(line) ?? [];
-    if (fence === undefined) {
-      fence = marker;
-      return marker === undefined ? line : blank(line);
-    }
-    if (marker?.startsWith(fence) && after.trim() === '') {
+    if (fence !== undefined) {
+      const quoted = new RegExp(`^(?:[ \\t]*>){${fence.depth}}`).exec(line);
+      if (quoted !== null) {
+        const rest = line.slice(quoted[0].length).trim();
+        if (rest.startsWith(fence.marker) && rest === rest[0].repeat(rest.length)) {
+          fence = undefined;
+        }
+        return blank(line);
+      }
+      // The blockquote has ended, and the fence with it.
       fence = undefined;
     }
+    const [, containers, marker] = FENCE.exec(line) ?? [];
+    if (marker === undefined) {
+      return line;
+    }
+    fence = { marker, depth: containers.split('>').length - 1 };
     return blank(line);
   });
   // Inline code, which may wrap onto the next line but not past a blank one.
@@ -70,11 +87,11 @@ function linksOf(markdown) {
   for (const match of markdown.matchAll(/\]\(\s*(<[^>\n]*>|(?:[^()\s]|\([^()\s]*\))+)/g)) {
     add(match.index, match[1]);
   }
-  for (const match of markdown.matchAll(/^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*(<[^>\n]*>|\S+)/gm)) {
+  for (const match of markdown.matchAll(REFERENCE)) {
     add(match.index, match[1]);
   }
-  // The attributes of HTML tags, which may span lines.
-  for (const tag of markdown.matchAll(/<[a-z][^<>]*>/gi)) {
+  // The attributes of HTML tags, which may span lines, and whose quoted values may hold `<` and `>`.
+  for (const tag of markdown.matchAll(/<[a-z](?:[^<>"']|"[^"]*"|'[^']*')*>/gi)) {
     for (const match of tag[0].matchAll(/\s(src|href|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi)) {
       const value = match[2] ?? match[3] ?? match[4];
       const targets = match[1].toLowerCase() === 'srcset' ? value.split(',') : [value];

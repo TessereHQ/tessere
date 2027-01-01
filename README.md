@@ -153,7 +153,7 @@ It answers:
 {"message":"Hello, Ada!"}
 ```
 
-A request without a `name` gets a 400, because the workflow's `Params` require one. `tessere validate` checks a script without running it, and `tessere test` runs its tests, with mocks in place of the systems it calls.
+A request without a `name` gets a 500, because the workflow's `Params` require one; to answer 400 instead, check the request with a validator, as the [User Guide](https://github.com/TessereHQ/tessere/blob/main/docs/user-guide.md#validators) describes. `tessere validate` checks a script without running it, and `tessere test` runs its tests, with mocks in place of the systems it calls.
 
 ### VS Code
 
