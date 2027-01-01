@@ -34,7 +34,7 @@
     "clean": "node scripts/clean.mjs",
     "lint": "node scripts/lint.mjs",
     "circular": "node scripts/lint.mjs circular",
-    "format": "prettier --write .",
+    "format": "node scripts/sync-readme.mjs && prettier --write .",
     "pack": "node scripts/package.mjs pack",
     "changeset": "changeset",
     "changeset:check": "node scripts/check-changesets.mjs --branch",

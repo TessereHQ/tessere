@@ -2,7 +2,7 @@
  * Runs repository lint checks for all packages or selected packages.
  *
  * Usage:
- *   npm run lint [<package> ...] [eslint|prettier|circular|specs|examples|distributions|skills|changesets|licenses ...]
+ *   npm run lint [<package> ...] [eslint|prettier|circular|specs|examples|distributions|skills|changesets|licenses|readme ...]
  *
  * Package selectors may be folder names, npm names, or repository-relative paths. With no package
  * selectors, checks cover the whole repository. With no step names, every step runs: `eslint`
@@ -16,9 +16,11 @@
  * `check-skills.mjs`), and
  * `changesets` checks the pending changesets of `.changeset/` (see `check-changesets.mjs`), and
  * `licenses` checks that every package is under Apache-2.0 and that what the released ones install
- * is under a license they may use (see `check-licenses.mjs`). `examples`, `distributions`,
- * `skills`, `changesets` and `licenses` cover the whole repository, so package selectors skip them
- * unless they are named. Unknown arguments fail the command.
+ * is under a license they may use (see `check-licenses.mjs`), and `readme` checks that the README
+ * of the Standard Distribution is the same as the root's, whose links are absolute (see
+ * `sync-readme.mjs`). `examples`, `distributions`, `skills`, `changesets`, `licenses` and `readme`
+ * cover the whole repository, so package selectors skip them unless they are named. Unknown
+ * arguments fail the command.
  *
  * Examples:
  *   npm run lint
@@ -29,7 +31,7 @@
  *
  * The script builds before ESLint and the repository's checks, because type-aware rules need
  * current declarations from package dependencies, and the checks run the built packages. Selecting only
- * `prettier`, `circular`, `specs`, `changesets` or `licenses` skips the build.
+ * `prettier`, `circular`, `specs`, `changesets`, `licenses` or `readme` skips the build.
  */
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -64,10 +66,11 @@ const steps = {
   skills: () => script('scripts/check-skills.mjs'),
   changesets: () => script('scripts/check-changesets.mjs'),
   licenses: () => script('scripts/check-licenses.mjs'),
+  readme: () => script('scripts/sync-readme.mjs', ['--check']),
 };
 
 // The steps that cover the whole repository, which naming packages leaves out.
-const repositorySteps = ['examples', 'distributions', 'skills', 'changesets', 'licenses'];
+const repositorySteps = ['examples', 'distributions', 'skills', 'changesets', 'licenses', 'readme'];
 
 // The repository's steps that run the built packages.
 const builtSteps = ['examples', 'distributions', 'skills'];
