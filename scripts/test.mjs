@@ -4,6 +4,7 @@
  * Usage:
  *   npm test [<package> ...] [-- <jest-option> ...]
  *   npm run test:cov [<package> ...] [-- <jest-option> ...]
+ *   npm run test:types [<package> ...]
  *
  * Package selectors may be folder names, npm names, or repository-relative paths. With no
  * selectors, Jest searches every package. Remaining arguments are passed to Jest.
@@ -13,11 +14,18 @@
  *   npm test core workflow
  *   npm test core -- --watch
  *   npm run test:cov dsl
+ *   npm run test:types core
+ *   npm run test:cov -- --no-types
  *
  * Building first refreshes declarations imported across packages. Tests are type-checked without
  * emitting files before Jest runs, since Jest's transform only strips types. The tests of
  * `packages/qa/systems` are type-checked too, but don't run: `test-systems.mjs` runs them, against
  * real systems.
+ *
+ * `--types`, which `test:types` passes, stops after the type-check, without running Jest, and
+ * `--no-types` skips the type-check. CI uses both to type-check the tests in its `packages` job,
+ * which has time to spare, so that its `test` job, the slowest, only runs them. Neither option is
+ * passed to Jest.
  *
  * With `--coverage`, which `test:cov` passes, coverage is collected from every source file of the
  * selected packages, so that a module without tests counts as uncovered rather than being left out.
@@ -51,35 +59,18 @@ const EXEMPTIONS = {
 };
 const reportDir = join(root, 'reports', 'coverage');
 
-const { selected, rest } = parseArgs();
+const { selected, rest: args } = parseArgs();
+const typesOnly = args.includes('--types');
+const skipTypes = args.includes('--no-types');
+const rest = args.filter((arg) => arg !== '--types' && arg !== '--no-types');
 const roots = selected.flatMap((pkg) => ['--roots', resolve(root, pkg.path)]);
 
 build(selected);
-const formatHost = {
-  getCurrentDirectory: () => root,
-  getCanonicalFileName: (file) => file,
-  getNewLine: () => ts.sys.newLine,
-};
-const config = ts.getParsedCommandLineOfConfigFile(
-  resolve(root, 'tsconfig.tests.json'),
-  {},
-  {
-    ...ts.sys,
-    onUnRecoverableConfigFileDiagnostic: (diagnostic) => {
-      console.error(ts.formatDiagnosticsWithColorAndContext([diagnostic], formatHost));
-      process.exit(1);
-    },
-  },
-);
-const testRoots = selected.map((pkg) => resolve(root, pkg.path) + sep);
-const files = selected.length
-  ? config.fileNames.filter((file) => testRoots.some((dir) => file.startsWith(dir)))
-  : config.fileNames;
-const program = ts.createProgram(files, config.options);
-const diagnostics = [...config.errors, ...ts.getPreEmitDiagnostics(program)];
-if (diagnostics.length) {
-  console.error(ts.formatDiagnosticsWithColorAndContext(diagnostics, formatHost));
-  process.exit(1);
+if (typesOnly || !skipTypes) {
+  checkTypes();
+}
+if (typesOnly) {
+  process.exit(0);
 }
 const coverage = rest.includes('--coverage');
 const covered = selected.length ? selected : packages;
@@ -115,6 +106,37 @@ if (status) {
 }
 const met = coverage && existsSync(join(reportDir, 'coverage-final.json')) ? reportPackages() : true;
 process.exit(met ? 0 : 1);
+
+// Type-checks the tests of the selected packages, or of all of them, without emitting them, and exits
+// with the diagnostics when there are any.
+function checkTypes() {
+  const formatHost = {
+    getCurrentDirectory: () => root,
+    getCanonicalFileName: (file) => file,
+    getNewLine: () => ts.sys.newLine,
+  };
+  const config = ts.getParsedCommandLineOfConfigFile(
+    resolve(root, 'tsconfig.tests.json'),
+    {},
+    {
+      ...ts.sys,
+      onUnRecoverableConfigFileDiagnostic: (diagnostic) => {
+        console.error(ts.formatDiagnosticsWithColorAndContext([diagnostic], formatHost));
+        process.exit(1);
+      },
+    },
+  );
+  const testRoots = selected.map((pkg) => resolve(root, pkg.path) + sep);
+  const files = selected.length
+    ? config.fileNames.filter((file) => testRoots.some((dir) => file.startsWith(dir)))
+    : config.fileNames;
+  const program = ts.createProgram(files, config.options);
+  const diagnostics = [...config.errors, ...ts.getPreEmitDiagnostics(program)];
+  if (diagnostics.length) {
+    console.error(ts.formatDiagnosticsWithColorAndContext(diagnostics, formatHost));
+    process.exit(1);
+  }
+}
 
 // Writes a report for each package from the coverage of all of them, prints a summary, and checks
 // each package against the minimum. Returns whether every package meets it.
@@ -184,7 +206,7 @@ function reportPackages() {
   }
   if (shortfalls.length) {
     console.error(`\nCoverage is below the minimum (NFR-016):\n${shortfalls.join('\n')}`);
-    if (rest.some((arg) => arg !== '--coverage')) {
+    if (rest.some((arg) => arg !== '--coverage' && !arg.startsWith('--maxWorkers='))) {
       console.error('Options that run only some tests lower the coverage measured.');
     }
   }

@@ -64,10 +64,14 @@ jobs:
 
       - run: npm install -g "$(node -p "require('./package.json').packageManager")"
       - run: npm ci
-      - run: npm run test:cov
+
+      # The packages job type-checks the tests. Four workers, because the runner
+      # has four cores and Jest's default leaves one of them mostly unused.
+      - run: npm run test:cov -- --no-types --maxWorkers=4
 
   # What the packages publish: their changesets, their tarballs, the tessere
-  # command on an example, and the VS Code extension.
+  # command on an example, and the VS Code extension. It also type-checks the
+  # tests, which the test job leaves to it.
   packages:
     runs-on: ubuntu-latest
     steps:
@@ -104,6 +108,10 @@ jobs:
         with:
           name: tessere-vsix
           path: tessere.vsix
+
+      # The tests' type-check, here because this job has time to spare. It is
+      # last, so that a type error doesn't keep the .vsix from being uploaded.
+      - run: npm run test:types
 
   # Whether lint, test and packages all passed: one name for the jobs below and
   # for branch protection to require, whichever jobs the checks are split into.
