@@ -991,7 +991,8 @@ export class PostgresConnector implements IConnector<PostgresConnectorRequest, P
         `${CHECK_PREFIX}${statement.text}; SELECT parameter_types::text[] AS types FROM pg_prepared_statements WHERE name = '${CHECK}'; DEALLOCATE ${CHECK}`,
       )) as unknown as QueryResult[];
       const text = (results[1]?.rows[0] as { types?: unknown } | undefined)?.types;
-      types = typeof text === 'string' ? parseArray(text) : [];
+      // The types of the parameters are a flat array without nulls.
+      types = typeof text === 'string' ? (parseArray(text) as string[]) : [];
     } catch (error) {
       const server = serverError(error);
       if (server === undefined || isConnectionState(server.code)) {
