@@ -87,7 +87,7 @@ HaltStep(unknown_customer)
   resolver = {{ ({ found: false, id: state.customer.fault.detail.customerId }) }}
 ```
 
-An answer without an envelope, such as a proxy's `401` or a `404` in HTML, is stored too, with `headers`, `body` and `fault` `null`. Redirects are not followed. Only a call that gets no answer fails the step: `SOAP_UNAVAILABLE`, when the server can't be reached, the connection drops, or a proxy answers `502`, `503` or `504` without an envelope, after any retries; `SOAP_TIMEOUT`, when it takes longer than its `timeout`, which is never tried again; or `SOAP_CANCELLED`, when the service stops while it's going.
+An answer without an envelope, such as a proxy's `401` or a `404` in HTML, is stored too, with `headers`, `body` and `fault` `null`. Redirects are not followed. A call that gets no answer fails the step: `SOAP_UNAVAILABLE`, when the server can't be reached, the connection drops, or a proxy answers `502`, `503` or `504` without an envelope, after any retries; `SOAP_TIMEOUT`, when it takes longer than its `timeout`, which is never tried again; or `SOAP_CANCELLED`, when the service stops while it's going. So does an answer that can't be read, with `SOAP_INVALID_RESPONSE`, such as a `200` that isn't SOAP or a response that doesn't fit the WSDL.
 
 ## How calls are made
 

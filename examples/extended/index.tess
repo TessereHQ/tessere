@@ -506,17 +506,19 @@ Service
     /*
     SoapConnector calls the operations of one endpoint of a SOAP service, as
     its WSDL declares them, in SOAP 1.1 or 1.2, such as one of WCF or JAX-WS.
-    A ConnectorStep's options name the operation, and give the request
-    message as a value, by the local names of its elements, with SOAP header
-    blocks and HTTP headers of the call's own. A message that doesn't fit
-    the WSDL fails the step before anything is sent. The step stores the
-    server's answer, whatever it is, so that the workflow decides what a
-    fault means: its status, its body, the response message, its fault,
-    null without one, with the name of the WSDL's fault and its detail as a
-    value, and its headers. Only a call that gets no answer fails the step:
-    SOAP_UNAVAILABLE, when the server can't be reached, SOAP_TIMEOUT, when
-    the call takes longer than its timeout, and SOAP_CANCELLED, when the
-    service stops. No message, header or password is in its events.
+    A ConnectorStep's options name the operation, and give the request message
+    as a value, by the local names of its elements, with SOAP header blocks
+    and HTTP headers of the call's own. A message that doesn't fit the WSDL
+    fails the step before anything is sent. The step stores the server's
+    answer, whatever it is, so that the workflow decides what a fault means:
+    its status, its body, the response message, its fault, null without one,
+    with the name of the WSDL's fault and its detail as a value, and its
+    headers. A call that gets no answer fails the step: SOAP_UNAVAILABLE, when
+    the server can't be reached, the connection drops, or a proxy answers 502,
+    503 or 504 without an envelope, SOAP_TIMEOUT, when the call takes longer
+    than its timeout, and SOAP_CANCELLED, when the service stops. So does an
+    answer that can't be read, such as a 200 that isn't SOAP, with
+    SOAP_INVALID_RESPONSE. No message, header or password is in its events.
     */
   SoapConnector(my-crm)
     description = "The CRM's customers, over SOAP"

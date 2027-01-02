@@ -3182,7 +3182,7 @@ Workflow(customer-tier)
       message = "The CRM must give the customer, or answer CustomerNotFound"
 ```
 
-Only a call that gets no answer fails the step: with `SOAP_UNAVAILABLE` when the server can't be reached, after the retries there are; `SOAP_TIMEOUT` when it takes longer than `Config.timeout`, 30000 milliseconds by default, or the step's own `timeout`, and is never tried again; and `SOAP_CANCELLED` when the service stops while it's going.
+A call that gets no answer fails the step: with `SOAP_UNAVAILABLE` when the server can't be reached, the connection drops, or a proxy answers `502`, `503` or `504` without an envelope, after the retries there are; `SOAP_TIMEOUT` when it takes longer than `Config.timeout`, 30000 milliseconds by default, or the step's own `timeout`, and is never tried again; and `SOAP_CANCELLED` when the service stops while it's going. So does a message that doesn't fit the WSDL, with `SOAP_INVALID_REQUEST`, before anything is sent, and an answer that can't be read, with `SOAP_INVALID_RESPONSE`, such as a `200` that isn't SOAP or a response that doesn't fit the WSDL.
 
 - **Security.** `Config.security` adds WS-Security's header to every call: a `usernameToken`, with the password as `text`, the default, or as its `digest`, and a `timestamp`, which the server refuses once its `ttl` has passed. `Config.auth` gives HTTP's Basic authentication instead, or as well. Send a password only over `https:`: the connector warns about one that goes to an `http:` address.
 - **Addressing.** `addressing = true` sends WS-Addressing's headers with every call, as WCF's `wsHttpBinding` needs.
