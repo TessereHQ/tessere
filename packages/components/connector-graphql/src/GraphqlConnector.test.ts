@@ -451,6 +451,44 @@ describe('GraphqlConnector', () => {
         });
       });
 
+      // A response that says it is JSON, but can't be parsed.
+      function unparsable(response: ServerResponse): void {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end('{"data": ');
+      }
+
+      it('tries a query again whose response says it is JSON but is not', async () => {
+        answer = (_request, response) => {
+          if (received.length === 1) {
+            unparsable(response);
+            return;
+          }
+          json(response, 200, { data: { ok: true } });
+        };
+        const { connector, events } = connect({ retryCount: 1 });
+
+        expect(await connector.do({ document: PRODUCT, variables: { sku: 'x' } })).toMatchObject({
+          data: { ok: true },
+        });
+        expect(received).toHaveLength(2);
+        expect(events.emitted.map(({ name }) => name)).toEqual(['call.retried', 'call.completed']);
+      });
+
+      it.each<[string, string, number]>([
+        ['a query after its retries', PRODUCT, 2],
+        ['a mutation at once', RESERVE, 1],
+      ])('fails %s when the response cannot be parsed', async (_what, document, requests) => {
+        answer = (_request, response) => {
+          unparsable(response);
+        };
+        const { connector } = connect({ retryCount: 1 });
+
+        const error = await failure(connector.do({ document, variables: { sku: 'x', quantity: 1 } }));
+
+        expect(error).toMatchObject({ code: 'GRAPHQL_INVALID_RESPONSE' });
+        expect(received).toHaveLength(requests);
+      });
+
       it('never tries a mutation again, which may have run', async () => {
         const { connector } = connect({ retryCount: 3 });
 

@@ -52,9 +52,9 @@ types:
               minimum: 0
               default: 0
               description: >-
-                How many times a query that fails, such as one that times out or can't connect, is tried again. A
-                mutation is never tried again, since it may have run before its call failed. A response, whatever it
-                holds, never makes a call fail.
+                How many times a query that fails, such as one that times out or can't connect, or whose response says it
+                is JSON but can't be parsed, is tried again. A mutation is never tried again, since it may have run before
+                its call failed. Nor is a call for any other response, whatever its status or errors.
               x-tessere: { expression: instantiation }
             retryDelay:
               type: integer

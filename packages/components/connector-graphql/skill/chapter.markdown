@@ -99,7 +99,7 @@ DataStep(result)
 - **There may be both:** a field that failed is `null` in `data`, and the `path` of its error names it. If the rest is of use, decide by the `path`.
 - **The step fails, and the workflow with it,** when nothing answers, with `GRAPHQL_CALL_FAILED`, and when the answer isn't GraphQL's, with `GRAPHQL_INVALID_RESPONSE`: the page of a gateway, or a 401 such as `{"message":"Bad credentials"}`. No step can turn that into an `outcome`.
 - **A mutation that failed this way may have been done.** So give it an id that stays the same when the caller tries again, if the API takes one, as `reference` here.
-- `retryCount` tries a query again when nothing answers, but not after an error status, such as a 429 or a 503. It never tries a mutation again.
+- `retryCount` tries a query again when nothing answers, or when the answer says it is JSON but can't be parsed. It doesn't after any other answer, such as a 429 or a 503 that can be read. It never tries a mutation again.
 - Write the `endpoint` that answers itself: a redirect with 301 or 302 turns the `POST` into a `GET`, and the step fails.
 
 ## What it doesn't do
