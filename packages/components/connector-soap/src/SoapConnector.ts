@@ -200,9 +200,10 @@ function checkHttpHeaders(value: unknown, where: string): Record<string, string>
  * operation and gives its message, in its options, and stores the server's
  * answer, whatever it is: the response, a fault, or an answer of HTTP
  * without an envelope, so that the workflow decides what it means
- * (CONN-009). Only a call that gets no answer fails the step, with
+ * (CONN-009). A call that gets no answer fails the step, with
  * `SOAP_UNAVAILABLE`, `SOAP_TIMEOUT` or `SOAP_CANCELLED`, as does one that
- * can't be made or read.
+ * can't be made, with `SOAP_INVALID_REQUEST`, or whose answer can't be
+ * read, with `SOAP_INVALID_RESPONSE`.
  */
 export class SoapConnector implements IConnector<SoapConnectorRequest, SoapConnectorResponse> {
   private readonly what: string;

@@ -163,9 +163,11 @@ Service
   // Calls the catalogue, at its SOAP 1.2 endpoint. A step names the
   // operation, and gives the request message, in its options. It stores the
   // catalogue's answer, whatever it is: its status, its body, the response
-  // message, its fault, null without one, and its headers. Only a call that
-  // gets no answer fails the step, such as one to a catalogue that can't be
-  // reached, with SOAP_UNAVAILABLE.
+  // message, its fault, null without one, and its headers. A call that gets
+  // no answer fails the step, such as one to a catalogue that can't be
+  // reached, or behind a proxy that answers 503 without an envelope, with
+  // SOAP_UNAVAILABLE. So does an answer that can't be read, such as a 200
+  // that isn't SOAP, with SOAP_INVALID_RESPONSE.
   SoapConnector(catalog-client)
     description = "The shop's catalogue, as the HTTP API calls it"
 
