@@ -2335,10 +2335,11 @@ Service
       // The CRM answers with the WSDL's CustomerNotFound fault for a
       // customer it doesn't know: the step stores that answer, with the
       // fault's name, as any fault the CRM answers with, and the result
-      // says "unknown". Any other fault is a mistake, which fails the
+      // says "unknown". Any other answer, such as another fault, or a
+      // proxy's 401 without a body or a fault, is a mistake, which fails the
       // workflow as an internal error.
       AssertStep(answered)
-        condition = {{ state.customer.fault === null || state.customer.fault.name === "CustomerNotFound" }}
+        condition = {{ state.customer.body !== null || state.customer.fault?.name === "CustomerNotFound" }}
         message = "The CRM must give the customer, or answer CustomerNotFound"
         data
           fault = {{ state.customer.fault?.code }}
