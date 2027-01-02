@@ -2997,7 +2997,7 @@ Workflow(show-product)
         codes = {{ state.product.errors.map((error) => error.extensions?.code) }}
 ```
 
-Only a call that gets no response fails the step, with `GRAPHQL_CALL_FAILED`, when the API can't be reached or doesn't answer in time, and so does one whose response isn't GraphQL's, such as a proxy's error page, with `GRAPHQL_INVALID_RESPONSE`.
+A call that gets no response fails the step, with `GRAPHQL_CALL_FAILED`, when the API can't be reached or doesn't answer in time, and so does one whose response isn't GraphQL's, such as a proxy's error page, with `GRAPHQL_INVALID_RESPONSE`.
 
 - **Headers.** `Config.headers` are sent with every call, such as a token: `authorization = {{ "Bearer " + config.catalog_token }}`. A step's `headers` add to them, and replace the connector's of the same names.
 - **Timeouts.** Each attempt may take `Config.timeout` milliseconds, 30000 by default.

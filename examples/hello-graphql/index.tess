@@ -218,8 +218,10 @@ Service
   // a query, and gives its variables, in its options. It stores the
   // catalogue's response, whatever it holds: its status, its data, null
   // when it has none, its errors, [] when it has none, its extensions and
-  // its headers. Only a call that gets no response fails the step, such as
-  // one to a catalogue that can't be reached, with GRAPHQL_CALL_FAILED.
+  // its headers. A call that gets no response fails the step, such as one
+  // to a catalogue that can't be reached, with GRAPHQL_CALL_FAILED. So does
+  // a response that isn't GraphQL's, such as a proxy's error page, with
+  // GRAPHQL_INVALID_RESPONSE.
   GraphqlConnector(catalog-client)
     description = "The shop's catalogue, as the HTTP API asks it"
 
