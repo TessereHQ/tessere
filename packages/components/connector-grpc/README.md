@@ -77,7 +77,7 @@ HaltStep(unknown_item)
   resolver = {{ ({ accepted: false, message: state.reserved.message }) }}
 ```
 
-Only a call that gets no answer fails the step: one that ends `UNAVAILABLE`, when the server can't be reached or the connection drops, after any retries; `DEADLINE_EXCEEDED`, when it takes longer than its `timeout`; or `CANCELLED`, when the service stops while it's going. A server that answers with one of those statuses itself is taken the same way.
+A call that gets no answer fails the step: one that ends `UNAVAILABLE`, when the server can't be reached or the connection drops, after any retries; `DEADLINE_EXCEEDED`, when it takes longer than its `timeout`; or `CANCELLED`, when the service stops while it's going. A server that answers with one of those statuses itself is taken the same way. A response that can't be read, since it isn't a message of the method's response type, fails the step too, with `GRPC_INVALID_RESPONSE`.
 
 ## How calls are made
 

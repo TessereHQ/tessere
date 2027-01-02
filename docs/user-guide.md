@@ -2765,7 +2765,7 @@ Workflow(show-product)
         code = {{ state.product.code }}
 ```
 
-Only a call that gets no answer fails the step: with `GRPC_UNAVAILABLE` when the server can't be reached, after the retries there are; `GRPC_DEADLINE_EXCEEDED` when its deadline passes; and `GRPC_CANCELLED` when the service stops while it's going.
+A call that gets no answer fails the step: with `GRPC_UNAVAILABLE` when the server can't be reached or the connection drops, after the retries there are; `GRPC_DEADLINE_EXCEEDED` when its deadline passes; and `GRPC_CANCELLED` when the service stops while it's going. So does a call that can't be made, with `GRPC_INVALID_REQUEST`, before anything is sent, such as one whose message doesn't fit the method's request type. And so does a response that can't be read, with `GRPC_INVALID_RESPONSE`, since it isn't a message of the method's response type.
 
 - **Metadata.** `Config.metadata` is sent with every call, such as a token: `authorization = {{ "Bearer " + config.catalog_token }}`. A step's `metadata` adds to it, and replaces the connector's of the same names.
 - **Deadlines.** Each call has a deadline, `Config.timeout` milliseconds, 30000 by default, or the step's own `timeout`, which the server sees too: a call that takes longer fails with `GRPC_DEADLINE_EXCEEDED`.
