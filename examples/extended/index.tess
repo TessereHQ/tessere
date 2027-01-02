@@ -2336,12 +2336,13 @@ Service
       // customer it doesn't know: the step stores that answer, with the
       // fault's name, as any fault the CRM answers with, and the result
       // says "unknown". Any other answer, such as another fault, or a
-      // proxy's 401 without a body or a fault, is a mistake, which fails the
-      // workflow as an internal error.
+      // proxy's 401, which gives neither a body nor a fault, is a mistake,
+      // which fails the workflow as an internal error.
       AssertStep(answered)
         condition = {{ state.customer.body !== null || state.customer.fault?.name === "CustomerNotFound" }}
         message = "The CRM must give the customer, or answer CustomerNotFound"
         data
+          status = {{ state.customer.status }}
           fault = {{ state.customer.fault?.code }}
           reason = {{ state.customer.fault?.reason }}
 

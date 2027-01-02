@@ -3067,11 +3067,11 @@ To try them, run [examples/hello-soap](../examples/hello-soap/index.tess). Its l
 
 A message is a value of the script, an object, by the **local names** of its elements, without their prefixes or namespaces, which the schema says: `<cat:sku>tea</cat:sku>` is `sku: "tea"`. A listener's handlers read the request message as `request`, such as `request.sku`, and a responder gives the response message as its `body`; a connector's step gives its request message as `body`, and stores the response message as `body`. A few values aren't what JavaScript would make of them:
 
-- **An element that may repeat** is always a list, even of one, and `[]` if there is none, outside a choice: `<line>` of `maxOccurs="unbounded"` is `line: [{ sku: "tea", quantity: 2 }]`.
+- **An element that may repeat** is always a list, even of one: `<line>` of `maxOccurs="unbounded"` is `line: [{ sku: "tea", quantity: 2 }]`. If there is none, it is `[]`, or left out if it is in a choice.
 - **`decimal`**, `long`, `integer` and the other integers that may be large are texts, such as `"6.50"` and `"650"`, so that money keeps its digits and none loses its precision. Read one with `Number(…)` to calculate with it, and write one as a text, such as `(cents / 100).toFixed(2)`. `int` and the smaller integers, `float` and `double` are numbers.
 - **Dates and times** are their texts, such as `"2026-12-06"`; `boolean` is a boolean.
 - **An attribute** is a key too; one whose name an element has too is `"@name"`, and an element's text beside attributes is `"$value"`.
-- **An optional element** that is absent is left out, except one that may repeat, which is `[]`, and an element that is `nil` is `null`.
+- **Any other optional element** that is absent is left out, and an element that is `nil` is `null`.
 
 A message to send is checked against its schema before it is sent: a key the type doesn't have, a value of the wrong kind, or a required element left out, is refused, with the path of each problem, such as `body.line[0].quantity`. [Messages of SOAP calls](reference.md#messages-of-soap-calls) in the Reference has every type.
 
@@ -3163,7 +3163,7 @@ ConnectorStep(customer)
       customerId = {{ params.customerId }}
 ```
 
-The step stores the server's answer, whatever it is: `status`, the HTTP status; `body`, the response message, or `null` with a fault; `fault`, `null`, or the fault, with its `name`, when the WSDL declares it, `code`, `reason` and `detail`, a value of its element; `headers`, the answer's header blocks; and `httpHeaders`. So a later step reads `state.customer.body.name`. A fault doesn't fail the step, any more than an HTTP response with status 404 does: the workflow decides what it means. Here, a customer the CRM doesn't know gives the tier `unknown`, and any other answer, such as another fault or a proxy's `401`, which has neither a `body` nor a `fault`, is an internal error:
+The step stores the server's answer, whatever it is: `status`, the HTTP status; `body`, the response message, or `null` with a fault, for a one-way operation, or for an answer without an envelope; `fault`, `null`, or the fault, with its `name`, when the WSDL declares it, `code`, `reason` and `detail`, a value of its element; `headers`, the answer's header blocks, or `null` without an envelope; and `httpHeaders`. So a later step reads `state.customer.body.name`. A fault doesn't fail the step, any more than an HTTP response with status 404 does: the workflow decides what it means. Here, a customer the CRM doesn't know gives the tier `unknown`, and any other answer, such as another fault or a proxy's `401`, which has neither a `body` nor a `fault`, is an internal error:
 
 ```text
 Workflow(customer-tier)
