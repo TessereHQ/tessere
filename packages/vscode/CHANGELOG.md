@@ -1,5 +1,12 @@
 # tessere
 
+## 0.10.1
+
+### Patch Changes
+
+- Released with the Standard Distribution 0.10.1, whose export it bundles, and with:
+  - `@tessere/manifest` 0.5.1
+
 ## 0.10.0
 
 ### Minor Changes

@@ -1,5 +1,11 @@
 # @tessere/model-openai
 
+## 0.5.2
+
+### Patch Changes
+
+- [#616](https://github.com/TessereHQ/tessere/pull/616) [`9fa741e`](https://github.com/TessereHQ/tessere/commit/9fa741ea959a571290156e8e5824b4753d25a331) Thanks [@dependabot](https://github.com/apps/dependabot)! - Updates `openai` to `^7.82.1`.
+
 ## 0.5.1
 
 ### Patch Changes

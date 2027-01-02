@@ -1,5 +1,11 @@
 # @tessere/connector-mongodb
 
+## 0.4.1
+
+### Patch Changes
+
+- [#617](https://github.com/TessereHQ/tessere/pull/617) [`40d3b63`](https://github.com/TessereHQ/tessere/commit/40d3b63d74ca7691fb2c3b1bec855989d41d7840) Thanks [@dependabot](https://github.com/apps/dependabot)! - Updates `mongodb` to `^8.0.0`.
+
 ## 0.4.0
 
 ### Minor Changes

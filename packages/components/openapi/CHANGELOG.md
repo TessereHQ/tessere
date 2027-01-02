@@ -1,5 +1,11 @@
 # @tessere/openapi
 
+## 0.3.1
+
+### Patch Changes
+
+- [#616](https://github.com/TessereHQ/tessere/pull/616) [`9fa741e`](https://github.com/TessereHQ/tessere/commit/9fa741ea959a571290156e8e5824b4753d25a331) Thanks [@dependabot](https://github.com/apps/dependabot)! - Updates `ajv` to `^8.21.0`.
+
 ## 0.3.0
 
 ### Minor Changes

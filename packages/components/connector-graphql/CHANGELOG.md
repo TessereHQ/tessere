@@ -1,5 +1,11 @@
 # @tessere/connector-graphql
 
+## 0.4.1
+
+### Patch Changes
+
+- [#635](https://github.com/TessereHQ/tessere/pull/635) [`fb4df35`](https://github.com/TessereHQ/tessere/commit/fb4df35c09a1827ac441272e5ccdba53496b882f) Thanks [@northern](https://github.com/northern)! - The description of `retryCount`, and the agent skill's chapter, say that a query whose response says it is JSON but can't be parsed is tried again too.
+
 ## 0.4.0
 
 ### Minor Changes

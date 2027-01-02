@@ -1,5 +1,11 @@
 # @tessere/connector-grpc
 
+## 0.4.1
+
+### Patch Changes
+
+- [#632](https://github.com/TessereHQ/tessere/pull/632) [`1d6ef49`](https://github.com/TessereHQ/tessere/commit/1d6ef49eeee36e6217daf5798b88bcdb26fd47f2) Thanks [@northern](https://github.com/northern)! - The README and the agent skill's chapter say that a response that can't be read fails the step too, with `GRPC_INVALID_RESPONSE`, and not only a call that gets no answer.
+
 ## 0.4.0
 
 ### Minor Changes

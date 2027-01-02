@@ -1,5 +1,11 @@
 # @tessere/connector-soap
 
+## 0.4.1
+
+### Patch Changes
+
+- [#630](https://github.com/TessereHQ/tessere/pull/630) [`9ab563b`](https://github.com/TessereHQ/tessere/commit/9ab563bd246022fd302e5a8ac97c366fac5af0b1) Thanks [@northern](https://github.com/northern)! - The README says that an answer that can't be read fails the step too, with `SOAP_INVALID_RESPONSE`, and not only a call that gets no answer.
+
 ## 0.4.0
 
 ### Minor Changes
