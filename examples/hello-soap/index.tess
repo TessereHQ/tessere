@@ -342,12 +342,14 @@ Service
           body
             sku = {{ params.sku }}
 
-      // Any fault but UnknownProduct is a mistake, which fails the workflow
-      // as an internal error.
+      // Any other answer than the product or UnknownProduct, such as another
+      // fault, or a proxy's 401, which gives neither a body nor a fault, is a
+      // mistake, which fails the workflow as an internal error.
       AssertStep(answered)
-        condition = {{ state.product.fault === null || state.product.fault.name === "UnknownProduct" }}
+        condition = {{ state.product.body !== null || state.product.fault?.name === "UnknownProduct" }}
         message = "The catalogue must give the product, or answer UnknownProduct"
         data
+          status = {{ state.product.status }}
           fault = {{ state.product.fault?.code }}
 
   // What POST /quotes runs: it asks the catalogue what an order costs. The
@@ -389,7 +391,8 @@ Service
             line = {{ params.lines }}
 
       AssertStep(answered)
-        condition = {{ state.quote.fault === null || state.quote.fault.name === "UnknownProduct" }}
+        condition = {{ state.quote.body !== null || state.quote.fault?.name === "UnknownProduct" }}
         message = "The catalogue must quote the order, or answer UnknownProduct"
         data
+          status = {{ state.quote.status }}
           fault = {{ state.quote.fault?.code }}
