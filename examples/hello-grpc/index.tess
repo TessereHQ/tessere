@@ -169,8 +169,9 @@ Service
   // catalogue's answer, whatever its status: the status as code, such as OK
   // or NOT_FOUND, its message as message, the response message as body,
   // null with any status but OK, and the response's metadata as metadata.
-  // Only a call that gets no answer fails the step, such as one to a
-  // catalogue that can't be reached, with GRPC_UNAVAILABLE.
+  // A call that gets no answer fails the step, such as one to a catalogue
+  // that can't be reached, with GRPC_UNAVAILABLE. So does a response that
+  // can't be read, with GRPC_INVALID_RESPONSE.
   GrpcConnector(catalog-client)
     description = "The shop's catalogue, as the HTTP API calls it"
 

@@ -469,11 +469,12 @@ Service
     step stores the server's answer, whatever its status, so that the
     workflow decides what a status means: the status as code, such as OK or
     NOT_FOUND, its message as message, the response message as body, null
-    with any status but OK, and the response's metadata as metadata. Only a
-    call that gets no answer fails the step: GRPC_UNAVAILABLE, when the
-    server can't be reached, GRPC_DEADLINE_EXCEEDED, when the call takes
-    longer than its timeout, and GRPC_CANCELLED, when the service stops. No
-    message or metadata is in its events.
+    with any status but OK, and the response's metadata as metadata. A call
+    that gets no answer fails the step: GRPC_UNAVAILABLE, when the server
+    can't be reached or the connection drops, GRPC_DEADLINE_EXCEEDED, when
+    the call takes longer than its timeout, and GRPC_CANCELLED, when the
+    service stops. So does a response that can't be read, with
+    GRPC_INVALID_RESPONSE. No message or metadata is in its events.
     */
   GrpcConnector(my-stock-service)
     description = "The warehouse's stock levels, over gRPC"

@@ -94,7 +94,7 @@ So start the service once with `tessere run` and make it run each step. The firs
 ## What comes back
 
 - **A status such as `NOT_FOUND` is an answer, and doesn't fail the step.** Check `code` before you read `body`, which is `null` for each but `OK`.
-- **Only `UNAVAILABLE`, `DEADLINE_EXCEEDED` and `CANCELLED` fail the step,** and the workflow with it, also when the server itself answered so. No step can turn that into an `outcome`: over HTTP, the client gets a 500.
+- **Of the statuses, only `UNAVAILABLE`, `DEADLINE_EXCEEDED` and `CANCELLED` fail the step,** and the workflow with it, also when the server itself answered so. So does an `OK` whose message can't be read as the method's response type, with `GRPC_INVALID_RESPONSE`. No step can turn either into an `outcome`: over HTTP, the client gets a 500.
 - `UNIMPLEMENTED` is stored too, from a server that lacks the method. So is `RESOURCE_EXHAUSTED` for an answer above `maxMessageSize`, 4 MiB, although the server did its work. Of an error there are only `code`, `message` and `metadata`. The details of gRPC's richer error model are left out.
 
 ## When the server doesn't answer
