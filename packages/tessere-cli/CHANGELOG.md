@@ -1,5 +1,23 @@
 # @tessere/tessere-cli
 
+## 0.5.2
+
+### Patch Changes
+
+- Released with:
+  - `@tessere/connector-graphql` 0.4.1
+  - `@tessere/connector-grpc` 0.4.1
+  - `@tessere/connector-mongodb` 0.4.1
+  - `@tessere/connector-postgres` 0.4.1
+  - `@tessere/connector-soap` 0.4.1
+  - `@tessere/manifest` 0.5.1
+  - `@tessere/model-anthropic` 0.5.2
+  - `@tessere/model-bedrock` 0.4.2
+  - `@tessere/model-openai` 0.5.2
+  - `@tessere/openapi` 0.3.1
+
+- [#616](https://github.com/TessereHQ/tessere/pull/616) [`9fa741e`](https://github.com/TessereHQ/tessere/commit/9fa741ea959a571290156e8e5824b4753d25a331) Thanks [@dependabot](https://github.com/apps/dependabot)! - Updates `jsonpath-plus` to `^11.3.1`.
+
 ## 0.5.1
 
 ### Patch Changes

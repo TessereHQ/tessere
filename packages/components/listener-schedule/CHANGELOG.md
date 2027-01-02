@@ -1,5 +1,11 @@
 # @tessere/listener-schedule
 
+## 0.6.1
+
+### Patch Changes
+
+- [#616](https://github.com/TessereHQ/tessere/pull/616) [`9fa741e`](https://github.com/TessereHQ/tessere/commit/9fa741ea959a571290156e8e5824b4753d25a331) Thanks [@dependabot](https://github.com/apps/dependabot)! - Updates `croner` to `^11.2.1`.
+
 ## 0.6.0
 
 ### Minor Changes

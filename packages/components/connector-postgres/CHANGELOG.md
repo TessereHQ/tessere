@@ -1,5 +1,11 @@
 # @tessere/connector-postgres
 
+## 0.4.1
+
+### Patch Changes
+
+- [#618](https://github.com/TessereHQ/tessere/pull/618) [`c3b5c20`](https://github.com/TessereHQ/tessere/commit/c3b5c2051cb6f14e7a1d3b16c7a17d50e0c3d6dc) Thanks [@dependabot](https://github.com/apps/dependabot)! - Updates `postgres-array` to `^4.0.1`.
+
 ## 0.4.0
 
 ### Minor Changes

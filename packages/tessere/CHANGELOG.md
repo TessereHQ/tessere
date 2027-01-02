@@ -1,5 +1,26 @@
 # @tessere/tessere
 
+## 0.10.1
+
+### Patch Changes
+
+- [#616](https://github.com/TessereHQ/tessere/pull/616) [`9fa741e`](https://github.com/TessereHQ/tessere/commit/9fa741ea959a571290156e8e5824b4753d25a331) Thanks [@dependabot](https://github.com/apps/dependabot)! - Updates `jsonpath-plus` to `^11.3.1`.
+
+- [#620](https://github.com/TessereHQ/tessere/pull/620) [`25384e6`](https://github.com/TessereHQ/tessere/commit/25384e6239e42b1a3f65a23ba894e604e90e2fc3) Thanks [@northern](https://github.com/northern)! - The package's README is now Tessere's own: what Tessere offers, how to install it with Docker or npm, and a first example.
+
+- Released with:
+  - `@tessere/connector-graphql` 0.4.1
+  - `@tessere/connector-grpc` 0.4.1
+  - `@tessere/connector-mongodb` 0.4.1
+  - `@tessere/connector-postgres` 0.4.1
+  - `@tessere/connector-soap` 0.4.1
+  - `@tessere/listener-schedule` 0.6.1
+  - `@tessere/manifest` 0.5.1
+  - `@tessere/model-anthropic` 0.5.2
+  - `@tessere/model-bedrock` 0.4.2
+  - `@tessere/model-openai` 0.5.2
+  - `@tessere/openapi` 0.3.1
+
 ## 0.10.0
 
 ### Minor Changes
