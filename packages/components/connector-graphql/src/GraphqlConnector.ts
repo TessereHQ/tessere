@@ -32,7 +32,10 @@ export type GraphqlConnectorConfig = Config & {
   headers?: HttpConnectorHeaders;
   /** Milliseconds each attempt may take. 30000 if not given. */
   timeout?: number;
-  /** How many times a query that got no response is tried again. 0 if not given; a mutation never is. */
+  /**
+   * How many times a query that got no response, or one that says it is JSON but can't be parsed, is tried again.
+   * 0 if not given; a mutation never is.
+   */
   retryCount?: number;
   /** Milliseconds to wait before each retry. 0 if not given. */
   retryDelay?: number;

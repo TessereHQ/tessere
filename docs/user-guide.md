@@ -3001,7 +3001,7 @@ A call that gets no response fails the step, with `GRAPHQL_CALL_FAILED`, when th
 
 - **Headers.** `Config.headers` are sent with every call, such as a token: `authorization = {{ "Bearer " + config.catalog_token }}`. A step's `headers` add to them, and replace the connector's of the same names.
 - **Timeouts.** Each attempt may take `Config.timeout` milliseconds, 30000 by default.
-- **Retries.** An attempt that fails, because it timed out or couldn't connect, is tried again, up to `Config.retryCount` times, 0 by default, `retryDelay` milliseconds apart, but only of a query, which only reads. A mutation is never tried again, since it may have run before its attempt failed.
+- **Retries.** An attempt that fails, because it timed out or couldn't connect, or its response says it is JSON but can't be parsed, is tried again, up to `Config.retryCount` times, 0 by default, `retryDelay` milliseconds apart, but only of a query, which only reads. A mutation is never tried again, since it may have run before its attempt failed.
 
 To test a workflow that calls an API, mock its connector: a mock's `Call` names the `query`, as a step does, `query = @product`, and gives the `response` the step stores, its `data`, and its `errors` and `status`, such as `294`, for a response with errors; or an `error` with a code, such as `GRAPHQL_CALL_FAILED`, for a call that gets no response. To test a resolver, send its listener a request, with its `query`, `variables` and `headers`, and check the response, its `status`, `data` and `errors`, without a port ([Testing a listener](testing.md#testing-a-listener)).
 
